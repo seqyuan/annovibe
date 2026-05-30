@@ -1,0 +1,90 @@
+# pidex
+
+[pi 编程智能体](https://github.com/badlogic/pi-mono) 的网页界面。在浏览器中浏览会话、与智能体对话、分叉对话、切换消息分支。
+
+## 快速开始
+
+```bash
+npm install -g @seqyuan/pidex
+pidex
+```
+
+启动后打开 [http://localhost:30141](http://localhost:30141)。首次启动会提示设置密码（可选，类似 Jupyter）。
+
+## CLI 命令
+
+```bash
+pidex                      # 启动服务（后台运行）
+pidex start                # 启动后台服务（已运行则直接返回）
+pidex restart              # 停止后重新启动后台服务
+pidex stop                 # 停止后台服务
+pidex status               # 查看后台服务状态
+pidex logs                 # 查看最近日志
+pidex logs -f              # 持续跟随日志
+pidex --port 8080          # 自定义端口
+pidex --hostname 127.0.0.1 # 仅本机访问
+pidex --version            # 查看版本
+pidex --help               # 查看帮助
+pidex update               # 更新到最新版
+pidex passwd               # 修改密码
+pidex passwd --reset       # 删除密码（禁用认证）
+
+PORT=8080 pidex            # 也支持环境变量
+PIDEX_PASSWORD=xxx pidex   # 环境变量设置密码
+```
+
+## 功能介绍
+
+- **密码保护** — 可选密码认证（bcrypt 哈希），类似 Jupyter。`pidex passwd` 管理。
+- **会话浏览器** — 按工作目录分组展示所有 pi 会话
+- **实时对话** — 通过 SSE 流式输出与智能体实时交互
+- **会话分叉** — 从任意用户消息创建独立的新会话分支
+- **会话内分支** — 回退到任意节点继续对话，在同一文件内创建分支
+- **分支导航器** — 可视化切换同一会话内的各个分支
+- **模型切换** — 对话中途随时切换模型
+- **工具面板** — 控制智能体可使用的工具
+- **子代理面板** — 追踪子 agent 运行状态（运行中/已完成/失败）
+- **流式绘图** — `show-widget` fence 支持，LLM 输出图表/SVG/HTML 实时渲染
+- **压缩会话** — 对长会话进行摘要，节省上下文窗口
+- **引导 / 追加** — 打断正在运行的智能体，或在其完成后追加消息
+- **文件编辑** — 侧边栏文本文件支持 CodeMirror 6 编辑，Ctrl+S 保存
+- **文档预览** — PDF/DOCX/XLSX/PPTX 内嵌预览
+- **可拖拽面板** — 侧边栏和右侧面板自由拖拽调整宽度
+- **项目上下文** — soul.md（全局人格）、harness.md（行为约束）、memory.md（项目记忆）
+
+## 注意事项
+
+- **数据目录** — 默认读取 `~/.pi/agent/sessions` 下的会话文件。可通过环境变量 `PI_CODING_AGENT_DIR` 指定其他目录。
+- **模型配置** — 从智能体数据目录下的 `models.json` 读取可用模型，可在侧边栏的「Models」面板中编辑。
+- **文件浏览** — 侧边栏内置文件浏览器，可在标签页中查看和编辑当前工作目录下的文件。
+- **密码存储** — `~/.pi/agent/web-auth.json`，忘记密码可删除此文件重新设置。
+- **上下文文件** — `~/.pi/agent/soul.md`（全局人格）、`~/.pi/agent/harness.md`（行为约束）首次启动自动 seed。
+
+## 开发
+
+```bash
+npm install
+npm run dev   # 端口 30141
+```
+
+## 项目结构
+
+```
+app/
+  api/
+    sessions/      # 读写会话文件
+    agent/         # 发送命令、SSE 事件流
+    files/         # 文件内容读取
+    models/        # 可用模型列表与默认模型
+    models-config/ # 读写 models.json
+    auth/          # 密码认证
+components/
+  viewers/         # PDF/DOCX/XLSX/PPTX 查看器
+lib/
+  session-reader.ts  # 解析 .jsonl 会话文件
+  rpc-manager.ts     # 管理 AgentSession 生命周期
+  auth.ts            # 密码管理
+  widget-utils.ts    # 流式绘图解析
+```
+
+会话文件存储路径：`~/.pi/agent/sessions/<编码后的工作目录>/<时间戳>_<uuid>.jsonl`

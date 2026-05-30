@@ -1,0 +1,60 @@
+import { existsSync, readFileSync } from "fs";
+import { homedir } from "os";
+import { join } from "path";
+import { NextResponse } from "next/server";
+import type { NextRequest } from "next/server";
+import { verifyAuthToken, COOKIE_NAME } from "@/lib/auth-token";
+
+interface AuthConfig {
+  passwordHash?: string;
+  enabled?: boolean;
+}
+
+function getAuthConfig(): AuthConfig | null {
+  try {
+    const agentDir = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
+    const authFile = join(agentDir, "web-auth.json");
+    if (!existsSync(authFile)) return null;
+    return JSON.parse(readFileSync(authFile, "utf8")) as AuthConfig;
+  } catch {
+    return null;
+  }
+}
+
+function isPublicPath(pathname: string): boolean {
+  return pathname === "/login" ||
+    pathname === "/api/auth/login" ||
+    pathname === "/api/auth/status";
+}
+
+function isAuthEnabled(config: AuthConfig | null): config is AuthConfig & { passwordHash: string } {
+  return config?.enabled !== false && !!config?.passwordHash;
+}
+
+export async function proxy(request: NextRequest) {
+  const { pathname, search } = request.nextUrl;
+  const authConfig = getAuthConfig();
+
+  if (!isAuthEnabled(authConfig)) return NextResponse.next();
+  if (isPublicPath(pathname)) return NextResponse.next();
+
+  const token = request.cookies.get(COOKIE_NAME)?.value;
+  if (token && await verifyAuthToken(token, authConfig.passwordHash)) {
+    return NextResponse.next();
+  }
+
+  if (pathname.startsWith("/api/")) {
+    return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+  }
+
+  const loginUrl = new URL("/login", request.url);
+  const redirect = `${pathname}${search}`;
+  if (redirect !== "/") loginUrl.searchParams.set("redirect", redirect);
+  return NextResponse.redirect(loginUrl);
+}
+
+export const config = {
+  matcher: [
+    "/((?!_next/static|_next/image|favicon.ico|public).*)",
+  ],
+};

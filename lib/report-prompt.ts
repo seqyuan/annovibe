@@ -1,0 +1,35 @@
+export const ANALYSIS_REPORT_PROMPT = `<analysis-report-guidelines>
+Pidex has a persistent Analysis Report tab. It is for curated analysis deliverables, not a transcript summary.
+
+When working on scientific or bioinformatics analysis, keep report-worthy content concise and structured:
+- Include confirmed analysis objectives, sample/group design, final methods and parameters, successful results, output files, biological interpretation, limitations, and reproducibility notes.
+- Do not include ordinary chat, reasoning traces, failed-debug logs, transient guesses, or results superseded by later parameter changes.
+- When an upstream input, threshold, parameter, or method changes, explicitly state which downstream results or interpretations are outdated and need refresh.
+- Prefer evidence-backed statements that cite generated files, tables, figures, scripts, or command outputs.
+
+If you mention report updates in chat, describe only the analysis-level change. Do not dump the full report unless the user asks for it.
+
+When you have a compact report-worthy update, you may emit one fenced JSON block:
+
+\`\`\`analysis-report-update
+{"section":"methods|quality_control|results|interpretation|outputs|reproducibility","action":"append","status":"draft|verified|needs_review|outdated","markdown":"Concise Markdown for the report section.","sources":["results/file.csv"],"invalidates":["results"],"note":"Short change note."}
+\`\`\`
+
+Only use this fence for durable analysis summaries, not for chat narration or raw logs.
+</analysis-report-guidelines>`;
+
+const REPORT_BLOCK_PATTERN = /\n?\s*<analysis-report-guidelines>[\s\S]*?<\/analysis-report-guidelines>\s*/g;
+
+export function stripAnalysisReportPrompt(systemPrompt: string): string {
+  return systemPrompt
+    .replace(REPORT_BLOCK_PATTERN, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+export function withAnalysisReportPrompt(systemPrompt: string): string {
+  if (systemPrompt.includes("<analysis-report-guidelines>")) return systemPrompt;
+  return systemPrompt.trim()
+    ? `${systemPrompt.trimEnd()}\n\n${ANALYSIS_REPORT_PROMPT}`
+    : ANALYSIS_REPORT_PROMPT;
+}

@@ -1,0 +1,73 @@
+# Changelog
+
+## 0.7.9
+
+### Improvements
+- **Global file editor in right panel** — soul.md and harness.md now open in right panel with CodeMirror, instead of inline sidebar textarea.
+
+## 0.7.8
+
+### Fixes
+- **stderr null reference** on daemon detach.
+
+## 0.7.7
+
+- Updated README with all features and CLI commands.
+
+## 0.7.6
+
+### Fixes
+- **Login redirect** — `PIDEX_AUTH_ENABLED` added to `next.config.ts` env so Edge Runtime middleware can read it.
+- **Password management** — `pidex passwd` (change), `pidex passwd --reset` (remove). Password stored at `~/.pi/agent/web-auth.json`.
+
+## 0.7.5
+
+### New Features
+- **CLI commands** — `pidex --version`, `pidex --help`, `pidex update` (self-update from npm).
+- **Version check** — auto-checks npm for newer version on startup.
+
+## 0.7.4
+
+### Changes
+- **Removed @lobehub/icons** — replaced 25 provider icons with inline SVGs. Eliminates @lobehub/ui → antd → @emoji-mart heavy dependency chain. No more peer dependency warnings on install.
+
+### Improvements
+- **Daemon mode** — pidex auto-detaches after startup, returns terminal prompt while server runs in background.
+
+## 0.7.2
+
+### Fixes
+- **Login redirect broken** — `router.push()` not sending `SameSite=Lax` cookie, causing endless login loop. Fixed with `window.location.href` hard navigation.
+- **npm-publish workflow** — explicit `.npmrc` auth token, handle already-published packages, fix `useSearchParams` Suspense wrapper, split `auth-token.ts` from bcryptjs for Edge Runtime compat.
+
+## 0.7.1
+
+### New Features
+- **Streaming widgets** — `show-widget` fence support. LLM outputs charts/plots/SVG inline during streaming, rendered in sandboxed iframe with postMessage protocol.
+- **Visualization harness** — global `harness.md` behavioral constraints. Default template covers when to visualize, chart type guidelines, and matplotlib/R script→base64 PNG embedding.
+- **Global harness editor** — inline editing in sidebar Context panel (same UX as soul.md).
+
+### Changes
+- harness.md moved from per-project (`{cwd}/`) to global (`~/.pi/agent/`) alongside soul.md
+- SoulEditor renamed to GlobalEditor (shared by soul.md + harness.md)
+
+## 0.7.0
+
+### New Features
+- **Password authentication** — optional password protection (like Jupyter). Set on first start via CLI prompt or `PIDEX_PASSWORD` env var. bcrypt-hashed, HMAC-signed session cookies.
+- **Subagent panel** — track subagent runs (active/completed/failed) in a slide-out panel in the chat area.
+- **Resizable panels** — drag sidebar and right panel dividers to resize. Widths persist via localStorage.
+- **Document viewers** — PDF, DOCX, XLSX, PPTX preview in sidebar file explorer and drag-drop attachments in chat.
+- **Text file editing** — CodeMirror 6 editor with syntax highlighting for 10+ languages. Ctrl+S to save.
+- **Project Context** — sidebar section for soul.md (global, Spock personality), memory.md (project-level, self-updating), and AGENTS.md.
+
+### Improvements
+- Renamed from `@agegr/pi-web` to `@seqyuan/pidex`
+- SSE reconnection now works during tool execution (not just text streaming)
+- File explorer auto-refreshes on custom path changes
+- Custom messages (`subagent-notify`) now rendered in chat
+- soul.md / memory.md auto-injected into system prompt at session creation
+
+### Fixes
+- `xdg-open` crash on systems without xdg-utils installed
+- Session switching no longer loses in-progress agent responses
