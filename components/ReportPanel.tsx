@@ -82,6 +82,10 @@ export function ReportPanel({ sessionId, cwd, refreshKey = 0, onOpenFile }: Prop
     if (!cwd) return undefined;
     return `${cwd.replace(/\/+$/, "")}/analysis_report.md`;
   }, [cwd]);
+  const populatedSections = useMemo(
+    () => report?.sections.filter((section) => section.markdown.trim()) ?? [],
+    [report],
+  );
 
   if (!sessionId) {
     return (
@@ -174,7 +178,7 @@ export function ReportPanel({ sessionId, cwd, refreshKey = 0, onOpenFile }: Prop
 
           {viewMode === "sections" && (
             <div style={{ padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
-              {report.sections.map((section) => (
+              {populatedSections.map((section) => (
                 <div
                   key={section.id}
                   style={{

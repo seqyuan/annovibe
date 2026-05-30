@@ -263,7 +263,25 @@ export class AgentSessionWrapper {
     }
     const basePrompt = stripAnalysisReportPrompt(stripWidgetPromptBlocks(state.systemPrompt ?? ""));
     const withCapability = withWidgetCapabilityPrompt(basePrompt);
-    state.systemPrompt = withWidgetGuidelinesForMessage(withAnalysisReportPrompt(withCapability), message);
+    state.systemPrompt = withWidgetGuidelinesForMessage(
+      withAnalysisReportPrompt(withCapability),
+      message,
+      { force: branchHasWidgetOutput(this.inner.sessionManager) },
+    );
+  }
+}
+
+function branchHasWidgetOutput(sessionManager: AgentSessionLike["sessionManager"]): boolean {
+  try {
+    const entries = sessionManager.getBranch() as unknown[];
+    return entries.some((entry) => {
+      if (!entry || typeof entry !== "object") return false;
+      const record = entry as { type?: unknown; message?: unknown };
+      if (record.type !== "message" || !record.message) return false;
+      return JSON.stringify(record.message).includes("show-widget");
+    });
+  } catch {
+    return false;
   }
 }
 

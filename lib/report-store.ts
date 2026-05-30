@@ -66,6 +66,14 @@ const METHOD_RE = /\b(seurat|scanpy|single[- ]cell|scrna|qc|quality control|norm
 const RESULT_RE = /\b(result|found|identified|showed|observed|enriched|upregulated|downregulated|marker|cluster|cell type|figure|plot|table|significant|p\s*[<>=]|fdr|padj|logfc|auc)\b/i;
 const INTERPRET_RE = /\b(suggest|indicate|imply|consistent with|biological|interpret|likely|may reflect|supports|driven by|associated with)\b/i;
 const QC_RE = /\b(qc|quality control|filter|filtered|mitochondrial|percent\.mt|nfeature|ncount|doublet|ambient|low[- ]quality)\b/i;
+const BIO_ANALYSIS_RE = /\b(seurat|scanpy|single[- ]cell|scrna|sc[- ]rna|rna[- ]seq|transcriptom|gene|genes|marker|cell type|cluster|clustering|umap|tsne|pca|qc|mitochondrial|percent\.mt|nfeature|ncount|deg|differential expression|go enrichment|kegg|reactome|pathway|gsea|volcano|heatmap|h5ad|rds|loom|mtx|fastq|bam|vcf|counts?|expression|annotation|doublet|batch|integration|harmony|scvi)\b|生信|单细胞|转录组|基因|表达矩阵|差异表达|富集|通路|聚类|细胞类型|细胞注释|质控|线粒体|标记基因|火山图|热图/i;
+const EMPTY_SECTION_MARKDOWN = new Set([
+  "_No curated content yet._",
+  "_No analysis objective detected yet._",
+  "_No input data paths detected yet._",
+  "_No output files detected yet._",
+  "_No reproducibility notes detected yet._",
+]);
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -83,6 +91,15 @@ function makeEmptySection(id: string, title: string): AnalysisReportSection {
   return { id, title, markdown: "", status: "draft", updatedAt: null, sources: [] };
 }
 
+function normalizeEmptyMarkdown(value: string): string {
+  const trimmed = value.trim();
+  return EMPTY_SECTION_MARKDOWN.has(trimmed) ? "" : trimmed;
+}
+
+function hasReportSectionContent(sections: AnalysisReportSection[]): boolean {
+  return sections.some((section) => normalizeEmptyMarkdown(section.markdown).length > 0);
+}
+
 export function createEmptyReport(sessionId: string, cwd: string, title?: string): AnalysisReport {
   const timestamp = nowIso();
   const sections = SECTION_DEFS.map((section) => makeEmptySection(section.id, section.title));
@@ -93,7 +110,7 @@ export function createEmptyReport(sessionId: string, cwd: string, title?: string
     title: title || "Analysis Report",
     createdAt: timestamp,
     updatedAt: timestamp,
-    markdown: renderReportMarkdown(title || "Analysis Report", sections),
+    markdown: "",
     sections,
     sources: [],
     changes: [],
@@ -111,29 +128,32 @@ export function readReport(sessionId: string, cwd = "", title?: string): Analysi
     const existingSections = Array.isArray(parsed.sections) ? parsed.sections : [];
     const sections = SECTION_DEFS.map((def) => {
       const existing = existingSections.find((section) => section?.id === def.id);
+      const markdown = normalizeEmptyMarkdown(typeof existing?.markdown === "string" ? existing.markdown : "");
       return {
         ...makeEmptySection(def.id, def.title),
         ...(existing && typeof existing === "object" ? existing : {}),
         id: def.id,
         title: def.title,
-        sources: Array.isArray(existing?.sources) ? existing.sources : [],
+        markdown,
+        status: markdown ? (existing?.status ?? "draft") : "draft",
+        updatedAt: markdown ? (existing?.updatedAt ?? null) : null,
+        sources: markdown && Array.isArray(existing?.sources) ? existing.sources : [],
       };
     });
+    const reportTitle = typeof parsed.title === "string" && parsed.title.trim() ? parsed.title : fallback.title;
     return {
       ...fallback,
       ...parsed,
       schemaVersion: 1,
       sessionId,
       cwd: typeof parsed.cwd === "string" ? parsed.cwd : cwd,
-      title: typeof parsed.title === "string" && parsed.title.trim() ? parsed.title : fallback.title,
+      title: reportTitle,
       createdAt: typeof parsed.createdAt === "string" ? parsed.createdAt : fallback.createdAt,
       updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : fallback.updatedAt,
       sections,
-      markdown: typeof parsed.markdown === "string" && parsed.markdown.trim()
-        ? parsed.markdown
-        : renderReportMarkdown(typeof parsed.title === "string" ? parsed.title : fallback.title, sections),
-      sources: Array.isArray(parsed.sources) ? parsed.sources : [],
-      changes: Array.isArray(parsed.changes) ? parsed.changes : [],
+      markdown: renderReportMarkdown(reportTitle, sections),
+      sources: hasReportSectionContent(sections) && Array.isArray(parsed.sources) ? parsed.sources : [],
+      changes: hasReportSectionContent(sections) && Array.isArray(parsed.changes) ? parsed.changes : [],
       appliedUpdateKeys: Array.isArray(parsed.appliedUpdateKeys)
         ? parsed.appliedUpdateKeys.filter((key): key is string => typeof key === "string")
         : [],
@@ -191,6 +211,15 @@ function messageText(message: AgentMessage): string {
 function firstUserText(context: SessionContext): string {
   const first = context.messages.find((message) => message.role === "user");
   return first ? messageText(first).slice(0, 900) : "";
+}
+
+function firstAnalysisUserText(context: SessionContext): string {
+  const first = context.messages.find((message) => message.role === "user" && BIO_ANALYSIS_RE.test(messageText(message)));
+  return first ? messageText(first).slice(0, 900) : "";
+}
+
+function sessionHasBioAnalysisContent(context: SessionContext): boolean {
+  return context.messages.some((message) => BIO_ANALYSIS_RE.test(messageText(message)));
 }
 
 function uniquePush(values: string[], value: string, max: number): void {
@@ -252,7 +281,7 @@ function bullets(items: string[], empty = "_No curated content yet._"): string {
 }
 
 function outputTable(files: string[]): string {
-  if (files.length === 0) return "_No output files detected yet._";
+  if (files.length === 0) return "";
   return [
     "| File | Notes |",
     "| --- | --- |",
@@ -380,15 +409,28 @@ export function generateReportFromSession(input: {
     id: report.sessionId,
     label: "Current conversation",
   };
-  const objective = firstUserText(input.context);
+  const hasBioContent = sessionHasBioAnalysisContent(input.context);
+  if (!hasBioContent) {
+    return hasReportSectionContent(report.sections)
+      ? { ...report, markdown: renderReportMarkdown(report.title, report.sections) }
+      : {
+          ...report,
+          sections: SECTION_DEFS.map((section) => makeEmptySection(section.id, section.title)),
+          sources: [],
+          changes: [],
+          markdown: "",
+        };
+  }
+
+  const objective = firstAnalysisUserText(input.context) || firstUserText(input.context);
   const files = extractOutputFiles(input.context);
   const signals = collectSessionSignals(input.context);
 
   updateSection(
     report,
     "objective",
-    objective ? `- ${objective}` : "_No analysis objective detected yet._",
-    objective ? "draft" : "needs_review",
+    objective ? `- ${objective}` : "",
+    objective ? "draft" : "draft",
     objective ? [source] : []
   );
   updateSection(
@@ -400,32 +442,37 @@ export function generateReportFromSession(input: {
           "",
           outputTable(files.slice(0, 12)),
         ].join("\n")
-      : "_No input data paths detected yet._",
-    files.length > 0 ? "draft" : "needs_review",
+      : "",
+    files.length > 0 ? "draft" : "draft",
     files.length > 0 ? [source] : []
   );
-  updateSection(report, "methods", bullets(signals.methods), signals.methods.length > 0 ? "draft" : "needs_review", signals.methods.length > 0 ? [source] : []);
-  updateSection(report, "quality_control", bullets(signals.qc), signals.qc.length > 0 ? "draft" : "needs_review", signals.qc.length > 0 ? [source] : []);
-  updateSection(report, "results", bullets(signals.results), signals.results.length > 0 ? "draft" : "needs_review", signals.results.length > 0 ? [source] : []);
-  updateSection(report, "interpretation", bullets(signals.interpretation), signals.interpretation.length > 0 ? "draft" : "needs_review", signals.interpretation.length > 0 ? [source] : []);
-  updateSection(report, "outputs", outputTable(files), files.length > 0 ? "draft" : "needs_review", files.length > 0 ? [source] : []);
-  updateSection(report, "reproducibility", bullets(signals.reproducibility, "_No reproducibility notes detected yet._"), signals.reproducibility.length > 0 ? "draft" : "needs_review", signals.reproducibility.length > 0 ? [source] : []);
+  updateSection(report, "methods", signals.methods.length > 0 ? bullets(signals.methods) : "", signals.methods.length > 0 ? "draft" : "draft", signals.methods.length > 0 ? [source] : []);
+  updateSection(report, "quality_control", signals.qc.length > 0 ? bullets(signals.qc) : "", signals.qc.length > 0 ? "draft" : "draft", signals.qc.length > 0 ? [source] : []);
+  updateSection(report, "results", signals.results.length > 0 ? bullets(signals.results) : "", signals.results.length > 0 ? "draft" : "draft", signals.results.length > 0 ? [source] : []);
+  updateSection(report, "interpretation", signals.interpretation.length > 0 ? bullets(signals.interpretation) : "", signals.interpretation.length > 0 ? "draft" : "draft", signals.interpretation.length > 0 ? [source] : []);
+  updateSection(report, "outputs", outputTable(files), files.length > 0 ? "draft" : "draft", files.length > 0 ? [source] : []);
+  updateSection(report, "reproducibility", signals.reproducibility.length > 0 ? bullets(signals.reproducibility) : "", signals.reproducibility.length > 0 ? "draft" : "draft", signals.reproducibility.length > 0 ? [source] : []);
 
-  report.sources = [source];
-  report.changes = [
-    {
-      id: `change-${Date.now()}`,
-      timestamp: nowIso(),
-      title: "Generated from conversation",
-      detail: "Refreshed the analysis report from the current session, keeping only analysis objectives, methods, results, interpretations, outputs, and reproducibility notes.",
-    },
-    ...report.changes,
-  ].slice(0, 50);
+  if (hasReportSectionContent(report.sections)) {
+    report.sources = [source];
+    report.changes = [
+      {
+        id: `change-${Date.now()}`,
+        timestamp: nowIso(),
+        title: "Generated from conversation",
+        detail: "Refreshed the analysis report from the current session, keeping only analysis objectives, methods, results, interpretations, outputs, and reproducibility notes.",
+      },
+      ...report.changes,
+    ].slice(0, 50);
+  }
   return report;
 }
 
 export function renderReportMarkdown(title: string, sections: AnalysisReportSection[]): string {
-  const body = sections.map((section) => {
+  const contentSections = sections.filter((section) => normalizeEmptyMarkdown(section.markdown).length > 0);
+  if (contentSections.length === 0) return "";
+
+  const body = contentSections.map((section) => {
     const status = section.status === "verified"
       ? "verified"
       : section.status === "outdated"
@@ -433,7 +480,7 @@ export function renderReportMarkdown(title: string, sections: AnalysisReportSect
       : section.status === "needs_review"
       ? "needs review"
       : "draft";
-    const content = section.markdown.trim() || "_No curated content yet._";
+    const content = normalizeEmptyMarkdown(section.markdown);
     return `## ${section.title}\n\n_Status: ${status}_\n\n${content}`;
   });
   return [`# ${title || "Analysis Report"}`, ...body].join("\n\n");

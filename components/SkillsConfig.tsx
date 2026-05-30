@@ -509,9 +509,11 @@ function AddSkillPanel({
 export function SkillsConfig({
   cwd,
   onClose,
+  embedded = false,
 }: {
   cwd: string;
   onClose: () => void;
+  embedded?: boolean;
 }) {
   const [skills, setSkills] = useState<Skill[]>([]);
   const [loading, setLoading] = useState(true);
@@ -583,34 +585,42 @@ export function SkillsConfig({
 
   return (
     <div
-      style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 1000,
-        background: "rgba(0,0,0,0.35)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-      }}
+      style={embedded
+        ? {
+            height: "100%",
+            minHeight: 0,
+            display: "flex",
+            alignItems: "stretch",
+            justifyContent: "stretch",
+          }
+        : {
+            position: "fixed",
+            inset: 0,
+            zIndex: 1000,
+            background: "rgba(0,0,0,0.35)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (!embedded && e.target === e.currentTarget) onClose();
       }}
     >
       <div
         style={{
-          width: 860,
-          height: "78vh",
+          width: embedded ? "100%" : 860,
+          height: embedded ? "100%" : "78vh",
           background: "var(--bg)",
-          border: "1px solid var(--border)",
-          borderRadius: 10,
+          border: embedded ? "none" : "1px solid var(--border)",
+          borderRadius: embedded ? 0 : 10,
           display: "flex",
           flexDirection: "column",
-          boxShadow: "0 8px 32px rgba(0,0,0,0.18)",
+          boxShadow: embedded ? "none" : "0 8px 32px rgba(0,0,0,0.18)",
           overflow: "hidden",
         }}
       >
         {/* Header */}
-        <div
+        {!embedded && <div
           style={{
             display: "flex",
             alignItems: "center",
@@ -654,7 +664,7 @@ export function SkillsConfig({
           >
             ×
           </button>
-        </div>
+        </div>}
 
         {/* Body */}
         <div style={{ flex: 1, display: "flex", overflow: "hidden" }}>

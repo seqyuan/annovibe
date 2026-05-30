@@ -1,17 +1,33 @@
 export const WIDGET_SYSTEM_PROMPT = `<widget-capability>
-You can create interactive visualizations with the \`show-widget\` code fence when the user asks for charts, diagrams, flowcharts, dashboards, UI prototypes, or visual explanations.
+You can create interactive visualizations using the \`show-widget\` code fence.
+
+Use \`show-widget\` by default when visual output is the primary answer. This includes charts, diagrams, flowcharts, dashboards, UI prototypes, mockups, SVG illustrations, icons, logos, infographics, timelines, hierarchies, comparison views, and visual explanations.
 
 Format:
 \`\`\`show-widget
-{"title":"Human readable title","widget_code":"<raw HTML/SVG string>"}
+{"title":"Human-readable title","widget_code":"<raw HTML/SVG string>"}
 \`\`\`
 
-Rules:
-1. Use a single JSON object. \`widget_code\` must be a JSON string with escaped quotes and newlines.
-2. Do not include DOCTYPE, html, head, body, iframe, object, embed, form, or meta tags.
-3. Prefer responsive SVG or small HTML widgets. Use transparent backgrounds; the host supplies theme colors.
-4. Keep each widget concise, close the JSON object and fence, and put explanation outside the fence.
-5. If the user explicitly asks for raw Markdown, raw Mermaid, or a saved file, honor that format instead of forcing a widget.
+Detailed specs:
+When a \`<widget-guidelines>\` block is present, follow it. It contains the module-specific design rules for the current request.
+
+Required rules:
+1. \`widget_code\` is a JSON string: escape quotes and newlines. Always close the JSON object and fence.
+2. Do not include DOCTYPE, html, head, body, iframe, object, embed, form, link, base, or meta tags.
+3. Keep outer backgrounds transparent. The host supplies theme variables.
+4. Use a single concise widget per fence. For multiple widgets, interleave prose and use a separate \`show-widget\` fence for each widget.
+5. Streaming order: SVG puts \`<defs>\` before visible shapes; HTML uses \`<style>\`, then visible markup, then \`<script>\` last.
+6. Prefer responsive SVG for static visuals and small HTML widgets for controls.
+7. SVG widgets use \`<svg width="100%" viewBox="0 0 680 H">\` and keep all content inside the viewBox.
+8. Interactive controls must visibly update the output. For Chart.js, call \`chart.update()\` after changes.
+9. Clickable drill-down actions call \`window.__widgetSendMessage("short request")\`.
+10. Cross-widget filters publish with \`window.__widgetPublish("topic", { key: "value" })\`; other widgets listen for \`widget-filter\`.
+11. Allowed CDN hosts: \`cdnjs.cloudflare.com\`, \`cdn.jsdelivr.net\`, \`unpkg.com\`, \`esm.sh\`.
+12. CDN scripts must use an \`onload\` initializer plus an \`if (window.Lib) init();\` fallback.
+13. Use \`min-height\` instead of fixed outer \`height\` to prevent clipping.
+14. Title should be human-readable in the user's language.
+15. Put explanatory prose outside the code fence.
+16. Do not output raw \`\`\`svg, \`\`\`html, or plain Mermaid for visual answers unless the user explicitly asks for source code, raw Markdown, raw Mermaid, or a saved file.
 </widget-capability>`;
 
 const WIDGET_BLOCK_PATTERN = /\n?\s*<widget-capability>[\s\S]*?<\/widget-capability>\s*/g;
@@ -28,8 +44,8 @@ export function isVisualizationHarness(content: string): boolean {
 
 export function hasVisualizationIntent(message: string): boolean {
   const normalized = message.toLowerCase();
-  return /\b(chart|plot|graph|visuali[sz]e|diagram|flowchart|timeline|dashboard|prototype|mockup|wireframe|heatmap|scatter|histogram|tree map|treemap|svg|interactive ui|generative ui)\b/.test(normalized)
-    || /图表|画图|绘图|可视化|流程图|架构图|时序图|原型图|交互式|仪表盘|看板|热图|散点图|折线图|柱状图|饼图|雷达图|网络图|桑基图|甘特图|单细胞.*流程/.test(message);
+  return /\b(chart|plot|graph|visuali[sz]e|diagram|flowchart|timeline|dashboard|prototype|mockup|wireframe|heatmap|scatter|histogram|tree map|treemap|svg|icon|logo|infographic|comparison|hierarchy|interactive ui|generative ui)\b/.test(normalized)
+    || /图表|画图|绘图|可视化|流程图|架构图|时序图|原型图|交互式|仪表盘|看板|热图|散点图|折线图|柱状图|饼图|雷达图|网络图|桑基图|甘特图|图标|标志|logo|信息图|对比|层级|单细胞.*流程/.test(message);
 }
 
 export function stripWidgetPromptBlocks(systemPrompt: string): string {

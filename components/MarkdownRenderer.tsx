@@ -20,6 +20,7 @@ interface Props {
   baseFilePath?: string;
   onOpenLocalFile?: (filePath: string, fileName: string) => void;
   onWidgetSendMessage?: (message: string) => void;
+  renderVisualCodeBlocks?: boolean;
 }
 
 function copyText(text: string): Promise<void> {
@@ -47,6 +48,20 @@ function getLanguage(className?: string): string {
 
 function isWidgetLanguage(language: string): boolean {
   return language.trim().toLowerCase() === "show-widget";
+}
+
+function isVisualCodeBlock(language: string, code: string): boolean {
+  const lang = language.trim().toLowerCase();
+  const trimmed = code.trim();
+  if (!trimmed) return false;
+
+  if (lang === "svg" || (lang === "xml" && /^<svg[\s>]/i.test(trimmed))) {
+    return /^<svg[\s>]/i.test(trimmed);
+  }
+
+  if (lang !== "html") return false;
+  if (/<!doctype|<html[\s>]|<head[\s>]|<body[\s>]/i.test(trimmed)) return false;
+  return /^<(style|svg|div|section|article|main|figure|canvas)\b/i.test(trimmed);
 }
 
 function isExternalUrl(value: string): boolean {
@@ -197,6 +212,7 @@ export function MarkdownRenderer({
   baseFilePath,
   onOpenLocalFile,
   onWidgetSendMessage,
+  renderVisualCodeBlocks = false,
 }: Props) {
   return (
     <div className={className} style={style}>
@@ -226,6 +242,17 @@ export function MarkdownRenderer({
                   />
                 );
               }
+            }
+
+            if (isBlock && renderVisualCodeBlocks && isVisualCodeBlock(language, code)) {
+              return (
+                <WidgetRenderer
+                  code={code}
+                  isStreaming={false}
+                  title={`${language || "visual"} preview`}
+                  onSendMessage={onWidgetSendMessage}
+                />
+              );
             }
 
             if (isBlock) {

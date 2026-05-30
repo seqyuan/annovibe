@@ -363,6 +363,79 @@ span.linenumber {
   to   { stroke-dashoffset: 0;  opacity: 1; }
 }
 
+.settings-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(0,0,0,0.38);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 22px;
+}
+
+.settings-dialog-shell {
+  width: min(1120px, 100%);
+  height: min(82vh, 860px);
+  min-height: 560px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.22);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-dialog-header {
+  height: 50px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 14px 0 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.settings-dialog-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.settings-dialog-tabs {
+  width: 190px;
+  flex-shrink: 0;
+  padding: 8px;
+  border-right: 1px solid var(--border);
+  background: var(--bg-panel);
+  overflow-y: auto;
+}
+
+.settings-dialog-tab {
+  width: 100%;
+  border: none;
+  border-radius: 7px;
+  padding: 9px 10px;
+  margin: 0 0 4px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  transition: background 0.12s, color 0.12s;
+}
+
+.settings-dialog-panel {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+
 /* Desktop sidebar: animate width */
 @media (min-width: 641px) {
   .sidebar-overlay-backdrop {
@@ -392,6 +465,9 @@ span.linenumber {
     transition: width 0.2s ease, min-width 0.2s ease;
     flex-shrink: 0;
   }
+  .right-panel-back-button {
+    display: none !important;
+  }
   .right-panel-container.right-panel-closed {
     width: 0 !important;
     min-width: 0 !important;
@@ -402,6 +478,40 @@ span.linenumber {
 
 /* Mobile sidebar: slide in/out as overlay */
 @media (max-width: 640px) {
+  .settings-dialog-backdrop {
+    padding: 0;
+    align-items: stretch;
+    justify-content: stretch;
+  }
+  .settings-dialog-shell {
+    width: 100%;
+    height: 100dvh;
+    min-height: 0;
+    border: none;
+    border-radius: 0;
+  }
+  .settings-dialog-body {
+    flex-direction: column;
+  }
+  .settings-dialog-tabs {
+    width: 100%;
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+    padding: 7px;
+  }
+  .settings-dialog-tab {
+    width: 132px;
+    flex: 0 0 132px;
+    margin: 0;
+    padding: 8px;
+  }
+  .settings-dialog-panel {
+    flex: 1;
+  }
   .chat-stats-center {
     display: none !important;
   }
@@ -430,6 +540,9 @@ span.linenumber {
     overflow: hidden;
     transition: width 0.2s ease, min-width 0.2s ease;
     flex-shrink: 0;
+  }
+  .right-panel-back-button {
+    display: flex !important;
   }
   .right-panel-container.right-panel-open {
     width: 100%;

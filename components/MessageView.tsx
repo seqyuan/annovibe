@@ -32,6 +32,7 @@ interface Props {
   onSendMessage?: (content: string) => void;
   showTimestamp?: boolean;
   prevTimestamp?: number;
+  renderVisualCodeBlocks?: boolean;
 }
 
 function formatTime(ts?: number): string | null {
@@ -66,12 +67,12 @@ function copyText(text: string): Promise<void> {
   }
 }
 
-export function MessageView({ message, isStreaming, toolResults, modelNames, entryId, onFork, forking, onNavigate, prevAssistantEntryId, onEditContent, onSendMessage, showTimestamp, prevTimestamp }: Props) {
+export function MessageView({ message, isStreaming, toolResults, modelNames, entryId, onFork, forking, onNavigate, prevAssistantEntryId, onEditContent, onSendMessage, showTimestamp, prevTimestamp, renderVisualCodeBlocks }: Props) {
   if (message.role === "user") {
     return <UserMessageView message={message as UserMessage} entryId={entryId} onFork={onFork} forking={forking} onNavigate={onNavigate} prevAssistantEntryId={prevAssistantEntryId} onEditContent={onEditContent} />;
   }
   if (message.role === "assistant") {
-    return <AssistantMessageView message={message as AssistantMessage} isStreaming={isStreaming} toolResults={toolResults} modelNames={modelNames} onSendMessage={onSendMessage} showTimestamp={showTimestamp} prevTimestamp={prevTimestamp} />;
+    return <AssistantMessageView message={message as AssistantMessage} isStreaming={isStreaming} toolResults={toolResults} modelNames={modelNames} onSendMessage={onSendMessage} showTimestamp={showTimestamp} prevTimestamp={prevTimestamp} renderVisualCodeBlocks={renderVisualCodeBlocks} />;
   }
   if (message.role === "toolResult") {
     // Rendered inline under its toolCall — skip standalone rendering if paired
@@ -290,6 +291,7 @@ function AssistantMessageView({
   onSendMessage,
   showTimestamp,
   prevTimestamp,
+  renderVisualCodeBlocks,
 }: {
   message: AssistantMessage;
   isStreaming?: boolean;
@@ -298,6 +300,7 @@ function AssistantMessageView({
   onSendMessage?: (content: string) => void;
   showTimestamp?: boolean;
   prevTimestamp?: number;
+  renderVisualCodeBlocks?: boolean;
 }) {
   const time = showTimestamp ? formatTime(message.timestamp) : null;
   const blocks = message.content ?? [];
@@ -457,7 +460,7 @@ function AssistantMessageView({
 
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {blocks.map((block, i) => (
-          <BlockView key={i} block={block} toolResults={toolResults} isStreaming={isStreaming} streamingDuration={streamingDurations.get(i) ?? (block.type === "thinking" ? thinkingDurationFromFile : undefined)} toolCallDurations={toolCallDurations} onSendMessage={onSendMessage} />
+          <BlockView key={i} block={block} toolResults={toolResults} isStreaming={isStreaming} streamingDuration={streamingDurations.get(i) ?? (block.type === "thinking" ? thinkingDurationFromFile : undefined)} toolCallDurations={toolCallDurations} onSendMessage={onSendMessage} renderVisualCodeBlocks={renderVisualCodeBlocks} />
         ))}
       </div>
 
@@ -510,9 +513,9 @@ function AssistantMessageView({
   );
 }
 
-function BlockView({ block, toolResults, isStreaming, streamingDuration, toolCallDurations, onSendMessage }: { block: AssistantContentBlock; toolResults?: Map<string, ToolResultMessage>; isStreaming?: boolean; streamingDuration?: number; toolCallDurations?: Map<string, number>; onSendMessage?: (content: string) => void }) {
+function BlockView({ block, toolResults, isStreaming, streamingDuration, toolCallDurations, onSendMessage, renderVisualCodeBlocks }: { block: AssistantContentBlock; toolResults?: Map<string, ToolResultMessage>; isStreaming?: boolean; streamingDuration?: number; toolCallDurations?: Map<string, number>; onSendMessage?: (content: string) => void; renderVisualCodeBlocks?: boolean }) {
   if (block.type === "text") {
-    return <TextBlock block={block as TextContent} isStreaming={isStreaming} onSendMessage={onSendMessage} />;
+    return <TextBlock block={block as TextContent} isStreaming={isStreaming} onSendMessage={onSendMessage} renderVisualCodeBlocks={renderVisualCodeBlocks} />;
   }
   if (block.type === "thinking") {
     return <ThinkingBlock block={block as ThinkingContent} duration={streamingDuration} />;
@@ -526,7 +529,7 @@ function BlockView({ block, toolResults, isStreaming, streamingDuration, toolCal
   return null;
 }
 
-function TextBlock({ block, isStreaming, onSendMessage }: { block: TextContent; isStreaming?: boolean; onSendMessage?: (content: string) => void }) {
+function TextBlock({ block, isStreaming, onSendMessage, renderVisualCodeBlocks }: { block: TextContent; isStreaming?: boolean; onSendMessage?: (content: string) => void; renderVisualCodeBlocks?: boolean }) {
   const displayText = stripReportUpdateFences(block.text);
   const segments = parseShowWidgets(displayText);
   const hasWidgets = segments.some((s) => s.type === "widget");
@@ -543,19 +546,19 @@ function TextBlock({ block, isStreaming, onSendMessage }: { block: TextContent; 
         .join("\n\n");
       return (
         <>
-          {text && <TextBlockMarkdown text={text} onSendMessage={onSendMessage} />}
+          {text && <TextBlockMarkdown text={text} onSendMessage={onSendMessage} renderVisualCodeBlocks={renderVisualCodeBlocks} />}
           <WidgetLoadingPlaceholder />
         </>
       );
     }
-    return <TextBlockMarkdown text={displayText} onSendMessage={onSendMessage} />;
+    return <TextBlockMarkdown text={displayText} onSendMessage={onSendMessage} renderVisualCodeBlocks={renderVisualCodeBlocks} />;
   }
 
   return (
     <>
       {segments.map((seg, i) =>
         seg.type === "text" ? (
-          <TextBlockMarkdown key={i} text={seg.content} onSendMessage={onSendMessage} />
+          <TextBlockMarkdown key={i} text={seg.content} onSendMessage={onSendMessage} renderVisualCodeBlocks={renderVisualCodeBlocks} />
         ) : (
           <WidgetRenderer
             key={i}
@@ -586,8 +589,8 @@ function ReportUpdatePlaceholder({ isStreaming }: { isStreaming?: boolean }) {
   );
 }
 
-function TextBlockMarkdown({ text, onSendMessage }: { text: string; onSendMessage?: (content: string) => void }) {
-  return <MarkdownRenderer content={text} onWidgetSendMessage={onSendMessage} />;
+function TextBlockMarkdown({ text, onSendMessage, renderVisualCodeBlocks }: { text: string; onSendMessage?: (content: string) => void; renderVisualCodeBlocks?: boolean }) {
+  return <MarkdownRenderer content={text} onWidgetSendMessage={onSendMessage} renderVisualCodeBlocks={renderVisualCodeBlocks} />;
 }
 
 function WidgetLoadingPlaceholder() {
