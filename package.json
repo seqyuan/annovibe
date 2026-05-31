@@ -1,10 +1,10 @@
 {
-  "name": "@seqyuan/pidex",
-  "version": "0.8.11",
-  "description": "Web UI for the pi coding agent",
+  "name": "@seqyuan/annovibe",
+  "version": "0.8.12",
+  "description": "AI-native bioinformatics workspace by Annoroad",
   "license": "MIT",
   "bin": {
-    "pidex": "bin/pi-web.js"
+    "annovibe": "bin/pi-web.js"
   },
   "files": [
     "bin",
@@ -46,6 +46,7 @@
     "@earendil-works/pi-ai": "^0.75.5",
     "@earendil-works/pi-coding-agent": "^0.75.5",
     "@seqyuan/kernel-lite-core": "^0.2.1",
+    "@seqyuan/pi-kernel-plot": "^0.2.1",
     "@types/react-syntax-highlighter": "^15.5.13",
     "bcryptjs": "^3.0.3",
     "codemirror": "^6.0.2",

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 
-process.title = "pidex";
+process.title = "annovibe";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { spawn, spawnSync } = require("child_process");
@@ -27,12 +27,14 @@ const VERSION = pkg.version;
 const PKG_NAME = pkg.name;
 const agentDir = process.env.PI_CODING_AGENT_DIR ?? path.join(os.homedir(), ".pi", "agent");
 const authFile = path.join(agentDir, "web-auth.json");
-const stateFile = path.join(agentDir, "pidex.json");
-const logFile = path.join(agentDir, "pidex.log");
+const stateFile = path.join(agentDir, "annovibe.json");
+const legacyStateFile = path.join(agentDir, "pidex.json");
+const logFile = path.join(agentDir, "annovibe.log");
+const legacyLogFile = path.join(agentDir, "pidex.log");
 const STOP_TERM_TIMEOUT_MS = 6000;
 const STOP_KILL_TIMEOUT_MS = 2000;
-const PROCESS_TITLE = "pidex";
-const NEXT_PROCESS_TITLE = "pidex-next";
+const PROCESS_TITLE = "annovibe";
+const NEXT_PROCESS_TITLE = "annovibe-next";
 
 // Resolve next's CLI entry
 let nextBin;
@@ -100,8 +102,9 @@ function setStableProcessTitle(title) {
 
 function readState() {
   try {
-    if (!fs.existsSync(stateFile)) return null;
-    return JSON.parse(fs.readFileSync(stateFile, "utf8"));
+    const target = fs.existsSync(stateFile) ? stateFile : legacyStateFile;
+    if (!fs.existsSync(target)) return null;
+    return JSON.parse(fs.readFileSync(target, "utf8"));
   } catch {
     return null;
   }
@@ -209,16 +212,19 @@ function getProcessSummary(pid) {
   };
 }
 
-function looksLikePidexProcess(info) {
+function looksLikeAnnoVibeProcess(info) {
   const cmdline = info.cmdline || "";
   const cwd = info.cwd || "";
   const realPkgDir = safeRealpath(pkgDir);
   const realCwd = cwd ? safeRealpath(cwd) : "";
-  const inPidexDir = !!realCwd && isPathInside(realCwd, realPkgDir);
-  const commandMentionsPidex =
+  const inAnnoVibeDir = !!realCwd && isPathInside(realCwd, realPkgDir);
+  const commandMentionsAnnoVibe =
     cmdline.includes("pi-web.js") ||
+    cmdline.includes("@seqyuan/annovibe") ||
     cmdline.includes("@seqyuan/pidex") ||
+    cmdline.includes("/annovibe/") ||
     cmdline.includes("/pidex/") ||
+    cmdline.includes("\\annovibe\\") ||
     cmdline.includes("\\pidex\\") ||
     cmdline.includes(PROCESS_TITLE);
   const commandMentionsNext =
@@ -226,7 +232,7 @@ function looksLikePidexProcess(info) {
     cmdline.includes("next/dist/bin/next") ||
     cmdline.includes("next start");
 
-  return commandMentionsPidex || (inPidexDir && commandMentionsNext);
+  return commandMentionsAnnoVibe || (inAnnoVibeDir && commandMentionsNext);
 }
 
 async function stopVerifiedPortListeners(listenPort, quiet = false) {
@@ -237,7 +243,7 @@ async function stopVerifiedPortListeners(listenPort, quiet = false) {
   const skipped = [];
   for (const pid of listeningPids) {
     const info = getProcessSummary(pid);
-    if (looksLikePidexProcess(info)) {
+    if (looksLikeAnnoVibeProcess(info)) {
       verified.push(pid);
     } else {
       skipped.push(info);
@@ -247,7 +253,7 @@ async function stopVerifiedPortListeners(listenPort, quiet = false) {
   if (skipped.length > 0) {
     for (const info of skipped) {
       const label = info.cmdline || "unknown command";
-      console.error(`pidex stop: port ${listenPort} is used by pid ${info.pid}, but it does not look like pidex; not stopping it.`);
+      console.error(`annovibe stop: port ${listenPort} is used by pid ${info.pid}, but it does not look like annovibe; not stopping it.`);
       console.error(`command: ${label}`);
       if (info.cwd) console.error(`cwd: ${info.cwd}`);
     }
@@ -263,14 +269,15 @@ async function stopVerifiedPortListeners(listenPort, quiet = false) {
   }
   if (!quiet) {
     console.log(stopped
-      ? `pidex stop: stopped listener pid${verified.length === 1 ? "" : "s"} ${verified.join(", ")}`
-      : `pidex stop: failed to stop listener pid${verified.length === 1 ? "" : "s"} ${verified.join(", ")}`);
+      ? `annovibe stop: stopped listener pid${verified.length === 1 ? "" : "s"} ${verified.join(", ")}`
+      : `annovibe stop: failed to stop listener pid${verified.length === 1 ? "" : "s"} ${verified.join(", ")}`);
   }
   return { found: true, stopped: stopped && skipped.length === 0, skipped };
 }
 
 function removeState() {
   try { fs.rmSync(stateFile, { force: true }); } catch { /* ignore */ }
+  try { fs.rmSync(legacyStateFile, { force: true }); } catch { /* ignore */ }
 }
 
 function isPidAlive(pid) {
@@ -337,13 +344,13 @@ function renderState(state, json = false) {
   if (json) return JSON.stringify(payload, null, 2);
   if (payload.status === "stopped") {
     return [
-      "pidex status: stopped",
+      "annovibe status: stopped",
       `log: ${payload.logFile}`,
       `state: ${payload.stateFile}`,
     ].join("\n");
   }
   return [
-    "pidex status: running",
+    "annovibe status: running",
     `url: ${payload.url}`,
     `version: ${payload.version}`,
     `state: ${payload.status}`,
@@ -356,17 +363,18 @@ function renderState(state, json = false) {
 
 function printRecentLogs(follow = false) {
   ensureAgentDir();
-  if (!fs.existsSync(logFile)) {
-    console.log(`pidex logs: no log file yet (${logFile})`);
+  const targetLogFile = fs.existsSync(logFile) ? logFile : legacyLogFile;
+  if (!fs.existsSync(targetLogFile)) {
+    console.log(`annovibe logs: no log file yet (${logFile})`);
     return;
   }
-  const content = fs.readFileSync(logFile, "utf8");
+  const content = fs.readFileSync(targetLogFile, "utf8");
   const lines = content.split(/\r?\n/);
   console.log(lines.slice(Math.max(0, lines.length - 200)).join("\n"));
   if (!follow) return;
   const tail = spawn(process.platform === "win32" ? "powershell.exe" : "tail", process.platform === "win32"
-    ? ["-NoProfile", "-Command", `Get-Content -Path ${JSON.stringify(logFile)} -Wait -Tail 0`]
-    : ["-f", logFile], { stdio: "inherit" });
+    ? ["-NoProfile", "-Command", `Get-Content -Path ${JSON.stringify(targetLogFile)} -Wait -Tail 0`]
+    : ["-f", targetLogFile], { stdio: "inherit" });
   tail.on("exit", (code) => process.exit(code ?? 0));
 }
 
@@ -375,7 +383,7 @@ async function stopManagedServer(quiet = false) {
   if (!state) {
     const portStop = await stopVerifiedPortListeners(port, quiet);
     if (portStop.found) return portStop.stopped ? 0 : 1;
-    if (!quiet) console.log("pidex stop: already stopped");
+    if (!quiet) console.log("annovibe stop: already stopped");
     return 0;
   }
 
@@ -390,10 +398,10 @@ async function stopManagedServer(quiet = false) {
   }
   if (stopped) {
     removeState();
-    if (!quiet) console.log(`pidex stop: stopped${supervisorPid ? ` pid ${supervisorPid}` : ""}`);
+    if (!quiet) console.log(`annovibe stop: stopped${supervisorPid ? ` pid ${supervisorPid}` : ""}`);
     return 0;
   }
-  if (!quiet) console.error(`pidex stop: failed to stop pid ${supervisorPid}`);
+  if (!quiet) console.error(`annovibe stop: failed to stop pid ${supervisorPid}`);
   return 1;
 }
 
@@ -410,16 +418,16 @@ async function startManagedServer({ quiet = false } = {}) {
   const existingNextAlive = existing && isPidAlive(existing.nextPid);
   if (existingSupervisorAlive) {
     if (!quiet) {
-      console.log(`pidex start: already running pid ${existing.supervisorPid}`);
+      console.log(`annovibe start: already running pid ${existing.supervisorPid}`);
       console.log(`url: ${existing.url ?? getUrl(hostname, port)}`);
       console.log(`log: ${logFile}`);
     }
     return 0;
   }
   if (existingNextAlive) {
-    if (!quiet) console.log(`pidex start: recovering orphaned server pid ${existing.nextPid}`);
+    if (!quiet) console.log(`annovibe start: recovering orphaned server pid ${existing.nextPid}`);
     if (!(await terminatePid(existing.nextPid))) {
-      if (!quiet) console.error(`pidex start: failed to stop orphaned server pid ${existing.nextPid}`);
+      if (!quiet) console.error(`annovibe start: failed to stop orphaned server pid ${existing.nextPid}`);
       return 1;
     }
     removeState();
@@ -432,12 +440,12 @@ async function startManagedServer({ quiet = false } = {}) {
     stdio: ["ignore", fd, fd],
     env: {
       ...process.env,
-      PIDEX_MANAGED: "1",
+      ANNOVIBE_MANAGED: "1",
     },
   });
   fs.closeSync(fd);
   if (!child.pid) {
-    throw new Error("failed to start pidex server");
+    throw new Error("failed to start annovibe server");
   }
   child.unref();
   const state = {
@@ -455,7 +463,7 @@ async function startManagedServer({ quiet = false } = {}) {
   };
   writeState(state);
   if (!quiet) {
-    console.log(`pidex start: pid ${child.pid}`);
+    console.log(`annovibe start: pid ${child.pid}`);
     console.log(`url: ${state.url}`);
     console.log(`log: ${logFile}`);
   }
@@ -468,18 +476,18 @@ if (cliArgs.version) {
 }
 
 if (cliArgs.help) {
-  console.log(`pidex v${VERSION} — Web UI for the pi coding agent
+  console.log(`annovibe v${VERSION} — Web UI for the pi coding agent
 
 Usage:
-  pidex [options]
-  pidex start          Start pidex in background
-  pidex restart        Stop then start pidex in background
-  pidex stop           Stop background pidex
-  pidex status [--json] Show background server status
-  pidex logs [-f]      Show background server logs
-  pidex passwd          Change password (or set if none)
-  pidex passwd --reset   Remove password (disable auth)
-  pidex update          Update to the latest version
+  annovibe [options]
+  annovibe start          Start annovibe in background
+  annovibe restart        Stop then start annovibe in background
+  annovibe stop           Stop background annovibe
+  annovibe status [--json] Show background server status
+  annovibe logs [-f]      Show background server logs
+  annovibe passwd          Change password (or set if none)
+  annovibe passwd --reset   Remove password (disable auth)
+  annovibe update          Update to the latest version
 
 Options:
   -p, --port <port>     Port to listen on (default: 30141, env: PORT)
@@ -491,7 +499,7 @@ Options:
 
 Environment:
   PORT                  Server port
-  PIDEX_PASSWORD        Set password on first start
+  ANNOVIBE_PASSWORD     Set password on first start
   PI_CODING_AGENT_DIR   Custom pi agent data directory
 `);
   process.exit(0);
@@ -516,7 +524,7 @@ if (firstPos === "stop") {
   stopManagedServer()
     .then((code) => process.exit(code))
     .catch((error) => {
-      console.error(`pidex stop: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`annovibe stop: ${error instanceof Error ? error.message : String(error)}`);
       process.exit(1);
     });
   return;
@@ -526,7 +534,7 @@ if (firstPos === "start") {
   startManagedServer()
     .then((code) => process.exit(code))
     .catch((error) => {
-      console.error(`pidex start: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`annovibe start: ${error instanceof Error ? error.message : String(error)}`);
       process.exit(1);
     });
   return;
@@ -537,7 +545,7 @@ if (firstPos === "restart") {
     if (code !== 0) process.exit(code);
     process.exit(await startManagedServer());
   }).catch((error) => {
-    console.error(`pidex restart: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`annovibe restart: ${error instanceof Error ? error.message : String(error)}`);
     process.exit(1);
   });
   return;
@@ -622,7 +630,7 @@ function checkVersion() {
         const latest = json.version;
         if (latest && latest !== VERSION) {
           console.log(`\n   ⚡ Update available: ${VERSION} → ${latest}`);
-          console.log(`   Run: pidex update\n`);
+          console.log(`   Run: annovibe update\n`);
         }
       } catch { /* ignore */ }
     });
@@ -638,7 +646,7 @@ function promptPassword() {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
     const ask = (prompt) => new Promise((res) => rl.question(prompt, res));
     (async () => {
-      console.log("\n🔐 No password set. You can protect pidex with a password.");
+      console.log("\n🔐 No password set. You can protect annovibe with a password.");
       console.log("   Leave empty and press Enter to skip.\n");
       const pw1 = await ask("Enter password: ");
       if (!pw1.trim()) {
@@ -667,12 +675,13 @@ function promptPassword() {
 
 async function maybeSetupAuth() {
   if (fs.existsSync(authFile)) return;
-  if (process.env.PIDEX_PASSWORD) {
-    const hash = bcrypt.hashSync(process.env.PIDEX_PASSWORD, 10);
+  const password = process.env.ANNOVIBE_PASSWORD ?? process.env.PIDEX_PASSWORD;
+  if (password) {
+    const hash = bcrypt.hashSync(password, 10);
     const dir = path.dirname(authFile);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(authFile, JSON.stringify({ passwordHash: hash, enabled: true }, null, 2));
-    console.log("   🔐 Password set from PIDEX_PASSWORD env var.");
+    console.log(`   🔐 Password set from ${process.env.ANNOVIBE_PASSWORD ? "ANNOVIBE_PASSWORD" : "PIDEX_PASSWORD"} env var.`);
     return;
   }
   if (!process.stdin.isTTY) return;
@@ -728,8 +737,8 @@ async function runServerProcess() {
     stdio: ["ignore", "pipe", "pipe"],
     env: {
       ...process.env,
-      PIDEX_SUPERVISOR_PID: String(process.pid),
-      PIDEX_NEXT_WRAPPER: "1",
+      ANNOVIBE_SUPERVISOR_PID: String(process.pid),
+      ANNOVIBE_NEXT_WRAPPER: "1",
     },
   });
 
@@ -760,7 +769,7 @@ async function runServerProcess() {
     if (!browserOpened && text.includes("Ready")) {
       browserOpened = true;
       openBrowser(url);
-      console.log(`\n   pidex running at ${url}\n`);
+      console.log(`\n   annovibe running at ${url}\n`);
       writeCurrentState({ readyAt: nowIso() });
     }
   });
@@ -796,21 +805,21 @@ function runNextProcess() {
 
 if (firstPos === "__server") {
   runServerProcess().catch((error) => {
-    console.error(`pidex server: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`annovibe server: ${error instanceof Error ? error.message : String(error)}`);
     process.exit(1);
   });
 } else if (firstPos === "__next") {
   try {
     runNextProcess();
   } catch (error) {
-    console.error(`pidex next: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`annovibe next: ${error instanceof Error ? error.message : String(error)}`);
     process.exit(1);
   }
 } else {
   startManagedServer()
     .then((code) => process.exit(code))
     .catch((error) => {
-      console.error(`pidex start: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`annovibe start: ${error instanceof Error ? error.message : String(error)}`);
       process.exit(1);
     });
 }

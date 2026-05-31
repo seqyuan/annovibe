@@ -1,4 +1,4 @@
-# Pidex - Development Notes
+# AnnoVibe - Development Notes
 
 ## Quick Start
 

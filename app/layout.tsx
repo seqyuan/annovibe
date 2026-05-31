@@ -9,8 +9,8 @@ const notoSansMono = Noto_Sans_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "pidex",
-  description: "Pi Coding Agent Web Interface",
+  title: "AnnoVibe",
+  description: "AI-native bioinformatics workspace by Annoroad",
 };
 
 export default function RootLayout({

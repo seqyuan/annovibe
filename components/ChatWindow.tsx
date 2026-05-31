@@ -10,6 +10,7 @@ import { useAgentSession, type AgentPhase } from "@/hooks/useAgentSession";
 import { useAudio } from "@/hooks/useAudio";
 import { useDragDrop } from "@/hooks/useDragDrop";
 import { parseReportUpdates } from "@/lib/report-update-parser";
+import { APP_NAME } from "@/lib/brand";
 
 interface Props {
   session: SessionInfo | null;
@@ -40,25 +41,25 @@ function phaseLabel(phase: AgentPhase): string {
 }
 
 const TYPEWRITER_PHRASES = [
-  "ready when you are.",
-  "ask me anything.",
-  "let's build something cool.",
-  "explore your codebase.",
-  "draft an email.",
+  "annotate and analyze.",
+  "vibe code bioinformatics.",
+  "turn data into figures.",
+  "inspect your project.",
+  "build a reproducible report.",
+  "run R/Python plots.",
   "summarize that paper.",
-  "plan your weekend.",
-  "explain it like I'm five.",
-  "pair-program with me.",
-  "fix that pesky bug.",
-  "translate to 中文.",
-  "write a haiku.",
-  "brainstorm ideas.",
-  "review my pull request.",
-  "what should we cook tonight?",
-  "ship it.",
-  "make it pretty.",
-  "rubber-duck with me.",
+  "review the pipeline.",
+  "compare markers.",
+  "draft methods.",
+  "find the next analysis step.",
 ];
+
+interface VersionStatus {
+  current: string;
+  latest: string | null;
+  updateAvailable: boolean;
+  updateCommand: string;
+}
 
 function Typewriter({ phrases }: { phrases: string[] }) {
   const [phraseIdx, setPhraseIdx] = useState(() => Math.floor(Math.random() * phrases.length));
@@ -157,6 +158,19 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
   }, [chatInputRef]);
 
   const { isDragOver, handleDragEnter, handleDragOver, handleDragLeave, handleDrop } = useDragDrop(onDrop);
+  const [versionStatus, setVersionStatus] = useState<VersionStatus | null>(null);
+
+  useEffect(() => {
+    if (!isNew) return;
+    let cancelled = false;
+    fetch("/api/version")
+      .then((res) => res.ok ? res.json() : null)
+      .then((data: VersionStatus | null) => {
+        if (!cancelled && data?.updateAvailable) setVersionStatus(data);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [isNew]);
 
   const visibleMessages = messages.filter((m) => m.role === "user" || m.role === "assistant");
   const messageRefs = useMessageRefs(visibleMessages.length);
@@ -323,19 +337,21 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
               }}
             >
               <div style={{ display: "flex", alignItems: "baseline", gap: 10, minWidth: 0, flex: 1, lineHeight: 1.4 }}>
-                <span style={{ fontSize: 28, fontWeight: 700, letterSpacing: "-0.02em", color: "var(--text)" }}>π</span>
-                <span style={{ fontSize: 22, color: "var(--text)", fontWeight: 700, letterSpacing: "-0.01em" }}>pidex</span>
+                <span style={{ fontSize: 23, color: "var(--text)", fontWeight: 750, letterSpacing: 0 }}>{APP_NAME}</span>
                 <span style={{ fontSize: 14, minWidth: 0, overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>
                   <Typewriter phrases={TYPEWRITER_PHRASES} />
                 </span>
               </div>
-              <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 2, flexShrink: 0 }}>
-                <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                  web <span style={{ color: "var(--text)" }}>v{process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0"}</span>
-                </span>
-                <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                  pi <span style={{ color: "var(--text)" }}>v{process.env.NEXT_PUBLIC_PI_VERSION ?? "0.0.0"}</span>
-                </span>
+              <div style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "flex-end", minHeight: 22 }}>
+                {versionStatus?.updateAvailable ? (
+                  <span title={`Latest ${versionStatus.latest ?? ""}`} style={{ fontSize: 11, color: "var(--accent)", whiteSpace: "nowrap" }}>
+                    Update: <code style={{ fontFamily: "var(--font-mono)", color: "var(--accent)" }}>{versionStatus.updateCommand}</code>
+                  </span>
+                ) : (
+                  <span style={{ fontSize: 11, color: "var(--text-dim)", whiteSpace: "nowrap" }}>
+                    v{process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0"}
+                  </span>
+                )}
               </div>
             </div>
             {chatInputElement}

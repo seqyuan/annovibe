@@ -8,16 +8,18 @@ export interface ToolEntry {
   active: boolean;
 }
 
-export type ToolPreset = "none" | "default" | "full";
+export type ToolPreset = "none" | "default" | "full" | "full-plot";
 export const PRESET_NONE: string[] = [];
 export const PRESET_DEFAULT: string[] = ["read", "bash", "edit", "write"];
 export const PRESET_FULL: string[] = ["bash", "read", "edit", "write", "grep", "find", "ls"];
+export const PRESET_FULL_PLOT: string[] = [...PRESET_FULL, "kernel_plot_run", "kernel_plot_stop", "kernel_plot_artifacts"];
 
 export function getPresetFromTools(tools: ToolEntry[]): ToolPreset {
   const active = tools.filter(t => t.active).map(t => t.name).sort().join(",");
   if (active === "") return "none";
   if (active === [...PRESET_DEFAULT].sort().join(",")) return "default";
   if (active === [...PRESET_FULL].sort().join(",")) return "full";
+  if (active === [...PRESET_FULL_PLOT].sort().join(",")) return "full-plot";
   return "default"; // closest match
 }
 
@@ -31,6 +33,7 @@ const PRESETS: { id: ToolPreset; label: string; desc: string; tools: string[] }[
   { id: "none",    label: "Off",  desc: "No tools",                                tools: PRESET_NONE },
   { id: "default", label: "Low",  desc: "read · bash · edit · write",              tools: PRESET_DEFAULT },
   { id: "full",    label: "High", desc: "read · bash · edit · write · grep · find · ls", tools: PRESET_FULL },
+  { id: "full-plot", label: "Plot", desc: "all built-in tools · warm R/Python plot tools", tools: PRESET_FULL_PLOT },
 ];
 
 export function ToolPanel({ tools, onPreset, onClose }: Props) {
@@ -71,7 +74,7 @@ export function ToolPanel({ tools, onPreset, onClose }: Props) {
       {/* Segmented control */}
       <div style={{
         display: "grid",
-        gridTemplateColumns: "1fr 1fr 1fr",
+        gridTemplateColumns: "1fr 1fr 1fr 1fr",
         background: "var(--bg-panel)",
         borderRadius: 8,
         padding: 3,

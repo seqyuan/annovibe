@@ -3,7 +3,7 @@ import { homedir } from "os";
 import { join } from "path";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { verifyAuthToken, COOKIE_NAME } from "@/lib/auth-token";
+import { verifyAuthToken, COOKIE_NAME, LEGACY_COOKIE_NAME } from "@/lib/auth-token";
 
 interface AuthConfig {
   passwordHash?: string;
@@ -38,7 +38,8 @@ export async function proxy(request: NextRequest) {
   if (!isAuthEnabled(authConfig)) return NextResponse.next();
   if (isPublicPath(pathname)) return NextResponse.next();
 
-  const token = request.cookies.get(COOKIE_NAME)?.value;
+  const token = request.cookies.get(COOKIE_NAME)?.value
+    ?? request.cookies.get(LEGACY_COOKIE_NAME)?.value;
   if (token && await verifyAuthToken(token, authConfig.passwordHash)) {
     return NextResponse.next();
   }

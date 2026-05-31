@@ -16,6 +16,16 @@ export interface ToolInfo {
   description: string;
 }
 
+export interface ExtensionToolLike {
+  execute(
+    toolCallId: string,
+    params: Record<string, unknown>,
+    signal: AbortSignal | undefined,
+    onUpdate: unknown,
+    ctx: unknown,
+  ): Promise<unknown>;
+}
+
 export interface NavigateTreeResult {
   editorText?: string;
   cancelled: boolean;
@@ -49,6 +59,8 @@ export interface AgentSessionLike {
   getAllTools(): ToolInfo[];
   getActiveToolNames(): string[];
   setActiveToolsByName(names: string[]): void;
+  getToolDefinition?(name: string): ExtensionToolLike | undefined;
+  readonly extensionRunner?: { createContext?: () => unknown };
   abortCompaction(): void;
   getContextUsage(): ContextUsage | undefined;
 }

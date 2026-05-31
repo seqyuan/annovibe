@@ -1,5 +1,5 @@
 export const ANALYSIS_REPORT_PROMPT = `<analysis-report-guidelines>
-Pidex has a persistent Analysis Report tab. It is for curated analysis deliverables, not a transcript summary.
+AnnoVibe has a persistent Analysis Report tab. It is for curated analysis deliverables, not a transcript summary.
 
 When working on scientific or bioinformatics analysis, keep report-worthy content concise and structured:
 - Include confirmed analysis objectives, sample/group design, final methods and parameters, successful results, output files, biological interpretation, limitations, and reproducibility notes.

@@ -5,7 +5,7 @@ import { hashSync, compareSync } from "bcryptjs";
 import { createAuthToken } from "./auth-token";
 
 // Re-export token functions
-export { createAuthToken, verifyAuthToken, getAuthCookieHeader, getClearCookieHeader, COOKIE_NAME } from "./auth-token";
+export { createAuthToken, verifyAuthToken, getAuthCookieHeader, getClearCookieHeader, getClearLegacyCookieHeader, COOKIE_NAME, LEGACY_COOKIE_NAME } from "./auth-token";
 
 interface AuthConfig {
   passwordHash: string;
@@ -79,7 +79,7 @@ export function disableAuth(): void {
 /** Get the auth secret for token signing (derived from password hash) */
 export function getAuthSecret(): string {
   const config = getAuthConfig();
-  return config?.passwordHash ?? "pidex-default-secret";
+  return config?.passwordHash ?? "annovibe-default-secret";
 }
 
 /** Create auth token using the stored password hash as secret */

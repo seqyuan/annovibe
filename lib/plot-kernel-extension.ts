@@ -1,0 +1,233 @@
+import { Type } from "@earendil-works/pi-ai";
+import { defineTool, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { createKernelLiteCore, type ExecuteKernelRunResult, type KernelArtifact, type KernelLanguage, type KernelLiteCore } from "@seqyuan/kernel-lite-core";
+import { readFile, stat } from "fs/promises";
+import { readAnnoVibeSettings } from "./annovibe-settings";
+
+type KernelRuntime = "kernel-lite" | "worker";
+
+interface RunParams {
+  language: KernelLanguage;
+  code: string;
+  runtime?: KernelRuntime;
+  title?: string;
+  timeoutMs?: number;
+}
+
+interface StopParams {
+  language?: KernelLanguage;
+}
+
+interface ArtifactsParams {
+  limit?: number;
+}
+
+const MAX_PREVIEW_CHARS = 4000;
+const MAX_INLINE_IMAGE_BYTES = 2 * 1024 * 1024;
+
+const kernelPlotRunPromptSnippet = "Run short R/Python plotting code in a warm kernel and save artifacts to disk.";
+const kernelPlotPromptGuidelines = [
+  "Use kernel_plot_run for iterative R/Python plotting when data should stay in memory across turns.",
+  "Use kernel_plot_run with runtime: \"worker\" for one-shot reproducible scripts.",
+  "In kernel_plot_run code, save every output under WARMPLOT_OUTPUT_DIR.",
+  "Do not rely on notebook display; explicitly save PNG, SVG, PDF, HTML, CSV, TSV, or JSON files.",
+  "After a failed kernel_plot_run, inspect stderr and rerun only the minimal corrected code.",
+  "Use kernel_plot_stop when the user is done with a large object or asks to free memory.",
+];
+
+let corePromise: Promise<KernelLiteCore> | null = null;
+let coreIdleTimeoutMs: number | null = null;
+
+function getCore(): Promise<KernelLiteCore> {
+  const idleTimeoutMs = readAnnoVibeSettings().plotIdleTimeoutMs;
+  if (corePromise && coreIdleTimeoutMs === idleTimeoutMs) return corePromise;
+  const previous = corePromise;
+  coreIdleTimeoutMs = idleTimeoutMs;
+  corePromise = Promise.resolve(createKernelLiteCore({
+    policy: { idleTimeoutMs },
+  }));
+  previous?.then((core) => core.dispose()).catch(() => {});
+  return corePromise;
+}
+
+function ownerIdFromContext(ctx: ExtensionContext): string {
+  return ctx.sessionManager.getSessionId();
+}
+
+function preview(text: string | undefined, maxChars = MAX_PREVIEW_CHARS): string {
+  const value = text ?? "";
+  if (value.length <= maxChars) return value;
+  return `${value.slice(0, maxChars)}\n[truncated ${value.length - maxChars} chars]`;
+}
+
+function formatArtifactPaths(artifacts: KernelArtifact[]): string[] {
+  if (artifacts.length === 0) return ["artifacts: none"];
+  return ["artifacts:", ...artifacts.map((artifact) => `- ${artifact.path}`)];
+}
+
+function resultToText(result: ExecuteKernelRunResult): string {
+  const lines = [
+    `kernel_plot_run ${result.status}`,
+    `run_id: ${result.runId}`,
+    `runtime: ${result.runtime}`,
+    `script: ${result.scriptPath}`,
+    `stdout: ${result.stdoutPath}`,
+    `stderr: ${result.stderrPath}`,
+  ];
+  const stdout = preview(result.stdout, 1200).trim();
+  const stderr = preview(result.stderr, 1200).trim();
+  if (stdout) lines.push("stdout:", stdout);
+  if (stderr) lines.push("stderr:", stderr);
+  if (result.error) lines.push(`error: ${result.error}`);
+  lines.push(...formatArtifactPaths(result.artifacts));
+  return lines.join("\n");
+}
+
+async function maybeReadFirstImage(artifacts: KernelArtifact[]) {
+  const image = artifacts.find(
+    (artifact) =>
+      artifact.kind === "image" &&
+      (artifact.mimeType === "image/png" || artifact.mimeType === "image/jpeg" || artifact.mimeType === "image/webp"),
+  );
+  if (!image) return undefined;
+
+  try {
+    const info = await stat(image.path);
+    if (!info.isFile() || info.size > MAX_INLINE_IMAGE_BYTES) return undefined;
+    const data = await readFile(image.path);
+    return { type: "image" as const, data: data.toString("base64"), mimeType: image.mimeType };
+  } catch {
+    return undefined;
+  }
+}
+
+function runDetails(result: ExecuteKernelRunResult) {
+  return {
+    schema: "kernel-plot.result.v1",
+    kind: "run",
+    run: {
+      runId: result.runId,
+      status: result.status,
+      language: result.language,
+      runtime: result.runtime,
+      title: result.title,
+      stdoutPath: result.stdoutPath,
+      stderrPath: result.stderrPath,
+      scriptPath: result.scriptPath,
+      outputDir: result.outputDir,
+      stdoutPreview: preview(result.stdout),
+      stderrPreview: preview(result.stderr),
+      error: result.error,
+    },
+    artifacts: result.artifacts,
+    nextAction:
+      result.status === "succeeded"
+        ? "Inspect the artifact paths or continue iterating with kernel_plot_run."
+        : "Inspect stderr and rerun only the minimal corrected code.",
+  };
+}
+
+function artifactsText(artifacts: KernelArtifact[]): string {
+  return ["kernel_plot_artifacts", ...formatArtifactPaths(artifacts)].join("\n");
+}
+
+export function registerAnnoVibePlotKernelExtension(pi: ExtensionAPI): void {
+  pi.registerTool(defineTool({
+    name: "kernel_plot_run",
+    label: "Kernel Plot Run",
+    description: "Execute short R or Python plotting code in a warm kernel-lite runtime or one-shot worker and archive generated artifacts.",
+    promptSnippet: kernelPlotRunPromptSnippet,
+    promptGuidelines: kernelPlotPromptGuidelines,
+    executionMode: "sequential",
+    parameters: Type.Object({
+      language: Type.Union([Type.Literal("python"), Type.Literal("r")], {
+        description: "Runtime language for the plotting code.",
+      }),
+      code: Type.String({
+        description: "R or Python code. Save files under WARMPLOT_OUTPUT_DIR or PI_KERNEL_PLOT_OUTPUT_DIR.",
+      }),
+      runtime: Type.Optional(Type.Union([Type.Literal("kernel-lite"), Type.Literal("worker")], {
+        description: "kernel-lite keeps language state warm; worker runs a one-shot script.",
+      })),
+      title: Type.Optional(Type.String({ description: "Short title for the run." })),
+      timeoutMs: Type.Optional(Type.Number({ description: "Execution timeout in milliseconds." })),
+    }),
+    async execute(_toolCallId: string, params: RunParams, signal: AbortSignal | undefined, _onUpdate: unknown, ctx: ExtensionContext) {
+      const core = await getCore();
+      const result = await core.run({
+        cwd: ctx.cwd,
+        ownerId: ownerIdFromContext(ctx),
+        language: params.language,
+        runtime: params.runtime,
+        code: params.code,
+        title: params.title,
+        timeoutMs: params.timeoutMs,
+        signal,
+      });
+      const content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }> = [{ type: "text", text: resultToText(result) }];
+      const image = await maybeReadFirstImage(result.artifacts);
+      if (image) content.push(image);
+      return { content, details: runDetails(result) };
+    },
+  }));
+
+  pi.registerTool(defineTool({
+    name: "kernel_plot_stop",
+    label: "Kernel Plot Stop",
+    description: "Stop the current Pi session's warm plotting kernel for one language or all languages.",
+    promptSnippet: "Stop warm R/Python plotting kernels and release their memory.",
+    promptGuidelines: kernelPlotPromptGuidelines,
+    executionMode: "sequential",
+    parameters: Type.Object({
+      language: Type.Optional(Type.Union([Type.Literal("python"), Type.Literal("r")])),
+    }),
+    async execute(_toolCallId: string, params: StopParams, _signal: AbortSignal | undefined, _onUpdate: unknown, ctx: ExtensionContext) {
+      const core = await getCore();
+      const ownerId = ownerIdFromContext(ctx);
+      await core.stopSession({ ownerId, language: params.language });
+      return {
+        content: [{ type: "text" as const, text: `kernel_plot_stop stopped ${params.language ?? "all languages"}` }],
+        details: {
+          schema: "kernel-plot.result.v1",
+          kind: "stop",
+          stopped: { ownerId, language: params.language },
+          artifacts: [],
+          nextAction: "Use kernel_plot_run to start a fresh warm kernel when needed.",
+        },
+      };
+    },
+  }));
+
+  pi.registerTool(defineTool({
+    name: "kernel_plot_artifacts",
+    label: "Kernel Plot Artifacts",
+    description: "List recent archived plotting artifacts for the current Pi session.",
+    promptSnippet: "List recent R/Python plotting artifact paths for this session.",
+    promptGuidelines: kernelPlotPromptGuidelines,
+    parameters: Type.Object({
+      limit: Type.Optional(Type.Number({ description: "Maximum number of recent artifacts to list." })),
+    }),
+    async execute(_toolCallId: string, params: ArtifactsParams, _signal: AbortSignal | undefined, _onUpdate: unknown, ctx: ExtensionContext) {
+      const core = await getCore();
+      const ownerId = ownerIdFromContext(ctx);
+      const artifactList = await core.listArtifacts({ cwd: ctx.cwd, ownerId, limit: params.limit });
+      return {
+        content: [{ type: "text" as const, text: artifactsText(artifactList) }],
+        details: {
+          schema: "kernel-plot.result.v1",
+          kind: "artifacts",
+          ownerId,
+          artifacts: artifactList,
+          nextAction: "Open or inspect the listed artifact paths, or continue plotting with kernel_plot_run.",
+        },
+      };
+    },
+  }));
+
+  pi.on("session_shutdown", async (_event, ctx) => {
+    const core = await getCore();
+    await core.stopSession({ ownerId: ownerIdFromContext(ctx) }).catch((error: unknown) => {
+      ctx.ui.notify(`kernel plot cleanup failed: ${error instanceof Error ? error.message : String(error)}`, "warning");
+    });
+  });
+}

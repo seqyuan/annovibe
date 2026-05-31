@@ -64,8 +64,8 @@ function LoginForm() {
         boxShadow: "0 4px 24px rgba(0,0,0,0.08)",
       }}>
         <div style={{ textAlign: "center", marginBottom: 24 }}>
-          <div style={{ fontSize: 28, fontWeight: 700, color: "var(--text)", marginBottom: 4 }}>
-            π<span style={{ fontSize: 20, marginLeft: 6 }}>pidex</span>
+          <div style={{ fontSize: 26, fontWeight: 750, color: "var(--text)", marginBottom: 4, letterSpacing: "-0.01em" }}>
+            AnnoVibe
           </div>
           <div style={{ fontSize: 13, color: "var(--text-muted)" }}>
             Enter password to continue

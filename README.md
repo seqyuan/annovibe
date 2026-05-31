@@ -1,12 +1,12 @@
-# pidex
+# AnnoVibe
 
-[pi 编程智能体](https://github.com/badlogic/pi-mono) 的网页界面。在浏览器中浏览会话、与智能体对话、分叉对话、切换消息分支。
+AI-native bioinformatics workspace by Annoroad，基于 pi coding agent。在浏览器中浏览会话、与智能体对话、分叉对话、切换消息分支。
 
 ## 快速开始
 
 ```bash
-npm install -g @seqyuan/pidex
-pidex
+npm install -g @seqyuan/annovibe
+annovibe
 ```
 
 启动后打开 [http://localhost:30141](http://localhost:30141)。首次启动会提示设置密码（可选，类似 Jupyter）。
@@ -14,28 +14,28 @@ pidex
 ## CLI 命令
 
 ```bash
-pidex                      # 启动服务（后台运行）
-pidex start                # 启动后台服务（已运行则直接返回）
-pidex restart              # 停止后重新启动后台服务
-pidex stop                 # 停止后台服务
-pidex status               # 查看后台服务状态
-pidex logs                 # 查看最近日志
-pidex logs -f              # 持续跟随日志
-pidex --port 8080          # 自定义端口
-pidex --hostname 127.0.0.1 # 仅本机访问
-pidex --version            # 查看版本
-pidex --help               # 查看帮助
-pidex update               # 更新到最新版
-pidex passwd               # 修改密码
-pidex passwd --reset       # 删除密码（禁用认证）
+annovibe                      # 启动服务（后台运行）
+annovibe start                # 启动后台服务（已运行则直接返回）
+annovibe restart              # 停止后重新启动后台服务
+annovibe stop                 # 停止后台服务
+annovibe status               # 查看后台服务状态
+annovibe logs                 # 查看最近日志
+annovibe logs -f              # 持续跟随日志
+annovibe --port 8080          # 自定义端口
+annovibe --hostname 127.0.0.1 # 仅本机访问
+annovibe --version            # 查看版本
+annovibe --help               # 查看帮助
+annovibe update               # 更新到最新版
+annovibe passwd               # 修改密码
+annovibe passwd --reset       # 删除密码（禁用认证）
 
-PORT=8080 pidex            # 也支持环境变量
-PIDEX_PASSWORD=xxx pidex   # 环境变量设置密码
+PORT=8080 annovibe            # 也支持环境变量
+ANNOVIBE_PASSWORD=xxx annovibe # 环境变量设置密码
 ```
 
 ## 功能介绍
 
-- **密码保护** — 可选密码认证（bcrypt 哈希），类似 Jupyter。`pidex passwd` 管理。
+- **密码保护** — 可选密码认证（bcrypt 哈希），类似 Jupyter。`annovibe passwd` 管理。
 - **会话浏览器** — 按工作目录分组展示所有 pi 会话
 - **实时对话** — 通过 SSE 流式输出与智能体实时交互
 - **会话分叉** — 从任意用户消息创建独立的新会话分支

@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback, useRef, useMemo } from "react";
 import type { SessionInfo } from "@/lib/types";
 import { FileExplorer } from "./FileExplorer";
 import { ConversationSearch } from "./ConversationSearch";
+import { APP_NAME } from "@/lib/brand";
 
 interface Props {
   selectedSessionId: string | null;
@@ -18,16 +19,20 @@ interface Props {
   onOpenFile?: (filePath: string, fileName: string) => void;
   explorerRefreshKey?: number;
   onAtMention?: (relativePath: string) => void;
+  projectPlotMemory?: Record<string, number>;
 }
 
-const COLLAPSED_PROJECTS_KEY = "pidex:sidebar:collapsed-projects";
-const COLLAPSED_PROJECTS_INITIALIZED_KEY = "pidex:sidebar:collapsed-projects:init-v1";
+const COLLAPSED_PROJECTS_KEY = "annovibe:sidebar:collapsed-projects";
+const LEGACY_COLLAPSED_PROJECTS_KEY = "pidex:sidebar:collapsed-projects";
+const COLLAPSED_PROJECTS_INITIALIZED_KEY = "annovibe:sidebar:collapsed-projects:init-v1";
+const LEGACY_COLLAPSED_PROJECTS_INITIALIZED_KEY = "pidex:sidebar:collapsed-projects:init-v1";
 const SESSION_TRUNCATE_LIMIT = 10;
 
 function loadCollapsedProjects(): Set<string> {
   if (typeof window === "undefined") return new Set();
   try {
-    const raw = window.localStorage.getItem(COLLAPSED_PROJECTS_KEY);
+    const raw = window.localStorage.getItem(COLLAPSED_PROJECTS_KEY)
+      ?? window.localStorage.getItem(LEGACY_COLLAPSED_PROJECTS_KEY);
     return raw ? new Set(JSON.parse(raw) as string[]) : new Set();
   } catch {
     return new Set();
@@ -75,6 +80,12 @@ function shortenCwd(cwd: string, homeDir?: string): string {
   const parts = path.split(sep).filter(Boolean);
   if (parts.length <= 2) return path;
   return "…/" + parts.slice(-2).join(sep);
+}
+
+function formatPlotMemory(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "";
+  const gib = bytes / 1024 / 1024 / 1024;
+  return `${gib.toFixed(1)}G`;
 }
 
 function projectNameFromCwd(cwd: string, homeDir?: string): string {
@@ -226,12 +237,12 @@ function useScramble(target: string, running: boolean): string {
   return display;
 }
 
-function PiAgentTitle() {
+function AnnoVibeTitle() {
   const [showVersion, setShowVersion] = useState(false);
   const [scrambling, setScrambling] = useState(false);
   const revertTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const target = showVersion ? `${process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0"}p${process.env.NEXT_PUBLIC_PI_VERSION ?? "0.0.0"}` : "pidex";
+  const target = showVersion ? `v${process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0"}` : APP_NAME;
   const display = useScramble(target, scrambling);
 
   const triggerScramble = useCallback((toVersion: boolean) => {
@@ -261,7 +272,7 @@ function PiAgentTitle() {
         fontWeight: 700, fontSize: 15, letterSpacing: "-0.01em",
         color: showVersion ? "var(--accent)" : "var(--text)",
         fontFamily: "var(--font-mono)",
-        minWidth: "6ch",
+        minWidth: "9ch",
       }}
     >
       {display}
@@ -269,7 +280,7 @@ function PiAgentTitle() {
   );
 }
 
-export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSession, initialSessionId, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, explorerRefreshKey, onAtMention }: Props) {
+export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSession, initialSessionId, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, explorerRefreshKey, onAtMention, projectPlotMemory }: Props) {
   const [allSessions, setAllSessions] = useState<SessionInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -288,11 +299,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const dropdownRef = useRef<HTMLDivElement>(null);
   const [explorerOpen, setExplorerOpen] = useState(true);
   const [explorerKey, setExplorerKey] = useState(0);
-  const [sessionRefreshDone, setSessionRefreshDone] = useState(false);
-  const [explorerRefreshDone, setExplorerRefreshDone] = useState(false);
-  const sessionRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const explorerRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
+  const [explorerFileFilter, setExplorerFileFilter] = useState("");
   const loadSessions = useCallback(async (showLoading = false) => {
     try {
       if (showLoading) setLoading(true);
@@ -301,11 +308,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
       const data = await res.json() as { sessions: SessionInfo[] };
       setAllSessions(data.sessions);
       setError(null);
-      if (!showLoading) {
-        setSessionRefreshDone(true);
-        if (sessionRefreshTimerRef.current) clearTimeout(sessionRefreshTimerRef.current);
-        sessionRefreshTimerRef.current = setTimeout(() => setSessionRefreshDone(false), 2000);
-      }
+      // no-op — refresh signal handled by re-render
     } catch (e) {
       setError(String(e));
     } finally {
@@ -442,7 +445,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     if (!effectiveCwd) return;
     if (projectCollapseInitializedRef.current || projectGroups.length <= 1) return;
     projectCollapseInitializedRef.current = true;
-    if (typeof window !== "undefined" && window.localStorage.getItem(COLLAPSED_PROJECTS_INITIALIZED_KEY)) return;
+    if (typeof window !== "undefined" && (
+      window.localStorage.getItem(COLLAPSED_PROJECTS_INITIALIZED_KEY) ||
+      window.localStorage.getItem(LEGACY_COLLAPSED_PROJECTS_INITIALIZED_KEY)
+    )) return;
     const next = new Set<string>();
     for (const group of projectGroups) {
       if (group.cwd !== effectiveCwd) next.add(group.cwd);
@@ -509,7 +515,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         }}
       >
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
-          <PiAgentTitle />
+          <AnnoVibeTitle />
           <div style={{ display: "flex", gap: 6 }}>
             <button
               onClick={handleNewSession}
@@ -548,89 +554,38 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
               New
             </button>
             <button
-              onClick={() => loadSessions(false)}
+              onClick={() => setConversationSearchOpen(true)}
               style={{
                 display: "flex", alignItems: "center", justifyContent: "center",
-                background: sessionRefreshDone ? "rgba(74,222,128,0.18)" : "var(--bg-hover)",
-                border: `1px solid ${sessionRefreshDone ? "rgba(74,222,128,0.4)" : "var(--border)"}`,
-                color: sessionRefreshDone ? "#4ade80" : "var(--text-muted)",
+                background: "var(--bg-hover)",
+                border: "1px solid var(--border)",
+                color: "var(--text-muted)",
                 cursor: "pointer",
                 width: 32, height: 32,
                 borderRadius: 7,
                 padding: 0,
                 flexShrink: 0,
-                transition: "background 0.3s, color 0.3s, border-color 0.3s",
+                transition: "background 0.12s, color 0.12s, border-color 0.12s",
               }}
+              title="Search conversations"
               onMouseEnter={(e) => {
-                if (sessionRefreshDone) return;
                 e.currentTarget.style.background = "var(--bg-selected)";
                 e.currentTarget.style.color = "var(--accent)";
                 e.currentTarget.style.borderColor = "rgba(37,99,235,0.35)";
               }}
               onMouseLeave={(e) => {
-                if (sessionRefreshDone) return;
                 e.currentTarget.style.background = "var(--bg-hover)";
                 e.currentTarget.style.color = "var(--text-muted)";
                 e.currentTarget.style.borderColor = "var(--border)";
               }}
-              title="Refresh"
             >
-              {sessionRefreshDone ? (
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#4ade80" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="20 6 9 17 4 12" />
-                </svg>
-              ) : (
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-                  <path d="M3 3v5h5" />
-                </svg>
-              )}
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="7" cy="7" r="4.4" />
+                <path d="M10.4 10.4 13.2 13.2" />
+              </svg>
             </button>
           </div>
         </div>
-
-        <button
-          type="button"
-          onClick={() => setConversationSearchOpen(true)}
-          style={{
-            width: "100%",
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            marginBottom: 8,
-            padding: "7px 10px",
-            background: "var(--bg)",
-            border: "1px solid var(--border)",
-            borderRadius: 7,
-            color: "var(--text-muted)",
-            cursor: "pointer",
-            textAlign: "left",
-            fontSize: 12,
-            transition: "background 0.12s, color 0.12s, border-color 0.12s",
-          }}
-          title="Search conversation history"
-          onMouseEnter={(e) => {
-            e.currentTarget.style.background = "var(--bg-hover)";
-            e.currentTarget.style.color = "var(--text)";
-            e.currentTarget.style.borderColor = "rgba(37,99,235,0.28)";
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.background = "var(--bg)";
-            e.currentTarget.style.color = "var(--text-muted)";
-            e.currentTarget.style.borderColor = "var(--border)";
-          }}
-        >
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-            <circle cx="7" cy="7" r="4.4" />
-            <path d="M10.4 10.4 13.2 13.2" />
-          </svg>
-          <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            Search conversations
-          </span>
-          <span style={{ color: "var(--text-dim)", fontSize: 10 }}>
-            {effectiveCwd ? "Project / all" : "All"}
-          </span>
-        </button>
 
         {/* Project picker */}
         <div ref={dropdownRef} style={{ position: "relative" }}>
@@ -893,6 +848,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
               <ProjectGroupHeader
                 group={group}
                 homeDir={homeDir}
+                plotMemoryBytes={projectPlotMemory?.[group.cwd] ?? 0}
                 isCurrent={isCurrentProject}
                 isCollapsed={isCollapsed}
                 onToggle={() => toggleProjectCollapsed(group.cwd)}
@@ -980,15 +936,14 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
             overflow: "hidden",
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", flexShrink: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", flexShrink: 0, gap: 0, padding: "2px 4px" }}>
             <button
               onClick={() => setExplorerOpen((v) => !v)}
               style={{
                 display: "flex",
                 alignItems: "center",
                 gap: 6,
-                flex: 1,
-                padding: "6px 10px",
+                padding: "6px 6px 6px 6px",
                 background: "none",
                 border: "none",
                 color: "var(--text-muted)",
@@ -998,6 +953,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
                 letterSpacing: "0.05em",
                 textTransform: "uppercase",
                 textAlign: "left",
+                flexShrink: 0,
               }}
             >
               <svg
@@ -1009,39 +965,75 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
               </svg>
               Explorer
             </button>
-            <button
-              onClick={() => {
-                setExplorerKey((k) => k + 1);
-                setExplorerRefreshDone(true);
-                if (explorerRefreshTimerRef.current) clearTimeout(explorerRefreshTimerRef.current);
-                explorerRefreshTimerRef.current = setTimeout(() => setExplorerRefreshDone(false), 2000);
-              }}
-              title="Refresh explorer"
-              style={{
-                display: "flex", alignItems: "center", justifyContent: "center",
-                width: 26, height: 26, padding: 0, marginRight: 6,
-                background: explorerRefreshDone ? "rgba(74,222,128,0.18)" : "none",
-                border: "none",
-                color: explorerRefreshDone ? "#4ade80" : "var(--text-dim)",
-                cursor: "pointer",
-                borderRadius: 5,
-                flexShrink: 0,
-                transition: "color 0.3s, background 0.3s",
-              }}
-              onMouseEnter={(e) => { if (explorerRefreshDone) return; e.currentTarget.style.color = "var(--text-muted)"; e.currentTarget.style.background = "var(--bg-hover)"; }}
-              onMouseLeave={(e) => { if (explorerRefreshDone) return; e.currentTarget.style.color = "var(--text-dim)"; e.currentTarget.style.background = "none"; }}
-            >
-              {explorerRefreshDone ? (
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#4ade80" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="20 6 9 17 4 12" />
-                </svg>
-              ) : (
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-                  <path d="M3 3v5h5" />
-                </svg>
+            <div style={{ position: "relative", flex: 1, minWidth: 0 }}>
+              <svg
+                width="12"
+                height="12"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                style={{
+                  position: "absolute",
+                  left: 8,
+                  top: "50%",
+                  transform: "translateY(-50%)",
+                  color: "var(--text-dim)",
+                  pointerEvents: "none",
+                }}
+              >
+                <circle cx="7" cy="7" r="4.4" />
+                <path d="M10.4 10.4 13.2 13.2" />
+              </svg>
+              <input
+                value={explorerFileFilter}
+                onChange={(e) => setExplorerFileFilter(e.target.value)}
+                placeholder="Filter files..."
+                style={{
+                  width: "100%",
+                  height: 28,
+                  boxSizing: "border-box",
+                  padding: "0 26px 0 26px",
+                  borderRadius: 6,
+                  border: "1px solid var(--border)",
+                  background: "var(--bg)",
+                  color: "var(--text)",
+                  fontSize: 12,
+                  outline: "none",
+                }}
+              />
+              {explorerFileFilter && (
+                <button
+                  type="button"
+                  onClick={() => setExplorerFileFilter("")}
+                  title="Clear filter"
+                  style={{
+                    position: "absolute",
+                    right: 4,
+                    top: "50%",
+                    transform: "translateY(-50%)",
+                    width: 20,
+                    height: 20,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    border: "none",
+                    borderRadius: 4,
+                    background: "transparent",
+                    color: "var(--text-dim)",
+                    cursor: "pointer",
+                    padding: 0,
+                  }}
+                >
+                  <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                    <line x1="2" y1="2" x2="8" y2="8" />
+                    <line x1="8" y1="2" x2="2" y2="8" />
+                  </svg>
+                </button>
               )}
-            </button>
+            </div>
           </div>
           {explorerOpen && (
             <div style={{ flex: 1, overflowY: "auto", overflowX: "hidden" }}>
@@ -1050,6 +1042,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
                 onOpenFile={onOpenFile ?? (() => {})}
                 refreshKey={explorerKey}
                 onAtMention={onAtMention}
+                searchQuery={explorerFileFilter}
+                onSearchChange={setExplorerFileFilter}
               />
             </div>
           )}
@@ -1062,6 +1056,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
 function ProjectGroupHeader({
   group,
   homeDir,
+  plotMemoryBytes,
   isCurrent,
   isCollapsed,
   onToggle,
@@ -1070,6 +1065,7 @@ function ProjectGroupHeader({
 }: {
   group: ProjectGroup;
   homeDir: string;
+  plotMemoryBytes: number;
   isCurrent: boolean;
   isCollapsed: boolean;
   onToggle: () => void;
@@ -1077,6 +1073,7 @@ function ProjectGroupHeader({
   onNewSession: (event: React.MouseEvent) => void;
 }) {
   const [hovered, setHovered] = useState(false);
+  const plotMemory = formatPlotMemory(plotMemoryBytes);
 
   const handleClick = useCallback(() => {
     if (isCurrent) {
@@ -1177,7 +1174,7 @@ function ProjectGroupHeader({
             whiteSpace: "nowrap",
           }}
         >
-          {group.sessions.length} chats · {group.modified ? formatRelativeTime(group.modified) : shortenCwd(group.cwd, homeDir)}
+          {group.sessions.length} chats{plotMemory ? ` · ${plotMemory} plot` : ""} · {group.modified ? formatRelativeTime(group.modified) : shortenCwd(group.cwd, homeDir)}
         </span>
       </span>
       <span

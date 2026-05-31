@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.12
+
+### Changes
+- Renamed the product surface from Pidex to AnnoVibe / annovibe.
+- Added AnnoVibe version checking with npm update command hints.
+- Added plot kernel status APIs, memory display, release action, and idle timeout settings.
+- Kept legacy pidex settings, auth cookies, and CLI state files compatible during migration.
+
 ## 0.7.9
 
 ### Improvements
@@ -17,13 +25,13 @@
 ## 0.7.6
 
 ### Fixes
-- **Login redirect** — `PIDEX_AUTH_ENABLED` added to `next.config.ts` env so Edge Runtime middleware can read it.
-- **Password management** — `pidex passwd` (change), `pidex passwd --reset` (remove). Password stored at `~/.pi/agent/web-auth.json`.
+- **Login redirect** — auth env was exposed to `next.config.ts` so Edge Runtime middleware can read it.
+- **Password management** — `annovibe passwd` (change), `annovibe passwd --reset` (remove). Password stored at `~/.pi/agent/web-auth.json`.
 
 ## 0.7.5
 
 ### New Features
-- **CLI commands** — `pidex --version`, `pidex --help`, `pidex update` (self-update from npm).
+- **CLI commands** — `annovibe --version`, `annovibe --help`, `annovibe update` (self-update from npm).
 - **Version check** — auto-checks npm for newer version on startup.
 
 ## 0.7.4
@@ -32,7 +40,7 @@
 - **Removed @lobehub/icons** — replaced 25 provider icons with inline SVGs. Eliminates @lobehub/ui → antd → @emoji-mart heavy dependency chain. No more peer dependency warnings on install.
 
 ### Improvements
-- **Daemon mode** — pidex auto-detaches after startup, returns terminal prompt while server runs in background.
+- **Daemon mode** — annovibe auto-detaches after startup, returns terminal prompt while server runs in background.
 
 ## 0.7.2
 
@@ -54,7 +62,7 @@
 ## 0.7.0
 
 ### New Features
-- **Password authentication** — optional password protection (like Jupyter). Set on first start via CLI prompt or `PIDEX_PASSWORD` env var. bcrypt-hashed, HMAC-signed session cookies.
+- **Password authentication** — optional password protection (like Jupyter). Set on first start via CLI prompt or `ANNOVIBE_PASSWORD` env var. bcrypt-hashed, HMAC-signed session cookies.
 - **Subagent panel** — track subagent runs (active/completed/failed) in a slide-out panel in the chat area.
 - **Resizable panels** — drag sidebar and right panel dividers to resize. Widths persist via localStorage.
 - **Document viewers** — PDF, DOCX, XLSX, PPTX preview in sidebar file explorer and drag-drop attachments in chat.
@@ -62,7 +70,7 @@
 - **Project Context** — sidebar section for soul.md (global, Spock personality), memory.md (project-level, self-updating), and AGENTS.md.
 
 ### Improvements
-- Renamed from `@agegr/pi-web` to `@seqyuan/pidex`
+- Renamed from `@agegr/pi-web` to `@seqyuan/annovibe`
 - SSE reconnection now works during tool execution (not just text streaming)
 - File explorer auto-refreshes on custom path changes
 - Custom messages (`subagent-notify`) now rendered in chat

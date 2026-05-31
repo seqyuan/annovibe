@@ -1,7 +1,8 @@
-import { createAgentSession, SessionManager } from "@earendil-works/pi-coding-agent";
+import { createAgentSession, DefaultResourceLoader, getAgentDir, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { cacheSessionPath } from "./session-reader";
 import type { AgentSessionLike, ToolInfo } from "./pi-types";
-import { readPidexSettings } from "./pidex-settings";
+import { readAnnoVibeSettings } from "./annovibe-settings";
+import { registerAnnoVibePlotKernelExtension } from "./plot-kernel-extension";
 import {
   isVisualizationHarness,
   stripWidgetPromptBlocks,
@@ -10,7 +11,10 @@ import {
 import { withWidgetGuidelinesForMessage } from "./widget-guidelines";
 import { stripAnalysisReportPrompt, withAnalysisReportPrompt } from "./report-prompt";
 import { readFileSync, existsSync } from "fs";
-import { join } from "path";
+import { dirname, join } from "path";
+import { createRequire } from "module";
+
+const localRequire = createRequire(import.meta.url);
 
 // ============================================================================
 // Types
@@ -98,7 +102,7 @@ export class AgentSessionWrapper {
         const model = this.inner.model;
         const contextUsage = this.inner.getContextUsage();
         const systemPrompt = this.inner.agent.state?.systemPrompt ?? "";
-        const settings = readPidexSettings();
+        const settings = readAnnoVibeSettings();
         return {
           sessionId: this.inner.sessionId,
           sessionFile: this.inner.sessionFile ?? "",
@@ -256,7 +260,7 @@ export class AgentSessionWrapper {
   private preparePromptContext(message: string): void {
     const state = this.inner.agent.state;
     if (!state || this.options.systemPromptDisabled) return;
-    const settings = readPidexSettings();
+    const settings = readAnnoVibeSettings();
     if (!settings.generativeUI) {
       state.systemPrompt = withAnalysisReportPrompt(stripAnalysisReportPrompt(stripWidgetPromptBlocks(state.systemPrompt ?? "")));
       return;
@@ -282,6 +286,23 @@ function branchHasWidgetOutput(sessionManager: AgentSessionLike["sessionManager"
     });
   } catch {
     return false;
+  }
+}
+
+function resolvePackageRoot(packageName: string): string | null {
+  try {
+    const packageJsonPath = localRequire.resolve(`${packageName}/package.json`);
+    return dirname(packageJsonPath);
+  } catch {
+    const fallbackRoot = process.env.ANNOVIBE_PACKAGE_ROOT ?? process.env.PIDEX_PACKAGE_ROOT;
+    if (!fallbackRoot) return null;
+    try {
+      const requireFromFallback = createRequire(join(fallbackRoot, "package.json"));
+      const packageJsonPath = requireFromFallback.resolve(`${packageName}/package.json`);
+      return dirname(packageJsonPath);
+    } catch {
+      return null;
+    }
   }
 }
 
@@ -335,7 +356,6 @@ export async function startRpcSession(
   if (inflight) return inflight;
 
   const starting = (async () => {
-    const { SessionManager, getAgentDir } = await import("@earendil-works/pi-coding-agent");
     const agentDir = getAgentDir();
 
     const sessionManager = sessionFile
@@ -351,14 +371,27 @@ export async function startRpcSession(
       toolsOption = toolNames.length === 0 ? [] : allCodingToolNames;
     }
 
+    const settingsManager = SettingsManager.create(cwd, agentDir);
+    const plotPackageRoot = resolvePackageRoot("@seqyuan/pi-kernel-plot");
+    const resourceLoader = new DefaultResourceLoader({
+      cwd,
+      agentDir,
+      settingsManager,
+      additionalSkillPaths: plotPackageRoot ? [join(plotPackageRoot, "skills")] : [],
+      extensionFactories: [registerAnnoVibePlotKernelExtension],
+    });
+    await resourceLoader.reload();
+
     const { session: inner } = await createAgentSession({
       cwd,
       agentDir,
       sessionManager,
+      settingsManager,
+      resourceLoader,
       ...(toolsOption !== undefined ? { tools: toolsOption } : {}),
     });
 
-    const settings = readPidexSettings();
+    const settings = readAnnoVibeSettings();
     // Inject context files into system prompt.
     // AGENTS.md / CLAUDE.md are auto-discovered by pi's ResourceLoader.
     // soul.md: global personality (from agentDir, ~/.pi/agent/)

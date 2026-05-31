@@ -2,7 +2,7 @@
 
 ## 目标
 
-为 pidex 添加 PDF、DOCX、XLSX、PPTX 文件的预览能力，覆盖两个场景：
+为 annovibe 添加 PDF、DOCX、XLSX、PPTX 文件的预览能力，覆盖两个场景：
 1. **FileViewer** — 侧边栏文件浏览器中点击文档时内嵌预览
 2. **ChatInput** — 拖拽/粘贴文档文件作为附件，发送前可预览
 

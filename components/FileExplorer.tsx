@@ -43,6 +43,8 @@ interface Props {
   onOpenFile: (filePath: string, fileName: string) => void;
   refreshKey?: number;
   onAtMention?: (relativePath: string) => void;
+  searchQuery?: string;
+  onSearchChange?: (value: string) => void;
 }
 
 async function fetchEntries(dirPath: string): Promise<FileNode[]> {
@@ -312,18 +314,18 @@ function TreeNode({
   );
 }
 
-export function FileExplorer({ cwd, onOpenFile, refreshKey, onAtMention }: Props) {
+export function FileExplorer({ cwd, onOpenFile, refreshKey, onAtMention, searchQuery = "", 
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  onSearchChange,
+}: Props) {
   const [roots, setRoots] = useState<FileNode[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set());
-  const [searchQuery, setSearchQuery] = useState("");
-  const [refreshFlash, setRefreshFlash] = useState(false);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [uploadTargetPath, setUploadTargetPath] = useState<string | null>(null);
   const [uploadState, setUploadState] = useState<UploadState | null>(null);
   const prevCwdRef = useRef<string | null>(null);
-  const refreshFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const uploadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dragDepthRef = useRef(0);
 
@@ -355,16 +357,11 @@ export function FileExplorer({ cwd, onOpenFile, refreshKey, onAtMention }: Props
   }, [cwd, refreshKey, loadRootEntries]);
 
   useEffect(() => () => {
-    if (refreshFlashTimerRef.current) clearTimeout(refreshFlashTimerRef.current);
     if (uploadTimerRef.current) clearTimeout(uploadTimerRef.current);
   }, []);
 
   const handleRefresh = useCallback(() => {
-    loadRootEntries(cwd, roots.length === 0).then(() => {
-      setRefreshFlash(true);
-      if (refreshFlashTimerRef.current) clearTimeout(refreshFlashTimerRef.current);
-      refreshFlashTimerRef.current = setTimeout(() => setRefreshFlash(false), 1200);
-    });
+    loadRootEntries(cwd, roots.length === 0);
   }, [cwd, roots.length, loadRootEntries]);
 
   const scheduleUploadNoticeClear = useCallback(() => {
@@ -519,11 +516,6 @@ export function FileExplorer({ cwd, onOpenFile, refreshKey, onAtMention }: Props
   if (loading) {
     return (
       <FileExplorerFrame
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-        onRefresh={handleRefresh}
-        loading={loading}
-        refreshFlash={refreshFlash}
         cwd={cwd}
         isDraggingFiles={isDraggingFiles}
         uploadState={uploadState}
@@ -542,11 +534,6 @@ export function FileExplorer({ cwd, onOpenFile, refreshKey, onAtMention }: Props
   if (error) {
     return (
       <FileExplorerFrame
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-        onRefresh={handleRefresh}
-        loading={loading}
-        refreshFlash={refreshFlash}
         cwd={cwd}
         isDraggingFiles={isDraggingFiles}
         uploadState={uploadState}
@@ -564,11 +551,6 @@ export function FileExplorer({ cwd, onOpenFile, refreshKey, onAtMention }: Props
 
   return (
     <FileExplorerFrame
-      searchQuery={searchQuery}
-      onSearchChange={setSearchQuery}
-      onRefresh={handleRefresh}
-      loading={loading}
-      refreshFlash={refreshFlash}
       cwd={cwd}
       isDraggingFiles={isDraggingFiles}
       uploadState={uploadState}
@@ -605,11 +587,6 @@ export function FileExplorer({ cwd, onOpenFile, refreshKey, onAtMention }: Props
 }
 
 function FileExplorerFrame({
-  searchQuery,
-  onSearchChange,
-  onRefresh,
-  loading,
-  refreshFlash,
   cwd,
   isDraggingFiles,
   uploadState,
@@ -619,11 +596,6 @@ function FileExplorerFrame({
   onDrop,
   children,
 }: {
-  searchQuery: string;
-  onSearchChange: (value: string) => void;
-  onRefresh: () => void;
-  loading: boolean;
-  refreshFlash: boolean;
   cwd: string;
   isDraggingFiles: boolean;
   uploadState: UploadState | null;
@@ -661,132 +633,6 @@ function FileExplorerFrame({
         transition: "background 0.12s, outline-color 0.12s",
       }}
     >
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 6,
-          padding: "5px 6px 6px",
-          borderBottom: "1px solid var(--border)",
-          background: "var(--bg-panel)",
-          position: "sticky",
-          top: 0,
-          zIndex: 1,
-        }}
-      >
-        <div style={{ position: "relative", flex: 1, minWidth: 0 }}>
-          <svg
-            width="12"
-            height="12"
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.7"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            style={{
-              position: "absolute",
-              left: 8,
-              top: "50%",
-              transform: "translateY(-50%)",
-              color: "var(--text-dim)",
-              pointerEvents: "none",
-            }}
-          >
-            <circle cx="7" cy="7" r="4.4" />
-            <path d="M10.4 10.4 13.2 13.2" />
-          </svg>
-          <input
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Filter files..."
-            style={{
-              width: "100%",
-              height: 28,
-              boxSizing: "border-box",
-              padding: "0 26px 0 26px",
-              borderRadius: 6,
-              border: "1px solid var(--border)",
-              background: "var(--bg)",
-              color: "var(--text)",
-              fontSize: 12,
-              outline: "none",
-            }}
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => onSearchChange("")}
-              title="Clear filter"
-              style={{
-                position: "absolute",
-                right: 4,
-                top: "50%",
-                transform: "translateY(-50%)",
-                width: 20,
-                height: 20,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                border: "none",
-                borderRadius: 4,
-                background: "transparent",
-                color: "var(--text-dim)",
-                cursor: "pointer",
-                padding: 0,
-              }}
-            >
-              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-                <line x1="2" y1="2" x2="8" y2="8" />
-                <line x1="8" y1="2" x2="2" y2="8" />
-              </svg>
-            </button>
-          )}
-        </div>
-        <button
-          type="button"
-          onClick={onRefresh}
-          disabled={loading}
-          title="Refresh files"
-          style={{
-            width: 28,
-            height: 28,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: 0,
-            border: "1px solid var(--border)",
-            borderRadius: 6,
-            background: refreshFlash ? "rgba(74,222,128,0.18)" : "var(--bg)",
-            color: refreshFlash ? "#4ade80" : "var(--text-muted)",
-            cursor: loading ? "default" : "pointer",
-            opacity: loading ? 0.55 : 1,
-            flexShrink: 0,
-            transition: "background 0.2s, color 0.2s, border-color 0.2s",
-          }}
-        >
-          {refreshFlash ? (
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#4ade80" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <polyline points="20 6 9 17 4 12" />
-            </svg>
-          ) : (
-            <svg
-              width="13"
-              height="13"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              style={{ animation: loading ? "spin 0.9s linear infinite" : undefined }}
-            >
-              <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-              <path d="M3 3v5h5" />
-            </svg>
-          )}
-        </button>
-      </div>
       <div style={{ flex: 1, minHeight: 0 }}>{children}</div>
       {isDraggingFiles && (
         <div

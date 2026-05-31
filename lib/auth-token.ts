@@ -1,8 +1,9 @@
-export const COOKIE_NAME = "pidex-auth";
+export const COOKIE_NAME = "annovibe-auth";
+export const LEGACY_COOKIE_NAME = "pidex-auth";
 const COOKIE_MAX_AGE = 30 * 24 * 60 * 60; // 30 days
 
 function getSecret(): string {
-  return process.env.PIDEX_AUTH_SECRET ?? "pidex-default-secret";
+  return process.env.ANNOVIBE_AUTH_SECRET ?? process.env.PIDEX_AUTH_SECRET ?? "annovibe-default-secret";
 }
 
 function randomHex(bytes: number): string {
@@ -58,4 +59,8 @@ export function getAuthCookieHeader(token: string): string {
 
 export function getClearCookieHeader(): string {
   return `${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`;
+}
+
+export function getClearLegacyCookieHeader(): string {
+  return `${LEGACY_COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`;
 }

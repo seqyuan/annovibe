@@ -18,6 +18,51 @@ import type { ChatInputHandle } from "./ChatInput";
 
 interface AppSettings {
   generativeUI: boolean;
+  plotIdleTimeoutMs: number;
+}
+
+type PlotKernelLanguage = "python" | "r";
+
+interface PlotKernelProcess {
+  pid: number;
+  ppid: number;
+  rssBytes: number;
+  language: PlotKernelLanguage;
+  command: string;
+  cwd: string | null;
+  sessionId: string | null;
+  lastActivity: string | null;
+  source: "process";
+}
+
+interface PlotKernelStatus {
+  totalBytes: number;
+  currentSessionBytes: number;
+  kernels: PlotKernelProcess[];
+  projects: Record<string, number>;
+  generatedAt: string;
+  precision: "process";
+  error?: string;
+}
+
+const DEFAULT_PLOT_IDLE_TIMEOUT_MS = 48 * 60 * 60 * 1000;
+
+function formatPlotBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0.0G";
+  const gib = bytes / 1024 / 1024 / 1024;
+  return `${gib.toFixed(1)}G`;
+}
+
+function formatIdleTimeout(ms: number): string {
+  if (ms <= 0) return "never";
+  const hours = ms / 60 / 60 / 1000;
+  if (hours >= 24 && Number.isInteger(hours / 24)) return `${hours / 24}d`;
+  if (Number.isInteger(hours)) return `${hours}h`;
+  return `${Math.round(ms / 60 / 1000)}m`;
+}
+
+function isPlotKernelStatus(value: PlotKernelStatus | { error?: string }): value is PlotKernelStatus {
+  return "totalBytes" in value && "kernels" in value;
 }
 
 export function AppShell() {
@@ -33,7 +78,7 @@ export function AppShell() {
   const [modelsRefreshKey, setModelsRefreshKey] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("models");
-  const [settings, setSettings] = useState<AppSettings>({ generativeUI: true });
+  const [settings, setSettings] = useState<AppSettings>({ generativeUI: true, plotIdleTimeoutMs: DEFAULT_PLOT_IDLE_TIMEOUT_MS });
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
   // Resizable panels
@@ -130,9 +175,10 @@ export function AppShell() {
       .then((res) => res.ok ? res.json() : null)
       .then((data: { settings?: Partial<AppSettings> } | null) => {
         if (cancelled) return;
-        if (typeof data?.settings?.generativeUI === "boolean") {
-          setSettings({ generativeUI: data.settings.generativeUI });
-        }
+        setSettings((cur) => ({
+          generativeUI: typeof data?.settings?.generativeUI === "boolean" ? data.settings.generativeUI : cur.generativeUI,
+          plotIdleTimeoutMs: typeof data?.settings?.plotIdleTimeoutMs === "number" ? data.settings.plotIdleTimeoutMs : cur.plotIdleTimeoutMs,
+        }));
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -140,7 +186,7 @@ export function AppShell() {
 
   const handleGenerativeUIToggle = useCallback(() => {
     const next = !settings.generativeUI;
-    setSettings({ generativeUI: next });
+    setSettings((cur) => ({ ...cur, generativeUI: next }));
     fetch("/api/settings", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -148,11 +194,13 @@ export function AppShell() {
     })
       .then((res) => res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`)))
       .then((data: { settings?: Partial<AppSettings> }) => {
-        if (typeof data.settings?.generativeUI === "boolean") {
-          setSettings({ generativeUI: data.settings.generativeUI });
-        }
+        setSettings((cur) => ({
+          ...cur,
+          ...(typeof data.settings?.generativeUI === "boolean" ? { generativeUI: data.settings.generativeUI } : {}),
+          ...(typeof data.settings?.plotIdleTimeoutMs === "number" ? { plotIdleTimeoutMs: data.settings.plotIdleTimeoutMs } : {}),
+        }));
       })
-      .catch(() => setSettings((cur) => ({ generativeUI: !cur.generativeUI })));
+      .catch(() => setSettings((cur) => ({ ...cur, generativeUI: !cur.generativeUI })));
   }, [settings.generativeUI]);
 
   // Session stats (tokens + cost) — populated by ChatWindow, displayed in top bar
@@ -168,10 +216,10 @@ export function AppShell() {
   }, []);
 
   // Single active panel — only one dropdown open at a time
-  const [activeTopPanel, setActiveTopPanel] = useState<"branches" | "system" | null>(null);
+  const [activeTopPanel, setActiveTopPanel] = useState<"branches" | "system" | "plot" | null>(null);
   const [topPanelPos, setTopPanelPos] = useState<{ top: number; left: number; width: number } | null>(null);
 
-  const toggleTopPanel = useCallback((panel: "branches" | "system") => {
+  const toggleTopPanel = useCallback((panel: "branches" | "system" | "plot") => {
     setActiveTopPanel((cur) => cur === panel ? null : panel);
   }, []);
 
@@ -187,6 +235,7 @@ export function AppShell() {
     return () => ro.disconnect();
   }, [activeTopPanel]);
 
+  // Single active panel — only one dropdown open at a time
   // Right panel — pinned report tab plus file tabs
   const [fileTabs, setFileTabs] = useState<Tab[]>([]);
   const [activeRightTabId, setActiveRightTabId] = useState<string>("report");
@@ -343,6 +392,64 @@ export function AppShell() {
     setSettingsOpen(true);
   }, []);
 
+  const [plotStatus, setPlotStatus] = useState<PlotKernelStatus | null>(null);
+  const [plotStatusError, setPlotStatusError] = useState<string | null>(null);
+  const [plotBusy, setPlotBusy] = useState<"all" | null>(null);
+  const plotRequestKey = `${selectedSession?.id ?? ""}|${settingsCwd ?? ""}`;
+  const plotTotalBytes = plotStatus?.totalBytes ?? 0;
+  const plotCurrentSessionBytes = plotStatus?.currentSessionBytes ?? 0;
+  const plotProjectMemory = plotStatus?.projects ?? {};
+
+  const loadPlotStatus = useCallback(async () => {
+    const params = new URLSearchParams();
+    if (settingsCwd) params.set("cwd", settingsCwd);
+    if (selectedSession?.id) params.set("sessionId", selectedSession.id);
+    try {
+      const res = await fetch(`/api/plot-kernels/status${params.toString() ? `?${params}` : ""}`);
+      const data = await res.json() as PlotKernelStatus | { error?: string };
+      if (!res.ok || !isPlotKernelStatus(data)) throw new Error(data.error ?? `HTTP ${res.status}`);
+      setPlotStatus(data);
+      setPlotStatusError(null);
+    } catch (error) {
+      setPlotStatusError(error instanceof Error ? error.message : String(error));
+    }
+  }, [selectedSession?.id, settingsCwd]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const tick = async () => {
+      await loadPlotStatus();
+      if (!cancelled) {
+        timer = window.setTimeout(tick, activeTopPanel === "plot" ? 3000 : 8000);
+      }
+    };
+    let timer = window.setTimeout(tick, 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [activeTopPanel, loadPlotStatus, plotRequestKey]);
+
+  const handlePlotStop = useCallback(async () => {
+    if (!selectedSession?.id || plotBusy) return;
+    setPlotBusy("all");
+    setPlotStatusError(null);
+    try {
+      const res = await fetch("/api/plot-kernels/stop", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId: selectedSession.id }),
+      });
+      const data = await res.json() as { error?: string };
+      if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
+      window.setTimeout(() => { void loadPlotStatus(); }, 600);
+    } catch (error) {
+      setPlotStatusError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPlotBusy(null);
+    }
+  }, [loadPlotStatus, plotBusy, selectedSession?.id]);
+
   const sidebarContent = (
     <>
       <SessionSidebar
@@ -358,6 +465,7 @@ export function AppShell() {
         onOpenFile={handleOpenFile}
         explorerRefreshKey={explorerRefreshKey}
         onAtMention={handleAtMention}
+        projectPlotMemory={plotProjectMemory}
       />
       <div style={{ padding: "8px", flexShrink: 0 }}>
         <button
@@ -617,6 +725,37 @@ export function AppShell() {
                 </svg>
                 <span>System</span>
               </button>
+              <button
+                type="button"
+                onClick={() => toggleTopPanel("plot")}
+                title={`Plot kernels: ${formatPlotBytes(plotTotalBytes)}`}
+                style={{
+                  display: "flex", alignItems: "center", gap: 6,
+                  height: 28, padding: "0 9px",
+                  background: activeTopPanel === "plot" ? "var(--bg-selected)" : plotTotalBytes > 0 ? "rgba(37,99,235,0.08)" : "var(--bg-panel)",
+                  border: `1px solid ${activeTopPanel === "plot" || plotTotalBytes > 0 ? "rgba(37,99,235,0.45)" : "var(--border)"}`,
+                  borderRadius: 7,
+                  cursor: "pointer",
+                  color: plotTotalBytes > 0 ? "var(--accent)" : "var(--text-muted)",
+                  fontSize: 11,
+                  whiteSpace: "nowrap",
+                  transition: "color 0.1s, background 0.1s",
+                  fontVariantNumeric: "tabular-nums",
+                }}
+                onMouseEnter={(e) => { e.currentTarget.style.color = plotTotalBytes > 0 ? "var(--accent)" : "var(--text)"; e.currentTarget.style.background = "var(--bg-hover)"; }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.color = plotTotalBytes > 0 ? "var(--accent)" : "var(--text-muted)";
+                  e.currentTarget.style.background = activeTopPanel === "plot" ? "var(--bg-selected)" : plotTotalBytes > 0 ? "rgba(37,99,235,0.08)" : "var(--bg-panel)";
+                }}
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+                  <path d="M4 19V5" />
+                  <path d="M4 19h16" />
+                  <path d="m7 16 3-5 4 3 4-7" />
+                </svg>
+                <span>Plot</span>
+                {plotTotalBytes > 0 && <span>{formatPlotBytes(plotTotalBytes)}</span>}
+              </button>
             </div>
           )}
           {/* Session stats — right-aligned in top bar */}
@@ -822,6 +961,99 @@ export function AppShell() {
                       Send a message to load the system prompt
                     </div>
                   )}
+                </div>
+              )}
+              {activeTopPanel === "plot" && (
+                <div style={{
+                  background: "var(--bg-panel)",
+                  borderBottom: "1px solid var(--border)",
+                  padding: "12px 16px",
+                }}>
+                  <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 700, color: "var(--text)", marginBottom: 4 }}>Plot Kernels</div>
+                      <div style={{ fontSize: 12, color: "var(--text-muted)", lineHeight: 1.45 }}>
+                        Total memory {formatPlotBytes(plotTotalBytes)}
+                        {plotCurrentSessionBytes > 0 ? ` · current chat ${formatPlotBytes(plotCurrentSessionBytes)}` : ""}
+                        {" · "}idle timeout {formatIdleTimeout(settings.plotIdleTimeoutMs)}
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        onClick={() => openSettings("plot-kernels")}
+                        style={{
+                          height: 28,
+                          padding: "0 10px",
+                          border: "1px solid var(--border)",
+                          borderRadius: 6,
+                          background: "var(--bg)",
+                          color: "var(--text-muted)",
+                          cursor: "pointer",
+                          fontSize: 12,
+                        }}
+                      >
+                        Settings
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handlePlotStop()}
+                        disabled={!selectedSession?.id || !!plotBusy}
+                        style={{
+                          height: 28,
+                          padding: "0 10px",
+                          border: "1px solid rgba(248,113,113,0.45)",
+                          borderRadius: 6,
+                          background: "var(--bg)",
+                          color: selectedSession?.id ? "#f87171" : "var(--text-dim)",
+                          cursor: selectedSession?.id && !plotBusy ? "pointer" : "not-allowed",
+                          fontSize: 12,
+                          opacity: plotBusy ? 0.65 : 1,
+                        }}
+                      >
+                        {plotBusy === "all" ? "Releasing..." : "Release current chat"}
+                      </button>
+                    </div>
+                  </div>
+
+                  {plotStatusError && (
+                    <div style={{ marginTop: 10, color: "#f87171", fontSize: 12, lineHeight: 1.45 }}>
+                      {plotStatusError}
+                    </div>
+                  )}
+
+                  <div style={{ marginTop: 12, display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10 }}>
+                    {(["python", "r"] as const).map((language) => {
+                      const kernels = (plotStatus?.kernels ?? []).filter((kernel) => kernel.language === language);
+                      const bytes = kernels.reduce((sum, kernel) => sum + kernel.rssBytes, 0);
+                      return (
+                        <div key={language} style={{ border: "1px solid var(--border)", borderRadius: 7, background: "var(--bg)", padding: 10, minWidth: 0 }}>
+                          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                            <div style={{ fontSize: 12, fontWeight: 650, color: "var(--text)" }}>{language === "python" ? "Python" : "R"}</div>
+                            <div style={{ fontSize: 12, color: bytes > 0 ? "var(--accent)" : "var(--text-dim)", fontFamily: "var(--font-mono)", fontVariantNumeric: "tabular-nums" }}>
+                              {formatPlotBytes(bytes)}
+                            </div>
+                          </div>
+                          <div style={{ marginTop: 6, color: "var(--text-dim)", fontSize: 11, lineHeight: 1.45 }}>
+                            {kernels.length > 0 ? `${kernels.length} process${kernels.length === 1 ? "" : "es"}` : "No warm kernel detected"}
+                          </div>
+                          {kernels.length > 0 && (
+                            <div style={{ marginTop: 7, display: "flex", flexDirection: "column", gap: 4 }}>
+                              {kernels.slice(0, 3).map((kernel) => (
+                                <div key={`${kernel.pid}:${kernel.language}`} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, color: "var(--text-muted)", fontSize: 11, fontFamily: "var(--font-mono)" }}>
+                                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>pid {kernel.pid}</span>
+                                  <span style={{ flexShrink: 0 }}>{formatPlotBytes(kernel.rssBytes)}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div style={{ marginTop: 9, color: "var(--text-dim)", fontSize: 11, lineHeight: 1.45 }}>
+                    Memory is estimated from OS processes; per-variable memory will appear after warmplot exposes kernel object telemetry.
+                  </div>
                 </div>
               )}
             </div>

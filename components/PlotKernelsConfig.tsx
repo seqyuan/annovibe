@@ -38,6 +38,13 @@ interface SaveResponse extends PlotKernelsState {
   errors?: string[];
 }
 
+interface SettingsResponse {
+  settings?: {
+    plotIdleTimeoutMs?: number;
+  };
+  error?: string;
+}
+
 interface KernelDraft {
   id: string;
   language: KernelLanguage;
@@ -47,9 +54,29 @@ interface KernelDraft {
   envText: string;
 }
 
+const DEFAULT_PLOT_IDLE_TIMEOUT_MS = 48 * 60 * 60 * 1000;
+
+const IDLE_TIMEOUT_OPTIONS = [
+  { label: "30m", value: 30 * 60 * 1000 },
+  { label: "2h", value: 2 * 60 * 60 * 1000 },
+  { label: "6h", value: 6 * 60 * 60 * 1000 },
+  { label: "24h", value: 24 * 60 * 60 * 1000 },
+  { label: "48h", value: DEFAULT_PLOT_IDLE_TIMEOUT_MS },
+  { label: "Never", value: 0 },
+] as const;
+
 function shortPath(path: string | null): string {
   if (!path) return "";
   return path.replace(/^\/(?:Users|home)\/[^/]+/, "~");
+}
+
+function formatIdleTimeout(ms: number): string {
+  if (ms <= 0) return "never";
+  const minutes = ms / 60 / 1000;
+  if (minutes < 60) return `${Math.round(minutes)}m`;
+  const hours = minutes / 60;
+  if (Number.isInteger(hours)) return `${hours}h`;
+  return `${hours.toFixed(1)}h`;
 }
 
 function formatDate(value: string | undefined): string {
@@ -150,6 +177,8 @@ export function PlotKernelsConfig({ cwd }: { cwd: string | null }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [mode, setMode] = useState<"view" | "new" | "edit">("view");
   const [draft, setDraft] = useState<KernelDraft>(() => defaultDraft("python"));
+  const [idleTimeoutMs, setIdleTimeoutMs] = useState(DEFAULT_PLOT_IDLE_TIMEOUT_MS);
+  const [settingsBusy, setSettingsBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -177,6 +206,19 @@ export function PlotKernelsConfig({ cwd }: { cwd: string | null }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/settings")
+      .then((res) => res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`)))
+      .then((data: SettingsResponse) => {
+        if (!cancelled && typeof data.settings?.plotIdleTimeoutMs === "number") {
+          setIdleTimeoutMs(data.settings.plotIdleTimeoutMs);
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
 
   const kernels = useMemo(
     () => (state?.kernels ?? []).filter((kernel) => kernel.language === language),
@@ -296,9 +338,34 @@ export function PlotKernelsConfig({ cwd }: { cwd: string | null }) {
     setNotice(null);
   };
 
+  const saveIdleTimeout = useCallback(async (value: number) => {
+    const previous = idleTimeoutMs;
+    setIdleTimeoutMs(value);
+    setSettingsBusy(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ settings: { plotIdleTimeoutMs: value } }),
+      });
+      const data = await res.json() as SettingsResponse;
+      if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
+      if (typeof data.settings?.plotIdleTimeoutMs === "number") {
+        setIdleTimeoutMs(data.settings.plotIdleTimeoutMs);
+        setNotice(`Plot idle timeout set to ${formatIdleTimeout(data.settings.plotIdleTimeoutMs)}.`);
+      }
+    } catch (err) {
+      setIdleTimeoutMs(previous);
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSettingsBusy(false);
+    }
+  }, [idleTimeoutMs]);
+
   return (
     <div style={{ height: "100%", minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
-      <div style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 10, padding: "12px 16px", borderBottom: "1px solid var(--border)" }}>
+      <div style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 10, padding: "12px 16px", borderBottom: "1px solid var(--border)", flexWrap: "wrap" }}>
         <div style={{ display: "flex", padding: 2, border: "1px solid var(--border)", borderRadius: 7, background: "var(--bg-panel)" }}>
           {(["python", "r"] as const).map((item) => {
             const active = language === item;
@@ -336,6 +403,37 @@ export function PlotKernelsConfig({ cwd }: { cwd: string | null }) {
         <button type="button" onClick={() => void scan("all")} disabled={!!busy} style={{ ...buttonBase, opacity: busy ? 0.55 : 1 }}>
           Scan all
         </button>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, marginLeft: "auto" }}>
+          <span style={{ color: "var(--text-dim)", fontSize: 11 }}>Idle</span>
+          <div style={{ display: "flex", padding: 2, border: "1px solid var(--border)", borderRadius: 7, background: "var(--bg-panel)" }}>
+            {IDLE_TIMEOUT_OPTIONS.map((option) => {
+              const active = idleTimeoutMs === option.value;
+              return (
+                <button
+                  key={option.label}
+                  type="button"
+                  onClick={() => { if (!active) void saveIdleTimeout(option.value); }}
+                  disabled={settingsBusy}
+                  title={`Close inactive plot kernels after ${formatIdleTimeout(option.value)}`}
+                  style={{
+                    height: 24,
+                    padding: "0 8px",
+                    border: "none",
+                    borderRadius: 5,
+                    background: active ? "var(--bg)" : "transparent",
+                    color: active ? "var(--accent)" : "var(--text-muted)",
+                    cursor: settingsBusy ? "default" : "pointer",
+                    fontSize: 11,
+                    fontWeight: active ? 700 : 500,
+                    opacity: settingsBusy ? 0.65 : 1,
+                  }}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
         <button type="button" onClick={startAdd} style={{ ...buttonBase, marginLeft: "auto", color: "var(--accent)" }}>
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <line x1="12" y1="5" x2="12" y2="19" />
