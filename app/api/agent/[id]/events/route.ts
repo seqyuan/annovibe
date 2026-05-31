@@ -1,8 +1,17 @@
 import { resolveSessionPath } from "@/lib/session-reader";
 import { getRpcSession, startRpcSession } from "@/lib/rpc-manager";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { statSync } from "fs";
 
 export const dynamic = "force-dynamic";
+
+function directoryExists(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
 
 // GET /api/agent/[id]/events - SSE stream of agent events
 export async function GET(
@@ -19,6 +28,9 @@ export async function GET(
       return new Response("Session not found", { status: 404 });
     }
     const cwd = SessionManager.open(filePath).getHeader()?.cwd ?? process.cwd();
+    if (!directoryExists(cwd)) {
+      return new Response(`Project directory no longer exists: ${cwd}`, { status: 400 });
+    }
     try {
       ({ session } = await startRpcSession(id, filePath, cwd));
     } catch (error) {

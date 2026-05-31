@@ -297,6 +297,7 @@ function ImageViewer({ filePath, cwd }: { filePath: string; cwd?: string }) {
   const [size, setSize] = useState<number | null>(null);
   const [naturalSize, setNaturalSize] = useState<{ w: number; h: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [zoom, setZoom] = useState(100);
   const esRef = useRef<EventSource | null>(null);
 
   const ext = getFileName(filePath).toLowerCase().split(".").pop() ?? "";
@@ -307,6 +308,7 @@ function ImageViewer({ filePath, cwd }: { filePath: string; cwd?: string }) {
     setNaturalSize(null);
     setError(null);
     setWatching(false);
+    setZoom(100);
 
     if (esRef.current) {
       esRef.current.close();
@@ -338,6 +340,8 @@ function ImageViewer({ filePath, cwd }: { filePath: string; cwd?: string }) {
   const src = `/api/files/${encoded}?type=read${bust ? `&v=${bust}` : ""}`;
 
   const formatSizeStr = size != null ? formatSize(size) : null;
+  const zoomOptions = [25, 50, 75, 100, 125, 150, 200, 300];
+  const setClampedZoom = (value: number) => setZoom(Math.max(10, Math.min(500, value)));
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden" }}>
@@ -354,10 +358,69 @@ function ImageViewer({ filePath, cwd }: { filePath: string; cwd?: string }) {
           flexShrink: 0,
         }}
       >
-        <span style={{ fontFamily: "var(--font-mono)" }} title={filePath}>
+        <span
+          style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontFamily: "var(--font-mono)" }}
+          title={filePath}
+        >
           {getRelativeFilePath(filePath, cwd)}
         </span>
-        <span style={{ marginLeft: "auto" }}>{ext || "image"}</span>
+        <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
+          <button
+            onClick={() => setClampedZoom(zoom - 25)}
+            title="Zoom out"
+            style={{
+              width: 24,
+              height: 22,
+              border: "1px solid var(--border)",
+              borderRadius: 5,
+              background: "var(--bg-panel)",
+              color: "var(--text-muted)",
+              cursor: "pointer",
+              fontSize: 13,
+              lineHeight: 1,
+            }}
+          >
+            -
+          </button>
+          <select
+            value={zoom}
+            onChange={(e) => setClampedZoom(Number(e.target.value))}
+            title="Image zoom"
+            style={{
+              height: 22,
+              border: "1px solid var(--border)",
+              borderRadius: 5,
+              background: "var(--bg-panel)",
+              color: "var(--text)",
+              fontSize: 11,
+              fontFamily: "var(--font-mono)",
+              outline: "none",
+              cursor: "pointer",
+            }}
+          >
+            {zoomOptions.map((value) => (
+              <option key={value} value={value}>{value}%</option>
+            ))}
+          </select>
+          <button
+            onClick={() => setClampedZoom(zoom + 25)}
+            title="Zoom in"
+            style={{
+              width: 24,
+              height: 22,
+              border: "1px solid var(--border)",
+              borderRadius: 5,
+              background: "var(--bg-panel)",
+              color: "var(--text-muted)",
+              cursor: "pointer",
+              fontSize: 13,
+              lineHeight: 1,
+            }}
+          >
+            +
+          </button>
+        </div>
+        <span style={{ flexShrink: 0 }}>{ext || "image"}</span>
         {naturalSize && <span>{naturalSize.w} × {naturalSize.h}</span>}
         {formatSizeStr && <span>{formatSizeStr}</span>}
         <span
@@ -382,10 +445,8 @@ function ImageViewer({ filePath, cwd }: { filePath: string; cwd?: string }) {
           flex: 1,
           overflow: "auto",
           background: "var(--bg-panel)",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          padding: 16,
+          WebkitOverflowScrolling: "touch",
+          overscrollBehavior: "contain",
           backgroundImage:
             "linear-gradient(45deg, var(--bg) 25%, transparent 25%), linear-gradient(-45deg, var(--bg) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, var(--bg) 75%), linear-gradient(-45deg, transparent 75%, var(--bg) 75%)",
           backgroundSize: "16px 16px",
@@ -393,24 +454,42 @@ function ImageViewer({ filePath, cwd }: { filePath: string; cwd?: string }) {
         }}
       >
         {error ? (
-          <div style={{ color: "#f87171", fontSize: 13 }}>{error}</div>
+          <div style={{ minWidth: "100%", minHeight: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "#f87171", fontSize: 13 }}>
+            {error}
+          </div>
         ) : (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={src}
-            alt={filePath}
-            onLoad={(e) => {
-              const img = e.currentTarget;
-              setNaturalSize({ w: img.naturalWidth, h: img.naturalHeight });
-            }}
-            onError={() => setError("Failed to load image")}
+          <div
             style={{
-              maxWidth: "100%",
-              maxHeight: "100%",
-              objectFit: "contain",
-              boxShadow: "0 2px 8px rgba(0,0,0,0.15)",
+              minWidth: "100%",
+              minHeight: "100%",
+              width: "max-content",
+              height: "max-content",
+              boxSizing: "border-box",
+              display: "flex",
+              alignItems: "flex-start",
+              justifyContent: "flex-start",
+              padding: 16,
             }}
-          />
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={src}
+              alt={filePath}
+              onLoad={(e) => {
+                const img = e.currentTarget;
+                setNaturalSize({ w: img.naturalWidth, h: img.naturalHeight });
+              }}
+              onError={() => setError("Failed to load image")}
+              style={{
+                width: naturalSize ? Math.max(1, Math.round(naturalSize.w * zoom / 100)) : "auto",
+                height: naturalSize ? Math.max(1, Math.round(naturalSize.h * zoom / 100)) : "auto",
+                maxWidth: "none",
+                maxHeight: "none",
+                objectFit: "contain",
+                boxShadow: "0 2px 8px rgba(0,0,0,0.15)",
+              }}
+            />
+          </div>
         )}
       </div>
     </div>

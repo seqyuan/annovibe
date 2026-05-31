@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState, useCallback, useRef, useMemo } from "react";
-import type { SessionInfo } from "@/lib/types";
+import type { ProjectInfo, SessionInfo } from "@/lib/types";
 import { FileExplorer } from "./FileExplorer";
 import { ConversationSearch } from "./ConversationSearch";
+import { ProjectFolderPicker } from "./ProjectFolderPicker";
 import { APP_NAME } from "@/lib/brand";
 
 interface Props {
@@ -19,30 +20,9 @@ interface Props {
   onOpenFile?: (filePath: string, fileName: string) => void;
   explorerRefreshKey?: number;
   onAtMention?: (relativePath: string) => void;
-  projectPlotMemory?: Record<string, number>;
 }
 
-const COLLAPSED_PROJECTS_KEY = "annovibe:sidebar:collapsed-projects";
-const LEGACY_COLLAPSED_PROJECTS_KEY = "pidex:sidebar:collapsed-projects";
-const COLLAPSED_PROJECTS_INITIALIZED_KEY = "annovibe:sidebar:collapsed-projects:init-v1";
-const LEGACY_COLLAPSED_PROJECTS_INITIALIZED_KEY = "pidex:sidebar:collapsed-projects:init-v1";
 const SESSION_TRUNCATE_LIMIT = 10;
-
-function loadCollapsedProjects(): Set<string> {
-  if (typeof window === "undefined") return new Set();
-  try {
-    const raw = window.localStorage.getItem(COLLAPSED_PROJECTS_KEY)
-      ?? window.localStorage.getItem(LEGACY_COLLAPSED_PROJECTS_KEY);
-    return raw ? new Set(JSON.parse(raw) as string[]) : new Set();
-  } catch {
-    return new Set();
-  }
-}
-
-function saveCollapsedProjects(collapsed: Set<string>): void {
-  if (typeof window === "undefined") return;
-  window.localStorage.setItem(COLLAPSED_PROJECTS_KEY, JSON.stringify([...collapsed]));
-}
 
 function formatRelativeTime(dateStr: string): string {
   const date = new Date(dateStr);
@@ -58,34 +38,12 @@ function formatRelativeTime(dateStr: string): string {
   return date.toLocaleDateString();
 }
 
-/** Return the 5 most recently active cwds across all sessions */
-function getRecentCwds(sessions: SessionInfo[]): string[] {
-  const latestByCwd = new Map<string, string>(); // cwd -> most recent modified
-  for (const s of sessions) {
-    if (!s.cwd) continue;
-    const prev = latestByCwd.get(s.cwd);
-    if (!prev || s.modified > prev) {
-      latestByCwd.set(s.cwd, s.modified);
-    }
-  }
-  return [...latestByCwd.entries()]
-    .sort((a, b) => b[1].localeCompare(a[1]))
-    .slice(0, 5)
-    .map(([cwd]) => cwd);
-}
-
 function shortenCwd(cwd: string, homeDir?: string): string {
   const path = (homeDir && cwd.startsWith(homeDir)) ? "~" + cwd.slice(homeDir.length) : cwd;
   const sep = path.includes("/") ? "/" : "\\";
   const parts = path.split(sep).filter(Boolean);
   if (parts.length <= 2) return path;
   return "…/" + parts.slice(-2).join(sep);
-}
-
-function formatPlotMemory(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "";
-  const gib = bytes / 1024 / 1024 / 1024;
-  return `${gib.toFixed(1)}G`;
 }
 
 function projectNameFromCwd(cwd: string, homeDir?: string): string {
@@ -96,45 +54,13 @@ function projectNameFromCwd(cwd: string, homeDir?: string): string {
   return name || shortenCwd(cwd, homeDir);
 }
 
-interface ProjectGroup {
-  cwd: string;
-  displayName: string;
-  sessions: SessionInfo[];
-  modified: string;
-  synthetic?: boolean;
+function getProjectDisplayName(projects: ProjectInfo[], cwd: string | null, homeDir?: string): string {
+  if (!cwd) return "Open project...";
+  return projects.find((project) => project.cwd === cwd)?.displayName || projectNameFromCwd(cwd, homeDir);
 }
 
-function buildProjectGroups(sessions: SessionInfo[], selectedCwd: string | null, homeDir?: string): ProjectGroup[] {
-  const byCwd = new Map<string, SessionInfo[]>();
-  for (const session of sessions) {
-    const cwd = session.cwd || "";
-    if (!byCwd.has(cwd)) byCwd.set(cwd, []);
-    byCwd.get(cwd)!.push(session);
-  }
-
-  if (selectedCwd && !byCwd.has(selectedCwd)) {
-    byCwd.set(selectedCwd, []);
-  }
-
-  const groups = [...byCwd.entries()].map(([cwd, groupSessions]) => {
-    const sorted = [...groupSessions].sort((a, b) => b.modified.localeCompare(a.modified));
-    return {
-      cwd,
-      displayName: projectNameFromCwd(cwd, homeDir),
-      sessions: sorted,
-      modified: sorted[0]?.modified ?? "",
-      synthetic: sorted.length === 0,
-    };
-  });
-
-  groups.sort((a, b) => {
-    if (selectedCwd && a.cwd === selectedCwd) return -1;
-    if (selectedCwd && b.cwd === selectedCwd) return 1;
-    if (a.modified !== b.modified) return b.modified.localeCompare(a.modified);
-    return a.displayName.localeCompare(b.displayName);
-  });
-
-  return groups;
+function projectLastAccessed(project: ProjectInfo): string {
+  return project.lastAccessed ?? project.created ?? "";
 }
 
 interface SessionTreeNode {
@@ -280,22 +206,20 @@ function AnnoVibeTitle() {
   );
 }
 
-export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSession, initialSessionId, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, explorerRefreshKey, onAtMention, projectPlotMemory }: Props) {
+export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSession, initialSessionId, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, explorerRefreshKey, onAtMention }: Props) {
   const [allSessions, setAllSessions] = useState<SessionInfo[]>([]);
+  const [projects, setProjects] = useState<ProjectInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedCwd, setSelectedCwd] = useState<string | null>(null);
   const [homeDir, setHomeDir] = useState<string>("");
   const [dropdownOpen, setDropdownOpen] = useState(false);
-  const [customPathOpen, setCustomPathOpen] = useState(false);
-  const [customPathValue, setCustomPathValue] = useState("");
+  const [customPathError, setCustomPathError] = useState<string | null>(null);
+  const [folderPickerOpen, setFolderPickerOpen] = useState(false);
   const [conversationSearchOpen, setConversationSearchOpen] = useState(false);
-  const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(() => loadCollapsedProjects());
-  const [expandedSessionGroups, setExpandedSessionGroups] = useState<Set<string>>(() => new Set());
-  const projectCollapseInitializedRef = useRef(false);
+  const [sessionsExpanded, setSessionsExpanded] = useState(false);
   const selectingSessionRef = useRef(false);
   const projectSelectSyncRef = useRef(false);
-  const customPathInputRef = useRef<HTMLInputElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const [explorerOpen, setExplorerOpen] = useState(true);
   const [explorerKey, setExplorerKey] = useState(0);
@@ -303,10 +227,16 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const loadSessions = useCallback(async (showLoading = false) => {
     try {
       if (showLoading) setLoading(true);
-      const res = await fetch("/api/sessions");
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json() as { sessions: SessionInfo[] };
-      setAllSessions(data.sessions);
+      const [sessionsRes, projectsRes] = await Promise.all([
+        fetch("/api/sessions"),
+        fetch("/api/projects"),
+      ]);
+      if (!sessionsRes.ok) throw new Error(`HTTP ${sessionsRes.status}`);
+      if (!projectsRes.ok) throw new Error(`HTTP ${projectsRes.status}`);
+      const sessionsData = await sessionsRes.json() as { sessions: SessionInfo[] };
+      const projectsData = await projectsRes.json() as { projects: ProjectInfo[] };
+      setAllSessions(sessionsData.sessions);
+      setProjects(projectsData.projects);
       setError(null);
       // no-op — refresh signal handled by re-render
     } catch (e) {
@@ -347,9 +277,48 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     onCwdChange?.(selectedCwd);
   }, [selectedCwd, onCwdChange]);
 
+  const registerProject = useCallback(async (cwd: string, create = false): Promise<boolean> => {
+    try {
+      const res = await fetch("/api/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cwd, create }),
+      });
+      const data = await res.json() as { error?: string };
+      if (!res.ok || data.error) {
+        setCustomPathError(data.error ?? `HTTP ${res.status}`);
+        return false;
+      }
+      void loadSessions(false);
+      return true;
+    } catch (error) {
+      setCustomPathError(error instanceof Error ? error.message : String(error));
+      return false;
+    }
+  }, [loadSessions]);
+
+  const touchProject = useCallback((cwd: string) => {
+    fetch("/api/projects", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cwd, touch: true }),
+    }).catch(() => {});
+  }, []);
+
+  const chooseProject = useCallback((cwd: string) => {
+    projectSelectSyncRef.current = true;
+    setSelectedCwd(cwd);
+    setSessionsExpanded(false);
+    setExplorerOpen(true);
+    setExplorerFileFilter("");
+    setExplorerKey((k) => k + 1);
+    onCwdChange?.(cwd);
+    touchProject(cwd);
+  }, [onCwdChange, touchProject]);
+
   // Auto-select cwd and restore session from URL on first load
   useEffect(() => {
-    if (allSessions.length === 0) return;
+    if (allSessions.length === 0 && projects.length === 0) return;
 
     if (selectedCwd === null) {
       // If restoring a session, set cwd to match that session
@@ -358,47 +327,50 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         const target = allSessions.find((s) => s.id === initialSessionId);
         if (target) {
           setSelectedCwd(target.cwd);
+          touchProject(target.cwd);
           onSelectSession(target, true);
           return;
         }
         // Session not found — notify parent so it can show the placeholder
         onInitialRestoreDone?.();
       }
-      const cwds = getRecentCwds(allSessions);
-      if (cwds.length > 0) setSelectedCwd(cwds[0]);
+      const firstProject = projects[0]?.cwd;
+      if (firstProject) {
+        setSelectedCwd(firstProject);
+        touchProject(firstProject);
+      }
     }
-  }, [allSessions, selectedCwd, initialSessionId, onSelectSession, onInitialRestoreDone]);
-
-  const commitCustomPath = useCallback(() => {
-    const path = customPathValue.trim();
-    if (path) {
-      setSelectedCwd(path);
-    }
-    setCustomPathOpen(false);
-    setCustomPathValue("");
-    setDropdownOpen(false);
-  }, [customPathValue]);
+  }, [allSessions, projects, selectedCwd, initialSessionId, onSelectSession, onInitialRestoreDone, touchProject]);
 
   const handleDefaultCwd = useCallback(async () => {
     try {
       const res = await fetch("/api/default-cwd", { method: "POST" });
       const data = await res.json() as { cwd?: string; error?: string };
       if (data.cwd) {
-        setSelectedCwd(data.cwd);
+        await registerProject(data.cwd, false);
+        chooseProject(data.cwd);
         setDropdownOpen(false);
       }
     } catch {
       // ignore
     }
-  }, []);
+  }, [chooseProject, registerProject]);
+
+  const handleFolderPickerSelect = useCallback(async (path: string) => {
+    const ok = await registerProject(path, false);
+    if (!ok) return;
+    chooseProject(path);
+    setFolderPickerOpen(false);
+    setCustomPathError(null);
+    setDropdownOpen(false);
+  }, [chooseProject, registerProject]);
 
   // Close dropdown on outside click
   useEffect(() => {
     const handler = (e: MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
         setDropdownOpen(false);
-        setCustomPathOpen(false);
-        setCustomPathValue("");
+        setCustomPathError(null);
       }
     };
     document.addEventListener("mousedown", handler);
@@ -424,85 +396,58 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     createSessionInCwd(effectiveCwd);
   }, [createSessionInCwd, effectiveCwd]);
 
-  const recentCwds = getRecentCwds(allSessions);
-  const projectGroups = useMemo(
-    () => buildProjectGroups(allSessions, effectiveCwd, homeDir),
-    [allSessions, effectiveCwd, homeDir],
+  const sortedProjects = useMemo(() => {
+    const withActive = effectiveCwd && !projects.some((project) => project.cwd === effectiveCwd)
+      ? [{
+          cwd: effectiveCwd,
+          displayName: projectNameFromCwd(effectiveCwd, homeDir),
+          chatCount: allSessions.filter((session) => session.cwd === effectiveCwd).length,
+          lastAccessed: null,
+          created: null,
+          exists: true,
+          source: "manual" as const,
+        }]
+      : [];
+    return [...withActive, ...projects].sort((a, b) => {
+      if (effectiveCwd && a.cwd === effectiveCwd) return -1;
+      if (effectiveCwd && b.cwd === effectiveCwd) return 1;
+      const aTime = projectLastAccessed(a);
+      const bTime = projectLastAccessed(b);
+      if (aTime !== bTime) return bTime.localeCompare(aTime);
+      return a.displayName.localeCompare(b.displayName);
+    });
+  }, [allSessions, effectiveCwd, homeDir, projects]);
+
+  const currentProjectSessions = useMemo(
+    () => allSessions
+      .filter((session) => session.cwd === effectiveCwd)
+      .sort((a, b) => b.modified.localeCompare(a.modified)),
+    [allSessions, effectiveCwd],
   );
 
-  useEffect(() => {
-    if (!effectiveCwd) return;
-    setCollapsedProjects((prev) => {
-      if (!prev.has(effectiveCwd)) return prev;
-      const next = new Set(prev);
-      next.delete(effectiveCwd);
-      saveCollapsedProjects(next);
-      return next;
-    });
-  }, [effectiveCwd]);
-
-  useEffect(() => {
-    if (!effectiveCwd) return;
-    if (projectCollapseInitializedRef.current || projectGroups.length <= 1) return;
-    projectCollapseInitializedRef.current = true;
-    if (typeof window !== "undefined" && (
-      window.localStorage.getItem(COLLAPSED_PROJECTS_INITIALIZED_KEY) ||
-      window.localStorage.getItem(LEGACY_COLLAPSED_PROJECTS_INITIALIZED_KEY)
-    )) return;
-    const next = new Set<string>();
-    for (const group of projectGroups) {
-      if (group.cwd !== effectiveCwd) next.add(group.cwd);
-    }
-    setCollapsedProjects(next);
-    saveCollapsedProjects(next);
-    if (typeof window !== "undefined") window.localStorage.setItem(COLLAPSED_PROJECTS_INITIALIZED_KEY, "1");
-  }, [projectGroups, effectiveCwd]);
-
-  const selectProject = useCallback((cwd: string) => {
-    projectSelectSyncRef.current = true;
-    setSelectedCwd(cwd);
-    onCwdChange?.(cwd);
-    setCollapsedProjects((prev) => {
-      const next = new Set(prev);
-      next.delete(cwd);
-      saveCollapsedProjects(next);
-      return next;
-    });
-  }, [onCwdChange]);
+  const currentProject = effectiveCwd
+    ? sortedProjects.find((project) => project.cwd === effectiveCwd)
+    : undefined;
+  const currentProjectName = getProjectDisplayName(sortedProjects, effectiveCwd, homeDir);
+  const currentChatCount = currentProject?.chatCount ?? currentProjectSessions.length;
+  const currentSessionTree = useMemo(() => buildSessionTree(currentProjectSessions), [currentProjectSessions]);
+  const flatRootCount = currentSessionTree.length;
+  let visibleSessionTree = currentSessionTree;
+  if (flatRootCount > SESSION_TRUNCATE_LIMIT && !sessionsExpanded) {
+    visibleSessionTree = currentSessionTree.slice(0, SESSION_TRUNCATE_LIMIT);
+    const activeRoot = currentSessionTree.find((node) => containsSession(node, selectedSessionId));
+    if (activeRoot && !visibleSessionTree.includes(activeRoot)) visibleSessionTree = [...visibleSessionTree, activeRoot];
+  }
+  const hiddenSessionCount = flatRootCount - visibleSessionTree.length;
 
   const handleSelectSessionFromList = useCallback((session: SessionInfo, isRestore = false) => {
     if (session.cwd !== effectiveCwd) {
       selectingSessionRef.current = true;
       setSelectedCwd(session.cwd);
     }
-    setCollapsedProjects((prev) => {
-      if (!prev.has(session.cwd)) return prev;
-      const next = new Set(prev);
-      next.delete(session.cwd);
-      saveCollapsedProjects(next);
-      return next;
-    });
+    touchProject(session.cwd);
     onSelectSession(session, isRestore);
-  }, [onSelectSession, effectiveCwd]);
-
-  const toggleProjectCollapsed = useCallback((cwd: string) => {
-    setCollapsedProjects((prev) => {
-      const next = new Set(prev);
-      if (next.has(cwd)) next.delete(cwd);
-      else next.add(cwd);
-      saveCollapsedProjects(next);
-      return next;
-    });
-  }, []);
-
-  const toggleExpandedSessions = useCallback((cwd: string) => {
-    setExpandedSessionGroups((prev) => {
-      const next = new Set(prev);
-      if (next.has(cwd)) next.delete(cwd);
-      else next.add(cwd);
-      return next;
-    });
-  }, []);
+  }, [onSelectSession, effectiveCwd, touchProject]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden" }}>
@@ -591,7 +536,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         <div ref={dropdownRef} style={{ position: "relative" }}>
           <div style={{ marginBottom: 5, display: "flex", alignItems: "center", justifyContent: "space-between", color: "var(--text-dim)", fontSize: 10, fontWeight: 600, letterSpacing: "0.05em", textTransform: "uppercase" }}>
             <span>Project</span>
-            <span>{projectGroups.length} dirs</span>
           </div>
           <button
             onClick={() => setDropdownOpen((v) => !v)}
@@ -599,7 +543,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
               width: "100%",
               display: "flex",
               alignItems: "center",
-              padding: "6px 10px",
+              gap: 9,
+              padding: "8px 10px",
               background: effectiveCwd ? "var(--bg-hover)" : "rgba(37,99,235,0.06)",
               border: effectiveCwd ? "1px solid var(--border)" : "1px solid rgba(37,99,235,0.4)",
               borderRadius: 7,
@@ -610,20 +555,27 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
               transition: "border-color 0.15s, background 0.15s",
             }}
           >
-            <span
-              style={{
-                flex: 1,
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-                fontFamily: "var(--font-mono)",
-                fontSize: 11,
-                color: effectiveCwd ? "var(--text)" : "var(--text-dim)",
-              }}
-              title={effectiveCwd ?? ""}
-            >
-              {effectiveCwd ? shortenCwd(effectiveCwd, homeDir) : (initialSessionId && !restoredRef.current ? "" : "Open project…")}
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" style={{ color: effectiveCwd ? "var(--accent)" : "var(--text-dim)", flexShrink: 0 }}>
+              <path d="M3 6.5A2.5 2.5 0 0 1 5.5 4H10l2 2.5h6.5A2.5 2.5 0 0 1 21 9v8.5A2.5 2.5 0 0 1 18.5 20h-13A2.5 2.5 0 0 1 3 17.5v-11Z" />
+            </svg>
+            <span style={{ flex: 1, minWidth: 0 }}>
+              <span style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 12, fontWeight: 650, color: effectiveCwd ? "var(--text)" : "var(--text-dim)" }}>
+                {effectiveCwd ? currentProjectName : (initialSessionId && !restoredRef.current ? "" : "Open project...")}
+              </span>
+              {effectiveCwd && (
+                <span style={{ display: "block", marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontFamily: "var(--font-mono)", fontSize: 10, color: "var(--text-dim)" }} title={effectiveCwd}>
+                  {shortenCwd(effectiveCwd, homeDir)}
+                </span>
+              )}
             </span>
+            {effectiveCwd && (
+              <span style={{ flexShrink: 0, color: "var(--text-dim)", fontSize: 10, whiteSpace: "nowrap" }}>
+                {currentChatCount} chats
+              </span>
+            )}
+            <svg width="11" height="11" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" style={{ color: "var(--text-dim)", flexShrink: 0, transform: dropdownOpen ? "rotate(180deg)" : "none", transition: "transform 0.15s" }}>
+              <polyline points="2 3.5 5 6.5 8 3.5" />
+            </svg>
           </button>
 
           {dropdownOpen && (
@@ -641,47 +593,60 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
                 overflow: "hidden",
               }}
             >
-              {recentCwds.map((cwd) => (
-                <button
-                  key={cwd}
-                  onClick={() => {
-                    selectProject(cwd);
-                    setCustomPathOpen(false);
-                    setCustomPathValue("");
-                    setDropdownOpen(false);
-                  }}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 7,
-                    width: "100%",
-                    padding: "8px 10px",
-                    background: cwd === effectiveCwd ? "var(--bg-selected)" : "none",
-                    border: "none",
-                    borderBottom: "1px solid var(--border)",
-                    color: cwd === effectiveCwd ? "var(--text)" : "var(--text-muted)",
-                    cursor: "pointer",
-                    textAlign: "left",
-                    fontSize: 11,
-                    fontFamily: "var(--font-mono)",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
-                  }}
-                  title={cwd}
-                >
-                  {cwd === effectiveCwd && (
-                    <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-                      <polyline points="1.5 5 4 7.5 8.5 2.5" />
-                    </svg>
-                  )}
-                  {cwd !== effectiveCwd && <span style={{ width: 10, flexShrink: 0 }} />}
-                  <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{shortenCwd(cwd, homeDir)}</span>
-                </button>
-              ))}
+              <div style={{ maxHeight: 260, overflowY: "auto" }}>
+                {sortedProjects.length === 0 && (
+                  <div style={{ padding: "10px 12px", color: "var(--text-muted)", fontSize: 12 }}>
+                    No projects yet
+                  </div>
+                )}
+                {sortedProjects.map((project) => {
+                  const active = project.cwd === effectiveCwd;
+                  const last = projectLastAccessed(project);
+                  return (
+                    <button
+                      key={project.cwd}
+                      onClick={() => {
+                        chooseProject(project.cwd);
+                        setCustomPathError(null);
+                        setDropdownOpen(false);
+                      }}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        width: "100%",
+                        padding: "8px 10px",
+                        background: active ? "var(--bg-selected)" : "none",
+                        border: "none",
+                        borderBottom: "1px solid var(--border)",
+                        color: active ? "var(--text)" : "var(--text-muted)",
+                        cursor: "pointer",
+                        textAlign: "left",
+                        fontSize: 11,
+                      }}
+                      title={project.cwd}
+                    >
+                      {active ? (
+                        <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+                          <polyline points="1.5 5 4 7.5 8.5 2.5" />
+                        </svg>
+                      ) : (
+                        <span style={{ width: 10, flexShrink: 0 }} />
+                      )}
+                      <span style={{ flex: 1, minWidth: 0 }}>
+                        <span style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: active ? "var(--text)" : "var(--text-muted)", fontWeight: active ? 650 : 500 }}>
+                          {project.displayName}
+                        </span>
+                        <span style={{ display: "block", marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--text-dim)", fontSize: 10 }}>
+                          {project.chatCount} chats{last ? ` / ${formatRelativeTime(last)}` : ""}{!project.exists ? " / missing" : ""}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
 
-              {/* Default cwd shortcut */}
-              {!customPathOpen && (
+              <div style={{ borderTop: sortedProjects.length > 0 ? "1px solid var(--border)" : "none" }}>
                 <button
                   onClick={(e) => { e.stopPropagation(); handleDefaultCwd(); }}
                   style={{
@@ -692,7 +657,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
                     padding: "8px 10px",
                     background: "none",
                     border: "none",
-                    borderTop: recentCwds.length > 0 ? "1px solid var(--border)" : "none",
                     color: "var(--text-muted)",
                     cursor: "pointer",
                     textAlign: "left",
@@ -704,15 +668,11 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
                   </svg>
                   <span>Use default directory</span>
                 </button>
-              )}
-
-              {/* Custom path entry */}
-              {!customPathOpen ? (
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
-                    setCustomPathOpen(true);
-                    setTimeout(() => customPathInputRef.current?.focus(), 0);
+                    setCustomPathError(null);
+                    setFolderPickerOpen(true);
                   }}
                   style={{
                     display: "flex",
@@ -728,74 +688,18 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
                     fontSize: 11,
                   }}
                 >
-                  <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" style={{ flexShrink: 0 }}>
-                    <line x1="5" y1="1" x2="5" y2="9" />
-                    <line x1="1" y1="5" x2="9" y2="5" />
+                  <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+                    <path d="M1 3A1 1 0 0 1 2 2h1.5L4.5 3H8a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V3Z" />
+                    <path d="M5 4.5v3M3.5 6h3" />
                   </svg>
-                  <span>Open project path…</span>
+                  <span>Select project path...</span>
                 </button>
-              ) : (
-                <div style={{ padding: "6px 8px", borderTop: recentCwds.length > 0 ? "none" : undefined }}>
-                  <input
-                    ref={customPathInputRef}
-                    value={customPathValue}
-                    onChange={(e) => setCustomPathValue(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") commitCustomPath();
-                      if (e.key === "Escape") {
-                        setCustomPathOpen(false);
-                        setCustomPathValue("");
-                      }
-                    }}
-                    placeholder="/path/to/project"
-                    style={{
-                      width: "100%",
-                      fontSize: 11,
-                      fontFamily: "var(--font-mono)",
-                      padding: "5px 8px",
-                      border: "1px solid var(--accent)",
-                      borderRadius: 5,
-                      outline: "none",
-                      background: "var(--bg)",
-                      color: "var(--text)",
-                      boxSizing: "border-box",
-                    }}
-                  />
-                  <div style={{ display: "flex", gap: 5, marginTop: 5 }}>
-                    <button
-                      onClick={commitCustomPath}
-                      style={{
-                        flex: 1,
-                        padding: "4px 0",
-                        background: "var(--accent)",
-                        border: "none",
-                        borderRadius: 5,
-                        color: "#fff",
-                        fontSize: 11,
-                        fontWeight: 600,
-                        cursor: "pointer",
-                      }}
-                    >
-                      Open
-                    </button>
-                    <button
-                      onClick={() => { setCustomPathOpen(false); setCustomPathValue(""); }}
-                      style={{
-                        flex: 1,
-                        padding: "4px 0",
-                        background: "var(--bg-hover)",
-                        border: "1px solid var(--border)",
-                        borderRadius: 5,
-                        color: "var(--text-muted)",
-                        fontSize: 11,
-                        cursor: "pointer",
-                      }}
-                    >
-                      Cancel
-                    </button>
+                {customPathError && (
+                  <div style={{ padding: "0 10px 8px 27px", color: "#f87171", fontSize: 10, lineHeight: 1.4 }}>
+                    {customPathError}
                   </div>
-                </div>
-              )}
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -812,7 +716,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         }}
       />
 
-      {/* Project/session list */}
+      {/* Current project sessions */}
       <div style={{ flex: explorerOpen && effectiveCwd ? "1 1 0" : "1 1 auto", overflowY: "auto", padding: "6px 8px 8px", minHeight: 120 }}>
         {loading && (
           <div style={{ padding: "16px 14px", color: "var(--text-muted)", fontSize: 12 }}>
@@ -824,104 +728,68 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
             {error}
           </div>
         )}
-        {!loading && !error && projectGroups.length === 0 && (
+        {!loading && !error && !effectiveCwd && (
           <div style={{ padding: "16px 14px", color: "var(--text-muted)", fontSize: 12 }}>
-            No projects found
+            Open or create a project to start chatting.
           </div>
         )}
-        {!loading && !error && projectGroups.map((group) => {
-          const isCollapsed = collapsedProjects.has(group.cwd);
-          const isCurrentProject = group.cwd === effectiveCwd;
-          const isExpandedSessions = expandedSessionGroups.has(group.cwd);
-          const tree = buildSessionTree(group.sessions);
-          const flatRootCount = tree.length;
-          let visibleTree = tree;
-          if (flatRootCount > SESSION_TRUNCATE_LIMIT && !isExpandedSessions) {
-            visibleTree = tree.slice(0, SESSION_TRUNCATE_LIMIT);
-            const activeRoot = tree.find((node) => containsSession(node, selectedSessionId));
-            if (activeRoot && !visibleTree.includes(activeRoot)) visibleTree = [...visibleTree, activeRoot];
-          }
-          const hiddenCount = flatRootCount - visibleTree.length;
-
-          return (
-            <div key={group.cwd || "__no_project"} style={{ marginBottom: 6 }}>
-              <ProjectGroupHeader
-                group={group}
-                homeDir={homeDir}
-                plotMemoryBytes={projectPlotMemory?.[group.cwd] ?? 0}
-                isCurrent={isCurrentProject}
-                isCollapsed={isCollapsed}
-                onToggle={() => toggleProjectCollapsed(group.cwd)}
-                onSelect={() => selectProject(group.cwd)}
-                onNewSession={(event) => {
-                  event.stopPropagation();
-                  selectProject(group.cwd);
-                  createSessionInCwd(group.cwd);
+        {!loading && !error && effectiveCwd && (
+          <>
+            {currentProjectSessions.length === 0 ? (
+              <button
+                type="button"
+                onClick={() => createSessionInCwd(effectiveCwd)}
+                style={{
+                  width: "100%",
+                  padding: "12px",
+                  background: "transparent",
+                  border: "none",
+                  color: "var(--text-muted)",
+                  cursor: "pointer",
+                  textAlign: "left",
+                  fontSize: 12,
                 }}
-              />
-              {!isCollapsed && (
-                <div style={{ marginTop: 2, overflow: "hidden", borderRadius: 7 }}>
-                  {group.sessions.length === 0 ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        selectProject(group.cwd);
-                        createSessionInCwd(group.cwd);
-                      }}
-                      style={{
-                        width: "100%",
-                        padding: "10px 12px",
-                        background: "transparent",
-                        border: "none",
-                        color: "var(--text-muted)",
-                        cursor: "pointer",
-                        textAlign: "left",
-                        fontSize: 12,
-                      }}
-                      onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; e.currentTarget.style.color = "var(--text)"; }}
-                      onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = "var(--text-muted)"; }}
-                    >
-                      Start a new session in this project
-                    </button>
-                  ) : (
-                    visibleTree.map((node) => (
-                      <SessionTreeItem
-                        key={node.session.id}
-                        node={node}
-                        selectedSessionId={selectedSessionId}
-                        onSelectSession={handleSelectSessionFromList}
-                        onRenamed={loadSessions}
-                        onSessionDeleted={(id) => {
-                          onSessionDeleted?.(id);
-                          loadSessions();
-                        }}
-                        depth={0}
-                      />
-                    ))
-                  )}
-                  {(isExpandedSessions || hiddenCount > 0) && flatRootCount > SESSION_TRUNCATE_LIMIT && (
-                    <button
-                      type="button"
-                      onClick={() => toggleExpandedSessions(group.cwd)}
-                      style={{
-                        width: "100%",
-                        padding: "6px 10px",
-                        background: "transparent",
-                        border: "none",
-                        color: "var(--text-dim)",
-                        cursor: "pointer",
-                        fontSize: 11,
-                        textAlign: "center",
-                      }}
-                    >
-                      {isExpandedSessions ? "Show less" : `Show ${Math.max(0, hiddenCount)} more`}
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          );
-        })}
+                onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; e.currentTarget.style.color = "var(--text)"; }}
+                onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = "var(--text-muted)"; }}
+              >
+                Start a new session in this project
+              </button>
+            ) : (
+              visibleSessionTree.map((node) => (
+                <SessionTreeItem
+                  key={node.session.id}
+                  node={node}
+                  selectedSessionId={selectedSessionId}
+                  onSelectSession={handleSelectSessionFromList}
+                  onRenamed={loadSessions}
+                  onSessionDeleted={(id) => {
+                    onSessionDeleted?.(id);
+                    loadSessions();
+                  }}
+                  depth={0}
+                />
+              ))
+            )}
+            {(sessionsExpanded || hiddenSessionCount > 0) && flatRootCount > SESSION_TRUNCATE_LIMIT && (
+              <button
+                type="button"
+                onClick={() => setSessionsExpanded((value) => !value)}
+                style={{
+                  width: "100%",
+                  padding: "6px 10px",
+                  background: "transparent",
+                  border: "none",
+                  color: "var(--text-dim)",
+                  cursor: "pointer",
+                  fontSize: 11,
+                  textAlign: "center",
+                }}
+              >
+                {sessionsExpanded ? "Show less" : `Show ${Math.max(0, hiddenSessionCount)} more`}
+              </button>
+            )}
+          </>
+        )}
       </div>
 
       {/* File Explorer section */}
@@ -938,7 +806,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         >
           <div style={{ display: "flex", alignItems: "center", flexShrink: 0, gap: 0, padding: "2px 4px" }}>
             <button
-              onClick={() => setExplorerOpen((v) => !v)}
+              onClick={() => {
+                setExplorerOpen((v) => !v);
+                setExplorerKey((k) => k + 1);
+              }}
               style={{
                 display: "flex",
                 alignItems: "center",
@@ -1049,181 +920,12 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
           )}
         </div>
       )}
-    </div>
-  );
-}
-
-function ProjectGroupHeader({
-  group,
-  homeDir,
-  plotMemoryBytes,
-  isCurrent,
-  isCollapsed,
-  onToggle,
-  onSelect,
-  onNewSession,
-}: {
-  group: ProjectGroup;
-  homeDir: string;
-  plotMemoryBytes: number;
-  isCurrent: boolean;
-  isCollapsed: boolean;
-  onToggle: () => void;
-  onSelect: () => void;
-  onNewSession: (event: React.MouseEvent) => void;
-}) {
-  const [hovered, setHovered] = useState(false);
-  const plotMemory = formatPlotMemory(plotMemoryBytes);
-
-  const handleClick = useCallback(() => {
-    if (isCurrent) {
-      onToggle();
-    } else {
-      onSelect();
-    }
-  }, [isCurrent, onSelect, onToggle]);
-
-  return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={handleClick}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          handleClick();
-        }
-      }}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      style={{
-        width: "100%",
-        minHeight: 42,
-        display: "flex",
-        alignItems: "center",
-        gap: 7,
-        padding: "7px 8px",
-        background: isCurrent ? "var(--bg-selected)" : hovered ? "var(--bg-hover)" : "transparent",
-        border: "none",
-        borderLeft: isCurrent ? "2px solid var(--accent)" : "2px solid transparent",
-        borderRadius: 7,
-        color: "var(--text)",
-        cursor: "pointer",
-        textAlign: "left",
-        overflow: "hidden",
-        transition: "background 0.12s",
-      }}
-      title={group.cwd}
-    >
-      <svg
-        width="10"
-        height="10"
-        viewBox="0 0 10 10"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        style={{
-          transform: isCollapsed ? "none" : "rotate(90deg)",
-          transition: "transform 0.15s",
-          color: "var(--text-dim)",
-          flexShrink: 0,
-        }}
-      >
-        <polyline points="3 2 7 5 3 8" />
-      </svg>
-      <svg
-        width="14"
-        height="14"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        style={{ color: isCurrent ? "var(--accent)" : "var(--text-dim)", flexShrink: 0 }}
-      >
-        <path d="M3 6.5A2.5 2.5 0 0 1 5.5 4H10l2 2.5h6.5A2.5 2.5 0 0 1 21 9v8.5A2.5 2.5 0 0 1 18.5 20h-13A2.5 2.5 0 0 1 3 17.5v-11Z" />
-      </svg>
-      <span style={{ flex: 1, minWidth: 0 }}>
-        <span
-          style={{
-            display: "block",
-            color: "var(--text)",
-            fontSize: 12,
-            fontWeight: isCurrent ? 600 : 500,
-            lineHeight: 1.25,
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-          }}
-        >
-          {group.displayName}
-        </span>
-        <span
-          style={{
-            display: "block",
-            marginTop: 2,
-            color: "var(--text-dim)",
-            fontSize: 10,
-            fontFamily: "var(--font-mono)",
-            lineHeight: 1.25,
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-          }}
-        >
-          {group.sessions.length} chats{plotMemory ? ` · ${plotMemory} plot` : ""} · {group.modified ? formatRelativeTime(group.modified) : shortenCwd(group.cwd, homeDir)}
-        </span>
-      </span>
-      <span
-        style={{
-          minWidth: 18,
-          height: 18,
-          padding: "0 5px",
-          display: "inline-flex",
-          alignItems: "center",
-          justifyContent: "center",
-          borderRadius: 999,
-          background: isCurrent ? "rgba(37,99,235,0.12)" : "var(--bg-hover)",
-          color: isCurrent ? "var(--accent)" : "var(--text-dim)",
-          fontSize: 10,
-          fontWeight: 600,
-          flexShrink: 0,
-        }}
-      >
-        {group.sessions.length}
-      </span>
-      <button
-        type="button"
-        onClick={onNewSession}
-        disabled={!group.cwd}
-        aria-label="New session in this project"
-        title={group.cwd ? "New session in this project" : "Select a project path first"}
-        style={{
-          width: 24,
-          height: 24,
-          display: "inline-flex",
-          alignItems: "center",
-          justifyContent: "center",
-          borderRadius: 6,
-          border: "none",
-          padding: 0,
-          color: group.cwd ? (hovered ? "var(--accent)" : "var(--text-dim)") : "var(--text-dim)",
-          background: hovered && group.cwd ? "var(--bg)" : "transparent",
-          opacity: hovered || isCurrent ? 1 : 0,
-          pointerEvents: group.cwd && (hovered || isCurrent) ? "auto" : "none",
-          cursor: group.cwd ? "pointer" : "default",
-          flexShrink: 0,
-          transition: "opacity 0.12s, color 0.12s, background 0.12s",
-        }}
-      >
-        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-          <line x1="6" y1="1" x2="6" y2="11" />
-          <line x1="1" y1="6" x2="11" y2="6" />
-        </svg>
-      </button>
+      <ProjectFolderPicker
+        open={folderPickerOpen}
+        initialPath={effectiveCwd || homeDir || null}
+        onClose={() => setFolderPickerOpen(false)}
+        onSelect={(path) => void handleFolderPickerSelect(path)}
+      />
     </div>
   );
 }

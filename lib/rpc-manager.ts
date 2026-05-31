@@ -10,6 +10,7 @@ import {
 } from "./widget-prompt";
 import { withWidgetGuidelinesForMessage } from "./widget-guidelines";
 import { stripAnalysisReportPrompt, withAnalysisReportPrompt } from "./report-prompt";
+import { hasPlotModeTool, stripPlotModePrompt, withPlotModePrompt } from "./plot-prompt";
 import { readFileSync, existsSync } from "fs";
 import { dirname, join } from "path";
 import { createRequire } from "module";
@@ -101,6 +102,7 @@ export class AgentSessionWrapper {
       case "get_state": {
         const model = this.inner.model;
         const contextUsage = this.inner.getContextUsage();
+        this.applyRuntimePrompts();
         const systemPrompt = this.inner.agent.state?.systemPrompt ?? "";
         const settings = readAnnoVibeSettings();
         return {
@@ -230,7 +232,9 @@ export class AgentSessionWrapper {
       }
 
       case "set_tools": {
-        this.inner.setActiveToolsByName(command.toolNames as string[]);
+        const toolNames = Array.isArray(command.toolNames) ? command.toolNames.filter((name): name is string => typeof name === "string") : [];
+        this.inner.setActiveToolsByName(toolNames);
+        this.applyRuntimePrompts();
         return null;
       }
 
@@ -258,21 +262,66 @@ export class AgentSessionWrapper {
   }
 
   private preparePromptContext(message: string): void {
-    const state = this.inner.agent.state;
-    if (!state || this.options.systemPromptDisabled) return;
+    this.applyRuntimePrompts(message);
+  }
+
+  private applyRuntimePrompts(message?: string): void {
+    if (!this.inner.agent.state || this.options.systemPromptDisabled) return;
     const settings = readAnnoVibeSettings();
+    const activeToolNames = this.inner.getActiveToolNames();
+    const plotMode = hasPlotModeTool(activeToolNames);
+
     if (!settings.generativeUI) {
-      state.systemPrompt = withAnalysisReportPrompt(stripAnalysisReportPrompt(stripWidgetPromptBlocks(state.systemPrompt ?? "")));
+      const basePrompt = stripPlotModePrompt(stripAnalysisReportPrompt(stripWidgetPromptBlocks(getSessionSystemPrompt(this.inner))));
+      setSessionSystemPrompt(this.inner, applyPlotModePrompt(withAnalysisReportPrompt(basePrompt), plotMode));
       return;
     }
-    const basePrompt = stripAnalysisReportPrompt(stripWidgetPromptBlocks(state.systemPrompt ?? ""));
+
+    const basePrompt = stripPlotModePrompt(stripAnalysisReportPrompt(stripWidgetPromptBlocks(getSessionSystemPrompt(this.inner))));
     const withCapability = withWidgetCapabilityPrompt(basePrompt);
-    state.systemPrompt = withWidgetGuidelinesForMessage(
-      withAnalysisReportPrompt(withCapability),
+    const withReport = withAnalysisReportPrompt(withCapability);
+    const withPlot = applyPlotModePrompt(withReport, plotMode);
+    const nextPrompt = message ? withWidgetGuidelinesForMessage(
+      withPlot,
       message,
       { force: branchHasWidgetOutput(this.inner.sessionManager) },
-    );
+    ) : withPlot;
+    setSessionSystemPrompt(this.inner, nextPrompt);
   }
+}
+
+function getSessionSystemPrompt(session: AgentSessionLike): string {
+  const internal = session as AgentSessionLike & { _baseSystemPrompt?: unknown };
+  return typeof internal._baseSystemPrompt === "string"
+    ? internal._baseSystemPrompt
+    : session.agent.state?.systemPrompt ?? "";
+}
+
+function setSessionSystemPrompt(session: AgentSessionLike, systemPrompt: string): void {
+  const internal = session as AgentSessionLike & { _baseSystemPrompt?: string };
+  if (typeof internal._baseSystemPrompt === "string") {
+    internal._baseSystemPrompt = systemPrompt;
+  }
+  if (session.agent.state) {
+    session.agent.state.systemPrompt = systemPrompt;
+  }
+}
+
+function applyPlotModePrompt(systemPrompt: string, plotMode: boolean): string {
+  const base = stripPlotModePrompt(systemPrompt);
+  return plotMode ? withPlotModePrompt(base) : base;
+}
+
+function buildRuntimeSystemPrompt(input: {
+  systemPrompt: string;
+  generativeUI: boolean;
+  plotMode: boolean;
+}): string {
+  const basePrompt = stripPlotModePrompt(stripAnalysisReportPrompt(stripWidgetPromptBlocks(input.systemPrompt)));
+  const withUi = input.generativeUI
+    ? withAnalysisReportPrompt(withWidgetCapabilityPrompt(basePrompt))
+    : withAnalysisReportPrompt(basePrompt);
+  return applyPlotModePrompt(withUi, input.plotMode);
 }
 
 function branchHasWidgetOutput(sessionManager: AgentSessionLike["sessionManager"]): boolean {
@@ -436,25 +485,30 @@ export async function startRpcSession(
     if (contextParts.length > 0) {
       const existingSystemPrompt = inner.agent.state?.systemPrompt ?? "";
       const contextBlock = contextParts.join("\n\n");
-      inner.agent.state.systemPrompt = `${contextBlock}\n\n${existingSystemPrompt}`;
+      setSessionSystemPrompt(inner, `${contextBlock}\n\n${existingSystemPrompt}`);
     }
 
-    if (settings.generativeUI) {
-      inner.agent.state.systemPrompt = withAnalysisReportPrompt(withWidgetCapabilityPrompt(stripWidgetPromptBlocks(inner.agent.state?.systemPrompt ?? "")));
-    } else {
-      inner.agent.state.systemPrompt = withAnalysisReportPrompt(stripWidgetPromptBlocks(inner.agent.state?.systemPrompt ?? ""));
-    }
+    setSessionSystemPrompt(inner, buildRuntimeSystemPrompt({
+      systemPrompt: getSessionSystemPrompt(inner),
+      generativeUI: settings.generativeUI,
+      plotMode: hasPlotModeTool(toolNames ?? inner.getActiveToolNames()),
+    }));
 
     // If specific tool names were requested (non-empty), narrow active tools now
     if (toolNames && toolNames.length > 0) {
       inner.setActiveToolsByName(toolNames);
+      setSessionSystemPrompt(inner, buildRuntimeSystemPrompt({
+        systemPrompt: getSessionSystemPrompt(inner),
+        generativeUI: settings.generativeUI,
+        plotMode: hasPlotModeTool(toolNames),
+      }));
     }
 
     // When all tools are disabled, clear the system prompt entirely.
     // pi's buildSystemPrompt always produces a non-empty prompt even with no tools;
     // the only way to truly clear it is to call agent.setSystemPrompt directly.
     if (toolNames?.length === 0) {
-      inner.agent.state.systemPrompt = "";
+      setSessionSystemPrompt(inner, "");
     }
 
     const wrapper = new AgentSessionWrapper(inner, {

@@ -9,6 +9,14 @@ When working on scientific or bioinformatics analysis, keep report-worthy conten
 
 If you mention report updates in chat, describe only the analysis-level change. Do not dump the full report unless the user asks for it.
 
+Emit an update only after a stable, reusable analysis milestone:
+- A method or parameter choice is finalized.
+- A QC/result/interpretation has been confirmed from generated evidence.
+- A durable output file, figure, table, or script has been created and should be tracked.
+- A prior result is invalidated by a changed input, threshold, or method.
+
+Do not emit updates for ordinary chat, brief status messages, failed attempts, transient debugging, file paths alone, or speculative interpretations.
+
 When you have a compact report-worthy update, you may emit one fenced JSON block:
 
 \`\`\`analysis-report-update

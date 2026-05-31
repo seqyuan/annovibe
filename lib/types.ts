@@ -23,12 +23,14 @@ export interface TextContent {
 
 export interface ImageContent {
   type: "image";
-  source: {
+  source?: {
     type: "base64" | "url";
     media_type?: string;
     data?: string;
     url?: string;
   };
+  data?: string;
+  mimeType?: string;
 }
 
 export interface ThinkingContent {
@@ -175,12 +177,25 @@ export interface SessionInfo {
   path: string;
   id: string;
   cwd: string;
+  cwdExists?: boolean;
   name?: string;
   created: string;
   modified: string;
   messageCount: number;
   firstMessage: string;
   parentSessionId?: string; // set if this session was forked from another
+}
+
+export interface ProjectInfo {
+  cwd: string;
+  name?: string;
+  displayName: string;
+  chatCount: number;
+  lastAccessed: string | null;
+  created: string | null;
+  hidden?: boolean;
+  exists: boolean;
+  source: "session" | "manual" | "both";
 }
 
 export interface SessionContext {

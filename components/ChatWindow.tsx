@@ -97,11 +97,11 @@ function Typewriter({ phrases }: { phrases: string[] }) {
 
 export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked, modelsRefreshKey, chatInputRef, onBranchDataChange, onSystemPromptChange, onSessionStatsChange, onContextUsageChange, onReportUpdated, generativeUI }: Props) {
   const {
-    loading, error, messages, entryIds, streamState,
+    data, loading, error, messages, entryIds, streamState,
     agentRunning, modelNames, modelList, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, thinkingLevel,
     retryInfo, contextUsage, forkingEntryId,
     isCompacting, compactError, displayModel: displayModelValue, sessionStats,
-    agentPhase,
+    agentPhase, agentError,
     isNew,
     messagesEndRef, scrollContainerRef,
     lastUserMsgRef,
@@ -181,7 +181,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
   }, [session?.id]);
 
   useEffect(() => {
-    if (!session?.id) return;
+    if (!session?.id || agentRunning || streamState.isStreaming) return;
     const updates = messages.flatMap((message) => {
       if (message.role !== "assistant") return [];
       const blocks = Array.isArray(message.content) ? message.content : [];
@@ -207,7 +207,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
           appliedReportUpdatesRef.current.delete(key);
         });
     }
-  }, [messages, onReportUpdated, session?.id]);
+  }, [agentRunning, messages, onReportUpdated, session?.id, streamState.isStreaming]);
 
   const isEmptyNew = isNew && messages.length === 0 && !streamState.isStreaming && !agentRunning;
 
@@ -411,6 +411,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
                     showTimestamp={showTimestamp}
                     prevTimestamp={idx > 0 ? (messages[idx - 1] as import("@/lib/types").AgentMessage & { timestamp?: number }).timestamp : undefined}
                     renderVisualCodeBlocks={!!generativeUI}
+                    cwd={data?.info?.cwd ?? session?.cwd ?? newSessionCwd ?? undefined}
                   />
                 );
                 if (!isVisible) return view;
@@ -426,12 +427,24 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
             })()}
 
             {streamState.isStreaming && streamState.streamingMessage && (
-              <MessageView message={streamState.streamingMessage as AgentMessage} isStreaming modelNames={modelNames} onSendMessage={handleWidgetSendMessage} renderVisualCodeBlocks={!!generativeUI} />
+              <MessageView message={streamState.streamingMessage as AgentMessage} isStreaming modelNames={modelNames} onSendMessage={handleWidgetSendMessage} renderVisualCodeBlocks={!!generativeUI} cwd={data?.info?.cwd ?? session?.cwd ?? newSessionCwd ?? undefined} />
             )}
 
             {agentRunning && !streamState.streamingMessage && (
               <div className="py-2 text-[13px] text-text-muted">
                 <span className="animate-[pulse_1.5s_infinite]">{phaseLabel(agentPhase)}</span>
+              </div>
+            )}
+
+            {data?.info?.cwd && data.info.cwdExists === false && (
+              <div className="my-3 rounded-[7px] border border-[rgba(248,113,113,0.35)] bg-[rgba(248,113,113,0.07)] px-3 py-2 text-[12px] leading-relaxed text-red-400">
+                Project directory no longer exists: <code className="font-mono">{data.info.cwd}</code>
+              </div>
+            )}
+
+            {agentError && (
+              <div className="my-3 rounded-[7px] border border-[rgba(248,113,113,0.35)] bg-[rgba(248,113,113,0.07)] px-3 py-2 text-[12px] leading-relaxed text-red-400">
+                {agentError}
               </div>
             )}
 

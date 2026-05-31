@@ -1,7 +1,16 @@
 import { NextResponse } from "next/server";
+import { statSync } from "fs";
 import { resolveSessionPath } from "@/lib/session-reader";
 import { startRpcSession, getRpcSession } from "@/lib/rpc-manager";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
+
+function directoryExists(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
 
 // POST /api/agent/[id] - Send a command to an existing session
 export async function POST(
@@ -20,12 +29,22 @@ export async function POST(
       return NextResponse.json({ success: true, data: result });
     }
 
+    if (body.type === "abort") {
+      return NextResponse.json({ success: true, data: { running: false } });
+    }
+
     const filePath = await resolveSessionPath(id);
     if (!filePath) {
       return NextResponse.json({ error: "Session not found" }, { status: 404 });
     }
 
     const cwd = SessionManager.open(filePath).getHeader()?.cwd ?? process.cwd();
+    if (!directoryExists(cwd)) {
+      return NextResponse.json(
+        { error: `Project directory no longer exists: ${cwd}` },
+        { status: 400 },
+      );
+    }
 
     const { session } = await startRpcSession(id, filePath, cwd);
     const result = await session.send(body);

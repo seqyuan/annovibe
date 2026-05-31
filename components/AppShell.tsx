@@ -77,7 +77,7 @@ export function AppShell() {
   const [explorerRefreshKey, setExplorerRefreshKey] = useState(0);
   const [modelsRefreshKey, setModelsRefreshKey] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("models");
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("projects");
   const [settings, setSettings] = useState<AppSettings>({ generativeUI: true, plotIdleTimeoutMs: DEFAULT_PLOT_IDLE_TIMEOUT_MS });
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
@@ -276,6 +276,12 @@ export function AppShell() {
     router.replace("/", { scroll: false });
   }, [router]);
 
+  const handleProjectSelect = useCallback((cwd: string) => {
+    handleCwdChange(cwd);
+    setSettingsOpen(false);
+    setRefreshKey((k) => k + 1);
+  }, [handleCwdChange]);
+
   const handleSelectSession = useCallback((session: SessionInfo, isRestore = false) => {
     setNewSessionCwd(null);
     setActiveCwd(session.cwd);
@@ -387,7 +393,7 @@ export function AppShell() {
   const topBarCwd = selectedSession?.cwd ?? effectiveNewSessionCwd ?? activeCwd ?? "";
   const topBarProjectName = topBarCwd ? topBarCwd.replace(/\/+$/, "").split(/[\\/]/).filter(Boolean).pop() || topBarCwd : "";
   const settingsCwd = activeCwd ?? selectedSession?.cwd ?? newSessionCwd ?? null;
-  const openSettings = useCallback((tab: SettingsTab = "models") => {
+  const openSettings = useCallback((tab: SettingsTab = "projects") => {
     setSettingsInitialTab(tab);
     setSettingsOpen(true);
   }, []);
@@ -398,7 +404,6 @@ export function AppShell() {
   const plotRequestKey = `${selectedSession?.id ?? ""}|${settingsCwd ?? ""}`;
   const plotTotalBytes = plotStatus?.totalBytes ?? 0;
   const plotCurrentSessionBytes = plotStatus?.currentSessionBytes ?? 0;
-  const plotProjectMemory = plotStatus?.projects ?? {};
 
   const loadPlotStatus = useCallback(async () => {
     const params = new URLSearchParams();
@@ -465,21 +470,20 @@ export function AppShell() {
         onOpenFile={handleOpenFile}
         explorerRefreshKey={explorerRefreshKey}
         onAtMention={handleAtMention}
-        projectPlotMemory={plotProjectMemory}
       />
       <div style={{ padding: "8px", flexShrink: 0 }}>
         <button
           type="button"
-          onClick={() => openSettings("models")}
+          onClick={() => openSettings("projects")}
           title="Settings"
+          aria-label="Settings"
           style={{
-            width: "100%",
+            width: 34,
             display: "flex",
             alignItems: "center",
-            justifyContent: "space-between",
-            gap: 8,
+            justifyContent: "center",
             height: 34,
-            padding: "0 10px",
+            padding: 0,
             background: "none",
             border: "none",
             borderRadius: 9,
@@ -491,16 +495,10 @@ export function AppShell() {
           onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; e.currentTarget.style.color = "var(--text)"; }}
           onMouseLeave={(e) => { e.currentTarget.style.background = "none"; e.currentTarget.style.color = "var(--text-muted)"; }}
         >
-          <span style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-              <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.38a2 2 0 0 0-.73-2.73l-.15-.09a2 2 0 0 1-1-1.74v-.51a2 2 0 0 1 1-1.72l.15-.1a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2Z" />
-              <circle cx="12" cy="12" r="3" />
-            </svg>
-            <span>Settings</span>
-          </span>
-          <span style={{ display: "flex", alignItems: "center", gap: 5, color: settings.generativeUI ? "var(--accent)" : "var(--text-dim)", fontSize: 10 }}>
-            UI {settings.generativeUI ? "on" : "off"}
-          </span>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+            <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.38a2 2 0 0 0-.73-2.73l-.15-.09a2 2 0 0 1-1-1.74v-.51a2 2 0 0 1 1-1.72l.15-.1a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2Z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
         </button>
       </div>
     </>
@@ -534,8 +532,8 @@ export function AppShell() {
           flexDirection: "column",
           flexShrink: 0,
           zIndex: 200,
-          width: sidebarOpen ? sidebarResize.width : 0,
-          minWidth: sidebarOpen ? sidebarResize.width : 0,
+          width: sidebarResize.width,
+          minWidth: sidebarResize.width,
           transition: sidebarOpen || sidebarResize.isResizing ? "none" : undefined,
         }}
       >
@@ -558,6 +556,7 @@ export function AppShell() {
         {/* Top bar */}
         <div
           ref={topBarRef}
+          className="app-topbar"
           style={{
             display: "flex",
             alignItems: "center",
@@ -570,6 +569,7 @@ export function AppShell() {
           }}
         >
           <button
+            className="topbar-sidebar-toggle"
             onClick={() => setSidebarOpen((v) => !v)}
             title={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
             style={{
@@ -592,7 +592,7 @@ export function AppShell() {
             )}
           </button>
 
-          <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0, flex: 1 }}>
+          <div className="topbar-title-area" style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0, flex: 1 }}>
             <div style={{ minWidth: 0, display: "flex", alignItems: "center", gap: 6 }}>
               {editingTitle && selectedSession ? (
                 <input
@@ -618,6 +618,7 @@ export function AppShell() {
               ) : (
                 <>
                   <div
+                    className="topbar-session-title"
                     title={topBarSessionTitle}
                     style={{
                       minWidth: 0,
@@ -636,6 +637,7 @@ export function AppShell() {
                   {selectedSession && (
                     <button
                       type="button"
+                      className="topbar-rename-button"
                       onClick={handleStartTitleEdit}
                       title="Rename session"
                       style={{
@@ -666,8 +668,9 @@ export function AppShell() {
             </div>
             {topBarProjectName && (
               <>
-                <span style={{ color: "var(--text-dim)", fontSize: 12, flexShrink: 0 }}>/</span>
+                <span className="topbar-project-crumb" style={{ color: "var(--text-dim)", fontSize: 12, flexShrink: 0 }}>/</span>
                 <span
+                  className="topbar-project-crumb"
                   title={topBarCwd || topBarProjectName}
                   style={{
                     minWidth: 0,
@@ -687,20 +690,25 @@ export function AppShell() {
           </div>
 
           {showChat && (
-            <div style={{ display: "flex", alignItems: "center", gap: 6, height: 28, flexShrink: 0 }}>
-              <BranchNavigator
-                tree={branchTree}
-                activeLeafId={branchActiveLeafId}
-                onLeafChange={handleBranchLeafChange}
-                inline
-                containerRef={topBarRef}
-                open={activeTopPanel === "branches"}
-                onToggle={() => toggleTopPanel("branches")}
-                hasSession={!!selectedSession}
-              />
+            <div className="topbar-chat-tools" style={{ display: "flex", alignItems: "center", gap: 6, height: 28, flexShrink: 0 }}>
+              <div className="topbar-branches-control" style={{ height: "100%", display: "flex", alignItems: "stretch" }}>
+                <BranchNavigator
+                  tree={branchTree}
+                  activeLeafId={branchActiveLeafId}
+                  onLeafChange={handleBranchLeafChange}
+                  inline
+                  containerRef={topBarRef}
+                  open={activeTopPanel === "branches"}
+                  onToggle={() => toggleTopPanel("branches")}
+                  hasSession={!!selectedSession}
+                />
+              </div>
               <button
                 ref={systemBtnRef}
+                className="topbar-system-button"
                 onClick={() => toggleTopPanel("system")}
+                title="System prompt"
+                aria-label="System prompt"
                 style={{
                   display: "flex", alignItems: "center", gap: 6,
                   height: 28, padding: "0 9px",
@@ -723,12 +731,14 @@ export function AppShell() {
                   <line x1="8" y1="13" x2="16" y2="13" />
                   <line x1="8" y1="17" x2="13" y2="17" />
                 </svg>
-                <span>System</span>
+                <span className="topbar-system-label">System</span>
               </button>
               <button
                 type="button"
+                className="topbar-plot-button"
                 onClick={() => toggleTopPanel("plot")}
                 title={`Plot kernels: ${formatPlotBytes(plotTotalBytes)}`}
+                aria-label={`Plot kernels: ${formatPlotBytes(plotTotalBytes)}`}
                 style={{
                   display: "flex", alignItems: "center", gap: 6,
                   height: 28, padding: "0 9px",
@@ -753,8 +763,8 @@ export function AppShell() {
                   <path d="M4 19h16" />
                   <path d="m7 16 3-5 4 3 4-7" />
                 </svg>
-                <span>Plot</span>
-                {plotTotalBytes > 0 && <span>{formatPlotBytes(plotTotalBytes)}</span>}
+                <span className="topbar-plot-label">Plot</span>
+                {plotTotalBytes > 0 && <span className="topbar-plot-memory">{formatPlotBytes(plotTotalBytes)}</span>}
               </button>
             </div>
           )}
@@ -790,6 +800,7 @@ export function AppShell() {
 
             return (
               <div
+                className="topbar-session-stats"
                 title={tooltip}
                 style={{
                   display: "flex", alignItems: "center", gap: 10,
@@ -845,8 +856,10 @@ export function AppShell() {
           })()}
           <button
             type="button"
+            className="topbar-icon-button topbar-generate-ui-toggle"
             onClick={handleGenerativeUIToggle}
             title={`生成式 UI: ${settings.generativeUI ? "on" : "off"}`}
+            aria-label={`生成式 UI: ${settings.generativeUI ? "on" : "off"}`}
             style={{
               display: "flex", alignItems: "center", justifyContent: "center",
               width: 32, height: 28, padding: 0,
@@ -855,6 +868,7 @@ export function AppShell() {
               borderRadius: 7,
               color: settings.generativeUI ? "var(--accent)" : "var(--text-muted)",
               cursor: "pointer",
+              flexShrink: 0,
               transition: "color 0.12s, background 0.12s",
             }}
             onMouseEnter={(e) => { e.currentTarget.style.color = settings.generativeUI ? "var(--accent)" : "var(--text)"; e.currentTarget.style.background = "var(--bg-hover)"; }}
@@ -872,6 +886,7 @@ export function AppShell() {
             </svg>
           </button>
           <button
+            className="topbar-icon-button topbar-theme-toggle"
             onClick={(e) => {
               const rect = e.currentTarget.getBoundingClientRect();
               toggleTheme({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
@@ -903,8 +918,10 @@ export function AppShell() {
             )}
           </button>
           <button
+            className="topbar-icon-button topbar-right-panel-toggle"
             onClick={() => setRightPanelOpen((v) => !v)}
             title={rightPanelOpen ? "Hide report panel" : "Show report panel"}
+            aria-label={rightPanelOpen ? "Hide report panel" : "Show report panel"}
             style={{
               display: "flex", alignItems: "center", justifyContent: "center",
               width: 32, height: 28, padding: 0,
@@ -913,6 +930,7 @@ export function AppShell() {
               borderRadius: 7,
               color: rightPanelOpen ? "var(--accent)" : "var(--text-muted)",
               cursor: "pointer",
+              flexShrink: 0,
               transition: "color 0.12s, background 0.12s",
             }}
             onMouseEnter={(e) => { e.currentTarget.style.color = rightPanelOpen ? "var(--accent)" : "var(--text)"; e.currentTarget.style.background = "var(--bg-hover)"; }}
@@ -1197,6 +1215,8 @@ export function AppShell() {
         initialTab={settingsInitialTab}
         onGenerativeUIToggle={handleGenerativeUIToggle}
         onModelsChanged={() => setModelsRefreshKey((k) => k + 1)}
+        onProjectSelect={handleProjectSelect}
+        onProjectsChanged={() => setRefreshKey((k) => k + 1)}
         onClose={() => {
           setSettingsOpen(false);
           setModelsRefreshKey((k) => k + 1);

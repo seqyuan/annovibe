@@ -5,6 +5,7 @@ import { WidgetRenderer } from "@/components/WidgetRenderer";
 import { MarkdownRenderer } from "@/components/MarkdownRenderer";
 import { hasWidgetFence, parseShowWidgets } from "@/lib/widget-utils";
 import { hasReportUpdateFence, stripReportUpdateFences } from "@/lib/report-update-parser";
+import { encodeFilePathForApi, getFileName, normalizeFilePathSlashes } from "@/lib/file-paths";
 import type {
   AgentMessage,
   UserMessage,
@@ -33,6 +34,7 @@ interface Props {
   showTimestamp?: boolean;
   prevTimestamp?: number;
   renderVisualCodeBlocks?: boolean;
+  cwd?: string;
 }
 
 function formatTime(ts?: number): string | null {
@@ -67,12 +69,271 @@ function copyText(text: string): Promise<void> {
   }
 }
 
-export function MessageView({ message, isStreaming, toolResults, modelNames, entryId, onFork, forking, onNavigate, prevAssistantEntryId, onEditContent, onSendMessage, showTimestamp, prevTimestamp, renderVisualCodeBlocks }: Props) {
+function imageContentSrc(image: ImageContent): string | null {
+  if (image.source?.type === "base64" && image.source.data) {
+    return `data:${image.source.media_type ?? "image/png"};base64,${image.source.data}`;
+  }
+  if (image.source?.type === "url" && image.source.url) return image.source.url;
+  if (image.data) return `data:${image.mimeType ?? "image/png"};base64,${image.data}`;
+  return null;
+}
+
+const PREVIEW_PATH_RE = /(?:file:\/\/)?(?:(?:[A-Za-z]:[\\/])|\/|~\/|\.{1,2}[\\/]|[A-Za-z0-9_.-]+[\\/])[^`"'<>|\s{}\[\]]+?\.(?:png|jpe?g|webp|gif|svg|bmp|avif|pdf)(?=$|[\s`"'<>|{}\[\]),.;:!?])/gi;
+const IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif|svg|bmp|avif)$/i;
+const PDF_EXT_RE = /\.pdf$/i;
+const WINDOWS_ABSOLUTE_RE = /^[A-Za-z]:[\\/]/;
+const MAX_LOCAL_PREVIEW_PATHS = 24;
+
+function fileReadUrl(filePath: string): string {
+  return `/api/files/${encodeFilePathForApi(filePath)}?type=read`;
+}
+
+function normalizeResolvedPath(filePath: string): string {
+  const normalized = normalizeFilePathSlashes(filePath);
+  const absolute = normalized.startsWith("/") || WINDOWS_ABSOLUTE_RE.test(normalized);
+  if (WINDOWS_ABSOLUTE_RE.test(normalized)) return normalized;
+
+  const parts: string[] = [];
+  for (const part of normalized.split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (parts.length > 0 && parts[parts.length - 1] !== "..") parts.pop();
+      else if (!absolute) parts.push(part);
+      continue;
+    }
+    parts.push(part);
+  }
+  return `${absolute ? "/" : ""}${parts.join("/")}`;
+}
+
+function resolveLocalPreviewPath(rawPath: string, cwd?: string): string | null {
+  let value = rawPath
+    .trim()
+    .replace(/^file:\/\//i, "")
+    .replace(/[),.;:!?]+$/g, "");
+
+  if (!value || value.startsWith("//")) return null;
+  value = normalizeFilePathSlashes(value);
+
+  if (value.startsWith("/") || WINDOWS_ABSOLUTE_RE.test(value)) {
+    return normalizeResolvedPath(value);
+  }
+  if (value.startsWith("~/")) {
+    const homeMatch = cwd?.match(/^(\/Users\/[^/]+|\/home\/[^/]+)(?:\/|$)/);
+    return homeMatch ? normalizeResolvedPath(`${homeMatch[1]}/${value.slice(2)}`) : null;
+  }
+  if (!cwd) return null;
+  return normalizeResolvedPath(`${cwd.replace(/\/+$/, "")}/${value.replace(/^\.?\//, "")}`);
+}
+
+function extractLocalImagePreviewPaths(text: string | null | undefined, cwd?: string): string[] {
+  if (!text) return [];
+  const paths: string[] = [];
+  const seen = new Set<string>();
+  const markdownImageUrls = new Set<string>();
+  for (const match of text.matchAll(/!\[[^\]]*]\(([^)]+)\)/g)) {
+    if (match[1]) markdownImageUrls.add(match[1].trim());
+  }
+
+  const add = (path: string | null) => {
+    if (!path || seen.has(path) || paths.length >= MAX_LOCAL_PREVIEW_PATHS) return;
+    seen.add(path);
+    paths.push(path);
+  };
+
+  PREVIEW_PATH_RE.lastIndex = 0;
+  for (const match of text.matchAll(PREVIEW_PATH_RE)) {
+    const raw = match[0];
+    if (/^[a-z][a-z\d+.-]*:\/\//i.test(raw) && !/^file:\/\//i.test(raw)) continue;
+    const preceding = text.slice(Math.max(0, match.index - 12), match.index);
+    if (/[A-Za-z][A-Za-z\d+.-]*:\/?$/.test(preceding) || raw.startsWith("//")) continue;
+    if (markdownImageUrls.has(raw)) continue;
+
+    const resolved = resolveLocalPreviewPath(raw, cwd);
+    if (!resolved) continue;
+    if (IMAGE_EXT_RE.test(resolved)) {
+      add(resolved);
+    } else if (PDF_EXT_RE.test(resolved)) {
+      add(resolved.replace(PDF_EXT_RE, ".png"));
+    }
+  }
+  return paths;
+}
+
+function uniqueImagePaths(paths: string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const path of paths) {
+    if (seen.has(path)) continue;
+    seen.add(path);
+    result.push(path);
+  }
+  return result;
+}
+
+function ImagePreviewGrid({ images, maxHeight = 360 }: { images: ImageContent[]; maxHeight?: number }) {
+  if (images.length === 0) return null;
+  return (
+    <div
+      style={{
+        display: "grid",
+        gridTemplateColumns: images.length === 1 ? "minmax(0, 1fr)" : "repeat(auto-fit, minmax(180px, 1fr))",
+        gap: 8,
+        minWidth: 0,
+      }}
+    >
+      {images.map((image, index) => {
+        const src = imageContentSrc(image);
+        if (!src) return null;
+        return (
+          <a
+            key={index}
+            href={src}
+            target="_blank"
+            rel="noreferrer"
+            title="Open image"
+            style={{
+              display: "block",
+              minWidth: 0,
+              border: "1px solid var(--border)",
+              borderRadius: 6,
+              overflow: "hidden",
+              background: "var(--bg)",
+            }}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={src}
+              alt=""
+              loading="lazy"
+              style={{
+                display: "block",
+                width: "100%",
+                maxHeight,
+                objectFit: "contain",
+              }}
+            />
+          </a>
+        );
+      })}
+    </div>
+  );
+}
+
+function LocalImagePathPreviewGrid({ imagePaths, maxHeight = 360 }: { imagePaths: string[]; maxHeight?: number }) {
+  const [failed, setFailed] = useState<Set<string>>(() => new Set());
+  const attemptsRef = useRef<Map<string, number>>(new Map());
+  const imagePathsKey = imagePaths.join("\0");
+
+  useEffect(() => {
+    const active = new Set(imagePaths);
+    attemptsRef.current = new Map([...attemptsRef.current].filter(([path]) => active.has(path)));
+    setFailed((prev) => {
+      const next = new Set([...prev].filter((path) => active.has(path)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [imagePaths, imagePathsKey]);
+
+  useEffect(() => {
+    const retryable = [...failed].some((path) => (attemptsRef.current.get(path) ?? 0) < 3);
+    if (!retryable) return;
+    const timer = window.setTimeout(() => {
+      setFailed((prev) => {
+        const next = new Set(prev);
+        for (const path of prev) {
+          if ((attemptsRef.current.get(path) ?? 0) < 3) next.delete(path);
+        }
+        return next;
+      });
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [failed]);
+
+  const visiblePaths = imagePaths.filter((path) => !failed.has(path));
+  if (visiblePaths.length === 0) return null;
+
+  return (
+    <div
+      style={{
+        display: "grid",
+        gridTemplateColumns: visiblePaths.length === 1 ? "minmax(0, 1fr)" : "repeat(auto-fit, minmax(180px, 1fr))",
+        gap: 8,
+        minWidth: 0,
+      }}
+    >
+      {visiblePaths.map((path) => {
+        const src = fileReadUrl(path);
+        const name = getFileName(path);
+        return (
+          <a
+            key={path}
+            href={src}
+            target="_blank"
+            rel="noreferrer"
+            title={path}
+            style={{
+              display: "block",
+              minWidth: 0,
+              border: "1px solid var(--border)",
+              borderRadius: 6,
+              overflow: "hidden",
+              background: "var(--bg)",
+            }}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={src}
+              alt={name}
+              loading="lazy"
+              onError={() => {
+                attemptsRef.current.set(path, (attemptsRef.current.get(path) ?? 0) + 1);
+                setFailed((prev) => {
+                  const next = new Set(prev);
+                  next.add(path);
+                  return next;
+                });
+              }}
+              style={{
+                display: "block",
+                width: "100%",
+                maxHeight,
+                objectFit: "contain",
+              }}
+            />
+            <div
+              style={{
+                padding: "4px 6px",
+                borderTop: "1px solid var(--border)",
+                color: "var(--text-dim)",
+                fontSize: 10,
+                fontFamily: "var(--font-mono)",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {name}
+            </div>
+          </a>
+        );
+      })}
+    </div>
+  );
+}
+
+function visibleToolResultText(text: string | null, hasImages: boolean): string | null {
+  if (!text || !hasImages) return text;
+  return text
+    .replace(/\n?\[Current model does not support images\. The image will be omitted from this request\.\]\s*/g, "")
+    .trim();
+}
+
+export function MessageView({ message, isStreaming, toolResults, modelNames, entryId, onFork, forking, onNavigate, prevAssistantEntryId, onEditContent, onSendMessage, showTimestamp, prevTimestamp, renderVisualCodeBlocks, cwd }: Props) {
   if (message.role === "user") {
     return <UserMessageView message={message as UserMessage} entryId={entryId} onFork={onFork} forking={forking} onNavigate={onNavigate} prevAssistantEntryId={prevAssistantEntryId} onEditContent={onEditContent} />;
   }
   if (message.role === "assistant") {
-    return <AssistantMessageView message={message as AssistantMessage} isStreaming={isStreaming} toolResults={toolResults} modelNames={modelNames} onSendMessage={onSendMessage} showTimestamp={showTimestamp} prevTimestamp={prevTimestamp} renderVisualCodeBlocks={renderVisualCodeBlocks} />;
+    return <AssistantMessageView message={message as AssistantMessage} isStreaming={isStreaming} toolResults={toolResults} modelNames={modelNames} onSendMessage={onSendMessage} showTimestamp={showTimestamp} prevTimestamp={prevTimestamp} renderVisualCodeBlocks={renderVisualCodeBlocks} cwd={cwd} />;
   }
   if (message.role === "toolResult") {
     // Rendered inline under its toolCall — skip standalone rendering if paired
@@ -145,16 +406,8 @@ function UserMessageView({ message, entryId, onFork, forking, onNavigate, prevAs
           {imageBlocks.length > 0 && (
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: content ? 8 : 0 }}>
               {imageBlocks.map((img, i) => {
-                // lib/types.ts ImageContent uses {source:{type,data,media_type,url}}
-                // pi-ai on-disk format uses flat {data, mimeType} — handle both
-                const flat = img as unknown as { data?: string; mimeType?: string };
-                const src = img.source
-                  ? img.source.type === "base64"
-                    ? `data:${img.source.media_type};base64,${img.source.data}`
-                    : img.source.url ?? ""
-                  : flat.data
-                    ? `data:${flat.mimeType};base64,${flat.data}`
-                    : "";
+                const src = imageContentSrc(img);
+                if (!src) return null;
                 return (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
@@ -292,6 +545,7 @@ function AssistantMessageView({
   showTimestamp,
   prevTimestamp,
   renderVisualCodeBlocks,
+  cwd,
 }: {
   message: AssistantMessage;
   isStreaming?: boolean;
@@ -301,6 +555,7 @@ function AssistantMessageView({
   showTimestamp?: boolean;
   prevTimestamp?: number;
   renderVisualCodeBlocks?: boolean;
+  cwd?: string;
 }) {
   const time = showTimestamp ? formatTime(message.timestamp) : null;
   const blocks = message.content ?? [];
@@ -460,7 +715,7 @@ function AssistantMessageView({
 
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {blocks.map((block, i) => (
-          <BlockView key={i} block={block} toolResults={toolResults} isStreaming={isStreaming} streamingDuration={streamingDurations.get(i) ?? (block.type === "thinking" ? thinkingDurationFromFile : undefined)} toolCallDurations={toolCallDurations} onSendMessage={onSendMessage} renderVisualCodeBlocks={renderVisualCodeBlocks} />
+          <BlockView key={i} block={block} toolResults={toolResults} isStreaming={isStreaming} streamingDuration={streamingDurations.get(i) ?? (block.type === "thinking" ? thinkingDurationFromFile : undefined)} toolCallDurations={toolCallDurations} onSendMessage={onSendMessage} renderVisualCodeBlocks={renderVisualCodeBlocks} cwd={cwd} />
         ))}
       </div>
 
@@ -513,9 +768,12 @@ function AssistantMessageView({
   );
 }
 
-function BlockView({ block, toolResults, isStreaming, streamingDuration, toolCallDurations, onSendMessage, renderVisualCodeBlocks }: { block: AssistantContentBlock; toolResults?: Map<string, ToolResultMessage>; isStreaming?: boolean; streamingDuration?: number; toolCallDurations?: Map<string, number>; onSendMessage?: (content: string) => void; renderVisualCodeBlocks?: boolean }) {
+function BlockView({ block, toolResults, isStreaming, streamingDuration, toolCallDurations, onSendMessage, renderVisualCodeBlocks, cwd }: { block: AssistantContentBlock; toolResults?: Map<string, ToolResultMessage>; isStreaming?: boolean; streamingDuration?: number; toolCallDurations?: Map<string, number>; onSendMessage?: (content: string) => void; renderVisualCodeBlocks?: boolean; cwd?: string }) {
   if (block.type === "text") {
-    return <TextBlock block={block as TextContent} isStreaming={isStreaming} onSendMessage={onSendMessage} renderVisualCodeBlocks={renderVisualCodeBlocks} />;
+    return <TextBlock block={block as TextContent} isStreaming={isStreaming} onSendMessage={onSendMessage} renderVisualCodeBlocks={renderVisualCodeBlocks} cwd={cwd} />;
+  }
+  if (block.type === "image") {
+    return <ImagePreviewGrid images={[block as ImageContent]} />;
   }
   if (block.type === "thinking") {
     return <ThinkingBlock block={block as ThinkingContent} duration={streamingDuration} />;
@@ -524,12 +782,12 @@ function BlockView({ block, toolResults, isStreaming, streamingDuration, toolCal
     const tc = block as ToolCallContent;
     const result = toolResults?.get(tc.toolCallId);
     const duration = toolCallDurations?.get(tc.toolCallId);
-    return <ToolCallBlock block={tc} result={result} duration={duration} />;
+    return <ToolCallBlock block={tc} result={result} duration={duration} cwd={cwd} />;
   }
   return null;
 }
 
-function TextBlock({ block, isStreaming, onSendMessage, renderVisualCodeBlocks }: { block: TextContent; isStreaming?: boolean; onSendMessage?: (content: string) => void; renderVisualCodeBlocks?: boolean }) {
+function TextBlock({ block, isStreaming, onSendMessage, renderVisualCodeBlocks, cwd }: { block: TextContent; isStreaming?: boolean; onSendMessage?: (content: string) => void; renderVisualCodeBlocks?: boolean; cwd?: string }) {
   const displayText = stripReportUpdateFences(block.text);
   const segments = parseShowWidgets(displayText);
   const hasWidgets = segments.some((s) => s.type === "widget");
@@ -546,19 +804,19 @@ function TextBlock({ block, isStreaming, onSendMessage, renderVisualCodeBlocks }
         .join("\n\n");
       return (
         <>
-          {text && <TextBlockMarkdown text={text} onSendMessage={onSendMessage} renderVisualCodeBlocks={renderVisualCodeBlocks} />}
+          {text && <TextBlockMarkdown text={text} onSendMessage={onSendMessage} renderVisualCodeBlocks={renderVisualCodeBlocks} cwd={cwd} />}
           <WidgetLoadingPlaceholder />
         </>
       );
     }
-    return <TextBlockMarkdown text={displayText} onSendMessage={onSendMessage} renderVisualCodeBlocks={renderVisualCodeBlocks} />;
+    return <TextBlockMarkdown text={displayText} onSendMessage={onSendMessage} renderVisualCodeBlocks={renderVisualCodeBlocks} cwd={cwd} />;
   }
 
   return (
     <>
       {segments.map((seg, i) =>
         seg.type === "text" ? (
-          <TextBlockMarkdown key={i} text={seg.content} onSendMessage={onSendMessage} renderVisualCodeBlocks={renderVisualCodeBlocks} />
+          <TextBlockMarkdown key={i} text={seg.content} onSendMessage={onSendMessage} renderVisualCodeBlocks={renderVisualCodeBlocks} cwd={cwd} />
         ) : (
           <WidgetRenderer
             key={i}
@@ -589,8 +847,14 @@ function ReportUpdatePlaceholder({ isStreaming }: { isStreaming?: boolean }) {
   );
 }
 
-function TextBlockMarkdown({ text, onSendMessage, renderVisualCodeBlocks }: { text: string; onSendMessage?: (content: string) => void; renderVisualCodeBlocks?: boolean }) {
-  return <MarkdownRenderer content={text} onWidgetSendMessage={onSendMessage} renderVisualCodeBlocks={renderVisualCodeBlocks} />;
+function TextBlockMarkdown({ text, onSendMessage, renderVisualCodeBlocks, cwd }: { text: string; onSendMessage?: (content: string) => void; renderVisualCodeBlocks?: boolean; cwd?: string }) {
+  const imagePaths = useMemo(() => extractLocalImagePreviewPaths(text, cwd), [cwd, text]);
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: imagePaths.length > 0 ? 8 : 0 }}>
+      <MarkdownRenderer content={text} onWidgetSendMessage={onSendMessage} renderVisualCodeBlocks={renderVisualCodeBlocks} />
+      {imagePaths.length > 0 && <LocalImagePathPreviewGrid imagePaths={imagePaths} />}
+    </div>
+  );
 }
 
 function WidgetLoadingPlaceholder() {
@@ -662,7 +926,7 @@ function ThinkingBlock({ block, duration }: { block: ThinkingContent; duration?:
 }
 
 
-function ToolCallBlock({ block, result, duration }: { block: ToolCallContent; result?: ToolResultMessage; duration?: number }) {
+function ToolCallBlock({ block, result, duration, cwd }: { block: ToolCallContent; result?: ToolResultMessage; duration?: number; cwd?: string }) {
   const [expanded, setExpanded] = useState(false);
   const inputStr = JSON.stringify(block.input, null, 2);
 
@@ -670,8 +934,15 @@ function ToolCallBlock({ block, result, duration }: { block: ToolCallContent; re
   const resultText = result
     ? result.content.filter((b): b is { type: "text"; text: string } => b.type === "text").map((b) => b.text).join("\n")
     : null;
-  const resultIsEmpty = resultText === null ? false : (resultText.trim() === "(no output)" || resultText.trim() === "");
+  const resultImages = result
+    ? result.content.filter((b): b is ImageContent => b.type === "image")
+    : [];
+  const displayResultText = visibleToolResultText(resultText, resultImages.length > 0);
+  const resultIsEmpty = displayResultText === null ? false : (displayResultText.trim() === "(no output)" || displayResultText.trim() === "");
   const isError = result?.isError ?? false;
+  const inputImagePaths = useMemo(() => extractLocalImagePreviewPaths(inputStr, cwd), [cwd, inputStr]);
+  const resultImagePaths = useMemo(() => extractLocalImagePreviewPaths(displayResultText, cwd), [cwd, displayResultText]);
+  const collapsedPathPreviews = resultImagePaths.length > 0 ? resultImagePaths : inputImagePaths;
 
   return (
     <div
@@ -715,6 +986,18 @@ function ToolCallBlock({ block, result, duration }: { block: ToolCallContent; re
         </svg>
       </button>
 
+      {!expanded && (resultImages.length > 0 || collapsedPathPreviews.length > 0) && (
+        <div
+          style={{
+            padding: "0 10px 10px",
+            background: isError ? "rgba(248,113,113,0.04)" : "rgba(34,197,94,0.02)",
+          }}
+        >
+          {resultImages.length > 0 && <ImagePreviewGrid images={resultImages} maxHeight={280} />}
+          {collapsedPathPreviews.length > 0 && <LocalImagePathPreviewGrid imagePaths={collapsedPathPreviews} maxHeight={280} />}
+        </div>
+      )}
+
       {/* ── Expanded: input args ── */}
       {expanded && (
         <pre
@@ -738,20 +1021,25 @@ function ToolCallBlock({ block, result, duration }: { block: ToolCallContent; re
       {/* ── Paired result — only shown when expanded ── */}
       {expanded && result && (
         <PairedResult
-          text={resultText ?? ""}
+          text={displayResultText ?? ""}
           isEmpty={resultIsEmpty}
           isError={isError}
+          images={resultImages}
+          imagePaths={uniqueImagePaths([...resultImagePaths, ...inputImagePaths])}
         />
       )}
     </div>
   );
 }
 
-function PairedResult({ text, isEmpty, isError }: {
+function PairedResult({ text, isEmpty, isError, images, imagePaths }: {
   text: string;
   isEmpty: boolean;
   isError: boolean;
+  images: ImageContent[];
+  imagePaths: string[];
 }) {
+  const hasText = !isEmpty || text.trim().length > 0;
   return (
     <div
       style={{
@@ -759,24 +1047,36 @@ function PairedResult({ text, isEmpty, isError }: {
         background: isError ? "rgba(248,113,113,0.04)" : "var(--bg-subtle)",
       }}
     >
-      <pre
-        style={{
-          margin: 0,
-          padding: "8px 10px",
-          color: isError ? "#f87171" : (isEmpty ? "var(--text-dim)" : "var(--text-muted)"),
-          fontSize: 12,
-          lineHeight: 1.5,
-          overflow: "auto",
-          maxHeight: 400,
-          background: "var(--bg)",
-          whiteSpace: "pre-wrap",
-          wordBreak: "break-all",
-          fontStyle: isEmpty ? "italic" : "normal",
-          opacity: isEmpty ? 0.6 : 1,
-        }}
-      >
-        {isEmpty ? "(no output)" : text}
-      </pre>
+      {images.length > 0 && (
+        <div style={{ padding: "10px 10px 0", background: "var(--bg)" }}>
+          <ImagePreviewGrid images={images} />
+        </div>
+      )}
+      {imagePaths.length > 0 && (
+        <div style={{ padding: "10px 10px 0", background: "var(--bg)" }}>
+          <LocalImagePathPreviewGrid imagePaths={imagePaths} />
+        </div>
+      )}
+      {hasText && (
+        <pre
+          style={{
+            margin: 0,
+            padding: "8px 10px",
+            color: isError ? "#f87171" : (isEmpty ? "var(--text-dim)" : "var(--text-muted)"),
+            fontSize: 12,
+            lineHeight: 1.5,
+            overflow: "auto",
+            maxHeight: 400,
+            background: "var(--bg)",
+            whiteSpace: "pre-wrap",
+            wordBreak: "break-all",
+            fontStyle: isEmpty ? "italic" : "normal",
+            opacity: isEmpty ? 0.6 : 1,
+          }}
+        >
+          {isEmpty ? "(no output)" : text}
+        </pre>
+      )}
     </div>
   );
 }

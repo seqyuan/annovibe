@@ -4,8 +4,9 @@ import { useEffect, useState } from "react";
 import { ModelsConfig } from "./ModelsConfig";
 import { SkillsConfig } from "./SkillsConfig";
 import { PlotKernelsConfig } from "./PlotKernelsConfig";
+import { ProjectsConfig } from "./ProjectsConfig";
 
-export type SettingsTab = "models" | "skills" | "generative-ui" | "plot-kernels";
+export type SettingsTab = "projects" | "models" | "skills" | "generative-ui" | "plot-kernels";
 
 interface SettingsDialogProps {
   cwd: string | null;
@@ -14,6 +15,8 @@ interface SettingsDialogProps {
   onGenerativeUIToggle: () => void;
   onClose: () => void;
   onModelsChanged?: () => void;
+  onProjectSelect?: (cwd: string) => void;
+  onProjectsChanged?: () => void;
 }
 
 interface TabItem {
@@ -76,6 +79,13 @@ function SettingsIcon() {
 }
 
 function tabIcon(id: SettingsTab) {
+  if (id === "projects") {
+    return (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M3 6.5A2.5 2.5 0 0 1 5.5 4H10l2 2.5h6.5A2.5 2.5 0 0 1 21 9v8.5A2.5 2.5 0 0 1 18.5 20h-13A2.5 2.5 0 0 1 3 17.5v-11Z" />
+      </svg>
+    );
+  }
   if (id === "models") {
     return (
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -120,10 +130,12 @@ function tabIcon(id: SettingsTab) {
 export function SettingsDialog({
   cwd,
   generativeUI,
-  initialTab = "models",
+  initialTab = "projects",
   onGenerativeUIToggle,
   onClose,
   onModelsChanged,
+  onProjectSelect,
+  onProjectsChanged,
 }: SettingsDialogProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
 
@@ -140,6 +152,7 @@ export function SettingsDialog({
   }, [onClose]);
 
   const tabs: TabItem[] = [
+    { id: "projects", label: "Project", description: cwd ? "Overview and paths" : "Add or select a project", icon: tabIcon("projects") },
     { id: "models", label: "Models", description: "~/.pi/agent/models.json", icon: tabIcon("models") },
     { id: "skills", label: "Skills", description: cwd ? "Project and global skills" : "Select a project first", disabled: !cwd, icon: tabIcon("skills") },
     { id: "generative-ui", label: "Generative UI", description: generativeUI ? "Enabled" : "Disabled", icon: tabIcon("generative-ui") },
@@ -222,6 +235,13 @@ export function SettingsDialog({
           </div>
 
           <div className="settings-dialog-panel">
+            {activeTab === "projects" && (
+              <ProjectsConfig
+                activeCwd={cwd}
+                onSelectProject={onProjectSelect}
+                onProjectsChanged={onProjectsChanged}
+              />
+            )}
             {activeTab === "models" && (
               <ModelsConfig
                 embedded

@@ -30,12 +30,18 @@ export async function GET(
     const header = sm.getHeader();
     let modified = header?.timestamp ?? new Date().toISOString();
     try { modified = statSync(filePath).mtime.toISOString(); } catch { /* use header timestamp */ }
+    const cwd = header?.cwd ?? "";
+    let cwdExists = false;
+    if (cwd) {
+      try { cwdExists = statSync(cwd).isDirectory(); } catch { cwdExists = false; }
+    }
     const allSessions = await listAllSessions();
     const parentSessionId = allSessions.find((s) => s.id === id)?.parentSessionId;
     const info = header ? {
       path: filePath,
       id: header.id,
-      cwd: header.cwd ?? "",
+      cwd,
+      cwdExists,
       name: sm.getSessionName(),
       created: header.timestamp,
       modified,

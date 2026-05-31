@@ -30,7 +30,10 @@ const kernelPlotPromptGuidelines = [
   "Use kernel_plot_run for iterative R/Python plotting when data should stay in memory across turns.",
   "Use kernel_plot_run with runtime: \"worker\" for one-shot reproducible scripts.",
   "In kernel_plot_run code, save every output under WARMPLOT_OUTPUT_DIR.",
-  "Do not rely on notebook display; explicitly save PNG, SVG, PDF, HTML, CSV, TSV, or JSON files.",
+  "Do not rely on notebook display; explicitly save PNG/JPEG/WebP previews plus any SVG, PDF, HTML, CSV, TSV, or JSON files.",
+  "When an image artifact is produced, the web chat renders the returned image inline; do not claim images cannot be displayed.",
+  "Do not use open, xdg-open, or other desktop viewers to show plots; return or reference the saved preview image path instead.",
+  "If a plot also has a PDF/SVG version, include the PNG/JPEG/WebP preview path in the final answer, not only the PDF/SVG path.",
   "After a failed kernel_plot_run, inspect stderr and rerun only the minimal corrected code.",
   "Use kernel_plot_stop when the user is done with a large object or asks to free memory.",
 ];

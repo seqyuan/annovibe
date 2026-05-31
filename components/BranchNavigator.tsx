@@ -272,7 +272,10 @@ export function BranchNavigator({ tree, activeLeafId, onLeafChange, inline, cont
       <div style={{ height: "100%", display: "flex", alignItems: "stretch" }}>
         <button
           ref={btnRef}
+          className="topbar-branches-button"
           onClick={() => onToggle ? onToggle() : setOpenInternal((v) => !v)}
+          title="Branches"
+          aria-label="Branches"
           style={{
             display: "flex",
             alignItems: "center",
@@ -294,8 +297,8 @@ export function BranchNavigator({ tree, activeLeafId, onLeafChange, inline, cont
             e.currentTarget.style.background = open ? "var(--bg-selected)" : "var(--bg-panel)";
           }}
         >
-          {branchIcon}
-          <span>Branches</span>
+          <span className="topbar-branches-icon">{branchIcon}</span>
+          <span className="topbar-branches-label">Branches</span>
         </button>
         {open && dropdownPos && (
           <div style={{
