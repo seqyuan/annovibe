@@ -36,8 +36,12 @@ export function MermaidDiagram({ chart }: Props) {
           startOnLoad: false,
           securityLevel: "strict",
           theme: isDark ? "dark" : "default",
+          suppressErrorRendering: true,
         });
-        return mermaid.render(`${idRef.current}-${Date.now()}`, source);
+        return mermaid.parse(source, { suppressErrors: true }).then((parsed) => {
+          if (!parsed) throw new Error("Invalid Mermaid syntax");
+          return mermaid.render(`${idRef.current}-${Date.now()}`, source);
+        });
       })
       .then((result) => {
         if (!cancelled) setSvg(result.svg);

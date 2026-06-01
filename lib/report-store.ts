@@ -41,6 +41,7 @@ export interface AnalysisReport {
 }
 
 export interface AnalysisReportUpdate {
+  topic?: string;
   section?: string;
   action?: "append" | "replace";
   status?: AnalysisReportSection["status"];
@@ -62,6 +63,7 @@ const SECTION_DEFS = [
 ] as const;
 
 const FILE_PATH_RE = /(?:^|[\s(["'`])((?:\.{1,2}\/|\/|~\/)?[A-Za-z0-9_.@+\-/\\]+?\.(?:csv|tsv|txt|xlsx|xls|pdf|png|jpg|jpeg|svg|html|htm|r|R|py|ipynb|qmd|md|rds|h5ad|loom|mtx|tsv\.gz|csv\.gz))(?:$|[\s)\]"'`,;:])/g;
+const OUTPUT_DIR_RE = /(?:^|[\s(["'`])((?:\.{1,2}\/|\/|~\/)?[A-Za-z0-9_.@+\-/\\]+\/)(?=\s*(?:[:：-]|[0-9]+|含|共|files?|个文件|PDFs?|PNGs?|CSVs?|TSVs?|输出|output|results?))/gim;
 const METHOD_RE = /\b(seurat|scanpy|single[- ]cell|scrna|qc|quality control|normalize|normalization|pca|umap|tsne|cluster|clustering|resolution|marker|differential expression|deg|go enrichment|kegg|reactome|pathway|cell type|annotation|doublet|batch|integration|harmony|scvi)\b/i;
 const RESULT_RE = /\b(result|found|identified|showed|observed|enriched|upregulated|downregulated|marker|cluster|cell type|figure|plot|table|significant|p\s*[<>=]|fdr|padj|logfc|auc)\b/i;
 const INTERPRET_RE = /\b(suggest|indicate|imply|consistent with|biological|interpret|likely|may reflect|supports|driven by|associated with)\b/i;
@@ -195,6 +197,20 @@ function escapeMarkdown(value: string): string {
   return value.replace(/\|/g, "\\|");
 }
 
+function normalizeTopic(value?: string): string {
+  return cleanText(value ?? "").slice(0, 120);
+}
+
+function withTopicPrefix(markdown: string, topic?: string): string {
+  const trimmed = markdown.trim();
+  if (!trimmed) return "";
+  const normalizedTopic = normalizeTopic(topic);
+  if (!normalizedTopic) return trimmed;
+  const topicHeading = `### ${normalizedTopic}`;
+  if (trimmed === topicHeading || trimmed.startsWith(`${topicHeading}\n`)) return trimmed;
+  return `${topicHeading}\n\n${trimmed}`;
+}
+
 function messageText(message: AgentMessage): string {
   const content = message.content;
   if (typeof content === "string") return cleanText(content);
@@ -237,6 +253,10 @@ function extractOutputFiles(context: SessionContext): string[] {
     for (const match of text.matchAll(FILE_PATH_RE)) {
       const filePath = match[1]?.replace(/[.,;:)]+$/, "");
       if (filePath) uniquePush(files, filePath, 30);
+    }
+    for (const match of text.matchAll(OUTPUT_DIR_RE)) {
+      const dirPath = match[1]?.replace(/[.,;:)]+$/, "");
+      if (dirPath) uniquePush(files, dirPath, 30);
     }
   }
   return files;
@@ -283,7 +303,7 @@ function bullets(items: string[], empty = "_No curated content yet._"): string {
 function outputTable(files: string[]): string {
   if (files.length === 0) return "";
   return [
-    "| File | Notes |",
+    "| File or Directory | Notes |",
     "| --- | --- |",
     ...files.map((file) => `| \`${escapeMarkdown(file)}\` | Detected from session output. |`),
   ].join("\n");
@@ -339,7 +359,7 @@ function normalizeSources(sources: AnalysisReportUpdate["sources"]): AnalysisRep
 
 export function applyReportUpdate(report: AnalysisReport, update: AnalysisReportUpdate, updateKey?: string): AnalysisReport {
   const sectionId = normalizeSectionId(update.section);
-  const markdown = typeof update.markdown === "string" ? update.markdown.trim() : "";
+  const markdown = typeof update.markdown === "string" ? withTopicPrefix(update.markdown, update.topic) : "";
   if (!sectionId || !markdown) return report;
   const dedupeKey = updateKey ? stableHash(updateKey) : null;
   if (dedupeKey && report.appliedUpdateKeys?.includes(dedupeKey)) return report;
@@ -395,6 +415,7 @@ export function generateReportFromSession(input: {
   report: AnalysisReport;
   context: SessionContext;
   sessionTitle?: string;
+  topic?: string;
 }): AnalysisReport {
   const report = {
     ...input.report,
@@ -425,11 +446,45 @@ export function generateReportFromSession(input: {
   const objective = firstAnalysisUserText(input.context) || firstUserText(input.context);
   const files = extractOutputFiles(input.context);
   const signals = collectSessionSignals(input.context);
+  const topic = input.topic ?? (objective ? cleanText(objective).slice(0, 80) : "");
+
+  if (input.topic) {
+    let nextReport: AnalysisReport = report;
+    const addTopicUpdate = (section: string, markdown: string, sources: AnalysisReportSource[] = []) => {
+      const cleaned = markdown.trim();
+      if (!cleaned) return;
+      nextReport = applyReportUpdate(nextReport, {
+        topic,
+        section,
+        action: "append",
+        status: "draft",
+        markdown: cleaned,
+        sources,
+        note: `Added current-topic summary for ${topic}.`,
+      }, `${report.sessionId}:${topic}:${section}:${stableHash(cleaned)}`);
+    };
+
+    addTopicUpdate("objective", objective ? `- ${objective}` : "", objective ? [source] : []);
+    addTopicUpdate("input_data", files.length > 0
+      ? [
+          "Detected data or result paths mentioned in this topic:",
+          "",
+          outputTable(files.slice(0, 12)),
+        ].join("\n")
+      : "", files.length > 0 ? [source] : []);
+    addTopicUpdate("methods", signals.methods.length > 0 ? bullets(signals.methods) : "", signals.methods.length > 0 ? [source] : []);
+    addTopicUpdate("quality_control", signals.qc.length > 0 ? bullets(signals.qc) : "", signals.qc.length > 0 ? [source] : []);
+    addTopicUpdate("results", signals.results.length > 0 ? bullets(signals.results) : "", signals.results.length > 0 ? [source] : []);
+    addTopicUpdate("interpretation", signals.interpretation.length > 0 ? bullets(signals.interpretation) : "", signals.interpretation.length > 0 ? [source] : []);
+    addTopicUpdate("outputs", files.length > 0 ? outputTable(files) : "", files.length > 0 ? [source] : []);
+    addTopicUpdate("reproducibility", signals.reproducibility.length > 0 ? bullets(signals.reproducibility) : "", signals.reproducibility.length > 0 ? [source] : []);
+    return nextReport;
+  }
 
   updateSection(
     report,
     "objective",
-    objective ? `- ${objective}` : "",
+    objective ? withTopicPrefix(`- ${objective}`, topic) : "",
     objective ? "draft" : "draft",
     objective ? [source] : []
   );
@@ -437,21 +492,21 @@ export function generateReportFromSession(input: {
     report,
     "input_data",
     files.length > 0
-      ? [
+      ? withTopicPrefix([
           "Detected data or result paths mentioned in this session:",
           "",
           outputTable(files.slice(0, 12)),
-        ].join("\n")
+        ].join("\n"), topic)
       : "",
     files.length > 0 ? "draft" : "draft",
     files.length > 0 ? [source] : []
   );
-  updateSection(report, "methods", signals.methods.length > 0 ? bullets(signals.methods) : "", signals.methods.length > 0 ? "draft" : "draft", signals.methods.length > 0 ? [source] : []);
-  updateSection(report, "quality_control", signals.qc.length > 0 ? bullets(signals.qc) : "", signals.qc.length > 0 ? "draft" : "draft", signals.qc.length > 0 ? [source] : []);
-  updateSection(report, "results", signals.results.length > 0 ? bullets(signals.results) : "", signals.results.length > 0 ? "draft" : "draft", signals.results.length > 0 ? [source] : []);
-  updateSection(report, "interpretation", signals.interpretation.length > 0 ? bullets(signals.interpretation) : "", signals.interpretation.length > 0 ? "draft" : "draft", signals.interpretation.length > 0 ? [source] : []);
-  updateSection(report, "outputs", outputTable(files), files.length > 0 ? "draft" : "draft", files.length > 0 ? [source] : []);
-  updateSection(report, "reproducibility", signals.reproducibility.length > 0 ? bullets(signals.reproducibility) : "", signals.reproducibility.length > 0 ? "draft" : "draft", signals.reproducibility.length > 0 ? [source] : []);
+  updateSection(report, "methods", signals.methods.length > 0 ? withTopicPrefix(bullets(signals.methods), topic) : "", signals.methods.length > 0 ? "draft" : "draft", signals.methods.length > 0 ? [source] : []);
+  updateSection(report, "quality_control", signals.qc.length > 0 ? withTopicPrefix(bullets(signals.qc), topic) : "", signals.qc.length > 0 ? "draft" : "draft", signals.qc.length > 0 ? [source] : []);
+  updateSection(report, "results", signals.results.length > 0 ? withTopicPrefix(bullets(signals.results), topic) : "", signals.results.length > 0 ? "draft" : "draft", signals.results.length > 0 ? [source] : []);
+  updateSection(report, "interpretation", signals.interpretation.length > 0 ? withTopicPrefix(bullets(signals.interpretation), topic) : "", signals.interpretation.length > 0 ? "draft" : "draft", signals.interpretation.length > 0 ? [source] : []);
+  updateSection(report, "outputs", files.length > 0 ? withTopicPrefix(outputTable(files), topic) : "", files.length > 0 ? "draft" : "draft", files.length > 0 ? [source] : []);
+  updateSection(report, "reproducibility", signals.reproducibility.length > 0 ? withTopicPrefix(bullets(signals.reproducibility), topic) : "", signals.reproducibility.length > 0 ? "draft" : "draft", signals.reproducibility.length > 0 ? [source] : []);
 
   if (hasReportSectionContent(report.sections)) {
     report.sources = [source];

@@ -27,6 +27,23 @@ export interface AgentEvent {
 }
 
 type EventListener = (event: AgentEvent) => void;
+type BusyOperation = "prompt" | "steer" | "follow_up" | "compact";
+
+export interface RuntimeSessionStatus {
+  sessionId: string;
+  sessionFile: string;
+  busy: boolean;
+  operations: BusyOperation[];
+  isStreaming: boolean;
+  isCompacting: boolean;
+}
+
+export interface RuntimeStatus {
+  busy: boolean;
+  activeSessions: number;
+  busySessions: RuntimeSessionStatus[];
+  sessions: RuntimeSessionStatus[];
+}
 
 // ============================================================================
 // AgentSessionWrapper
@@ -38,6 +55,7 @@ export class AgentSessionWrapper {
   private unsubscribe: (() => void) | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private onDestroyCallback: (() => void) | null = null;
+  private busyOperations = new Set<BusyOperation>();
   private _alive = true;
 
   constructor(
@@ -57,6 +75,21 @@ export class AgentSessionWrapper {
     return this._alive;
   }
 
+  isBusy(): boolean {
+    return this.busyOperations.size > 0 || this.inner.isStreaming || this.inner.isCompacting;
+  }
+
+  getRuntimeStatus(): RuntimeSessionStatus {
+    return {
+      sessionId: this.sessionId,
+      sessionFile: this.sessionFile,
+      busy: this.isBusy(),
+      operations: [...this.busyOperations],
+      isStreaming: this.inner.isStreaming,
+      isCompacting: this.inner.isCompacting,
+    };
+  }
+
   start(): void {
     this.unsubscribe = this.inner.subscribe((event: AgentEvent) => {
       this.resetIdleTimer();
@@ -67,7 +100,13 @@ export class AgentSessionWrapper {
 
   private resetIdleTimer(): void {
     if (this.idleTimer) clearTimeout(this.idleTimer);
-    this.idleTimer = setTimeout(() => this.destroy(), 10 * 60 * 1000);
+    this.idleTimer = setTimeout(() => {
+      if (this.isBusy()) {
+        this.resetIdleTimer();
+        return;
+      }
+      this.destroy();
+    }, 10 * 60 * 1000);
   }
 
   onEvent(listener: EventListener): () => void {
@@ -91,7 +130,7 @@ export class AgentSessionWrapper {
         this.preparePromptContext(command.message as string);
         // Fire and forget — events come via subscribe
         const promptImages = command.images as Array<{ type: "image"; data: string; mimeType: string }> | undefined;
-        this.inner.prompt(command.message as string, promptImages?.length ? { images: promptImages } : undefined).catch(() => {});
+        this.trackBusy("prompt", this.inner.prompt(command.message as string, promptImages?.length ? { images: promptImages } : undefined)).catch(() => {});
         return null;
       }
 
@@ -198,7 +237,7 @@ export class AgentSessionWrapper {
         if (historyEnd <= boundaryStart) {
           throw new Error("Conversation too short to compact");
         }
-        const result = await this.inner.compact(command.customInstructions as string | undefined);
+        const result = await this.trackBusy("compact", this.inner.compact(command.customInstructions as string | undefined));
         return result;
       }
 
@@ -210,14 +249,14 @@ export class AgentSessionWrapper {
       case "steer": {
         this.preparePromptContext(command.message as string);
         const steerImages = command.images as Array<{ type: "image"; data: string; mimeType: string }> | undefined;
-        await this.inner.steer(command.message as string, steerImages?.length ? steerImages : undefined);
+        await this.trackBusy("steer", this.inner.steer(command.message as string, steerImages?.length ? steerImages : undefined));
         return null;
       }
 
       case "follow_up": {
         this.preparePromptContext(command.message as string);
         const followImages = command.images as Array<{ type: "image"; data: string; mimeType: string }> | undefined;
-        await this.inner.followUp(command.message as string, followImages?.length ? followImages : undefined);
+        await this.trackBusy("follow_up", this.inner.followUp(command.message as string, followImages?.length ? followImages : undefined));
         return null;
       }
 
@@ -263,6 +302,17 @@ export class AgentSessionWrapper {
 
   private preparePromptContext(message: string): void {
     this.applyRuntimePrompts(message);
+  }
+
+  private async trackBusy<T>(operation: BusyOperation, promise: Promise<T>): Promise<T> {
+    this.busyOperations.add(operation);
+    this.resetIdleTimer();
+    try {
+      return await promise;
+    } finally {
+      this.busyOperations.delete(operation);
+      this.resetIdleTimer();
+    }
   }
 
   private applyRuntimePrompts(message?: string): void {
@@ -382,6 +432,19 @@ function getLocks(): Map<string, Promise<{ session: AgentSessionWrapper; realSes
 
 export function getRpcSession(sessionId: string): AgentSessionWrapper | undefined {
   return getRegistry().get(sessionId);
+}
+
+export function getRuntimeStatus(): RuntimeStatus {
+  const sessions = [...getRegistry().values()]
+    .filter((session) => session.isAlive())
+    .map((session) => session.getRuntimeStatus());
+  const busySessions = sessions.filter((session) => session.busy);
+  return {
+    busy: busySessions.length > 0,
+    activeSessions: sessions.length,
+    busySessions,
+    sessions,
+  };
 }
 
 /**

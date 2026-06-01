@@ -79,7 +79,7 @@ export async function POST(
 ) {
   const { id } = await params;
   try {
-    const body = await req.json().catch(() => ({})) as { action?: string; update?: AnalysisReportUpdate; updateKey?: string };
+    const body = await req.json().catch(() => ({})) as { action?: string; update?: AnalysisReportUpdate; updateKey?: string; leafId?: string | null; topic?: string };
     const { sm, title, report } = await loadSession(id);
     const action = body.action ?? "generate";
     if (action === "apply_update") {
@@ -95,8 +95,8 @@ export async function POST(
     }
 
     const entries = sm.getEntries() as never;
-    const context = buildSessionContext(entries, sm.getLeafId());
-    const generated = generateReportFromSession({ report, context, sessionTitle: title });
+    const context = buildSessionContext(entries, body.leafId === undefined ? sm.getLeafId() : body.leafId);
+    const generated = generateReportFromSession({ report, context, sessionTitle: title, topic: body.topic });
     const saved = writeReport(generated);
     return NextResponse.json({ report: saved });
   } catch (error) {

@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { DocumentToolbar } from "./DocumentToolbar";
 
-// Dynamic import for pdfjs-dist to avoid SSR issues with canvas
+// Dynamic import for pdfjs-dist to avoid SSR issues with canvas.
+// Use the legacy bundle because the modern PDF.js worker requires newer
+// browser APIs such as Uint8Array.prototype.toHex().
 let pdfjsLib: typeof import("pdfjs-dist") | null = null;
 
 interface Props {
@@ -83,9 +85,9 @@ export function PdfViewer({ arrayBuffer, fileName }: Props) {
 
       try {
         if (!pdfjsLib) {
-          pdfjsLib = await import("pdfjs-dist");
+          pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs") as typeof import("pdfjs-dist");
           pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-            "pdfjs-dist/build/pdf.worker.min.mjs",
+            "pdfjs-dist/legacy/build/pdf.worker.min.mjs",
             import.meta.url
           ).toString();
         }

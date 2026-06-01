@@ -33,6 +33,8 @@ PORT=8080 annovibe            # 也支持环境变量
 ANNOVIBE_PASSWORD=xxx annovibe # 环境变量设置密码
 ```
 
+后台服务默认会在检测到已安装版本变化后，等待当前 agent 运行空闲，然后自动优雅重启到新版本。可设置 `ANNOVIBE_AUTO_RESTART=0` 关闭。
+
 ## 功能介绍
 
 - **密码保护** — 可选密码认证（bcrypt 哈希），类似 Jupyter。`annovibe passwd` 管理。

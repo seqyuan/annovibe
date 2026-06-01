@@ -54,6 +54,10 @@ const TYPEWRITER_PHRASES = [
   "find the next analysis step.",
 ];
 
+const BIO_ANALYSIS_RE = /\b(seurat|scanpy|single[- ]cell|scrna|sc[- ]rna|rna[- ]seq|transcriptom|gene|genes|marker|cell type|cluster|clustering|umap|tsne|pca|qc|mitochondrial|percent\.mt|nfeature|ncount|deg|differential expression|go enrichment|kegg|reactome|pathway|gsea|volcano|heatmap|h5ad|rds|loom|mtx|fastq|bam|vcf|counts?|expression|annotation|doublet|batch|integration|harmony|scvi)\b|生信|单细胞|转录组|基因|表达矩阵|差异表达|富集|通路|聚类|细胞类型|细胞注释|质控|线粒体|标记基因|火山图|热图/i;
+const OUTPUT_SUMMARY_RE = /(?:^|[\s(["'`])(?:\.{1,2}\/|\/|~\/)?[A-Za-z0-9_.@+\-/\\]+\/\s*(?:[:：-]|[0-9]+|含|共|files?|个文件|PDFs?|PNGs?|输出|output|results?)/im;
+const FILE_OUTPUT_RE = /\.(?:csv|tsv|xlsx|xls|pdf|png|jpg|jpeg|svg|html|r|R|py|rds|h5ad|loom|mtx|tsv\.gz|csv\.gz)\b/i;
+
 interface VersionStatus {
   current: string;
   latest: string | null;
@@ -95,10 +99,44 @@ function Typewriter({ phrases }: { phrases: string[] }) {
   );
 }
 
+function getMessageText(message: AgentMessage): string {
+  const content = message.content;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.map((block) => {
+    if (block.type === "text") return block.text;
+    if (block.type === "toolCall") return `${block.toolName} ${JSON.stringify(block.input)}`;
+    return "";
+  }).join("\n");
+}
+
+function getLastUserTopic(messages: AgentMessage[]): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role !== "user") continue;
+    const text = getMessageText(messages[i]).replace(/\s+/g, " ").trim();
+    if (text) return text.slice(0, 90);
+  }
+  return "Current bioinformatics analysis";
+}
+
+function getCurrentTurnMessages(messages: AgentMessage[]): AgentMessage[] {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === "user") return messages.slice(i);
+  }
+  return messages;
+}
+
+function shouldGenerateAnalysisReport(messages: AgentMessage[]): boolean {
+  if (messages.length === 0) return false;
+  const text = messages.map(getMessageText).join("\n");
+  if (!BIO_ANALYSIS_RE.test(text)) return false;
+  return FILE_OUTPUT_RE.test(text) || OUTPUT_SUMMARY_RE.test(text) || /\b(saved|wrote|created|exported|generated|output|result)\b|输出|生成|保存|文件/.test(text);
+}
+
 export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked, modelsRefreshKey, chatInputRef, onBranchDataChange, onSystemPromptChange, onSessionStatsChange, onContextUsageChange, onReportUpdated, generativeUI }: Props) {
   const {
     data, loading, error, messages, entryIds, streamState,
-    agentRunning, modelNames, modelList, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, thinkingLevel,
+    activeLeafId, agentRunning, modelNames, modelList, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, thinkingLevel,
     retryInfo, contextUsage, forkingEntryId,
     isCompacting, compactError, displayModel: displayModelValue, sessionStats,
     agentPhase, agentError,
@@ -175,9 +213,11 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
   const visibleMessages = messages.filter((m) => m.role === "user" || m.role === "assistant");
   const messageRefs = useMessageRefs(visibleMessages.length);
   const appliedReportUpdatesRef = useRef<Set<string>>(new Set());
+  const generatedReportTopicsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     appliedReportUpdatesRef.current.clear();
+    generatedReportTopicsRef.current.clear();
   }, [session?.id]);
 
   useEffect(() => {
@@ -208,6 +248,34 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
         });
     }
   }, [agentRunning, messages, onReportUpdated, session?.id, streamState.isStreaming]);
+
+  useEffect(() => {
+    if (!session?.id || agentRunning || streamState.isStreaming) return;
+    const currentTurnMessages = getCurrentTurnMessages(messages);
+    const assistantText = currentTurnMessages
+      .filter((message) => message.role === "assistant")
+      .map(getMessageText)
+      .join("\n");
+    if (parseReportUpdates(assistantText).length > 0) return;
+    if (!shouldGenerateAnalysisReport(currentTurnMessages)) return;
+
+    const topic = getLastUserTopic(messages);
+    const key = `${session.id}:${activeLeafId ?? "latest"}:${topic}`;
+    if (generatedReportTopicsRef.current.has(key)) return;
+    generatedReportTopicsRef.current.add(key);
+    fetch(`/api/reports/${encodeURIComponent(session.id)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "generate", leafId: activeLeafId, topic }),
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        onReportUpdated?.();
+      })
+      .catch(() => {
+        generatedReportTopicsRef.current.delete(key);
+      });
+  }, [activeLeafId, agentRunning, messages, onReportUpdated, session?.id, streamState.isStreaming]);
 
   const isEmptyNew = isNew && messages.length === 0 && !streamState.isStreaming && !agentRunning;
 

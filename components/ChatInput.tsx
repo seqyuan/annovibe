@@ -175,9 +175,9 @@ function decodeXmlText(value: string): string {
 }
 
 async function extractPdfText(arrayBuffer: ArrayBuffer): Promise<string> {
-  const pdfjsLib = await import("pdfjs-dist");
+  const pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs") as typeof import("pdfjs-dist");
   pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-    "pdfjs-dist/build/pdf.worker.min.mjs",
+    "pdfjs-dist/legacy/build/pdf.worker.min.mjs",
     import.meta.url
   ).toString();
   const doc = await pdfjsLib.getDocument({ data: arrayBuffer.slice(0) }).promise;

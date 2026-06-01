@@ -24,6 +24,16 @@ interface Props {
 
 const SESSION_TRUNCATE_LIMIT = 10;
 
+async function getResponseError(label: string, res: Response): Promise<string> {
+  const fallback = `${label}: HTTP ${res.status}`;
+  try {
+    const data = await res.json() as { error?: unknown };
+    return typeof data.error === "string" && data.error ? `${label}: ${data.error}` : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 function formatRelativeTime(dateStr: string): string {
   const date = new Date(dateStr);
   const now = new Date();
@@ -231,8 +241,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         fetch("/api/sessions"),
         fetch("/api/projects"),
       ]);
-      if (!sessionsRes.ok) throw new Error(`HTTP ${sessionsRes.status}`);
-      if (!projectsRes.ok) throw new Error(`HTTP ${projectsRes.status}`);
+      if (!sessionsRes.ok) throw new Error(await getResponseError("sessions", sessionsRes));
+      if (!projectsRes.ok) throw new Error(await getResponseError("projects", projectsRes));
       const sessionsData = await sessionsRes.json() as { sessions: SessionInfo[] };
       const projectsData = await projectsRes.json() as { projects: ProjectInfo[] };
       setAllSessions(sessionsData.sessions);

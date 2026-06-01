@@ -26,6 +26,7 @@ function parseUpdate(rawJson: string): AnalysisReportUpdate | null {
     const parsed = JSON.parse(rawJson) as unknown;
     if (!isRecord(parsed)) return null;
     return {
+      topic: typeof parsed.topic === "string" ? parsed.topic : undefined,
       section: typeof parsed.section === "string" ? parsed.section : undefined,
       action: normalizeAction(parsed.action),
       status: normalizeStatus(parsed.status),

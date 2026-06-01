@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.14
+
+### Improvements
+- Added idle-aware auto-restart for managed AnnoVibe servers after package updates.
+- Improved bioinformatics analysis reporting so completed analysis runs create topic-scoped Report updates, including large PDF/result directories.
+- Prefer generated UI widgets over Mermaid for diagrams unless raw Mermaid/source output is explicitly requested.
+
+### Fixes
+- Fixed PDF.js compatibility in browsers missing `Uint8Array.prototype.toHex`.
+- Prevented Mermaid syntax errors from flooding or crashing the chat UI.
+- Added clearer sidebar API error messages and ignored local `.pi/` workspace data.
+
 ## 0.8.12
 
 ### Changes
