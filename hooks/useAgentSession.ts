@@ -417,10 +417,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           firstMessage: message,
         });
       } else if (session) {
+        const { PRESET_NONE, PRESET_DEFAULT, PRESET_FULL, PRESET_FULL_PLOT } = await import("@/components/ToolPanel");
+        const toolNames = toolPreset === "none" ? PRESET_NONE : toolPreset === "default" ? PRESET_DEFAULT : toolPreset === "full-plot" ? PRESET_FULL_PLOT : PRESET_FULL;
         connectEvents(session.id);
         await sendAgentCommand(session.id, {
           type: "prompt",
           message: fullMessage,
+          toolNames,
           ...(piImages?.length ? { images: piImages } : {}),
         });
       }

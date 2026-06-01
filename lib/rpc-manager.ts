@@ -28,6 +28,7 @@ export interface AgentEvent {
 
 type EventListener = (event: AgentEvent) => void;
 type BusyOperation = "prompt" | "steer" | "follow_up" | "compact";
+const DEFAULT_ACTIVE_TOOL_NAMES = ["bash", "read", "edit", "write", "grep", "find", "ls"];
 
 export interface RuntimeSessionStatus {
   sessionId: string;
@@ -127,6 +128,10 @@ export class AgentSessionWrapper {
 
     switch (type) {
       case "prompt": {
+        if (Array.isArray(command.toolNames)) {
+          const toolNames = command.toolNames.filter((name): name is string => typeof name === "string");
+          this.inner.setActiveToolsByName(toolNames);
+        }
         this.preparePromptContext(command.message as string);
         // Fire and forget — events come via subscribe
         const promptImages = command.images as Array<{ type: "image"; data: string; mimeType: string }> | undefined;
@@ -474,15 +479,6 @@ export async function startRpcSession(
       ? SessionManager.open(sessionFile, undefined)
       : SessionManager.create(cwd, undefined);
 
-    // Determine which tools to pass based on requested toolNames.
-    // Since v0.68.0, createAgentSession expects string[] tool names instead of Tool[] instances.
-    // Pass all built-in coding tool names by default; for "all off", pass empty array.
-    const allCodingToolNames = ["read", "bash", "edit", "write", "grep", "find", "ls"];
-    let toolsOption: string[] | undefined;
-    if (toolNames !== undefined) {
-      toolsOption = toolNames.length === 0 ? [] : allCodingToolNames;
-    }
-
     const settingsManager = SettingsManager.create(cwd, agentDir);
     const plotPackageRoot = resolvePackageRoot("@seqyuan/pi-kernel-plot");
     const resourceLoader = new DefaultResourceLoader({
@@ -500,7 +496,7 @@ export async function startRpcSession(
       sessionManager,
       settingsManager,
       resourceLoader,
-      ...(toolsOption !== undefined ? { tools: toolsOption } : {}),
+      tools: toolNames ?? DEFAULT_ACTIVE_TOOL_NAMES,
     });
 
     const settings = readAnnoVibeSettings();

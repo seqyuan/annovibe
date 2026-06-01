@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.15
+
+### Fixes
+- Fixed Plot tool preset activation so new sessions actually allow `kernel_plot_*` tools.
+- Kept Plot mode synced on existing sessions after idle wrapper recreation or later prompts.
+- Prevented Plot mode from being implicitly enabled when restoring ordinary sessions.
+
 ## 0.8.14
 
 ### Improvements
