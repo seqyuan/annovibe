@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.17
+
+### Improvements
+- Added streaming progress updates and cancel support for skill installs.
+- Made `npx skills` invocation non-interactive and increased the install timeout for slow GitHub clones.
+- Improved skill install error cleanup so spinner control codes and npm first-run warnings do not obscure the real failure.
+- Fixed the npm publish workflow package name after the AnnoVibe rename.
+
 ## 0.8.16
 
 ### Improvements

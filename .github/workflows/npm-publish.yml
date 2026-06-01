@@ -6,7 +6,7 @@ on:
       - "v*"
 
 env:
-  PIDEX_NPM_PACKAGE: "@seqyuan/pidex"
+  ANNOVIBE_NPM_PACKAGE: "@seqyuan/annovibe"
 
 jobs:
   publish:
@@ -72,9 +72,9 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           echo "//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}" > ~/.npmrc
-          if npm view "$PIDEX_NPM_PACKAGE@${{ steps.package.outputs.version }}" version >/dev/null 2>&1; then
+          if npm view "$ANNOVIBE_NPM_PACKAGE@${{ steps.package.outputs.version }}" version >/dev/null 2>&1; then
             echo "Package already published, setting access to public..."
-            npm access set status=public "$PIDEX_NPM_PACKAGE"
+            npm access set status=public "$ANNOVIBE_NPM_PACKAGE"
           else
             npm publish --access public
           fi

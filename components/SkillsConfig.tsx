@@ -15,6 +15,14 @@ interface Skill {
   };
 }
 
+interface InstallStreamEvent {
+  type?: "progress" | "done" | "error";
+  stage?: string;
+  line?: string;
+  success?: boolean;
+  error?: string;
+}
+
 function shortenPath(p: string): string {
   // Match common home dir patterns: /Users/xxx, /home/xxx
   return p.replace(/^\/(?:Users|home)\/[^/]+/, "~");
@@ -192,12 +200,21 @@ function AddSkillPanel({
   const [searchError, setSearchError] = useState<string | null>(null);
   const [installing, setInstalling] = useState<string | null>(null);
   const [installError, setInstallError] = useState<string | null>(null);
+  const [installStage, setInstallStage] = useState<string | null>(null);
+  const [installLog, setInstallLog] = useState<string[]>([]);
   const [installedPkgs, setInstalledPkgs] = useState<Set<string>>(new Set());
   const [scope, setScope] = useState<"global" | "project">("global");
   const inputRef = useRef<HTMLInputElement>(null);
+  const installAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     inputRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      installAbortRef.current?.abort();
+    };
   }, []);
 
   const search = useCallback(async (q: string) => {
@@ -230,29 +247,85 @@ function AddSkillPanel({
 
   const install = useCallback(
     async (pkg: string) => {
+      const controller = new AbortController();
+      installAbortRef.current = controller;
       setInstalling(pkg);
       setInstallError(null);
+      setInstallStage("Starting installer");
+      setInstallLog(["Starting installer"]);
       try {
         const res = await fetch("/api/skills/install", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ package: pkg, scope, cwd }),
+          body: JSON.stringify({ package: pkg, scope, cwd, stream: true }),
+          signal: controller.signal,
         });
-        const d = (await res.json()) as { success?: boolean; error?: string };
-        if (!res.ok || d.error) {
-          setInstallError(d.error ?? `HTTP ${res.status}`);
+
+        if (!res.ok || !res.body) {
+          const d = (await res.json().catch(() => null)) as { error?: string } | null;
+          setInstallError(d?.error ?? `HTTP ${res.status}`);
           return;
         }
-        setInstalledPkgs((prev) => new Set(prev).add(pkg));
-        onInstalled();
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let installed = false;
+
+        const handleEvent = (event: InstallStreamEvent) => {
+          if (event.type === "progress") {
+            if (event.stage) setInstallStage(event.stage);
+            if (event.line) {
+              setInstallLog((prev) => {
+                const next = prev.at(-1) === event.line ? prev : [...prev, event.line!];
+                return next.slice(-8);
+              });
+            }
+          } else if (event.type === "done" && event.success) {
+            installed = true;
+            setInstallStage("Installed");
+            setInstallLog((prev) => [...prev, "Installed"].slice(-8));
+          } else if (event.type === "error") {
+            setInstallError(event.error ?? "Install failed");
+          }
+        };
+
+        while (true) {
+          const { value, done } = await reader.read();
+          buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() ?? "";
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            handleEvent(JSON.parse(line) as InstallStreamEvent);
+          }
+          if (done) break;
+        }
+
+        if (buffer.trim()) handleEvent(JSON.parse(buffer) as InstallStreamEvent);
+
+        if (installed) {
+          setInstalledPkgs((prev) => new Set(prev).add(pkg));
+          onInstalled();
+        }
       } catch (e) {
-        setInstallError(String(e));
+        if (controller.signal.aborted) {
+          setInstallStage("Canceled");
+          setInstallLog((prev) => [...prev, "Canceled"].slice(-8));
+        } else {
+          setInstallError(String(e));
+        }
       } finally {
+        if (installAbortRef.current === controller) installAbortRef.current = null;
         setInstalling(null);
       }
     },
     [onInstalled, scope, cwd],
   );
+
+  const cancelInstall = useCallback(() => {
+    installAbortRef.current?.abort();
+  }, []);
 
   const installPath =
     scope === "global"
@@ -370,6 +443,98 @@ function AddSkillPanel({
             {installError}
           </div>
         )}
+        {installing && (
+          <div
+            style={{
+              border: "1px solid var(--border)",
+              borderRadius: 6,
+              background: "var(--bg-panel)",
+              padding: 10,
+              display: "flex",
+              flexDirection: "column",
+              gap: 8,
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 10,
+              }}
+            >
+              <div
+                style={{
+                  width: 10,
+                  height: 10,
+                  borderRadius: "50%",
+                  border: "2px solid var(--border)",
+                  borderTopColor: "var(--accent)",
+                  animation: "spin 0.8s linear infinite",
+                  flexShrink: 0,
+                }}
+              />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 600,
+                    color: "var(--text)",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {installStage ?? "Installing"}
+                </div>
+                <div
+                  style={{
+                    fontFamily: "var(--font-mono)",
+                    fontSize: 11,
+                    color: "var(--text-dim)",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {installing}
+                </div>
+              </div>
+              <button
+                onClick={cancelInstall}
+                style={{
+                  padding: "4px 9px",
+                  fontSize: 12,
+                  borderRadius: 5,
+                  border: "1px solid var(--border)",
+                  background: "none",
+                  color: "var(--text-muted)",
+                  cursor: "pointer",
+                  flexShrink: 0,
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+            {installLog.length > 0 && (
+              <div
+                style={{
+                  maxHeight: 120,
+                  overflow: "auto",
+                  fontFamily: "var(--font-mono)",
+                  fontSize: 11,
+                  lineHeight: 1.6,
+                  color: "var(--text-dim)",
+                  borderTop: "1px solid var(--border)",
+                  paddingTop: 8,
+                }}
+              >
+                {installLog.map((line, index) => (
+                  <div key={`${index}-${line}`}>{line}</div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* ── Results list ── */}
@@ -449,10 +614,11 @@ function AddSkillPanel({
                   </div>
                 </div>
                 <button
-                  onClick={() =>
-                    !isInstalled && !isInstalling && install(r.package)
-                  }
-                  disabled={isInstalled || isInstalling || installing !== null}
+                  onClick={() => {
+                    if (isInstalling) cancelInstall();
+                    else if (!isInstalled && installing === null) install(r.package);
+                  }}
+                  disabled={isInstalled || (installing !== null && !isInstalling)}
                   style={{
                     flexShrink: 0,
                     padding: "5px 14px",
@@ -461,14 +627,18 @@ function AddSkillPanel({
                     borderRadius: 5,
                     border: "1px solid var(--border)",
                     cursor:
-                      isInstalled || isInstalling || installing !== null
+                      isInstalled || (installing !== null && !isInstalling)
                         ? "not-allowed"
                         : "pointer",
-                    background: isInstalled ? "rgba(34,197,94,0.1)" : "none",
+                    background: isInstalled
+                      ? "rgba(34,197,94,0.1)"
+                      : isInstalling
+                        ? "rgba(248,113,113,0.08)"
+                        : "none",
                     color: isInstalled
                       ? "#16a34a"
                       : isInstalling
-                        ? "var(--accent)"
+                        ? "#f87171"
                         : "var(--text-muted)",
                     transition: "color 0.12s",
                   }}
@@ -476,7 +646,7 @@ function AddSkillPanel({
                   {isInstalled
                     ? "✓ Installed"
                     : isInstalling
-                      ? "Installing…"
+                      ? "Cancel"
                       : "Install"}
                 </button>
               </div>

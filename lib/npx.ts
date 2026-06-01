@@ -1,4 +1,4 @@
-import { execFile } from "child_process";
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from "child_process";
 import { promisify } from "util";
 import { existsSync } from "fs";
 import { dirname, join } from "path";
@@ -38,6 +38,13 @@ export interface RunNpxOptions {
   timeout?: number;
   cwd?: string;
   env?: NodeJS.ProcessEnv;
+  maxBuffer?: number;
+}
+
+export interface SpawnNpxOptions {
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  detached?: boolean;
 }
 
 export interface RunNpxResult {
@@ -45,18 +52,36 @@ export interface RunNpxResult {
   stderr: string;
 }
 
+function getNpxCommand(args: string[]): { command: string; commandArgs: string[] } {
+  const npxCli = findNpxCli();
+  return npxCli
+    ? { command: execPath, commandArgs: [npxCli, ...args] }
+    : { command: "npx", commandArgs: args };
+}
+
 /**
  * Cross-platform wrapper for invoking `npx <args>` without ever using a
  * shell, so user-controlled arguments are never interpreted as shell syntax.
  */
 export async function runNpx(args: string[], opts: RunNpxOptions = {}): Promise<RunNpxResult> {
-  const npxCli = findNpxCli();
-  const { command, commandArgs } = npxCli
-    ? { command: execPath, commandArgs: [npxCli, ...args] }
-    : { command: "npx", commandArgs: args };
+  const { command, commandArgs } = getNpxCommand(args);
   return execFileAsync(command, commandArgs, {
     timeout: opts.timeout,
     cwd: opts.cwd,
     env: opts.env,
+    maxBuffer: opts.maxBuffer ?? 10 * 1024 * 1024,
   });
+}
+
+export function spawnNpx(args: string[], opts: SpawnNpxOptions = {}): ChildProcessWithoutNullStreams {
+  const { command, commandArgs } = getNpxCommand(args);
+  const child = spawn(command, commandArgs, {
+    cwd: opts.cwd,
+    env: opts.env,
+    detached: opts.detached,
+    stdio: ["pipe", "pipe", "pipe"],
+    windowsHide: true,
+  });
+  child.stdin.end();
+  return child;
 }

@@ -103,7 +103,7 @@ export async function POST(req: Request) {
       const results = await searchSkillsApi(query.trim(), limit);
       return NextResponse.json({ results });
     } catch {
-      const { stdout, stderr } = await runNpx(["skills", "find", query.trim()], {
+      const { stdout, stderr } = await runNpx(["--yes", "skills", "find", query.trim()], {
         timeout: 20000,
         env: { ...process.env, FORCE_COLOR: "0" },
       });
