@@ -2,6 +2,7 @@ export interface DiscoveredModel {
   id: string;
   name: string;
   ownedBy: string;
+  input?: string[];
   contextWindow?: number;
   maxTokens?: number;
 }
@@ -9,6 +10,7 @@ export interface DiscoveredModel {
 export interface PiModelImport {
   id: string;
   name: string;
+  input?: string[];
   contextWindow: number;
   maxTokens: number;
   reasoning?: boolean;
@@ -118,10 +120,12 @@ export function parseModelList(payload: unknown): DiscoveredModel[] {
     if (!id) continue;
 
     const limits = extractModelLimits(item);
+    const input = extractInputTypes(item);
     models.push({
       id,
       name: getStringField(item, ["name"]) ?? id,
       ownedBy: getStringField(item, ["owned_by", "ownedBy"]) ?? "unknown",
+      ...(input ? { input } : {}),
       ...limits,
     });
   }
@@ -138,8 +142,10 @@ export async function enrichModelsWithRemoteMetadata(baseUrl: string, apiKey: st
     const detail = await fetchModelDetail(baseUrl, apiKey, model.id);
     if (!detail) continue;
     const limits = extractModelLimits(detail);
+    const input = extractInputTypes(detail);
     model.contextWindow ??= limits.contextWindow;
     model.maxTokens ??= limits.maxTokens;
+    model.input ??= input;
   }
 
   return enriched;
@@ -192,9 +198,11 @@ async function fetchModelDetail(baseUrl: string, apiKey: string, modelId: string
 export function convertToPiModels(models: DiscoveredModel[], includeProviderPrefix = false, provider?: string): PiModelImport[] {
   return models.map((model) => {
     const fallback = estimateModelParams(model.id);
+    const input = inferModelInputTypes(model);
     return {
       id: includeProviderPrefix && provider ? `${provider}/${model.id}` : model.id,
       name: model.name ?? model.id,
+      ...(input ? { input } : {}),
       contextWindow: model.contextWindow ?? fallback.contextWindow,
       maxTokens: model.maxTokens ?? fallback.maxTokens,
       ...(fallback.reasoning ? { reasoning: true } : {}),
@@ -219,6 +227,12 @@ function extractModelLimits(modelData: unknown): { contextWindow?: number; maxTo
   };
 }
 
+export function inferModelInputTypes(model: Pick<DiscoveredModel, "id" | "name" | "ownedBy" | "input">): string[] | undefined {
+  if (model.input?.includes("image")) return ["text", "image"];
+  if (looksLikeImageModel(model.id, model.name, model.ownedBy)) return ["text", "image"];
+  return undefined;
+}
+
 function estimateModelParams(modelId: string): { contextWindow: number; maxTokens: number; reasoning?: boolean } {
   const lower = modelId.toLowerCase();
 
@@ -234,6 +248,66 @@ function estimateModelParams(modelId: string): { contextWindow: number; maxToken
   if (lower.includes("llama")) return { ...DEFAULT_CONFIGS.llama };
 
   return { ...DEFAULT_CONFIGS.default };
+}
+
+function extractInputTypes(modelData: unknown): string[] | undefined {
+  if (!isRecord(modelData)) return undefined;
+  if (hasImageCapability(modelData)) return ["text", "image"];
+  return undefined;
+}
+
+function hasImageCapability(value: unknown): boolean {
+  if (typeof value === "string") return isImageCapabilityText(value);
+  if (typeof value === "boolean" || typeof value === "number" || value === null) return false;
+
+  if (Array.isArray(value)) {
+    return value.some((item) => hasImageCapability(item));
+  }
+
+  if (!isRecord(value)) return false;
+
+  for (const [key, entry] of Object.entries(value)) {
+    const normalizedKey = normalizeKey(key);
+    if (typeof entry === "boolean" && entry && IMAGE_CAPABILITY_KEYS.has(normalizedKey)) return true;
+    if (IMAGE_CAPABILITY_CONTAINER_KEYS.has(normalizedKey) && hasImageCapability(entry)) return true;
+  }
+
+  return false;
+}
+
+function isImageCapabilityText(value: string): boolean {
+  const normalized = value.trim().toLowerCase();
+  return normalized === "image" || normalized === "images" || normalized === "vision" || normalized === "visual" || normalized === "multimodal";
+}
+
+const IMAGE_CAPABILITY_KEYS = new Set(["image", "images", "vision", "visual", "multimodal"]);
+const IMAGE_CAPABILITY_CONTAINER_KEYS = new Set([
+  "input",
+  "inputs",
+  "inputmodalities",
+  "modalities",
+  "modality",
+  "supportedmodalities",
+  "capabilities",
+  "features",
+  "architecture",
+  "details",
+  "family",
+]);
+
+function looksLikeImageModel(id: string, name?: string, ownedBy?: string): boolean {
+  const text = [id, name, ownedBy].filter(Boolean).join(" ").toLowerCase();
+  if (!text) return false;
+
+  const tokenized = text.replace(/[^a-z0-9]+/g, " ");
+  if (/\b(?:vision|visual|multimodal|image|images|llava|pixtral|internvl|minicpmv|glm4v)\b/.test(tokenized)) {
+    return true;
+  }
+  if (/(^|[^a-z0-9])(?:vl|v)(?:[^a-z0-9]|$)/.test(text)) return true;
+  if (/\bqwen[0-9.]*\s*vl\b|\bqwen\s*vl\b/.test(tokenized)) return true;
+  if (/\bgpt\s*4o\b|\bgpt\s*4\s*1\b|\bo3\b|\bo4\b/.test(tokenized)) return true;
+  if (/\bgemini\b|\bclaude\s*3\b|\bclaude\s*(?:sonnet|opus|haiku)\s*4\b/.test(tokenized)) return true;
+  return false;
 }
 
 function findNumericField(data: unknown, keys: string[]): number | undefined {

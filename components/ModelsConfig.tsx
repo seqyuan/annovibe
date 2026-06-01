@@ -93,6 +93,7 @@ interface DiscoveredModel {
   id: string;
   name: string;
   ownedBy: string;
+  input?: string[];
   contextWindow?: number;
   maxTokens?: number;
 }
@@ -1415,7 +1416,7 @@ function DiscoverModelsDialog({
                       key={model.id}
                       style={{
                         display: "grid",
-                        gridTemplateColumns: "24px minmax(0, 1fr) 90px 90px 90px",
+                        gridTemplateColumns: "24px minmax(0, 1fr) 90px 90px 90px 70px",
                         gap: 10,
                         alignItems: "center",
                         padding: "8px 16px",
@@ -1437,6 +1438,7 @@ function DiscoverModelsDialog({
                       <span style={{ fontSize: 11, color: "var(--text-muted)", fontFamily: "var(--font-mono)" }}>{model.contextWindow}</span>
                       <span style={{ fontSize: 11, color: "var(--text-muted)", fontFamily: "var(--font-mono)" }}>{model.maxTokens}</span>
                       <span style={{ fontSize: 10, color: model.reasoning ? "var(--accent)" : "var(--text-dim)" }}>{model.reasoning ? "reasoning" : ""}</span>
+                      <span style={{ fontSize: 10, color: model.input?.includes("image") ? "var(--accent)" : "var(--text-dim)" }}>{model.input?.includes("image") ? "image" : ""}</span>
                     </label>
                   );
                 })}

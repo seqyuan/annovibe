@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.16
+
+### Improvements
+- Auto-detect image-capable models during Models discovery and import them with `input: ["text", "image"]`.
+- Show an `image` capability marker in the Models discovery list for imported vision models.
+
 ## 0.8.15
 
 ### Fixes
