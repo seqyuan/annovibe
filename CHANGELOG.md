@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.21
+
+### Improvements
+- Added a sidebar Project refresh button to reload project conversation history on demand.
+- Replaced the browser tab favicon with an AnnoVibe `V` icon and allowed icon assets through password auth.
+
+### Fixes
+- Fixed page-refresh restore logic so idle, alive agent wrappers no longer appear as a false `Waiting for model...` run with a Stop button.
+
 ## 0.8.20
 
 ### Improvements

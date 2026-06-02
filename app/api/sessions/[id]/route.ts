@@ -62,7 +62,7 @@ export async function GET(
       const rpc = getRpcSession(id);
       if (rpc?.isAlive()) {
         const state = await rpc.send({ type: "get_state" });
-        agentState = { running: true, state };
+        agentState = { running: rpc.isBusy(), state };
       } else {
         agentState = { running: false };
       }

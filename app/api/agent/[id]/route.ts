@@ -69,7 +69,7 @@ export async function GET(
     }
 
     const state = await session.send({ type: "get_state" });
-    return NextResponse.json({ running: true, state });
+    return NextResponse.json({ running: session.isBusy(), state });
   } catch (error) {
     return NextResponse.json({ error: String(error) }, { status: 500 });
   }

@@ -11,6 +11,10 @@ const notoSansMono = Noto_Sans_Mono({
 export const metadata: Metadata = {
   title: "AnnoVibe",
   description: "AI-native bioinformatics workspace by Annoroad",
+  icons: {
+    icon: [{ url: "/icon.svg", type: "image/svg+xml" }],
+    shortcut: [{ url: "/icon.svg", type: "image/svg+xml" }],
+  },
 };
 
 export default function RootLayout({

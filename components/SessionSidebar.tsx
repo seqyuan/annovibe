@@ -236,7 +236,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const [explorerFileFilter, setExplorerFileFilter] = useState("");
   const loadSessions = useCallback(async (showLoading = false) => {
     try {
-      if (showLoading) setLoading(true);
+      if (showLoading) {
+        setError(null);
+        setLoading(true);
+      }
       const [sessionsRes, projectsRes] = await Promise.all([
         fetch("/api/sessions"),
         fetch("/api/projects"),
@@ -255,6 +258,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
       if (showLoading) setLoading(false);
     }
   }, []);
+
+  const handleRefreshSessions = useCallback(() => {
+    void loadSessions(true);
+  }, [loadSessions]);
 
   const initialLoadDone = useRef(false);
   useEffect(() => {
@@ -546,6 +553,45 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         <div ref={dropdownRef} style={{ position: "relative" }}>
           <div style={{ marginBottom: 5, display: "flex", alignItems: "center", justifyContent: "space-between", color: "var(--text-dim)", fontSize: 10, fontWeight: 600, letterSpacing: "0.05em", textTransform: "uppercase" }}>
             <span>Project</span>
+            <button
+              type="button"
+              onClick={handleRefreshSessions}
+              disabled={loading}
+              title="Refresh project conversations"
+              aria-label="Refresh project conversations"
+              style={{
+                width: 22,
+                height: 22,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                padding: 0,
+                marginRight: -2,
+                background: "transparent",
+                border: "none",
+                borderRadius: 5,
+                color: loading ? "var(--text-dim)" : "var(--text-muted)",
+                cursor: loading ? "default" : "pointer",
+                opacity: loading ? 0.55 : 1,
+                transition: "background 0.12s, color 0.12s",
+              }}
+              onMouseEnter={(e) => {
+                if (loading) return;
+                e.currentTarget.style.background = "var(--bg-hover)";
+                e.currentTarget.style.color = "var(--accent)";
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.background = "transparent";
+                e.currentTarget.style.color = loading ? "var(--text-dim)" : "var(--text-muted)";
+              }}
+            >
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M13 2.8v3.4H9.6" />
+                <path d="M12.2 6A5 5 0 0 0 3.5 4.2" />
+                <path d="M3 13.2V9.8h3.4" />
+                <path d="M3.8 10A5 5 0 0 0 12.5 11.8" />
+              </svg>
+            </button>
           </div>
           <button
             onClick={() => setDropdownOpen((v) => !v)}
