@@ -19,6 +19,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
+  const replay = new URL(req.url).searchParams.get("replay") === "1";
 
   // Fast path: already-running session
   let session = getRpcSession(id);
@@ -50,7 +51,7 @@ export async function GET(
 
       const unsubscribe = session.onEvent((event) => {
         encode(event);
-      });
+      }, { replay });
 
       // Heartbeat every 30s to prevent server/proxy timeout (Next.js default ~120-150s)
       const heartbeat = setInterval(() => {

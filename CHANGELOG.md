@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.19
+
+### Fixes
+- Replay the first turn's agent events when a new session connects to SSE after a fast model response, preventing blank replies from quick GPT-5.5 responses.
+- Preserve the configured port and hostname across `annovibe restart` instead of falling back to the default port.
+
 ## 0.8.18
 
 ### Improvements

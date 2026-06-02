@@ -237,12 +237,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, [setToolPresetState]);
 
-  const connectEvents = useCallback((sid: string) => {
+  const connectEvents = useCallback((sid: string, options: { replay?: boolean } = {}) => {
     if (eventSourceRef.current) {
       eventSourceRef.current.close();
       eventSourceRef.current = null;
     }
-    const es = new EventSource(`/api/agent/${encodeURIComponent(sid)}/events`);
+    const es = new EventSource(`/api/agent/${encodeURIComponent(sid)}/events${options.replay ? "?replay=1" : ""}`);
     eventSourceRef.current = es;
     es.onmessage = (e) => {
       try {
@@ -405,7 +405,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         }
         const realId = result.sessionId;
         sessionIdRef.current = realId;
-        connectEvents(realId);
+        connectEvents(realId, { replay: true });
         onSessionCreated?.({
           id: realId,
           path: "",

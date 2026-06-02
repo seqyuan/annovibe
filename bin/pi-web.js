@@ -99,6 +99,10 @@ function getServerCommand() {
   return `${getCommandPath()} __server --port ${port}${hostname ? ` --hostname ${hostname}` : ""}`;
 }
 
+function getServerCommandFor(listenPort, listenHost) {
+  return `${getCommandPath()} __server --port ${listenPort}${listenHost ? ` --hostname ${listenHost}` : ""}`;
+}
+
 function nowIso() {
   return new Date().toISOString();
 }
@@ -546,7 +550,11 @@ async function stopManagedServer(quiet = false) {
   return 1;
 }
 
-async function startManagedServer({ quiet = false } = {}) {
+async function startManagedServerWithPort(overridePort, overrideHost) {
+  return startManagedServer({ effectivePort: overridePort, effectiveHost: overrideHost });
+}
+
+async function startManagedServer({ quiet = false, effectivePort: optPort, effectiveHost: optHost } = {}) {
   seedDefaults();
   await maybeSetupAuth();
   if (!fs.existsSync(nextDir)) {
@@ -557,10 +565,12 @@ async function startManagedServer({ quiet = false } = {}) {
   const existing = readState();
   const existingSupervisorAlive = existing && isPidAlive(existing.supervisorPid);
   const existingNextAlive = existing && isPidAlive(existing.nextPid);
+  const effectivePort = optPort ?? cliArgs.port ?? existing?.port ?? process.env.PORT ?? "30141";
+  const effectiveHost = optHost ?? cliArgs.hostname ?? existing?.hostname ?? process.env.HOSTNAME ?? null;
   if (existingSupervisorAlive) {
     if (!quiet) {
       console.log(`annovibe start: already running pid ${existing.supervisorPid}`);
-      console.log(`url: ${existing.url ?? getUrl(hostname, port)}`);
+      console.log(`url: ${existing.url ?? getUrl(effectiveHost, effectivePort)}`);
       console.log(`log: ${logFile}`);
     }
     return 0;
@@ -574,7 +584,7 @@ async function startManagedServer({ quiet = false } = {}) {
     removeState();
   }
   ensureAgentDir();
-  const child = spawnDetachedServer();
+  const child = spawnDetachedServer({}, effectivePort, effectiveHost);
   if (!child.pid) {
     throw new Error("failed to start annovibe server");
   }
@@ -582,12 +592,12 @@ async function startManagedServer({ quiet = false } = {}) {
   const state = {
     schemaVersion: 1,
     version: VERSION,
-    command: getServerCommand(),
+    command: getServerCommandFor(effectivePort, effectiveHost),
     supervisorPid: child.pid,
     nextPid: null,
-    port: String(port),
-    hostname,
-    url: getUrl(hostname, port),
+    port: String(effectivePort),
+    hostname: effectiveHost,
+    url: getUrl(effectiveHost, effectivePort),
     logFile,
     stateFile,
     startedAt: nowIso(),
@@ -601,10 +611,13 @@ async function startManagedServer({ quiet = false } = {}) {
   return 0;
 }
 
-function spawnDetachedServer(extraEnv = {}) {
+function spawnDetachedServer(extraEnv = {}, overridePort, overrideHost) {
   ensureAgentDir();
   const fd = fs.openSync(logFile, "a");
-  const child = spawn(process.execPath, getServerArgs(), {
+  const serverArgs = overridePort != null
+    ? [getCommandPath(), "__server", "--port", String(overridePort), ...(overrideHost ? ["--hostname", overrideHost] : [])]
+    : getServerArgs();
+  const child = spawn(process.execPath, serverArgs, {
     cwd: fs.existsSync(getInstalledPackageDir()) ? getInstalledPackageDir() : pkgDir,
     detached: true,
     stdio: ["ignore", fd, fd],
@@ -690,9 +703,12 @@ if (firstPos === "start") {
 }
 
 if (firstPos === "restart") {
+  const existingState = readState();
+  const restartPort = cliArgs.port ?? existingState?.port ?? port;
+  const restartHost = cliArgs.hostname ?? existingState?.hostname ?? hostname;
   stopManagedServer(true).then(async (code) => {
     if (code !== 0) process.exit(code);
-    process.exit(await startManagedServer());
+    process.exit(await startManagedServerWithPort(restartPort, restartHost));
   }).catch((error) => {
     console.error(`annovibe restart: ${error instanceof Error ? error.message : String(error)}`);
     process.exit(1);

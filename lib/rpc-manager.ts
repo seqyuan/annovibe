@@ -53,6 +53,7 @@ export interface RuntimeStatus {
 
 export class AgentSessionWrapper {
   private listeners: EventListener[] = [];
+  private replayEvents: AgentEvent[] = [];
   private unsubscribe: (() => void) | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private onDestroyCallback: (() => void) | null = null;
@@ -93,6 +94,7 @@ export class AgentSessionWrapper {
 
   start(): void {
     this.unsubscribe = this.inner.subscribe((event: AgentEvent) => {
+      this.bufferReplayEvent(event);
       this.resetIdleTimer();
       for (const l of this.listeners) l(event);
     });
@@ -110,8 +112,19 @@ export class AgentSessionWrapper {
     }, 10 * 60 * 1000);
   }
 
-  onEvent(listener: EventListener): () => void {
+  private bufferReplayEvent(event: AgentEvent): void {
+    if (event.type === "agent_start") this.replayEvents = [];
+    this.replayEvents.push(event);
+    if (this.replayEvents.length > 200) {
+      this.replayEvents.splice(0, this.replayEvents.length - 200);
+    }
+  }
+
+  onEvent(listener: EventListener, options: { replay?: boolean } = {}): () => void {
     this.listeners.push(listener);
+    if (options.replay) {
+      for (const event of this.replayEvents) listener(event);
+    }
     return () => {
       const i = this.listeners.indexOf(listener);
       if (i !== -1) this.listeners.splice(i, 1);
