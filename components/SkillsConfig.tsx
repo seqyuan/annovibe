@@ -615,10 +615,9 @@ function AddSkillPanel({
                 </div>
                 <button
                   onClick={() => {
-                    if (isInstalling) cancelInstall();
-                    else if (!isInstalled && installing === null) install(r.package);
+                    if (!isInstalled && installing === null) install(r.package);
                   }}
-                  disabled={isInstalled || (installing !== null && !isInstalling)}
+                  disabled={isInstalled || installing !== null}
                   style={{
                     flexShrink: 0,
                     padding: "5px 14px",
@@ -627,18 +626,20 @@ function AddSkillPanel({
                     borderRadius: 5,
                     border: "1px solid var(--border)",
                     cursor:
-                      isInstalled || (installing !== null && !isInstalling)
-                        ? "not-allowed"
+                      isInstalling
+                        ? "wait"
+                        : isInstalled || installing !== null
+                          ? "not-allowed"
                         : "pointer",
                     background: isInstalled
                       ? "rgba(34,197,94,0.1)"
                       : isInstalling
-                        ? "rgba(248,113,113,0.08)"
+                        ? "rgba(59,130,246,0.08)"
                         : "none",
                     color: isInstalled
                       ? "#16a34a"
                       : isInstalling
-                        ? "#f87171"
+                        ? "var(--accent)"
                         : "var(--text-muted)",
                     transition: "color 0.12s",
                   }}
@@ -646,7 +647,7 @@ function AddSkillPanel({
                   {isInstalled
                     ? "✓ Installed"
                     : isInstalling
-                      ? "Cancel"
+                      ? "Installing"
                       : "Install"}
                 </button>
               </div>

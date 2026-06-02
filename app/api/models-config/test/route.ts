@@ -14,7 +14,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  const message = error instanceof Error ? error.message : String(error);
+  return explainModelConfigError(message);
+}
+
+function explainModelConfigError(message: string): string {
+  if (message.includes("Stream ended without finish_reason")) {
+    return "Stream ended without finish_reason. This usually means the model is configured as openai-completions, but the upstream returns OpenAI Responses API events. Set the provider API or this model's API override to openai-responses.";
+  }
+  return message;
 }
 
 function getAssistantText(message: AssistantMessage): string {
@@ -84,9 +92,10 @@ export async function POST(req: Request) {
 
       const latencyMs = Date.now() - startedAt;
       if (message.stopReason === "error" || message.stopReason === "aborted") {
+        const rawError = message.errorMessage ?? (controller.signal.aborted ? "Test timed out" : "Model returned an error");
         return NextResponse.json({
           ok: false,
-          error: message.errorMessage ?? (controller.signal.aborted ? "Test timed out" : "Model returned an error"),
+          error: explainModelConfigError(rawError),
           latencyMs,
           status,
         });

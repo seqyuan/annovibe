@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.18
+
+### Improvements
+- Show Installing instead of a second Cancel action on skill search results while a skill install is running.
+- Auto-select OpenAI Responses API overrides for GPT-5 series models added manually or imported from model discovery.
+- Added a clearer model test hint when a Responses API model is misconfigured as OpenAI Chat Completions.
+
 ## 0.8.17
 
 ### Improvements

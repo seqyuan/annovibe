@@ -131,6 +131,28 @@ type DiscoverState =
   | { phase: "error"; message: string };
 
 const API_OPTIONS = ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"] as const;
+const DEFAULT_PROVIDER_API = "openai-completions";
+const GPT5_RESPONSES_THINKING_MAP = { off: "none", xhigh: "xhigh" };
+
+function looksLikeGpt5Series(value?: string): boolean {
+  const normalized = value?.toLowerCase().replace(/\s+/g, "-") ?? "";
+  return /(^|[^a-z0-9])gpt-5($|[.-])/.test(normalized);
+}
+
+function modelPrefersOpenAIResponses(model: Pick<ModelEntry, "id" | "name">): boolean {
+  return looksLikeGpt5Series(model.id) || looksLikeGpt5Series(model.name);
+}
+
+function withGpt5ResponsesDefaults(model: ModelEntry, providerApi = DEFAULT_PROVIDER_API): ModelEntry {
+  if (!modelPrefersOpenAIResponses(model)) return model;
+
+  return {
+    ...model,
+    api: model.api ?? (providerApi === "openai-responses" ? undefined : "openai-responses"),
+    reasoning: model.reasoning ?? true,
+    thinkingLevelMap: model.thinkingLevelMap ?? GPT5_RESPONSES_THINKING_MAP,
+  };
+}
 
 // ── Form field helpers ────────────────────────────────────────────────────────
 
@@ -502,6 +524,9 @@ function ModelDetail({
     const n = parseFloat(v);
     onChange({ ...model, cost: { ...(model.cost ?? {}), [k]: isNaN(n) ? undefined : n } });
   };
+  const updateModel = (next: ModelEntry) => {
+    onChange(withGpt5ResponsesDefaults(next, provider.api ?? DEFAULT_PROVIDER_API));
+  };
   const testSummary = (() => {
     if (testState.phase === "idle") return null;
     if (testState.phase === "testing") return "Testing model connection...";
@@ -618,8 +643,8 @@ function ModelDetail({
       </div>
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-        <Field label="ID *"><TextInput value={model.id} onChange={(v) => set("id", v)} placeholder="model-id" mono /></Field>
-        <Field label="Name"><TextInput value={model.name ?? ""} onChange={(v) => set("name", v || undefined)} placeholder="Display name" /></Field>
+        <Field label="ID *"><TextInput value={model.id} onChange={(v) => updateModel({ ...model, id: v })} placeholder="model-id" mono /></Field>
+        <Field label="Name"><TextInput value={model.name ?? ""} onChange={(v) => updateModel({ ...model, name: v || undefined })} placeholder="Display name" /></Field>
       </div>
 
       <Field label="API override">
@@ -1299,17 +1324,18 @@ function DiscoverModelsDialog({
     const name = matched?.[0] ?? providerName.trim();
     const existingProvider = existingProviders[name];
     const byId = new Map((existingProvider?.models ?? []).map((model) => [model.id, model]));
+    const providerApi = existingProvider?.api ?? DEFAULT_PROVIDER_API;
     let addedCount = 0;
     for (const model of success.piModels) {
       if (selected.has(model.id) && !byId.has(model.id)) {
-        byId.set(model.id, model);
+        byId.set(model.id, withGpt5ResponsesDefaults(model, providerApi));
         addedCount += 1;
       }
     }
     onImport(name, {
       ...(existingProvider ?? {}),
       baseUrl: normalizedBaseUrl,
-      api: existingProvider?.api ?? "openai-completions",
+      api: providerApi,
       ...(trimmedApiKey ? { apiKey: trimmedApiKey } : {}),
       models: Array.from(byId.values()),
     }, addedCount);
