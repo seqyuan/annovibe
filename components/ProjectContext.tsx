@@ -39,13 +39,13 @@ export function ProjectContext({ cwd, onOpenFile }: Props) {
           name: "soul.md",
           path: "soul.md", // special path handled by /api/soul
           label: "soul.md",
-          description: "Global agent personality & core guidelines",
+          description: "Global persona, voice, tone, and working style",
           exists: data.exists ?? false,
           size: data.size,
           isGlobal: true,
         });
       } catch {
-        results.push({ name: "soul.md", path: "", label: "soul.md", description: "Global agent personality", exists: false, isGlobal: true });
+        results.push({ name: "soul.md", path: "", label: "soul.md", description: "Global persona, voice, tone, and working style", exists: false, isGlobal: true });
       }
 
       // Global: harness.md
@@ -158,7 +158,7 @@ export function ProjectContext({ cwd, onOpenFile }: Props) {
             Global
           </div>
           {globalFiles.map((file) => {
-            const isSoul = file.name === "soul.md";
+            const isSoul = file.name.toLowerCase() === "soul.md";
             const isHarness = file.name === "harness.md";
             const specialPath = isSoul ? "__soul__" : isHarness ? "__harness__" : null;
             return (

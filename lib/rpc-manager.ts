@@ -11,6 +11,13 @@ import {
 import { withWidgetGuidelinesForMessage } from "./widget-guidelines";
 import { stripAnalysisReportPrompt, withAnalysisReportPrompt } from "./report-prompt";
 import { hasPlotModeTool, stripPlotModePrompt, withPlotModePrompt } from "./plot-prompt";
+import {
+  buildGlobalHarnessContext,
+  buildGlobalSoulContext,
+  buildProjectMemoryContext,
+  getContextFileName,
+  getGlobalSoulPath,
+} from "./context-files";
 import { readFileSync, existsSync } from "fs";
 import { dirname, join } from "path";
 import { createRequire } from "module";
@@ -513,19 +520,19 @@ export async function startRpcSession(
     });
 
     const settings = readAnnoVibeSettings();
-    // Inject context files into system prompt.
+    // Inject global/project context files into system prompt.
     // AGENTS.md / CLAUDE.md are auto-discovered by pi's ResourceLoader.
     // soul.md: global personality (from agentDir, ~/.pi/agent/)
     // memory.md: project-level self-updating memory (from cwd)
     const contextParts: string[] = [];
 
     // 1. Global soul.md — agent personality / core guidelines
-    const soulPath = join(agentDir, "soul.md");
+    const soulPath = getGlobalSoulPath(agentDir);
     if (existsSync(soulPath)) {
       try {
         const content = readFileSync(soulPath, "utf-8").trim();
         if (content) {
-          contextParts.push(`<soul>\n${content}\n</soul>`);
+          contextParts.push(buildGlobalSoulContext(content, getContextFileName(soulPath)));
         }
       } catch { /* ignore */ }
     }
@@ -537,7 +544,7 @@ export async function startRpcSession(
         const content = readFileSync(harnessPath, "utf-8").trim();
         if (content) {
           if (!isVisualizationHarness(content)) {
-            contextParts.push(`<harness>\n${content}\n</harness>`);
+            contextParts.push(buildGlobalHarnessContext(content, getContextFileName(harnessPath)));
           }
         }
       } catch { /* ignore */ }
@@ -549,7 +556,7 @@ export async function startRpcSession(
       try {
         const content = readFileSync(memoryPath, "utf-8").trim();
         if (content) {
-          contextParts.push(`<project_memory>\n${content}\n</project_memory>`);
+          contextParts.push(buildProjectMemoryContext(content, getContextFileName(memoryPath)));
         }
       } catch { /* ignore */ }
     }

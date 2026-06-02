@@ -52,7 +52,7 @@ ANNOVIBE_PASSWORD=xxx annovibe # 环境变量设置密码
 - **文件编辑** — 侧边栏文本文件支持 CodeMirror 6 编辑，Ctrl+S 保存
 - **文档预览** — PDF/DOCX/XLSX/PPTX 内嵌预览
 - **可拖拽面板** — 侧边栏和右侧面板自由拖拽调整宽度
-- **项目上下文** — soul.md（全局人格）、harness.md（行为约束）、memory.md（项目记忆）
+- **上下文文件** — soul.md（全局 persona / 语气 / 工作风格）、harness.md（行为约束）、memory.md（项目记忆）
 
 ## 注意事项
 
@@ -60,7 +60,7 @@ ANNOVIBE_PASSWORD=xxx annovibe # 环境变量设置密码
 - **模型配置** — 从智能体数据目录下的 `models.json` 读取可用模型，可在侧边栏的「Models」面板中编辑。
 - **文件浏览** — 侧边栏内置文件浏览器，可在标签页中查看和编辑当前工作目录下的文件。
 - **密码存储** — `~/.pi/agent/web-auth.json`，忘记密码可删除此文件重新设置。
-- **上下文文件** — `~/.pi/agent/soul.md`（全局人格）、`~/.pi/agent/harness.md`（行为约束）首次启动自动 seed。
+- **全局上下文** — `~/.pi/agent/soul.md`（全局 persona / 语气 / 工作风格）、`~/.pi/agent/harness.md`（行为约束）首次启动自动 seed。
 
 ## 开发
 

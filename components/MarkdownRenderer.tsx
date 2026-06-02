@@ -21,6 +21,13 @@ interface Props {
   onOpenLocalFile?: (filePath: string, fileName: string) => void;
   onWidgetSendMessage?: (message: string) => void;
   renderVisualCodeBlocks?: boolean;
+  enableImageGallery?: boolean;
+}
+
+interface MarkdownGalleryItem {
+  src: string;
+  alt?: string;
+  caption?: string;
 }
 
 function copyText(text: string): Promise<void> {
@@ -48,6 +55,10 @@ function getLanguage(className?: string): string {
 
 function isWidgetLanguage(language: string): boolean {
   return language.trim().toLowerCase() === "show-widget";
+}
+
+function isGalleryLanguage(language: string): boolean {
+  return language.trim().toLowerCase() === "report-gallery";
 }
 
 function isVisualCodeBlock(language: string, code: string): boolean {
@@ -117,6 +128,184 @@ function resolveLocalMarkdownPath(baseFilePath: string | undefined, url: string 
 
 function fileReadUrl(filePath: string): string {
   return `/api/files/${encodeFilePathForApi(filePath)}?type=read`;
+}
+
+function parseImageLine(line: string): MarkdownGalleryItem | null {
+  const match = /^\s*!\[([^\]]*)\]\((.+)\)\s*$/.exec(line);
+  if (!match) return null;
+  const rawTarget = match[2]?.trim() ?? "";
+  if (!rawTarget) return null;
+
+  const titleMatch = /^(.+?)\s+(?:"[^"]*"|'[^']*')\s*$/.exec(rawTarget);
+  return {
+    alt: match[1]?.trim() || undefined,
+    src: (titleMatch?.[1] ?? rawTarget).trim(),
+  };
+}
+
+function parseItalicCaption(line: string): string | null {
+  const match = /^\s*(?:_([^_]+)_|\*([^*]+)\*)\s*$/.exec(line);
+  const caption = (match?.[1] ?? match?.[2] ?? "").trim();
+  return caption || null;
+}
+
+function encodeGalleryFence(items: MarkdownGalleryItem[]): string {
+  return [
+    "```report-gallery",
+    JSON.stringify(items, null, 2),
+    "```",
+  ].join("\n");
+}
+
+function preprocessImageGalleries(markdown: string): string {
+  const lines = markdown.split("\n");
+  const output: string[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const first = parseImageLine(lines[i]);
+    if (!first) {
+      output.push(lines[i]);
+      i += 1;
+      continue;
+    }
+
+    const items: MarkdownGalleryItem[] = [];
+    let cursor = i;
+    while (cursor < lines.length) {
+      const image = parseImageLine(lines[cursor]);
+      if (!image) break;
+
+      let afterImage = cursor + 1;
+      let captionCursor = afterImage;
+      while (captionCursor < lines.length && !lines[captionCursor].trim()) captionCursor += 1;
+      const caption = captionCursor < lines.length ? parseItalicCaption(lines[captionCursor]) : null;
+      if (caption) {
+        image.caption = caption;
+        afterImage = captionCursor + 1;
+      }
+      items.push(image);
+
+      let nextImage = afterImage;
+      while (nextImage < lines.length && !lines[nextImage].trim()) nextImage += 1;
+      if (!parseImageLine(lines[nextImage])) {
+        cursor = afterImage;
+        break;
+      }
+      cursor = nextImage;
+    }
+
+    if (items.length > 1 || items.some((item) => item.caption)) {
+      output.push(encodeGalleryFence(items));
+      i = cursor;
+      continue;
+    }
+
+    output.push(lines[i]);
+    i += 1;
+  }
+
+  return output.join("\n");
+}
+
+function parseGalleryItems(code: string): MarkdownGalleryItem[] | null {
+  try {
+    const parsed = JSON.parse(code) as unknown;
+    if (!Array.isArray(parsed)) return null;
+    const items = parsed.flatMap((item): MarkdownGalleryItem[] => {
+      if (!item || typeof item !== "object") return [];
+      const rec = item as Record<string, unknown>;
+      if (typeof rec.src !== "string" || !rec.src.trim()) return [];
+      return [{
+        src: rec.src.trim(),
+        alt: typeof rec.alt === "string" && rec.alt.trim() ? rec.alt.trim() : undefined,
+        caption: typeof rec.caption === "string" && rec.caption.trim() ? rec.caption.trim() : undefined,
+      }];
+    });
+    return items.length > 0 ? items.slice(0, 12) : null;
+  } catch {
+    return null;
+  }
+}
+
+function ReportImageGallery({
+  items,
+  baseFilePath,
+  onOpenLocalFile,
+}: {
+  items: MarkdownGalleryItem[];
+  baseFilePath?: string;
+  onOpenLocalFile?: (filePath: string, fileName: string) => void;
+}) {
+  const single = items.length === 1;
+  return (
+    <div
+      className="report-image-gallery"
+      style={{
+        display: "grid",
+        gridTemplateColumns: single ? "minmax(0, 1fr)" : "repeat(auto-fit, minmax(min(100%, 240px), 1fr))",
+        gap: 12,
+        margin: "16px 0",
+      }}
+    >
+      {items.map((item, index) => {
+        const resolvedPath = resolveLocalMarkdownPath(baseFilePath, item.src);
+        const src = resolvedPath ? fileReadUrl(resolvedPath) : item.src;
+        const alt = item.alt ?? item.caption ?? `Figure ${index + 1}`;
+        const image = (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={src}
+            alt={alt}
+            loading="lazy"
+            title={resolvedPath ?? item.src}
+            style={{
+              display: "block",
+              width: "100%",
+              maxHeight: single ? 520 : 340,
+              objectFit: "contain",
+              border: "1px solid var(--border)",
+              borderRadius: 6,
+              background: "var(--bg-panel)",
+            }}
+          />
+        );
+        return (
+          <figure key={`${item.src}-${index}`} style={{ margin: 0, minWidth: 0 }}>
+            {resolvedPath && onOpenLocalFile ? (
+              <button
+                type="button"
+                onClick={() => onOpenLocalFile(resolvedPath, getFileName(resolvedPath))}
+                title={`Open ${resolvedPath}`}
+                style={{
+                  display: "block",
+                  width: "100%",
+                  padding: 0,
+                  border: "none",
+                  background: "none",
+                  cursor: "zoom-in",
+                }}
+              >
+                {image}
+              </button>
+            ) : image}
+            {item.caption && (
+              <figcaption
+                style={{
+                  marginTop: 6,
+                  color: "var(--text-muted)",
+                  fontSize: 12,
+                  lineHeight: 1.45,
+                }}
+              >
+                {item.caption}
+              </figcaption>
+            )}
+          </figure>
+        );
+      })}
+    </div>
+  );
 }
 
 function parseMarkdownWidget(code: string): { title?: string; code: string } | null {
@@ -213,7 +402,10 @@ export function MarkdownRenderer({
   onOpenLocalFile,
   onWidgetSendMessage,
   renderVisualCodeBlocks = false,
+  enableImageGallery = false,
 }: Props) {
+  const renderedContent = enableImageGallery ? preprocessImageGalleries(content) : content;
+
   return (
     <div className={className} style={style}>
       <ReactMarkdown
@@ -239,6 +431,19 @@ export function MarkdownRenderer({
                     isStreaming={false}
                     title={widget.title}
                     onSendMessage={onWidgetSendMessage}
+                  />
+                );
+              }
+            }
+
+            if (isBlock && isGalleryLanguage(language)) {
+              const items = parseGalleryItems(code);
+              if (items) {
+                return (
+                  <ReportImageGallery
+                    items={items}
+                    baseFilePath={baseFilePath}
+                    onOpenLocalFile={onOpenLocalFile}
                   />
                 );
               }
@@ -324,7 +529,7 @@ export function MarkdownRenderer({
           },
         }}
       >
-        {content}
+        {renderedContent}
       </ReactMarkdown>
     </div>
   );

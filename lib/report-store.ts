@@ -197,6 +197,29 @@ function escapeMarkdown(value: string): string {
   return value.replace(/\|/g, "\\|");
 }
 
+function outputKind(filePath: string): string {
+  const lower = filePath.toLowerCase();
+  if (/\.(png|jpe?g|svg)$/.test(lower)) return "Representative image/figure.";
+  if (/\.pdf$/.test(lower)) return "PDF figure or report.";
+  if (/\.(csv|tsv|csv\.gz|tsv\.gz|xlsx?|mtx)$/.test(lower)) return "Result table or matrix.";
+  if (/\.(r|py|ipynb|qmd|md)$/.test(lower)) return "Analysis script or document.";
+  if (/\.(rds|h5ad|loom)$/.test(lower)) return "Analysis object or dataset.";
+  if (/\.(html?|svg)$/.test(lower)) return "Browser-renderable output.";
+  return "Detected from session output.";
+}
+
+function isReportPreviewImage(filePath: string): boolean {
+  return /\.(png|jpe?g|svg)$/i.test(filePath);
+}
+
+function markdownImagePath(filePath: string): string {
+  return filePath.replace(/\\/g, "/").replace(/([()\s])/g, "\\$1");
+}
+
+function outputLabel(filePath: string): string {
+  return filePath.split(/[\\/]/).filter(Boolean).pop() ?? filePath;
+}
+
 function normalizeTopic(value?: string): string {
   return cleanText(value ?? "").slice(0, 120);
 }
@@ -305,8 +328,30 @@ function outputTable(files: string[]): string {
   return [
     "| File or Directory | Notes |",
     "| --- | --- |",
-    ...files.map((file) => `| \`${escapeMarkdown(file)}\` | Detected from session output. |`),
+    ...files.map((file) => `| \`${escapeMarkdown(file)}\` | ${outputKind(file)} |`),
   ].join("\n");
+}
+
+function representativeFigures(files: string[], maxFigures = 4): string {
+  const figures = files.filter(isReportPreviewImage).slice(0, maxFigures);
+  if (figures.length === 0) return "";
+  return [
+    "#### Representative Figures",
+    "",
+    ...figures.flatMap((file) => {
+      const label = outputLabel(file);
+      return [
+        `![${label}](${markdownImagePath(file)})`,
+        "",
+        `_Figure: ${label}. Representative visual output detected from this analysis topic._`,
+        "",
+      ];
+    }),
+  ].join("\n").trim();
+}
+
+function combineMarkdown(parts: string[]): string {
+  return parts.map((part) => part.trim()).filter(Boolean).join("\n\n");
 }
 
 function updateSection(
@@ -447,6 +492,11 @@ export function generateReportFromSession(input: {
   const files = extractOutputFiles(input.context);
   const signals = collectSessionSignals(input.context);
   const topic = input.topic ?? (objective ? cleanText(objective).slice(0, 80) : "");
+  const figuresMarkdown = representativeFigures(files);
+  const resultsMarkdown = combineMarkdown([
+    signals.results.length > 0 ? bullets(signals.results) : "",
+    figuresMarkdown,
+  ]);
 
   if (input.topic) {
     let nextReport: AnalysisReport = report;
@@ -474,7 +524,7 @@ export function generateReportFromSession(input: {
       : "", files.length > 0 ? [source] : []);
     addTopicUpdate("methods", signals.methods.length > 0 ? bullets(signals.methods) : "", signals.methods.length > 0 ? [source] : []);
     addTopicUpdate("quality_control", signals.qc.length > 0 ? bullets(signals.qc) : "", signals.qc.length > 0 ? [source] : []);
-    addTopicUpdate("results", signals.results.length > 0 ? bullets(signals.results) : "", signals.results.length > 0 ? [source] : []);
+    addTopicUpdate("results", resultsMarkdown, resultsMarkdown ? [source] : []);
     addTopicUpdate("interpretation", signals.interpretation.length > 0 ? bullets(signals.interpretation) : "", signals.interpretation.length > 0 ? [source] : []);
     addTopicUpdate("outputs", files.length > 0 ? outputTable(files) : "", files.length > 0 ? [source] : []);
     addTopicUpdate("reproducibility", signals.reproducibility.length > 0 ? bullets(signals.reproducibility) : "", signals.reproducibility.length > 0 ? [source] : []);
@@ -503,7 +553,7 @@ export function generateReportFromSession(input: {
   );
   updateSection(report, "methods", signals.methods.length > 0 ? withTopicPrefix(bullets(signals.methods), topic) : "", signals.methods.length > 0 ? "draft" : "draft", signals.methods.length > 0 ? [source] : []);
   updateSection(report, "quality_control", signals.qc.length > 0 ? withTopicPrefix(bullets(signals.qc), topic) : "", signals.qc.length > 0 ? "draft" : "draft", signals.qc.length > 0 ? [source] : []);
-  updateSection(report, "results", signals.results.length > 0 ? withTopicPrefix(bullets(signals.results), topic) : "", signals.results.length > 0 ? "draft" : "draft", signals.results.length > 0 ? [source] : []);
+  updateSection(report, "results", resultsMarkdown ? withTopicPrefix(resultsMarkdown, topic) : "", resultsMarkdown ? "draft" : "draft", resultsMarkdown ? [source] : []);
   updateSection(report, "interpretation", signals.interpretation.length > 0 ? withTopicPrefix(bullets(signals.interpretation), topic) : "", signals.interpretation.length > 0 ? "draft" : "draft", signals.interpretation.length > 0 ? [source] : []);
   updateSection(report, "outputs", files.length > 0 ? withTopicPrefix(outputTable(files), topic) : "", files.length > 0 ? "draft" : "draft", files.length > 0 ? [source] : []);
   updateSection(report, "reproducibility", signals.reproducibility.length > 0 ? withTopicPrefix(bullets(signals.reproducibility), topic) : "", signals.reproducibility.length > 0 ? "draft" : "draft", signals.reproducibility.length > 0 ? [source] : []);

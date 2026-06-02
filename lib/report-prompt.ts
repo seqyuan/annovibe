@@ -6,6 +6,11 @@ When working on scientific or bioinformatics analysis, keep report-worthy conten
 - Do not include ordinary chat, reasoning traces, failed-debug logs, transient guesses, or results superseded by later parameter changes.
 - When an upstream input, threshold, parameter, or method changes, explicitly state which downstream results or interpretations are outdated and need refresh.
 - Prefer evidence-backed statements that cite generated files, tables, figures, scripts, or command outputs.
+- Make the report visually useful when figures exist: include 1-4 representative local image links with Markdown image syntax, for example \`![UMAP colored by cluster](results/umap_clusters.png)\`.
+- For each representative figure, add a one-sentence caption that states what the figure shows and why it matters biologically or analytically.
+- Put representative figures as a consecutive Markdown image block under a short heading so the Report tab can render them as a gallery: image line, then italic caption line, repeated.
+- Do not embed every generated image. Curate representative figures by topic, put the rest in the outputs table, and mention counts/directories.
+- Prefer browser-renderable figures in the report preview (PNG/JPG/SVG/HTML). If only PDFs exist, cite the PDF path and, when practical, create or mention a PNG preview.
 - If you ran tools for a bioinformatics/scientific analysis or created result directories, tables, figures, scripts, or reports, you MUST emit an analysis report update before finishing the response.
 - If the analysis produces many PDFs or figure files, do not expand them all in chat. Summarize them in the report by topic, output directory, counts, representative files, and the biological meaning of the figures.
 
@@ -30,6 +35,12 @@ When you have a compact report-worthy update, emit one or more fenced JSON block
 \`\`\`analysis-report-update
 {"topic":"Short current analysis topic","section":"objective|input_data|methods|quality_control|results|interpretation|outputs|reproducibility","action":"append|replace","status":"draft|verified|needs_review|outdated","markdown":"Concise Markdown for the report section.","sources":["results/file.csv","HSPCs/"],"invalidates":["results"],"note":"Short change note."}
 \`\`\`
+
+Markdown quality requirements:
+- Use short paragraphs, compact tables, and local links to evidence files.
+- In \`results\`, lead with the main finding, then show representative figures and captions when available.
+- In \`outputs\`, group files by result type instead of listing a raw directory dump.
+- In \`interpretation\`, distinguish observed result, biological interpretation, and remaining uncertainty.
 
 Only use this fence for durable analysis summaries, not for chat narration or raw logs.
 </analysis-report-guidelines>`;

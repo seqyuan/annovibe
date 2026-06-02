@@ -2,11 +2,16 @@ import { NextResponse } from "next/server";
 import { readFileSync, writeFileSync, existsSync } from "fs";
 import { join } from "path";
 import { homedir } from "os";
+import { getGlobalSoulPath } from "@/lib/context-files";
 
-function getSoulPath(): string {
+function getAgentDir(): string {
   const agentDir = process.env.PI_CODING_AGENT_DIR
     ?? join(homedir(), ".pi", "agent");
-  return join(agentDir, "soul.md");
+  return agentDir;
+}
+
+function getSoulPath(): string {
+  return getGlobalSoulPath(getAgentDir());
 }
 
 // GET /api/soul — read global soul.md

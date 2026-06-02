@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.20
+
+### Improvements
+- Strengthened global `soul.md` injection with explicit persona, voice, tone, and working-style guidance while keeping a single global soul file.
+- Added Report preview galleries for consecutive Markdown images with captions, making analysis reports render representative figures in responsive grids.
+- Improved automatic analysis report generation with representative image embedding and clearer output file type notes.
+- Removed the Report `sections` tab so the report panel focuses on preview, change history, and source.
+
 ## 0.8.19
 
 ### Fixes

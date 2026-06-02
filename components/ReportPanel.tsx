@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MarkdownRenderer } from "@/components/MarkdownRenderer";
-import type { AnalysisReport, AnalysisReportSection } from "@/lib/report-store";
+import type { AnalysisReport } from "@/lib/report-store";
 
 interface Props {
   sessionId: string | null;
@@ -11,24 +11,7 @@ interface Props {
   onOpenFile?: (filePath: string, fileName: string) => void;
 }
 
-type ViewMode = "preview" | "sections" | "changes" | "source";
-
-function statusLabel(status: AnalysisReportSection["status"]): string {
-  if (status === "needs_review") return "Needs review";
-  return status.slice(0, 1).toUpperCase() + status.slice(1);
-}
-
-function statusColor(status: AnalysisReportSection["status"]): string {
-  if (status === "verified") return "#16a34a";
-  if (status === "outdated") return "#ef4444";
-  if (status === "needs_review") return "rgba(234,179,8,0.95)";
-  return "var(--text-dim)";
-}
-
-function sectionSnippet(markdown: string): string {
-  const cleaned = markdown.replace(/[#*_`>|-]/g, " ").replace(/\s+/g, " ").trim();
-  return cleaned || "No curated content yet.";
-}
+type ViewMode = "preview" | "changes" | "source";
 
 export function ReportPanel({ sessionId, cwd, refreshKey = 0, onOpenFile }: Props) {
   const [report, setReport] = useState<AnalysisReport | null>(null);
@@ -82,10 +65,6 @@ export function ReportPanel({ sessionId, cwd, refreshKey = 0, onOpenFile }: Prop
     if (!cwd) return undefined;
     return `${cwd.replace(/\/+$/, "")}/analysis_report.md`;
   }, [cwd]);
-  const populatedSections = useMemo(
-    () => report?.sections.filter((section) => section.markdown.trim()) ?? [],
-    [report],
-  );
 
   if (!sessionId) {
     return (
@@ -106,7 +85,7 @@ export function ReportPanel({ sessionId, cwd, refreshKey = 0, onOpenFile }: Prop
         background: "var(--bg)",
         flexShrink: 0,
       }}>
-        {(["preview", "sections", "changes", "source"] as ViewMode[]).map((mode) => (
+        {(["preview", "changes", "source"] as ViewMode[]).map((mode) => (
           <button
             key={mode}
             type="button"
@@ -173,33 +152,8 @@ export function ReportPanel({ sessionId, cwd, refreshKey = 0, onOpenFile }: Prop
               codeBlockVariant="file"
               baseFilePath={sourceBasePath}
               onOpenLocalFile={onOpenFile}
+              enableImageGallery
             />
-          )}
-
-          {viewMode === "sections" && (
-            <div style={{ padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
-              {populatedSections.map((section) => (
-                <div
-                  key={section.id}
-                  style={{
-                    border: "1px solid var(--border)",
-                    borderRadius: 8,
-                    background: "var(--bg)",
-                    overflow: "hidden",
-                  }}
-                >
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 11px", borderBottom: "1px solid var(--border)", background: "var(--bg-panel)" }}>
-                    <div style={{ fontSize: 12, fontWeight: 700, color: "var(--text)", flex: 1 }}>{section.title}</div>
-                    <span style={{ fontSize: 10, color: statusColor(section.status), border: `1px solid ${statusColor(section.status)}`, borderRadius: 999, padding: "2px 7px" }}>
-                      {statusLabel(section.status)}
-                    </span>
-                  </div>
-                  <div style={{ padding: "9px 11px", color: "var(--text-muted)", fontSize: 12, lineHeight: 1.5 }}>
-                    {sectionSnippet(section.markdown)}
-                  </div>
-                </div>
-              ))}
-            </div>
           )}
 
           {viewMode === "changes" && (
