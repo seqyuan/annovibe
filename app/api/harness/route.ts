@@ -1,15 +1,21 @@
 import { NextResponse } from "next/server";
-import { readFileSync, writeFileSync, existsSync } from "fs";
-import { join } from "path";
+import { mkdirSync, readFileSync, writeFileSync, existsSync } from "fs";
+import { dirname, join } from "path";
 import { homedir } from "os";
+import { getCanonicalGlobalHarnessPath, getGlobalHarnessPath } from "@/lib/context-files";
 
 function getHarnessPath(): string {
   const agentDir = process.env.PI_CODING_AGENT_DIR
     ?? join(homedir(), ".pi", "agent");
-  return join(agentDir, "harness.md");
+  return getGlobalHarnessPath(agentDir);
 }
 
-// GET /api/harness — read global harness.md
+function getAgentDir(): string {
+  return process.env.PI_CODING_AGENT_DIR
+    ?? join(homedir(), ".pi", "agent");
+}
+
+// GET /api/harness — read global HARNESS.md
 export async function GET() {
   try {
     const path = getHarnessPath();
@@ -23,14 +29,15 @@ export async function GET() {
   }
 }
 
-// PUT /api/harness — write global harness.md
+// PUT /api/harness — write global HARNESS.md
 export async function PUT(req: Request) {
   try {
     const body = await req.json() as { content?: string };
     if (typeof body.content !== "string") {
       return NextResponse.json({ error: "Missing 'content' field" }, { status: 400 });
     }
-    const path = getHarnessPath();
+    const path = getCanonicalGlobalHarnessPath(getAgentDir());
+    mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, body.content, "utf-8");
     return NextResponse.json({ success: true });
   } catch (error) {

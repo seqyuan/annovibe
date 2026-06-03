@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
-import { readFileSync, writeFileSync, existsSync } from "fs";
-import { join } from "path";
+import { mkdirSync, readFileSync, writeFileSync, existsSync } from "fs";
+import { dirname, join } from "path";
 import { homedir } from "os";
-import { getGlobalSoulPath } from "@/lib/context-files";
+import { getCanonicalGlobalSoulPath, getGlobalSoulPath } from "@/lib/context-files";
 
 function getAgentDir(): string {
   const agentDir = process.env.PI_CODING_AGENT_DIR
@@ -14,7 +14,7 @@ function getSoulPath(): string {
   return getGlobalSoulPath(getAgentDir());
 }
 
-// GET /api/soul — read global soul.md
+// GET /api/soul — read global SOUL.md
 export async function GET() {
   try {
     const path = getSoulPath();
@@ -28,14 +28,15 @@ export async function GET() {
   }
 }
 
-// PUT /api/soul — write global soul.md
+// PUT /api/soul — write global SOUL.md
 export async function PUT(req: Request) {
   try {
     const body = await req.json() as { content?: string };
     if (typeof body.content !== "string") {
       return NextResponse.json({ error: "Missing 'content' field" }, { status: 400 });
     }
-    const path = getSoulPath();
+    const path = getCanonicalGlobalSoulPath(getAgentDir());
+    mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, body.content, "utf-8");
     return NextResponse.json({ success: true });
   } catch (error) {

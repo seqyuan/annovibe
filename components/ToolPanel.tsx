@@ -1,6 +1,16 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import {
+  PRESET_AGENT,
+  PRESET_DEFAULT,
+  PRESET_FULL,
+  PRESET_FULL_PLOT,
+  PRESET_NONE,
+  SUBAGENT_TOOL_NAME,
+  getPresetFromToolEntries,
+  type ToolPreset,
+} from "@/lib/tool-presets";
 
 export interface ToolEntry {
   name: string;
@@ -8,19 +18,10 @@ export interface ToolEntry {
   active: boolean;
 }
 
-export type ToolPreset = "none" | "default" | "full" | "full-plot";
-export const PRESET_NONE: string[] = [];
-export const PRESET_DEFAULT: string[] = ["read", "bash", "edit", "write"];
-export const PRESET_FULL: string[] = ["bash", "read", "edit", "write", "grep", "find", "ls"];
-export const PRESET_FULL_PLOT: string[] = [...PRESET_FULL, "kernel_plot_run", "kernel_plot_stop", "kernel_plot_artifacts"];
+export { PRESET_AGENT, PRESET_DEFAULT, PRESET_FULL, PRESET_FULL_PLOT, PRESET_NONE, type ToolPreset };
 
 export function getPresetFromTools(tools: ToolEntry[]): ToolPreset {
-  const active = tools.filter(t => t.active).map(t => t.name).sort().join(",");
-  if (active === "") return "none";
-  if (active === [...PRESET_DEFAULT].sort().join(",")) return "default";
-  if (active === [...PRESET_FULL].sort().join(",")) return "full";
-  if (active === [...PRESET_FULL_PLOT].sort().join(",")) return "full-plot";
-  return "default"; // closest match
+  return getPresetFromToolEntries(tools);
 }
 
 interface Props {
@@ -34,11 +35,13 @@ const PRESETS: { id: ToolPreset; label: string; desc: string; tools: string[] }[
   { id: "default", label: "Low",  desc: "read · bash · edit · write",              tools: PRESET_DEFAULT },
   { id: "full",    label: "High", desc: "read · bash · edit · write · grep · find · ls", tools: PRESET_FULL },
   { id: "full-plot", label: "Plot", desc: "all built-in tools · warm R/Python plot tools", tools: PRESET_FULL_PLOT },
+  { id: "agent", label: "Agent", desc: "High + pi-subagents delegation", tools: PRESET_AGENT },
 ];
 
 export function ToolPanel({ tools, onPreset, onClose }: Props) {
   const panelRef = useRef<HTMLDivElement>(null);
   const current = getPresetFromTools(tools);
+  const subagentInstalled = tools.some((tool) => tool.name === SUBAGENT_TOOL_NAME);
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
@@ -74,7 +77,7 @@ export function ToolPanel({ tools, onPreset, onClose }: Props) {
       {/* Segmented control */}
       <div style={{
         display: "grid",
-        gridTemplateColumns: "1fr 1fr 1fr 1fr",
+        gridTemplateColumns: "repeat(5, 1fr)",
         background: "var(--bg-panel)",
         borderRadius: 8,
         padding: 3,
@@ -82,10 +85,17 @@ export function ToolPanel({ tools, onPreset, onClose }: Props) {
       }}>
         {PRESETS.map((preset) => {
           const isActive = current === preset.id;
+          const disabled = preset.id === "agent" && !subagentInstalled;
           return (
             <button
               key={preset.id}
-              onClick={() => { onPreset(preset.id, preset.tools); onClose(); }}
+              onClick={() => {
+                if (disabled) return;
+                onPreset(preset.id, preset.tools);
+                onClose();
+              }}
+              disabled={disabled}
+              title={disabled ? "Install pi-subagents first: pi install npm:pi-subagents" : preset.desc}
               style={{
                 padding: "5px 0",
                 borderRadius: 6,
@@ -95,7 +105,8 @@ export function ToolPanel({ tools, onPreset, onClose }: Props) {
                 color: isActive ? "var(--accent)" : "var(--text-muted)",
                 fontWeight: isActive ? 600 : 400,
                 fontSize: 12,
-                cursor: "pointer",
+                cursor: disabled ? "not-allowed" : "pointer",
+                opacity: disabled ? 0.45 : 1,
                 transition: "all 0.12s",
               }}
             >
@@ -109,6 +120,7 @@ export function ToolPanel({ tools, onPreset, onClose }: Props) {
       <div style={{ fontSize: 11, color: "var(--text-dim)", lineHeight: 1.5 }}>
         {currentIndex >= 0 ? PRESETS[currentIndex].desc || "No tools enabled" : ""}
         {current === "none" && <span> — agent will not use any tools</span>}
+        {!subagentInstalled && <span> — subagents unavailable, run <code style={{ fontFamily: "var(--font-mono)" }}>pi install npm:pi-subagents</code></span>}
       </div>
 
       {/* Track bar */}

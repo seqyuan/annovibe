@@ -48,6 +48,10 @@ function isAudioPath(filePath: string): boolean {
   return AUDIO_EXTS.has(ext);
 }
 
+function isH5adPath(filePath: string): boolean {
+  return getFileName(filePath).toLowerCase().endsWith(".h5ad");
+}
+
 function getTableDelimiter(filePath: string): "," | "\t" | null {
   const base = getFileName(filePath);
   const ext = base.toLowerCase().split(".").pop() ?? "";
@@ -622,6 +626,9 @@ function AudioViewer({ filePath, cwd }: { filePath: string; cwd?: string }) {
 }
 
 export function FileViewer({ filePath, cwd, onOpenFile }: Props) {
+  if (isH5adPath(filePath)) {
+    return <BinaryDatasetViewer filePath={filePath} cwd={cwd} />;
+  }
   if (isImagePath(filePath)) {
     return <ImageViewer filePath={filePath} cwd={cwd} />;
   }
@@ -632,6 +639,32 @@ export function FileViewer({ filePath, cwd, onOpenFile }: Props) {
     return <DocumentFileViewer filePath={filePath} cwd={cwd} />;
   }
   return <TextFileViewer filePath={filePath} cwd={cwd} onOpenFile={onOpenFile} />;
+}
+
+function BinaryDatasetViewer({ filePath, cwd }: { filePath: string; cwd?: string }) {
+  return (
+    <div style={{ height: "100%", display: "flex", flexDirection: "column", background: "var(--bg)" }}>
+      <div
+        style={{
+          padding: "9px 12px",
+          borderBottom: "1px solid var(--border)",
+          display: "flex",
+          alignItems: "center",
+          gap: 10,
+          flexShrink: 0,
+          fontSize: 12,
+          color: "var(--text-muted)",
+        }}
+      >
+        <span style={{ fontFamily: "var(--font-mono)" }} title={filePath}>
+          {getRelativeFilePath(filePath, cwd)}
+        </span>
+      </div>
+      <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", padding: 24, color: "var(--text-muted)", fontSize: 13, textAlign: "center" }}>
+        H5AD is a binary dataset. Use @explore from the file tree to open the interactive explorer.
+      </div>
+    </div>
+  );
 }
 
 function getDocType(filePath: string): "pdf" | "docx" | "xlsx" | "pptx" | "other" {

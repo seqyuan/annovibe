@@ -41,6 +41,7 @@ interface UploadResponse {
 interface Props {
   cwd: string;
   onOpenFile: (filePath: string, fileName: string) => void;
+  onExploreFile?: (filePath: string, fileName: string) => void;
   refreshKey?: number;
   onAtMention?: (relativePath: string) => void;
   searchQuery?: string;
@@ -90,6 +91,10 @@ function formatBytes(bytes: number): string {
   return `${value >= 10 || unitIndex === 0 ? Math.round(value) : value.toFixed(1)} ${units[unitIndex]}`;
 }
 
+function isH5adFile(name: string): boolean {
+  return name.toLowerCase().endsWith(".h5ad");
+}
+
 function getTargetLabel(targetPath: string, cwd: string): string {
   return targetPath === cwd ? "." : getRelativeFilePath(targetPath, cwd);
 }
@@ -99,6 +104,7 @@ function TreeNode({
   depth,
   cwd,
   onOpenFile,
+  onExploreFile,
   onAtMention,
   expandedPaths,
   onToggleExpanded,
@@ -111,6 +117,7 @@ function TreeNode({
   depth: number;
   cwd: string;
   onOpenFile: (filePath: string, fileName: string) => void;
+  onExploreFile?: (filePath: string, fileName: string) => void;
   onAtMention?: (relativePath: string) => void;
   expandedPaths: Set<string>;
   onToggleExpanded: (fullPath: string, open: boolean) => void;
@@ -127,6 +134,9 @@ function TreeNode({
   const [hovered, setHovered] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const isUploadTarget = node.isDir && (dragOver || uploadTargetPath === node.fullPath);
+  const showMentionAction = !!onAtMention && hovered;
+  const showExploreAction = !!onExploreFile && hovered && !node.isDir && isH5adFile(node.name);
+  const hasHoverActions = showMentionAction || showExploreAction;
   const visibleChildren = searching
     ? children.filter((child) => nodeMatchesSearch(child, searchQuery ?? ""))
     : children;
@@ -220,7 +230,7 @@ function TreeNode({
           alignItems: "center",
           gap: 4,
           paddingLeft: 8 + depth * 14,
-          paddingRight: 8,
+          paddingRight: hasHoverActions ? (showMentionAction && showExploreAction ? 146 : 82) : 8,
           height: 24,
           cursor: "pointer",
           background: isUploadTarget ? "rgba(37,99,235,0.14)" : hovered ? "var(--bg-hover)" : "transparent",
@@ -262,13 +272,8 @@ function TreeNode({
             <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4" />
           </svg>
         )}
-        {onAtMention && hovered && (
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              onAtMention(getRelativeFilePath(node.fullPath, cwd));
-            }}
-            title="Insert path into chat"
+        {hasHoverActions && (
+          <div
             style={{
               position: "absolute",
               right: 4,
@@ -276,32 +281,80 @@ function TreeNode({
               transform: "translateY(-50%)",
               display: "flex",
               alignItems: "center",
-              justifyContent: "center",
               gap: 4,
-              padding: "0 8px",
-              height: 20,
-              background: "var(--bg-panel)",
-              border: "1px solid var(--border)",
-              borderRadius: 4,
-              color: "var(--accent)",
-              cursor: "pointer",
-              fontSize: 11,
-              fontWeight: 600,
-              whiteSpace: "nowrap",
             }}
           >
-            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="4" />
-              <path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8" />
-            </svg>
-            mention
-          </button>
+            {showExploreAction && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onExploreFile?.(node.fullPath, node.name);
+                }}
+                title="Explore H5AD"
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 4,
+                  padding: "0 8px",
+                  height: 20,
+                  background: "var(--bg-panel)",
+                  border: "1px solid var(--border)",
+                  borderRadius: 4,
+                  color: "var(--accent)",
+                  cursor: "pointer",
+                  fontSize: 11,
+                  fontWeight: 600,
+                  whiteSpace: "nowrap",
+                }}
+              >
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="11" cy="11" r="7" />
+                  <path d="M16 16l4 4" />
+                  <path d="M8.5 11h5" />
+                  <path d="M11 8.5v5" />
+                </svg>
+                @explore
+              </button>
+            )}
+            {showMentionAction && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onAtMention?.(getRelativeFilePath(node.fullPath, cwd));
+                }}
+                title="Insert path into chat"
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 4,
+                  padding: "0 8px",
+                  height: 20,
+                  background: "var(--bg-panel)",
+                  border: "1px solid var(--border)",
+                  borderRadius: 4,
+                  color: "var(--accent)",
+                  cursor: "pointer",
+                  fontSize: 11,
+                  fontWeight: 600,
+                  whiteSpace: "nowrap",
+                }}
+              >
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="12" r="4" />
+                  <path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8" />
+                </svg>
+                @mention
+              </button>
+            )}
+          </div>
         )}
       </div>
       {node.isDir && open && (
         <div>
           {visibleChildren.map((child) => (
-            <TreeNode key={child.fullPath} node={child} depth={depth + 1} cwd={cwd} onOpenFile={onOpenFile} onAtMention={onAtMention} expandedPaths={expandedPaths} onToggleExpanded={onToggleExpanded} onUploadFiles={onUploadFiles} uploadTargetPath={uploadTargetPath} refreshKey={refreshKey} searchQuery={searchQuery} />
+            <TreeNode key={child.fullPath} node={child} depth={depth + 1} cwd={cwd} onOpenFile={onOpenFile} onExploreFile={onExploreFile} onAtMention={onAtMention} expandedPaths={expandedPaths} onToggleExpanded={onToggleExpanded} onUploadFiles={onUploadFiles} uploadTargetPath={uploadTargetPath} refreshKey={refreshKey} searchQuery={searchQuery} />
           ))}
           {visibleChildren.length === 0 && loaded && !searching && (
             <div style={{ paddingLeft: 8 + (depth + 1) * 14, fontSize: 11, color: "var(--text-dim)", height: 22, display: "flex", alignItems: "center" }}>
@@ -314,7 +367,7 @@ function TreeNode({
   );
 }
 
-export function FileExplorer({ cwd, onOpenFile, refreshKey, onAtMention, searchQuery = "", 
+export function FileExplorer({ cwd, onOpenFile, onExploreFile, refreshKey, onAtMention, searchQuery = "",
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   onSearchChange,
 }: Props) {
@@ -567,6 +620,7 @@ export function FileExplorer({ cwd, onOpenFile, refreshKey, onAtMention, searchQ
             depth={0}
             cwd={cwd}
             onOpenFile={onOpenFile}
+            onExploreFile={onExploreFile}
             onAtMention={onAtMention}
             expandedPaths={expandedPaths}
             onToggleExpanded={handleToggleExpanded}

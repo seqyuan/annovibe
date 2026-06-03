@@ -31,45 +31,45 @@ export function ProjectContext({ cwd, onOpenFile }: Props) {
     async function check() {
       const results: ContextFile[] = [];
 
-      // Global: soul.md
+      // Global: SOUL.md
       try {
         const res = await fetch("/api/soul");
         const data = await res.json() as { content?: string; exists?: boolean; size?: number };
         results.push({
-          name: "soul.md",
-          path: "soul.md", // special path handled by /api/soul
-          label: "soul.md",
+          name: "SOUL.md",
+          path: "SOUL.md", // special path handled by /api/soul
+          label: "SOUL.md",
           description: "Global persona, voice, tone, and working style",
           exists: data.exists ?? false,
           size: data.size,
           isGlobal: true,
         });
       } catch {
-        results.push({ name: "soul.md", path: "", label: "soul.md", description: "Global persona, voice, tone, and working style", exists: false, isGlobal: true });
+        results.push({ name: "SOUL.md", path: "", label: "SOUL.md", description: "Global persona, voice, tone, and working style", exists: false, isGlobal: true });
       }
 
-      // Global: harness.md
+      // Global: HARNESS.md
       try {
         const res = await fetch("/api/harness");
         const data = await res.json() as { content?: string; exists?: boolean; size?: number };
         results.push({
-          name: "harness.md",
-          path: "harness.md",
-          label: "harness.md",
+          name: "HARNESS.md",
+          path: "HARNESS.md",
+          label: "HARNESS.md",
           description: "Behavioral constraints & output guidelines",
           exists: data.exists ?? false,
           size: data.size,
           isGlobal: true,
         });
       } catch {
-        results.push({ name: "harness.md", path: "", label: "harness.md", description: "Behavioral constraints", exists: false, isGlobal: true });
+        results.push({ name: "HARNESS.md", path: "", label: "HARNESS.md", description: "Behavioral constraints", exists: false, isGlobal: true });
       }
 
       // Project-level files
       if (cwd) {
         const projectFiles = [
           { name: "AGENTS.md", description: "Project instructions (auto-loaded by pi)" },
-          { name: "memory.md", description: "Self-updating project memory & analysis log" },
+          { name: "MEMORY.md", description: "Self-updating project memory & analysis log" },
         ];
 
         for (const pf of projectFiles) {
@@ -158,8 +158,8 @@ export function ProjectContext({ cwd, onOpenFile }: Props) {
             Global
           </div>
           {globalFiles.map((file) => {
-            const isSoul = file.name.toLowerCase() === "soul.md";
-            const isHarness = file.name === "harness.md";
+            const isSoul = file.name === "SOUL.md";
+            const isHarness = file.name === "HARNESS.md";
             const specialPath = isSoul ? "__soul__" : isHarness ? "__harness__" : null;
             return (
               <ContextFileItem

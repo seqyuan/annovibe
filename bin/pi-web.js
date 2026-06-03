@@ -350,6 +350,14 @@ function getProcessSummary(pid) {
   };
 }
 
+function logSkippedProcess(info, listenPort = null) {
+  const label = info.cmdline || "unknown command";
+  const portText = listenPort ? `port ${listenPort} is used by ` : "";
+  console.error(`annovibe stop: ${portText}pid ${info.pid}, but it does not look like annovibe; not stopping it.`);
+  console.error(`command: ${label}`);
+  if (info.cwd) console.error(`cwd: ${info.cwd}`);
+}
+
 function looksLikeAnnoVibeProcess(info) {
   const cmdline = info.cmdline || "";
   const cwd = info.cwd || "";
@@ -390,10 +398,7 @@ async function stopVerifiedPortListeners(listenPort, quiet = false) {
 
   if (skipped.length > 0) {
     for (const info of skipped) {
-      const label = info.cmdline || "unknown command";
-      console.error(`annovibe stop: port ${listenPort} is used by pid ${info.pid}, but it does not look like annovibe; not stopping it.`);
-      console.error(`command: ${label}`);
-      if (info.cwd) console.error(`cwd: ${info.cwd}`);
+      logSkippedProcess(info, listenPort);
     }
   }
 
@@ -532,21 +537,44 @@ async function stopManagedServer(quiet = false) {
     return 0;
   }
 
-  const supervisorPid = state.supervisorPid;
-  const nextPid = state.nextPid;
+  const supervisorPid = Number(state.supervisorPid);
+  const nextPid = Number(state.nextPid);
+  const statePort = state.port ?? port;
+  const candidatePids = [...new Set([supervisorPid, nextPid])]
+    .filter((pid) => Number.isInteger(pid) && pid > 0 && isPidAlive(pid));
+
   let stopped = true;
-  if (isPidAlive(supervisorPid)) {
-    stopped = await terminatePid(supervisorPid);
+  let verifiedCount = 0;
+  const stoppedPids = [];
+  for (const pid of candidatePids) {
+    const info = getProcessSummary(pid);
+    if (!looksLikeAnnoVibeProcess(info)) {
+      logSkippedProcess(info);
+      continue;
+    }
+    verifiedCount += 1;
+    const candidateStopped = await terminatePid(pid);
+    if (candidateStopped) stoppedPids.push(pid);
+    stopped = candidateStopped && stopped;
   }
-  if (nextPid && isPidAlive(nextPid)) {
-    stopped = (await terminatePid(nextPid)) && stopped;
+
+  const portStop = await stopVerifiedPortListeners(statePort, quiet);
+  if (portStop.found) {
+    stopped = portStop.stopped && stopped;
   }
+
   if (stopped) {
     removeState();
-    if (!quiet) console.log(`annovibe stop: stopped${supervisorPid ? ` pid ${supervisorPid}` : ""}`);
+    if (!quiet) {
+      if (verifiedCount > 0) {
+        console.log(`annovibe stop: stopped pid${stoppedPids.length === 1 ? "" : "s"} ${stoppedPids.join(", ")}`);
+      } else if (!portStop.found) {
+        console.log("annovibe stop: state was stale; cleaned up");
+      }
+    }
     return 0;
   }
-  if (!quiet) console.error(`annovibe stop: failed to stop pid ${supervisorPid}`);
+  if (!quiet) console.error(`annovibe stop: failed to stop annovibe process${verifiedCount === 1 ? "" : "es"}`);
   return 1;
 }
 
@@ -855,21 +883,21 @@ async function maybeSetupAuth() {
 
 function seedDefaults() {
   const defaultSoulSrc = path.join(pkgDir, "lib", "default-soul.md");
-  const soulDest = path.join(agentDir, "soul.md");
+  const soulDest = path.join(agentDir, "SOUL.md");
   if (!fs.existsSync(soulDest) && fs.existsSync(defaultSoulSrc)) {
     const dir = path.dirname(soulDest);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     fs.copyFileSync(defaultSoulSrc, soulDest);
-    console.log("   🖖 Default soul.md seeded to ~/.pi/agent/soul.md");
+    console.log("   🖖 Default SOUL.md seeded to ~/.pi/agent/SOUL.md");
   }
 
   const defaultHarnessSrc = path.join(pkgDir, "lib", "visualization-harness.md");
-  const harnessDest = path.join(agentDir, "harness.md");
+  const harnessDest = path.join(agentDir, "HARNESS.md");
   if (!fs.existsSync(harnessDest) && fs.existsSync(defaultHarnessSrc)) {
     const dir = path.dirname(harnessDest);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     fs.copyFileSync(defaultHarnessSrc, harnessDest);
-    console.log("   📊 Default harness.md seeded to ~/.pi/agent/harness.md");
+    console.log("   📊 Default HARNESS.md seeded to ~/.pi/agent/HARNESS.md");
   }
 }
 

@@ -9,8 +9,8 @@ interface Props {
 }
 
 const FILE_CONFIG: Record<string, { apiPath: string; title: string }> = {
-  "__soul__":    { apiPath: "/api/soul",    title: "soul.md" },
-  "__harness__": { apiPath: "/api/harness", title: "harness.md" },
+  "__soul__":    { apiPath: "/api/soul",    title: "SOUL.md" },
+  "__harness__": { apiPath: "/api/harness", title: "HARNESS.md" },
 };
 
 export function GlobalFileEditor({ filePath }: Props) {

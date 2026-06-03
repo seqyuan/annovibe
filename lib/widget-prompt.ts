@@ -63,7 +63,7 @@ export function stripWidgetPromptBlocks(systemPrompt: string): string {
 export function withWidgetCapabilityPrompt(systemPrompt: string): string {
   if (systemPrompt.includes("<widget-capability>")) return systemPrompt;
   return systemPrompt.trim()
-    ? `${WIDGET_SYSTEM_PROMPT}\n\n${systemPrompt}`
+    ? `${systemPrompt.trimEnd()}\n\n${WIDGET_SYSTEM_PROMPT}`
     : WIDGET_SYSTEM_PROMPT;
 }
 

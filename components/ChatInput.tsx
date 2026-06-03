@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useRef, useState, useCallback, useEffect, useImperativeHandle, forwardRef, KeyboardEvent } from "react";
+import type { ToolPreset } from "@/lib/tool-presets";
 
 export interface AttachedImage {
   data: string;   // base64, no prefix
@@ -38,8 +39,8 @@ interface Props {
   onAbortCompaction?: () => void;
   isCompacting?: boolean;
   compactError?: string | null;
-  toolPreset?: "none" | "default" | "full" | "full-plot";
-  onToolPresetChange?: (preset: "none" | "default" | "full" | "full-plot") => void;
+  toolPreset?: ToolPreset;
+  onToolPresetChange?: (preset: ToolPreset) => void;
   thinkingLevel?: "auto" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
   onThinkingLevelChange?: (level: "auto" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh") => void;
   availableThinkingLevels?: string[] | null;
@@ -47,6 +48,7 @@ interface Props {
   retryInfo?: { attempt: number; maxAttempts: number; errorMessage?: string } | null;
   soundEnabled?: boolean;
   onSoundToggle?: () => void;
+  cornerBadge?: React.ReactNode;
 }
 
 export interface ChatInputHandle {
@@ -56,8 +58,15 @@ export interface ChatInputHandle {
   addFiles: (files: File[]) => void;
 }
 
-const TOOL_PRESETS = ["off", "default", "full", "plot"] as const;
-const TOOL_PRESET_MAP: Record<typeof TOOL_PRESETS[number], "none" | "default" | "full" | "full-plot"> = { off: "none", default: "default", full: "full", plot: "full-plot" };
+const TOOL_PRESETS = ["off", "default", "full", "plot", "agent"] as const;
+const TOOL_PRESET_MAP: Record<typeof TOOL_PRESETS[number], ToolPreset> = { off: "none", default: "default", full: "full", plot: "full-plot", agent: "agent" };
+const TOOL_PRESET_DESC: Record<typeof TOOL_PRESETS[number], string> = {
+  off: "无工具，纯聊天",
+  default: "4 项内置工具",
+  full: "全部内置工具",
+  plot: "全工具 + 绘图",
+  agent: "High + 子代理",
+};
 
 const THINKING_LEVELS = ["auto", "off", "minimal", "low", "medium", "high", "xhigh"] as const;
 const THINKING_LEVEL_DESC: Record<typeof THINKING_LEVELS[number], string> = {
@@ -276,12 +285,14 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   thinkingLevel, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
   retryInfo,
   soundEnabled, onSoundToggle,
+  cornerBadge,
 }: Props, ref) {
   const [value, setValue] = useState("");
   const [modelDropdownOpen, setModelDropdownOpen] = useState(false);
   const [modelDropdownRect, setModelDropdownRect] = useState<{ top: number; left: number; width: number } | null>(null);
   const [toolDropdownOpen, setToolDropdownOpen] = useState(false);
   const [thinkingDropdownOpen, setThinkingDropdownOpen] = useState(false);
+  const [subagentsReady, setSubagentsReady] = useState<boolean | null>(null);
   const [attachedImages, setAttachedImages] = useState<AttachedImage[]>([]);
   const [attachedDocs, setAttachedDocs] = useState<AttachedDocument[]>([]);
 
@@ -526,6 +537,20 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     return () => document.removeEventListener("mousedown", handler);
   }, []);
 
+  useEffect(() => {
+    if (!onToolPresetChange) return;
+    let cancelled = false;
+    fetch("/api/subagents/status")
+      .then((res) => res.ok ? res.json() : null)
+      .then((status: { ready?: boolean } | null) => {
+        if (!cancelled) setSubagentsReady(!!status?.ready);
+      })
+      .catch(() => {
+        if (!cancelled) setSubagentsReady(false);
+      });
+    return () => { cancelled = true; };
+  }, [onToolPresetChange]);
+
 
 
   return (
@@ -562,7 +587,26 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
           e.target.value = "";
         }}
       />
-      <div style={{ maxWidth: 820, margin: "0 auto" }}>
+      <div style={{ maxWidth: 820, margin: "0 auto", position: "relative" }}>
+        {cornerBadge && (
+          <div
+            style={{
+              position: "absolute",
+              right: 8,
+              top: -22,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "flex-end",
+              maxWidth: "min(320px, 60vw)",
+              minHeight: 18,
+              zIndex: 2,
+              fontFamily: "var(--font-mono)",
+              overflow: "hidden",
+            }}
+          >
+            {cornerBadge}
+          </div>
+        )}
         {/* Retry banner */}
         {retryInfo && (
           <div style={{
@@ -1020,22 +1064,30 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                     {TOOL_PRESETS.map((lvl) => {
                       const preset = TOOL_PRESET_MAP[lvl];
                       const isActive = (toolPreset ?? "full") === preset;
-                      const desc = lvl === "off" ? "无工具，纯聊天" : lvl === "default" ? "4 项内置工具" : lvl === "plot" ? "全工具 + 绘图" : "全部内置工具";
+                      const disabled = lvl === "agent" && subagentsReady === false;
+                      const desc = disabled ? "需安装 pi-subagents" : TOOL_PRESET_DESC[lvl];
                       return (
                         <button
                           key={lvl}
-                          onClick={() => { setToolDropdownOpen(false); if (!isActive) onToolPresetChange(preset); }}
+                          onClick={() => {
+                            if (disabled) return;
+                            setToolDropdownOpen(false);
+                            if (!isActive) onToolPresetChange(preset);
+                          }}
+                          disabled={disabled}
+                          title={disabled ? "运行 pi install npm:pi-subagents 后再启用" : undefined}
                           style={{
                             display: "flex", alignItems: "center", gap: 8,
                             width: "100%", padding: "7px 12px",
                             background: isActive ? "var(--bg-selected)" : "none",
                             border: "none",
                             color: isActive ? "var(--text)" : "var(--text-muted)",
-                            cursor: "pointer", fontSize: 12, textAlign: "left",
+                            cursor: disabled ? "not-allowed" : "pointer", fontSize: 12, textAlign: "left",
                             fontWeight: isActive ? 600 : 400,
+                            opacity: disabled ? 0.5 : 1,
                             whiteSpace: "nowrap",
                           }}
-                          onMouseEnter={(e) => { if (!isActive) e.currentTarget.style.background = "var(--bg-hover)"; }}
+                          onMouseEnter={(e) => { if (!isActive && !disabled) e.currentTarget.style.background = "var(--bg-hover)"; }}
                           onMouseLeave={(e) => { if (!isActive) e.currentTarget.style.background = "none"; }}
                         >
                           {isActive

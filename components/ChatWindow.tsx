@@ -99,6 +99,37 @@ function Typewriter({ phrases }: { phrases: string[] }) {
   );
 }
 
+function VersionBadge({ status }: { status: VersionStatus | null }) {
+  const current = status?.current ?? process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0";
+  if (status?.updateAvailable) {
+    const latest = status.latest ? `v${status.latest}` : "latest";
+    return (
+      <span
+        title={`Current v${current}; latest ${latest}; run ${status.updateCommand}`}
+        style={{
+          display: "block",
+          maxWidth: "100%",
+          overflow: "hidden",
+          textOverflow: "ellipsis",
+          whiteSpace: "nowrap",
+          fontSize: 11,
+          color: "var(--accent)",
+        }}
+      >
+        Update: <code style={{ fontFamily: "var(--font-mono)", color: "var(--accent)" }}>{status.updateCommand}</code>
+      </span>
+    );
+  }
+  return (
+    <span
+      title={`AnnoVibe v${current}`}
+      style={{ fontSize: 11, color: "var(--text-dim)", whiteSpace: "nowrap" }}
+    >
+      v{current}
+    </span>
+  );
+}
+
 function getMessageText(message: AgentMessage): string {
   const content = message.content;
   if (typeof content === "string") return content;
@@ -322,6 +353,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       retryInfo={retryInfo}
       soundEnabled={soundEnabled}
       onSoundToggle={onSoundToggle}
+      cornerBadge={isEmptyNew ? <VersionBadge status={versionStatus} /> : undefined}
     />
   );
 
@@ -397,10 +429,10 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
               style={{
                 display: "flex",
                 alignItems: "center",
-                justifyContent: "space-between",
+                justifyContent: "flex-start",
                 gap: 12,
                 marginLeft: 16,
-                marginRight: 52,
+                marginRight: 16,
                 fontFamily: "var(--font-mono)",
               }}
             >
@@ -409,17 +441,6 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
                 <span style={{ fontSize: 14, minWidth: 0, overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>
                   <Typewriter phrases={TYPEWRITER_PHRASES} />
                 </span>
-              </div>
-              <div style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "flex-end", minHeight: 22 }}>
-                {versionStatus?.updateAvailable ? (
-                  <span title={`Latest ${versionStatus.latest ?? ""}`} style={{ fontSize: 11, color: "var(--accent)", whiteSpace: "nowrap" }}>
-                    Update: <code style={{ fontFamily: "var(--font-mono)", color: "var(--accent)" }}>{versionStatus.updateCommand}</code>
-                  </span>
-                ) : (
-                  <span style={{ fontSize: 11, color: "var(--text-dim)", whiteSpace: "nowrap" }}>
-                    v{process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0"}
-                  </span>
-                )}
               </div>
             </div>
             {chatInputElement}

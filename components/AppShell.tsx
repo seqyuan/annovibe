@@ -8,6 +8,7 @@ import { FileViewer } from "./FileViewer";
 import { GlobalFileEditor } from "./GlobalFileEditor";
 import { ReportPanel } from "./ReportPanel";
 import { ResizeHandle } from "./ResizeHandle";
+import { InteractiveAppModal } from "./InteractiveAppModal";
 import { TabBar, type Tab } from "./TabBar";
 import { BranchNavigator } from "./BranchNavigator";
 import { SettingsDialog, type SettingsTab } from "./SettingsDialog";
@@ -63,6 +64,15 @@ function formatIdleTimeout(ms: number): string {
 
 function isPlotKernelStatus(value: PlotKernelStatus | { error?: string }): value is PlotKernelStatus {
   return "totalBytes" in value && "kernels" in value;
+}
+
+function isStexpFile(filePath: string): boolean {
+  const lower = filePath.toLowerCase();
+  return lower.endsWith(".rds") || lower.endsWith(".qs");
+}
+
+function isH5adFile(filePath: string): boolean {
+  return filePath.toLowerCase().endsWith(".h5ad");
 }
 
 export function AppShell() {
@@ -241,6 +251,7 @@ export function AppShell() {
   const [activeRightTabId, setActiveRightTabId] = useState<string>("report");
   const [rightPanelOpen, setRightPanelOpen] = useState(false);
   const [reportRefreshKey, setReportRefreshKey] = useState(0);
+  const [interactiveApp, setInteractiveApp] = useState<{ appType: "stexp" | "h5adexp"; filePath: string; cwd: string | null } | null>(null);
 
   const handleAtMention = useCallback((relativePath: string) => {
     chatInputRef.current?.insertText("`" + relativePath + "`");
@@ -255,6 +266,7 @@ export function AppShell() {
 
   const handleCwdChange = useCallback((cwd: string | null) => {
     setActiveCwd(cwd);
+    setInteractiveApp(null);
     // Skip if cwd is null (initial mount) or during the initial URL restore.
     if (!cwd || suppressCwdBumpRef.current) return;
     // Close any session that belongs to a different cwd — it no longer
@@ -359,6 +371,11 @@ export function AppShell() {
   }, [selectedSession, router]);
 
   const handleOpenFile = useCallback((filePath: string, fileName: string) => {
+    if (isStexpFile(filePath) || isStexpFile(fileName)) {
+      setInteractiveApp({ appType: "stexp", filePath, cwd: activeCwd ?? selectedSession?.cwd ?? newSessionCwd ?? null });
+      return;
+    }
+
     const tabId = `file:${filePath}`;
     setFileTabs((prev) => {
       if (prev.find((t) => t.id === tabId)) return prev;
@@ -366,7 +383,13 @@ export function AppShell() {
     });
     setActiveRightTabId(tabId);
     setRightPanelOpen(true);
-  }, []);
+  }, [activeCwd, newSessionCwd, selectedSession?.cwd]);
+
+  const handleExploreFile = useCallback((filePath: string, fileName: string) => {
+    if (isH5adFile(filePath) || isH5adFile(fileName)) {
+      setInteractiveApp({ appType: "h5adexp", filePath, cwd: activeCwd ?? selectedSession?.cwd ?? newSessionCwd ?? null });
+    }
+  }, [activeCwd, newSessionCwd, selectedSession?.cwd]);
 
   const handleCloseFileTab = useCallback((tabId: string) => {
     if (tabId === "report") return;
@@ -468,6 +491,7 @@ export function AppShell() {
         selectedCwd={selectedSession?.cwd ?? newSessionCwd ?? activeCwd ?? null}
         onCwdChange={handleCwdChange}
         onOpenFile={handleOpenFile}
+        onExploreFile={handleExploreFile}
         explorerRefreshKey={explorerRefreshKey}
         onAtMention={handleAtMention}
       />
@@ -1223,6 +1247,13 @@ export function AppShell() {
         }}
       />
     )}
+    <InteractiveAppModal
+      appType={interactiveApp?.appType ?? "stexp"}
+      filePath={interactiveApp?.filePath ?? null}
+      cwd={interactiveApp?.cwd ?? null}
+      sessionId={selectedSession?.id ?? null}
+      onClose={() => setInteractiveApp(null)}
+    />
     </>
   );
 }

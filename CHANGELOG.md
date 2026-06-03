@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.8.22 - 2026-06-03
+
+### Added
+
+- Added external app support for embedded `h5adexp` and `stexp` explorers, including per-file app instances, proxy routes, startup logs, and modal rendering.
+- Added hover `@explore` action for `.h5ad` files alongside `@mention`.
+- Added `agent` tool preset for `pi-subagents` delegation, plus readiness detection and install guidance when `pi-subagents` is not configured.
+- Added richer subagent run display with status, summaries, model/run metadata, token/tool counts, and artifact/session paths.
+
+### Changed
+
+- Made the Project section collapsible and refresh project conversations when its header is clicked.
+- Moved the version/update notice from the top of the chat into the new-chat input corner badge.
+- Rebuilt SOUL/HARNESS/MEMORY context injection into the final system prompt so global and project instructions are applied consistently.
+
+### Fixed
+
+- Prevented duplicated optimistic user messages when the same user input is replayed through session events.
+- Improved session switching and SSE replay so active responses can continue after changing sessions or refreshing.
+- Guarded `subagent` tool activation on the server when `pi-subagents` is unavailable.
+
 ## 0.8.21
 
 ### Improvements
