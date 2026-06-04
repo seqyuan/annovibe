@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.25 - 2026-06-04
+
+### Changed
+
+- Stop embedded `h5adexp` instances when the explorer modal is closed with the top-right close button or backdrop click, preventing hidden server processes from lingering after the UI is dismissed.
+
 ## 0.8.24 - 2026-06-04
 
 ### Fixed

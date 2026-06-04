@@ -123,6 +123,13 @@ export function InteractiveAppModal({ appType, filePath, cwd, sessionId, onClose
     ? app.url
     : app?.directUrl ?? app?.url ?? "";
 
+  const close = useCallback(() => {
+    if (app?.appType === "h5adexp" && app.status !== "stopped" && app.status !== "error") {
+      void stop();
+    }
+    onClose();
+  }, [app?.appType, app?.status, onClose, stop]);
+
   if (!open) return null;
 
   return (
@@ -140,7 +147,7 @@ export function InteractiveAppModal({ appType, filePath, cwd, sessionId, onClose
         padding: 18,
       }}
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget) close();
       }}
     >
       <div
@@ -203,7 +210,7 @@ export function InteractiveAppModal({ appType, filePath, cwd, sessionId, onClose
           </button>
           <button
             type="button"
-            onClick={onClose}
+            onClick={close}
             aria-label="Close"
             style={{ width: 30, height: 30, border: "none", borderRadius: 6, background: "transparent", color: "var(--text-muted)", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}
           >
