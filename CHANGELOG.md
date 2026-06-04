@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.24 - 2026-06-04
+
+### Fixed
+
+- Wait for embedded `h5adexp` `/api/health` readiness before returning a started app, preventing iframe proxy requests from racing a not-yet-listening localhost port.
+- Return a controlled 503 with retry headers when an external app proxy target is temporarily unavailable instead of surfacing a Next.js `fetch failed` exception.
+
 ## 0.8.23 - 2026-06-04
 
 ### Changed

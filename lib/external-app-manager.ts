@@ -33,6 +33,9 @@ declare global {
 }
 
 const STARTUP_GRACE_MS = 900;
+const H5ADEXP_STARTUP_TIMEOUT_MS = 45_000;
+const H5ADEXP_READINESS_POLL_MS = 250;
+const H5ADEXP_HEALTH_TIMEOUT_MS = 1_500;
 const MAX_LOG_LINES = 160;
 
 function registry(): Map<string, ExternalAppInstance> {
@@ -67,6 +70,68 @@ function normalizeExisting(app: ExternalAppInstance): ExternalAppInstance {
     app.error ??= `${app.title} process is no longer running.`;
   }
   return app;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
+}
+
+async function fetchWithTimeout(url: string, timeoutMs: number): Promise<Response> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {
+      signal: controller.signal,
+      cache: "no-store",
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function readinessUrl(app: ExternalAppInstance): string {
+  return `http://127.0.0.1:${app.port}/api/health`;
+}
+
+export async function waitForExternalAppReady(app: ExternalAppInstance, timeoutMs?: number): Promise<boolean> {
+  normalizeExisting(app);
+  if (app.status === "error" || app.status === "stopped") return false;
+
+  if (app.appType !== "h5adexp") {
+    await sleep(STARTUP_GRACE_MS);
+    normalizeExisting(app);
+    if (app.status === "starting" && isProcessAlive(app.pid)) app.status = "running";
+    return app.status === "running";
+  }
+
+  const deadline = Date.now() + (timeoutMs ?? H5ADEXP_STARTUP_TIMEOUT_MS);
+  let lastError = "";
+
+  while (Date.now() < deadline) {
+    const normalized = normalizeExisting(app);
+    if (normalized.status === "error" || normalized.status === "stopped") return false;
+
+    try {
+      const response = await fetchWithTimeout(readinessUrl(app), H5ADEXP_HEALTH_TIMEOUT_MS);
+      if (response.ok) {
+        app.status = "running";
+        app.error = undefined;
+        app.lastActivity = new Date().toISOString();
+        return true;
+      }
+      lastError = `health returned HTTP ${response.status}`;
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error);
+    }
+
+    await sleep(H5ADEXP_READINESS_POLL_MS);
+  }
+
+  if (app.status === "starting") {
+    app.error = `${app.title} did not become ready within ${timeoutMs ?? H5ADEXP_STARTUP_TIMEOUT_MS}ms${lastError ? `; last error: ${lastError}` : ""}.`;
+    appendLog(app, app.error);
+  }
+  return false;
 }
 
 async function findFreePort(): Promise<number> {
@@ -227,6 +292,7 @@ export async function startExternalApp(input: {
     normalizeExisting(existing);
     if (existing.status === "starting" || existing.status === "running") {
       existing.lastActivity = new Date().toISOString();
+      if (existing.status === "starting") await waitForExternalAppReady(existing);
       return existing;
     }
     registry().delete(existing.id);
@@ -262,12 +328,16 @@ export async function startExternalApp(input: {
 
   child.stdout.on("data", (chunk) => {
     appendLog(app, chunk);
-    if (app.status === "starting") app.status = "running";
+    const text = String(chunk);
+    if (app.status === "starting" && (app.appType !== "h5adexp" || text.includes("Listening on") || text.includes("[h5adexp] Ready"))) {
+      app.status = "running";
+    }
     app.lastActivity = new Date().toISOString();
   });
   child.stderr.on("data", (chunk) => {
     appendLog(app, chunk);
-    if (app.status === "starting" && (String(chunk).includes("Listening on") || String(chunk).includes("[h5adexp] Ready"))) {
+    const text = String(chunk);
+    if (app.status === "starting" && (app.appType !== "h5adexp" || text.includes("Listening on") || text.includes("[h5adexp] Ready"))) {
       app.status = "running";
     }
   });
@@ -282,9 +352,7 @@ export async function startExternalApp(input: {
     appendLog(app, `process exited: code=${code ?? "null"} signal=${signal ?? "null"}`);
   });
 
-  await new Promise((resolve) => setTimeout(resolve, STARTUP_GRACE_MS));
-  normalizeExisting(app);
-  if (app.status === "starting" && isProcessAlive(app.pid)) app.status = "running";
+  await waitForExternalAppReady(app);
   return app;
 }
 

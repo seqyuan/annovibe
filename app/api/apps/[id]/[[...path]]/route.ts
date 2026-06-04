@@ -1,4 +1,8 @@
-import { getExternalApp, type ExternalAppInstance } from "@/lib/external-app-manager";
+import {
+  getExternalApp,
+  waitForExternalAppReady,
+  type ExternalAppInstance,
+} from "@/lib/external-app-manager";
 
 export const dynamic = "force-dynamic";
 
@@ -75,10 +79,31 @@ function hardenHeaders(headers: Headers, app: ExternalAppInstance): void {
   headers.set("Cross-Origin-Embedder-Policy", "require-corp");
 }
 
+function appUnavailable(app: ExternalAppInstance | null, message: string): Response {
+  return new Response(message, {
+    status: 503,
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Cache-Control": "no-cache",
+      "Retry-After": "1",
+      ...(app?.appType === "h5adexp" ? {
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp",
+      } : {}),
+    },
+  });
+}
+
 async function proxy(req: Request, appId: string, segments?: string[]) {
   const app = getExternalApp(appId);
-  if (!app || (app.status !== "starting" && app.status !== "running")) {
+  if (!app) {
     return new Response("App is not running", { status: 404 });
+  }
+  if (app.status !== "starting" && app.status !== "running") {
+    return new Response("App is not running", { status: 404 });
+  }
+  if (app.appType === "h5adexp" && app.status === "starting" && !await waitForExternalAppReady(app, 15_000)) {
+    return appUnavailable(app, app.error ?? `${app.title} is still starting.`);
   }
 
   const headers = new Headers(req.headers);
@@ -86,12 +111,27 @@ async function proxy(req: Request, appId: string, segments?: string[]) {
   headers.delete("host");
 
   const method = req.method.toUpperCase();
-  const upstream = await fetch(targetUrl(req, app.port, segments), {
-    method,
-    headers,
-    body: method === "GET" || method === "HEAD" ? undefined : await req.arrayBuffer(),
-    redirect: "manual",
-  });
+  const body = method === "GET" || method === "HEAD" ? undefined : await req.arrayBuffer();
+  let upstream: Response;
+  try {
+    upstream = await fetch(targetUrl(req, app.port, segments), {
+      method,
+      headers,
+      body,
+      redirect: "manual",
+    });
+  } catch (error) {
+    if (app.appType === "h5adexp" && await waitForExternalAppReady(app, 2_000)) {
+      upstream = await fetch(targetUrl(req, app.port, segments), {
+        method,
+        headers,
+        body,
+        redirect: "manual",
+      });
+    } else {
+      return appUnavailable(app, error instanceof Error ? error.message : String(error));
+    }
+  }
 
   const responseHeaders = new Headers();
   upstream.headers.forEach((value, key) => {
