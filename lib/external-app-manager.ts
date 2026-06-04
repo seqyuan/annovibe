@@ -124,7 +124,7 @@ function resolveH5adexpCommand(): { command: string; argsPrefix: string[] } {
   const commandNames = process.platform === "win32" ? ["h5adexp.cmd", "h5adexp.exe", "h5adexp"] : ["h5adexp"];
   const found = pathDirs.some((dir) => commandNames.some((name) => existsSync(join(dir, name))));
   if (!found) {
-    throw new Error("h5adexp is not installed or not available on PATH. Install it with `npm install -g @seqyuan/h5adexp`, or keep a local ../h5adexp checkout next to annovibe.");
+    throw new Error("h5adexp is not installed or not available on PATH. Install it with `npm install -g h5adexp`, or keep a local ../h5adexp checkout next to annovibe.");
   }
   return { command: "h5adexp", argsPrefix: [] };
 }
@@ -235,7 +235,7 @@ export async function startExternalApp(input: {
   const id = randomBytes(9).toString("hex");
   const port = await findFreePort();
   const startedAt = new Date().toISOString();
-  const url = `/api/apps/${encodeURIComponent(id)}/`;
+  const url = `/api/apps/${encodeURIComponent(id)}`;
   const directUrl = `http://127.0.0.1:${port}/`;
   const app: ExternalAppInstance = {
     id,

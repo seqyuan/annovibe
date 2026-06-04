@@ -1,4 +1,4 @@
-import { getExternalApp } from "@/lib/external-app-manager";
+import { getExternalApp, type ExternalAppInstance } from "@/lib/external-app-manager";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +17,19 @@ const HOP_HEADERS = new Set([
   "upgrade",
 ]);
 
+const REWRITABLE_CONTENT_TYPES = [
+  "text/html",
+  "application/javascript",
+  "text/javascript",
+  "application/json",
+  "text/css",
+  "application/manifest+json",
+];
+
+function appBase(appId: string): string {
+  return `/api/apps/${encodeURIComponent(appId)}`;
+}
+
 function targetUrl(req: Request, port: number, segments?: string[]): string {
   const source = new URL(req.url);
   const targetPath = segments?.length ? `/${segments.map(encodeURIComponent).join("/")}` : "/";
@@ -25,13 +38,41 @@ function targetUrl(req: Request, port: number, segments?: string[]): string {
 
 function rewriteLocation(value: string | null, appId: string): string | null {
   if (!value) return value;
-  if (value.startsWith("/")) return `/api/apps/${encodeURIComponent(appId)}${value}`;
+  if (value.startsWith("/")) return `${appBase(appId)}${value}`;
   try {
     const url = new URL(value);
-    return `/api/apps/${encodeURIComponent(appId)}${url.pathname}${url.search}`;
+    return `${appBase(appId)}${url.pathname}${url.search}`;
   } catch {
     return value;
   }
+}
+
+function isRewritableResponse(contentType: string | null): boolean {
+  const lower = (contentType ?? "").toLowerCase();
+  return REWRITABLE_CONTENT_TYPES.some((type) => lower.includes(type));
+}
+
+function rewriteH5adexpText(text: string, appId: string): string {
+  const base = appBase(appId);
+  return text
+    .replace(/(["'(`])\/api\//g, `$1${base}/api/`)
+    .replace(/(["'`])\/api(["'`])/g, `$1${base}/api$2`)
+    .replace(/(["'(`])\/static\//g, `$1${base}/static/`)
+    .replace(/(["'(`])\/serviceworker\.js/g, `$1${base}/serviceworker.js`)
+    .replace(/(["'(`])\/service-worker\.js/g, `$1${base}/service-worker.js`)
+    .replace(/(["'(`])\/manifest\.json/g, `$1${base}/manifest.json`)
+    .replace(/(["'(`])\/favicon\.ico/g, `$1${base}/favicon.ico`)
+    .replace(/(["'(`])\/logo192\.png/g, `$1${base}/logo192.png`)
+    .replace(/url\((['"]?)\/static\//g, `url($1${base}/static/`)
+    .replace(/n\.p="\//g, `n.p="${base}/`);
+}
+
+function hardenHeaders(headers: Headers, app: ExternalAppInstance): void {
+  if (app.appType !== "h5adexp") return;
+  headers.delete("content-security-policy");
+  headers.delete("x-frame-options");
+  headers.set("Cross-Origin-Opener-Policy", "same-origin");
+  headers.set("Cross-Origin-Embedder-Policy", "require-corp");
 }
 
 async function proxy(req: Request, appId: string, segments?: string[]) {
@@ -59,6 +100,16 @@ async function proxy(req: Request, appId: string, segments?: string[]) {
   const location = rewriteLocation(upstream.headers.get("location"), appId);
   if (location) responseHeaders.set("location", location);
   responseHeaders.set("Cache-Control", "no-cache");
+  hardenHeaders(responseHeaders, app);
+
+  if (app.appType === "h5adexp" && isRewritableResponse(upstream.headers.get("content-type"))) {
+    responseHeaders.delete("content-length");
+    return new Response(rewriteH5adexpText(await upstream.text(), appId), {
+      status: upstream.status,
+      statusText: upstream.statusText,
+      headers: responseHeaders,
+    });
+  }
 
   return new Response(upstream.body, {
     status: upstream.status,
@@ -78,6 +129,21 @@ export async function HEAD(req: Request, { params }: Params) {
 }
 
 export async function POST(req: Request, { params }: Params) {
+  const { id, path } = await params;
+  return proxy(req, id, path);
+}
+
+export async function PUT(req: Request, { params }: Params) {
+  const { id, path } = await params;
+  return proxy(req, id, path);
+}
+
+export async function PATCH(req: Request, { params }: Params) {
+  const { id, path } = await params;
+  return proxy(req, id, path);
+}
+
+export async function DELETE(req: Request, { params }: Params) {
   const { id, path } = await params;
   return proxy(req, id, path);
 }

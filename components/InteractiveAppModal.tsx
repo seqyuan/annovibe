@@ -119,7 +119,9 @@ export function InteractiveAppModal({ appType, filePath, cwd, sessionId, onClose
   }, [app?.id, busy]);
 
   const logsText = useMemo(() => app?.logs?.join("\n") ?? "", [app?.logs]);
-  const frameSrc = app?.directUrl ?? app?.url ?? "";
+  const frameSrc = app?.appType === "h5adexp"
+    ? app.url
+    : app?.directUrl ?? app?.url ?? "";
 
   if (!open) return null;
 

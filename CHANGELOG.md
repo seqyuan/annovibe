@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.23 - 2026-06-04
+
+### Changed
+
+- Routed embedded `h5adexp` sessions through the AnnoVibe same-origin app proxy so LAN and external users can explore server-hosted H5AD files without direct access to dynamic localhost ports.
+- Rewrote proxied `h5adexp` asset, worker, manifest, service worker, and API paths under `/api/apps/<id>` for remote browser compatibility.
+
+### Fixed
+
+- Forwarded additional HTTP methods through external app proxies for annotation workflows.
+- Updated the `h5adexp` install hint to use the current npm package name.
+
 ## 0.8.22 - 2026-06-03
 
 ### Added
