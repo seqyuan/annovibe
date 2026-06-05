@@ -1,8 +1,9 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "child_process";
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from "child_process";
 import { createServer } from "net";
 import { existsSync, mkdirSync, statSync } from "fs";
 import { join, relative, resolve } from "path";
 import { randomBytes } from "crypto";
+import { promisify } from "util";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { defaultKernelPlotPolicy, resolveKernel, type ResolvedKernel } from "@seqyuan/kernel-lite-core";
 
@@ -37,6 +38,8 @@ const H5ADEXP_STARTUP_TIMEOUT_MS = 45_000;
 const H5ADEXP_READINESS_POLL_MS = 250;
 const H5ADEXP_HEALTH_TIMEOUT_MS = 1_500;
 const MAX_LOG_LINES = 160;
+const PROCESS_TIMEOUT_MS = 2_500;
+const execFileAsync = promisify(execFile);
 
 function registry(): Map<string, ExternalAppInstance> {
   if (!globalThis.__annovibeExternalApps) globalThis.__annovibeExternalApps = new Map();
@@ -70,6 +73,17 @@ function normalizeExisting(app: ExternalAppInstance): ExternalAppInstance {
     app.error ??= `${app.title} process is no longer running.`;
   }
   return app;
+}
+
+async function getProcessRssBytes(pid: number | null): Promise<number | null> {
+  if (!pid || !isProcessAlive(pid)) return null;
+  try {
+    const { stdout } = await execFileAsync("ps", ["-o", "rss=", "-p", String(pid)], { timeout: PROCESS_TIMEOUT_MS });
+    const rssKb = Number(stdout.trim().split(/\s+/)[0]);
+    return Number.isFinite(rssKb) ? rssKb * 1024 : null;
+  } catch {
+    return null;
+  }
 }
 
 function sleep(ms: number): Promise<void> {
@@ -361,8 +375,15 @@ export function getExternalApp(id: string): ExternalAppInstance | null {
   return app ? normalizeExisting(app) : null;
 }
 
-export function serializeExternalApp(app: ExternalAppInstance) {
+export function listExternalApps(): ExternalAppInstance[] {
+  return [...registry().values()].map((app) => normalizeExisting(app));
+}
+
+export async function serializeExternalApp(app: ExternalAppInstance) {
   const normalized = normalizeExisting(app);
+  const rssBytes = await getProcessRssBytes(normalized.pid);
+  const now = Date.now();
+  const startedAtMs = Date.parse(normalized.startedAt);
   return {
     id: normalized.id,
     appType: normalized.appType,
@@ -377,9 +398,16 @@ export function serializeExternalApp(app: ExternalAppInstance) {
     directUrl: normalized.directUrl,
     startedAt: normalized.startedAt,
     lastActivity: normalized.lastActivity,
+    uptimeMs: Number.isFinite(startedAtMs) ? Math.max(0, now - startedAtMs) : null,
+    rssBytes,
+    running: normalized.status === "starting" || normalized.status === "running",
     logs: normalized.logs,
     error: normalized.error,
   };
+}
+
+export async function serializeExternalApps(apps: ExternalAppInstance[]) {
+  return Promise.all(apps.map((app) => serializeExternalApp(app)));
 }
 
 export async function stopExternalApp(id: string): Promise<ExternalAppInstance | null> {

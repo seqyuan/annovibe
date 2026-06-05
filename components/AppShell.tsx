@@ -5,16 +5,20 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { SessionSidebar } from "./SessionSidebar";
 import { ChatWindow } from "./ChatWindow";
 import { FileViewer } from "./FileViewer";
+import { FilePreviewWindow } from "./FilePreviewWindow";
+import { FileTreePanel } from "./FileTreePanel";
 import { GlobalFileEditor } from "./GlobalFileEditor";
 import { ReportPanel } from "./ReportPanel";
 import { ResizeHandle } from "./ResizeHandle";
 import { InteractiveAppModal } from "./InteractiveAppModal";
+import { ToolsPanel } from "./ToolsPanel";
 import { TabBar, type Tab } from "./TabBar";
 import { BranchNavigator } from "./BranchNavigator";
 import { SettingsDialog, type SettingsTab } from "./SettingsDialog";
 import { useTheme } from "@/hooks/useTheme";
 import { useResizable } from "@/hooks/useResizable";
 import type { SessionInfo, SessionTreeNode } from "@/lib/types";
+import type { ExternalAppType, SerializedExternalApp } from "@/lib/external-app-types";
 import type { ChatInputHandle } from "./ChatInput";
 
 interface AppSettings {
@@ -46,7 +50,22 @@ interface PlotKernelStatus {
   error?: string;
 }
 
+interface FilePreviewItem {
+  id: string;
+  filePath: string;
+  fileName: string;
+}
+
+interface InteractiveAppWindow {
+  mode: "start" | "existing";
+  appType: ExternalAppType;
+  filePath: string | null;
+  cwd: string | null;
+  appId: string | null;
+}
+
 const DEFAULT_PLOT_IDLE_TIMEOUT_MS = 48 * 60 * 60 * 1000;
+const PREVIEW_FILE_EXTS = new Set(["pdf", "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif"]);
 
 function formatPlotBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0.0G";
@@ -73,6 +92,12 @@ function isStexpFile(filePath: string): boolean {
 
 function isH5adFile(filePath: string): boolean {
   return filePath.toLowerCase().endsWith(".h5ad");
+}
+
+function isPreviewFile(filePath: string): boolean {
+  const base = filePath.split(/[\\/]/).pop() ?? filePath;
+  const ext = base.toLowerCase().split(".").pop() ?? "";
+  return PREVIEW_FILE_EXTS.has(ext);
 }
 
 export function AppShell() {
@@ -251,7 +276,9 @@ export function AppShell() {
   const [activeRightTabId, setActiveRightTabId] = useState<string>("report");
   const [rightPanelOpen, setRightPanelOpen] = useState(false);
   const [reportRefreshKey, setReportRefreshKey] = useState(0);
-  const [interactiveApp, setInteractiveApp] = useState<{ appType: "stexp" | "h5adexp"; filePath: string; cwd: string | null } | null>(null);
+  const [interactiveApp, setInteractiveApp] = useState<InteractiveAppWindow | null>(null);
+  const [appsRefreshKey, setAppsRefreshKey] = useState(0);
+  const [filePreviewWindows, setFilePreviewWindows] = useState<FilePreviewItem[]>([]);
 
   const handleAtMention = useCallback((relativePath: string) => {
     chatInputRef.current?.insertText("`" + relativePath + "`");
@@ -372,7 +399,18 @@ export function AppShell() {
 
   const handleOpenFile = useCallback((filePath: string, fileName: string) => {
     if (isStexpFile(filePath) || isStexpFile(fileName)) {
-      setInteractiveApp({ appType: "stexp", filePath, cwd: activeCwd ?? selectedSession?.cwd ?? newSessionCwd ?? null });
+      setInteractiveApp({ mode: "start", appType: "stexp", filePath, cwd: activeCwd ?? selectedSession?.cwd ?? newSessionCwd ?? null, appId: null });
+      return;
+    }
+
+    if (isPreviewFile(filePath) || isPreviewFile(fileName)) {
+      const previewId = `preview:${filePath}`;
+      setFilePreviewWindows((prev) => {
+        const existing = prev.find((item) => item.id === previewId);
+        const next = prev.filter((item) => item.id !== previewId);
+        next.push(existing ? { ...existing, filePath, fileName } : { id: previewId, filePath, fileName });
+        return next;
+      });
       return;
     }
 
@@ -387,9 +425,48 @@ export function AppShell() {
 
   const handleExploreFile = useCallback((filePath: string, fileName: string) => {
     if (isH5adFile(filePath) || isH5adFile(fileName)) {
-      setInteractiveApp({ appType: "h5adexp", filePath, cwd: activeCwd ?? selectedSession?.cwd ?? newSessionCwd ?? null });
+      setInteractiveApp({ mode: "start", appType: "h5adexp", filePath, cwd: activeCwd ?? selectedSession?.cwd ?? newSessionCwd ?? null, appId: null });
     }
   }, [activeCwd, newSessionCwd, selectedSession?.cwd]);
+
+  const openToolsTab = useCallback(() => {
+    setActiveRightTabId("tools");
+    setRightPanelOpen(true);
+    setAppsRefreshKey((key) => key + 1);
+  }, []);
+
+  const handleOpenInteractiveApp = useCallback((app: SerializedExternalApp) => {
+    setInteractiveApp({ mode: "existing", appType: app.appType, filePath: app.filePath, cwd: app.cwd, appId: app.id });
+    setAppsRefreshKey((key) => key + 1);
+  }, []);
+
+  const handleInteractiveAppChanged = useCallback((app: SerializedExternalApp) => {
+    setAppsRefreshKey((key) => key + 1);
+    setInteractiveApp((current) => {
+      if (!current) return current;
+      const matchesCurrent =
+        current.appId === app.id ||
+        (current.appType === app.appType && current.filePath === app.filePath && current.cwd === app.cwd);
+      if (!matchesCurrent) return current;
+      if (app.status === "stopped" || app.status === "error") return null;
+      return { mode: "existing", appType: app.appType, filePath: app.filePath, cwd: app.cwd, appId: app.id };
+    });
+  }, []);
+
+  const handleCloseFilePreview = useCallback((id: string) => {
+    setFilePreviewWindows((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const handleFocusFilePreview = useCallback((id: string) => {
+    setFilePreviewWindows((prev) => {
+      const index = prev.findIndex((item) => item.id === id);
+      if (index < 0 || index === prev.length - 1) return prev;
+      const next = [...prev];
+      const [item] = next.splice(index, 1);
+      next.push(item);
+      return next;
+    });
+  }, []);
 
   const handleCloseFileTab = useCallback((tabId: string) => {
     if (tabId === "report") return;
@@ -410,7 +487,12 @@ export function AppShell() {
   // While restoring initial session from URL, don't show the placeholder
   const showPlaceholder = initialSessionRestored && !showChat;
 
-  const rightTabs: Tab[] = [{ id: "report", label: "Report", closable: false, icon: "report" }, ...fileTabs];
+  const rightTabs: Tab[] = [
+    { id: "files", label: "Files", closable: false, icon: "files" },
+    { id: "report", label: "Report", closable: false, icon: "report" },
+    { id: "tools", label: "Tools", closable: false, icon: "tools" },
+    ...fileTabs,
+  ];
   const activeFileTab = fileTabs.find((t) => t.id === activeRightTabId) ?? null;
   const topBarSessionTitle = selectedSession ? getSessionTitle(selectedSession) : effectiveNewSessionCwd ? "New chat" : "No session";
   const topBarCwd = selectedSession?.cwd ?? effectiveNewSessionCwd ?? activeCwd ?? "";
@@ -490,10 +572,6 @@ export function AppShell() {
         onSessionDeleted={handleSessionDeleted}
         selectedCwd={selectedSession?.cwd ?? newSessionCwd ?? activeCwd ?? null}
         onCwdChange={handleCwdChange}
-        onOpenFile={handleOpenFile}
-        onExploreFile={handleExploreFile}
-        explorerRefreshKey={explorerRefreshKey}
-        onAtMention={handleAtMention}
       />
       <div style={{ padding: "8px", flexShrink: 0 }}>
         <button
@@ -1211,12 +1289,28 @@ export function AppShell() {
 
         {/* File content */}
         <div style={{ flex: 1, overflow: "hidden" }}>
-          {activeRightTabId === "report" ? (
+          {activeRightTabId === "files" ? (
+            <FileTreePanel
+              cwd={activeCwd ?? selectedSession?.cwd ?? newSessionCwd ?? null}
+              refreshKey={explorerRefreshKey}
+              onOpenFile={handleOpenFile}
+              onExploreFile={handleExploreFile}
+              onAtMention={handleAtMention}
+            />
+          ) : activeRightTabId === "report" ? (
             <ReportPanel
               sessionId={selectedSession?.id ?? null}
               cwd={selectedSession?.cwd ?? activeCwd ?? undefined}
               refreshKey={reportRefreshKey}
               onOpenFile={handleOpenFile}
+            />
+          ) : activeRightTabId === "tools" ? (
+            <ToolsPanel
+              refreshKey={appsRefreshKey}
+              visibleAppId={interactiveApp?.appId ?? null}
+              cwd={activeCwd ?? selectedSession?.cwd ?? newSessionCwd ?? null}
+              onOpenApp={handleOpenInteractiveApp}
+              onAppChanged={handleInteractiveAppChanged}
             />
           ) : activeFileTab?.filePath ? (
             activeFileTab.filePath.startsWith("__") ? (
@@ -1251,9 +1345,27 @@ export function AppShell() {
       appType={interactiveApp?.appType ?? "stexp"}
       filePath={interactiveApp?.filePath ?? null}
       cwd={interactiveApp?.cwd ?? null}
+      appId={interactiveApp?.appId ?? null}
       sessionId={selectedSession?.id ?? null}
       onClose={() => setInteractiveApp(null)}
+      onAppChanged={handleInteractiveAppChanged}
+      onOpenTools={openToolsTab}
     />
+    {filePreviewWindows.map((item, index) => (
+      <FilePreviewWindow
+        key={item.id}
+        id={item.id}
+        filePath={item.filePath}
+        fileName={item.fileName}
+        cwd={activeCwd ?? selectedSession?.cwd ?? newSessionCwd ?? undefined}
+        active={index === filePreviewWindows.length - 1}
+        stackIndex={index}
+        zIndex={700 + index}
+        onClose={handleCloseFilePreview}
+        onFocus={handleFocusFilePreview}
+        onOpenFile={handleOpenFile}
+      />
+    ))}
     </>
   );
 }

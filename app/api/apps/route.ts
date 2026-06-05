@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import {
   getExternalApp,
+  listExternalApps,
   serializeExternalApp,
+  serializeExternalApps,
   startExternalApp,
   stopExternalApp,
   type ExternalAppType,
@@ -12,10 +14,12 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const appId = searchParams.get("appId");
-  if (!appId) return NextResponse.json({ error: "appId is required" }, { status: 400 });
+  if (!appId) {
+    return NextResponse.json({ apps: await serializeExternalApps(listExternalApps()) });
+  }
   const app = getExternalApp(appId);
   if (!app) return NextResponse.json({ error: "App not found" }, { status: 404 });
-  return NextResponse.json({ app: serializeExternalApp(app) });
+  return NextResponse.json({ app: await serializeExternalApp(app) });
 }
 
 export async function POST(req: Request) {
@@ -43,7 +47,7 @@ export async function POST(req: Request) {
         sessionId: typeof body.sessionId === "string" ? body.sessionId : null,
         origin,
       });
-      return NextResponse.json({ app: serializeExternalApp(app) });
+      return NextResponse.json({ app: await serializeExternalApp(app) });
     }
 
     if (action === "stop") {
@@ -52,7 +56,7 @@ export async function POST(req: Request) {
       }
       const app = await stopExternalApp(body.appId);
       if (!app) return NextResponse.json({ error: "App not found" }, { status: 404 });
-      return NextResponse.json({ app: serializeExternalApp(app) });
+      return NextResponse.json({ app: await serializeExternalApp(app) });
     }
 
     return NextResponse.json({ error: "Unknown action" }, { status: 400 });

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.8.26 - 2026-06-05
+
+### Added
+
+- Added floating PDF/image preview windows with drag, resize, maximize, restore, and multi-window support.
+- Added a right-panel Files tab for project file browsing and moved file exploration out of the left sidebar.
+- Added a right-panel Tools tab for managing embedded `h5adexp` / `stexp` explorer processes with PID, memory, uptime, logs, open, and stop controls.
+- Added Agent Runtime diagnostics for concurrent chats, including model phase, waiting-for-model timing, active tools, recent events, and abort controls.
+
+### Changed
+
+- Reworked embedded `h5adexp` / `stexp` windows so close and minimize hide the window without stopping the backend process; users can explicitly stop processes from the window or Tools tab.
+- Reworked the left Project section into an expanded project list for faster project switching.
+- Replaced new-session temporary keys with UUIDs to avoid rare concurrent creation collisions.
+
 ## 0.8.25 - 2026-06-04
 
 ### Changed

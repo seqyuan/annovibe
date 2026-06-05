@@ -39,15 +39,28 @@ export interface AgentEvent {
 
 type EventListener = (event: AgentEvent) => void;
 type BusyOperation = "prompt" | "steer" | "follow_up" | "compact";
+type RuntimePhase = "idle" | "waiting_model" | "streaming" | "running_tools" | "compacting";
 const DEFAULT_ACTIVE_TOOL_NAMES = PRESET_FULL;
 
 export interface RuntimeSessionStatus {
   sessionId: string;
   sessionFile: string;
+  cwd: string | null;
   busy: boolean;
   operations: BusyOperation[];
   isStreaming: boolean;
   isCompacting: boolean;
+  phase: RuntimePhase;
+  model: { provider: string; id: string } | null;
+  activeTools: Array<{ id: string; name: string }>;
+  runStartedAt: string | null;
+  firstModelEventAt: string | null;
+  lastEventAt: string | null;
+  lastEventType: string | null;
+  uptimeMs: number | null;
+  waitingForModelMs: number | null;
+  pendingMessageCount: number | null;
+  errorMessage: string | null;
 }
 
 export interface RuntimeStatus {
@@ -69,6 +82,12 @@ export class AgentSessionWrapper {
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private onDestroyCallback: (() => void) | null = null;
   private busyOperations = new Set<BusyOperation>();
+  private activeTools = new Map<string, string>();
+  private runStartedAtMs: number | null = null;
+  private firstModelEventAtMs: number | null = null;
+  private lastEventAtMs: number | null = null;
+  private lastEventType: string | null = null;
+  private lastErrorMessage: string | null = null;
   private _alive = true;
 
   constructor(
@@ -93,18 +112,36 @@ export class AgentSessionWrapper {
   }
 
   getRuntimeStatus(): RuntimeSessionStatus {
+    const now = Date.now();
+    const phase = this.getPhase();
+    const model = this.inner.model ? { provider: this.inner.model.provider, id: this.inner.model.id } : null;
     return {
       sessionId: this.sessionId,
       sessionFile: this.sessionFile,
+      cwd: getSessionCwd(this.inner),
       busy: this.isBusy(),
       operations: [...this.busyOperations],
       isStreaming: this.inner.isStreaming,
       isCompacting: this.inner.isCompacting,
+      phase,
+      model,
+      activeTools: [...this.activeTools.entries()].map(([id, name]) => ({ id, name })),
+      runStartedAt: formatRuntimeTime(this.runStartedAtMs),
+      firstModelEventAt: formatRuntimeTime(this.firstModelEventAtMs),
+      lastEventAt: formatRuntimeTime(this.lastEventAtMs),
+      lastEventType: this.lastEventType,
+      uptimeMs: this.runStartedAtMs ? Math.max(0, now - this.runStartedAtMs) : null,
+      waitingForModelMs: phase === "waiting_model" && this.runStartedAtMs
+        ? Math.max(0, (this.firstModelEventAtMs ?? now) - this.runStartedAtMs)
+        : null,
+      pendingMessageCount: typeof this.inner.pendingMessageCount === "number" ? this.inner.pendingMessageCount : null,
+      errorMessage: this.lastErrorMessage,
     };
   }
 
   start(): void {
     this.unsubscribe = this.inner.subscribe((event: AgentEvent) => {
+      this.recordRuntimeEvent(event);
       this.bufferReplayEvent(event);
       this.resetIdleTimer();
       for (const l of this.listeners) l(event);
@@ -344,6 +381,67 @@ export class AgentSessionWrapper {
     }
   }
 
+  private getPhase(): RuntimePhase {
+    if (this.inner.isCompacting || this.busyOperations.has("compact")) return "compacting";
+    if (this.activeTools.size > 0) return "running_tools";
+    if (this.inner.isStreaming || this.busyOperations.has("prompt") || this.busyOperations.has("steer") || this.busyOperations.has("follow_up")) {
+      return this.firstModelEventAtMs ? "streaming" : "waiting_model";
+    }
+    return "idle";
+  }
+
+  private recordRuntimeEvent(event: AgentEvent): void {
+    const now = Date.now();
+    this.lastEventAtMs = now;
+    this.lastEventType = event.type;
+
+    switch (event.type) {
+      case "agent_start":
+        this.runStartedAtMs = now;
+        this.firstModelEventAtMs = null;
+        this.lastErrorMessage = null;
+        this.activeTools.clear();
+        break;
+
+      case "message_start":
+      case "message_update": {
+        const message = event.message as { role?: unknown; errorMessage?: unknown } | undefined;
+        if (message?.role === "assistant") {
+          if (!this.firstModelEventAtMs) this.firstModelEventAtMs = now;
+          if (typeof message.errorMessage === "string") this.lastErrorMessage = message.errorMessage;
+        }
+        break;
+      }
+
+      case "message_end": {
+        const message = event.message as { role?: unknown; errorMessage?: unknown } | undefined;
+        if (message?.role === "assistant" && typeof message.errorMessage === "string") {
+          this.lastErrorMessage = message.errorMessage;
+        }
+        break;
+      }
+
+      case "tool_execution_start": {
+        const id = typeof event.toolCallId === "string" ? event.toolCallId : "";
+        const name = typeof event.toolName === "string" ? event.toolName : "tool";
+        if (id) this.activeTools.set(id, name);
+        break;
+      }
+
+      case "tool_execution_end": {
+        const id = typeof event.toolCallId === "string" ? event.toolCallId : "";
+        if (id) this.activeTools.delete(id);
+        break;
+      }
+
+      case "agent_end":
+        this.activeTools.clear();
+        this.runStartedAtMs = null;
+        this.firstModelEventAtMs = null;
+        break;
+    }
+  }
+
   private applyRuntimePrompts(message?: string): void {
     if (!this.inner.agent.state || this.options.systemPromptDisabled) return;
     const settings = readAnnoVibeSettings();
@@ -393,6 +491,19 @@ function setSessionSystemPrompt(session: AgentSessionLike, systemPrompt: string)
   if (session.agent.state) {
     session.agent.state.systemPrompt = systemPrompt;
   }
+}
+
+function getSessionCwd(session: AgentSessionLike): string | null {
+  try {
+    const manager = session.sessionManager as unknown as { getCwd?: () => string };
+    return manager.getCwd?.() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function formatRuntimeTime(ms: number | null): string | null {
+  return ms ? new Date(ms).toISOString() : null;
 }
 
 function applyPlotModePrompt(systemPrompt: string, plotMode: boolean): string {
