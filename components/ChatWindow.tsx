@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { AgentMessage, SessionInfo, SessionTreeNode } from "@/lib/types";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { AgentMessage, SessionInfo, SessionTreeNode, ToolResultMessage } from "@/lib/types";
 import { MessageView } from "./MessageView";
 import { ChatInput, type ChatInputHandle } from "./ChatInput";
 import { ChatMinimap, useMessageRefs } from "./ChatMinimap";
@@ -245,6 +245,16 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
   const messageRefs = useMessageRefs(visibleMessages.length);
   const appliedReportUpdatesRef = useRef<Set<string>>(new Set());
   const generatedReportTopicsRef = useRef<Set<string>>(new Set());
+  const toolResultsMap = useMemo(() => {
+    const map = new Map<string, ToolResultMessage>();
+    for (const msg of messages) {
+      if (msg.role === "toolResult") {
+        const result = msg as ToolResultMessage;
+        map.set(result.toolCallId, result);
+      }
+    }
+    return map;
+  }, [messages]);
 
   useEffect(() => {
     appliedReportUpdatesRef.current.clear();
@@ -453,12 +463,6 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
           <div className="mx-auto max-w-[820px] px-4">
 
             {(() => {
-              const toolResultsMap = new Map<string, import("@/lib/types").ToolResultMessage>();
-              for (const msg of messages) {
-                if (msg.role === "toolResult") {
-                  toolResultsMap.set((msg as import("@/lib/types").ToolResultMessage).toolCallId, msg as import("@/lib/types").ToolResultMessage);
-                }
-              }
               let lastUserIdx = -1;
               for (let i = messages.length - 1; i >= 0; i--) {
                 if (messages[i].role === "user") { lastUserIdx = i; break; }
@@ -498,7 +502,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
                     onEditContent={(content) => chatInputRef?.current?.insertIfEmpty(content)}
                     onSendMessage={handleWidgetSendMessage}
                     showTimestamp={showTimestamp}
-                    prevTimestamp={idx > 0 ? (messages[idx - 1] as import("@/lib/types").AgentMessage & { timestamp?: number }).timestamp : undefined}
+                    prevTimestamp={idx > 0 ? (messages[idx - 1] as AgentMessage & { timestamp?: number }).timestamp : undefined}
                     renderVisualCodeBlocks={!!generativeUI}
                     cwd={data?.info?.cwd ?? session?.cwd ?? newSessionCwd ?? undefined}
                   />
@@ -516,7 +520,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
             })()}
 
             {streamState.isStreaming && streamState.streamingMessage && (
-              <MessageView message={streamState.streamingMessage as AgentMessage} isStreaming modelNames={modelNames} onSendMessage={handleWidgetSendMessage} renderVisualCodeBlocks={!!generativeUI} cwd={data?.info?.cwd ?? session?.cwd ?? newSessionCwd ?? undefined} />
+              <MessageView message={streamState.streamingMessage as AgentMessage} isStreaming toolResults={toolResultsMap} modelNames={modelNames} onSendMessage={handleWidgetSendMessage} renderVisualCodeBlocks={!!generativeUI} cwd={data?.info?.cwd ?? session?.cwd ?? newSessionCwd ?? undefined} />
             )}
 
             {agentRunning && !streamState.streamingMessage && (

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.30 - 2026-06-05
+
+### Added
+
+- Added a CodePilot-style Process Panel in the center chat that folds assistant thinking and tool exploration into one compact timeline.
+- Added status-aware tool rows with inline SVG icons, running/success/error/unknown states, long-name truncation, detail expansion, and grouped context-gathering tools.
+- Added shared tool result preview rendering so tool details can reuse text, image, and local-path preview behavior.
+
+### Fixed
+
+- Passed paired tool results into streaming assistant messages so completed tools no longer remain displayed as running during live updates.
+
 ## 0.8.29 - 2026-06-05
 
 ### Changed

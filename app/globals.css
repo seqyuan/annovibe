@@ -224,6 +224,15 @@ pre, code {
   to { background-position: -200% 0; }
 }
 
+.process-running-text {
+  background: linear-gradient(90deg, var(--text-dim) 0%, var(--text-muted) 50%, var(--text-dim) 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: widget-shimmer 1.5s ease-in-out infinite;
+}
+
 /* File viewer markdown preview — document reading surface */
 .markdown-file-preview {
   min-height: 100%;
