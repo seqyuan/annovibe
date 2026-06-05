@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.27 - 2026-06-05
+
+### Changed
+
+- Reworked the left sidebar Project area into a compact pi-web-style project dropdown with chat history listed directly below it.
+- Kept AnnoVibe's registered project source in the dropdown so manually added projects remain available before they have chat history.
+
 ## 0.8.26 - 2026-06-05
 
 ### Added

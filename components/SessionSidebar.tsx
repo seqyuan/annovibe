@@ -218,9 +218,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const [folderPickerOpen, setFolderPickerOpen] = useState(false);
   const [conversationSearchOpen, setConversationSearchOpen] = useState(false);
   const [sessionsExpanded, setSessionsExpanded] = useState(false);
-  const [projectOpen, setProjectOpen] = useState(true);
+  const [projectDropdownOpen, setProjectDropdownOpen] = useState(false);
   const selectingSessionRef = useRef(false);
   const projectSelectSyncRef = useRef(false);
+  const projectPickerRef = useRef<HTMLDivElement>(null);
   const loadSessions = useCallback(async (showLoading = false) => {
     try {
       if (showLoading) {
@@ -246,12 +247,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     }
   }, []);
 
-  const handleProjectHeaderClick = useCallback(() => {
-    setProjectOpen((value) => !value);
-    setCustomPathError(null);
-    void loadSessions(true);
-  }, [loadSessions]);
-
   const initialLoadDone = useRef(false);
   useEffect(() => {
     const isFirst = !initialLoadDone.current;
@@ -263,6 +258,17 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     fetch("/api/home").then((r) => r.json()).then((d: { home?: string }) => {
       if (d.home) setHomeDir(d.home);
     }).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const handler = (event: MouseEvent) => {
+      if (projectPickerRef.current && !projectPickerRef.current.contains(event.target as Node)) {
+        setProjectDropdownOpen(false);
+        setCustomPathError(null);
+      }
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
   }, []);
 
   const restoredRef = useRef(false);
@@ -311,6 +317,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     projectSelectSyncRef.current = true;
     setSelectedCwd(cwd);
     setSessionsExpanded(false);
+    setProjectDropdownOpen(false);
+    setCustomPathError(null);
     onCwdChange?.(cwd);
     touchProject(cwd);
   }, [onCwdChange, touchProject]);
@@ -348,6 +356,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
       if (data.cwd) {
         await registerProject(data.cwd, false);
         chooseProject(data.cwd);
+        setProjectDropdownOpen(false);
       }
     } catch {
       // ignore
@@ -444,12 +453,13 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
           <div style={{ display: "flex", gap: 6 }}>
             <button
               onClick={handleNewSession}
+              disabled={!effectiveCwd}
               style={{
                 display: "flex", alignItems: "center", justifyContent: "center", gap: 5,
                 background: "var(--bg-hover)",
                 border: "1px solid var(--border)",
-                color: "var(--text-muted)",
-                cursor: "pointer",
+                color: effectiveCwd ? "var(--text-muted)" : "var(--text-dim)",
+                cursor: effectiveCwd ? "pointer" : "not-allowed",
                 height: 32,
                 paddingLeft: 10,
                 paddingRight: 12,
@@ -462,13 +472,14 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
               }}
               title={effectiveCwd ? `New session in ${effectiveCwd}` : "Select a project first"}
               onMouseEnter={(e) => {
+                if (!effectiveCwd) return;
                 e.currentTarget.style.background = "var(--bg-selected)";
                 e.currentTarget.style.color = "var(--accent)";
                 e.currentTarget.style.borderColor = "rgba(37,99,235,0.35)";
               }}
               onMouseLeave={(e) => {
                 e.currentTarget.style.background = "var(--bg-hover)";
-                e.currentTarget.style.color = "var(--text-muted)";
+                e.currentTarget.style.color = effectiveCwd ? "var(--text-muted)" : "var(--text-dim)";
                 e.currentTarget.style.borderColor = "var(--border)";
               }}
             >
@@ -513,65 +524,93 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         </div>
 
         {/* Project picker */}
-        <div>
+        <div ref={projectPickerRef} style={{ position: "relative" }}>
           <button
             type="button"
-            onClick={handleProjectHeaderClick}
-            title="Toggle and refresh project conversations"
-            aria-expanded={projectOpen}
+            onClick={() => {
+              setProjectDropdownOpen((value) => !value);
+              setCustomPathError(null);
+              void loadSessions(false);
+            }}
+            title={effectiveCwd ?? "Select project"}
+            aria-expanded={projectDropdownOpen}
             style={{
               width: "100%",
               display: "flex",
               alignItems: "center",
-              gap: 6,
-              padding: "6px 0",
-              background: "none",
-              border: "none",
-              color: "var(--text-muted)",
+              gap: 8,
+              padding: "6px 10px",
+              background: effectiveCwd ? "var(--bg-hover)" : "rgba(37,99,235,0.06)",
+              border: effectiveCwd ? "1px solid var(--border)" : "1px solid rgba(37,99,235,0.4)",
+              borderRadius: 7,
+              color: "var(--text)",
               cursor: "pointer",
-              fontSize: 11,
-              fontWeight: 600,
-              letterSpacing: "0.05em",
-              textTransform: "uppercase",
+              fontSize: 12,
               textAlign: "left",
+              transition: "border-color 0.15s, background 0.15s",
             }}
           >
-            <svg
-              width="9" height="9" viewBox="0 0 10 10" fill="none"
-              stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
-              style={{ transform: projectOpen ? "rotate(90deg)" : "none", transition: "transform 0.15s", flexShrink: 0 }}
+            <span
+              style={{
+                flex: 1,
+                minWidth: 0,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+                fontFamily: "var(--font-mono)",
+                fontSize: 11,
+                color: effectiveCwd ? "var(--text)" : "var(--text-dim)",
+              }}
             >
-              <polyline points="3 2 7 5 3 8" />
+              {effectiveCwd ? shortenCwd(effectiveCwd, homeDir) : (initialSessionId && !restoredRef.current ? "" : "Select project...")}
+            </span>
+            <svg
+              width="10" height="10" viewBox="0 0 10 10" fill="none"
+              stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
+              style={{ transform: projectDropdownOpen ? "rotate(180deg)" : "none", transition: "transform 0.15s", flexShrink: 0, color: "var(--text-dim)" }}
+            >
+              <polyline points="2 3.5 5 6.5 8 3.5" />
             </svg>
-            <span style={{ flex: 1 }}>Project</span>
-            {loading && (
-              <span style={{ color: "var(--text-dim)", fontSize: 10, fontWeight: 500, letterSpacing: 0, textTransform: "none" }}>
-                Refreshing...
-              </span>
-            )}
           </button>
-          {projectOpen && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+
+          {projectDropdownOpen && (
+            <div
+              style={{
+                position: "absolute",
+                top: "calc(100% + 4px)",
+                left: 0,
+                right: 0,
+                zIndex: 100,
+                background: "var(--bg)",
+                border: "1px solid var(--border)",
+                borderRadius: 8,
+                boxShadow: "0 6px 20px rgba(0,0,0,0.10)",
+                overflow: "hidden",
+              }}
+            >
               {sortedProjects.length === 0 ? (
                 <button
                   type="button"
-                  onClick={() => setFolderPickerOpen(true)}
+                  onClick={() => {
+                    setProjectDropdownOpen(false);
+                    setFolderPickerOpen(true);
+                  }}
                   style={{
                     width: "100%",
-                    padding: "10px",
-                    border: "1px dashed rgba(37,99,235,0.45)",
-                    borderRadius: 7,
-                    background: "rgba(37,99,235,0.06)",
+                    padding: "9px 10px",
+                    border: "none",
+                    borderBottom: "1px solid var(--border)",
+                    background: "none",
                     color: "var(--text-muted)",
                     cursor: "pointer",
                     textAlign: "left",
-                    fontSize: 12,
+                    fontSize: 11,
                   }}
                 >
                   Open a project directory
                 </button>
               ) : (
-                <div style={{ maxHeight: 220, overflowY: "auto", paddingRight: 2 }}>
+                <div style={{ maxHeight: 260, overflowY: "auto" }}>
                   {sortedProjects.map((project) => {
                     const active = project.cwd === effectiveCwd;
                     const last = projectLastAccessed(project);
@@ -588,24 +627,28 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
                           width: "100%",
                           display: "flex",
                           alignItems: "center",
-                          gap: 8,
-                          padding: "7px 8px",
-                          border: `1px solid ${active ? "rgba(37,99,235,0.45)" : "transparent"}`,
-                          borderRadius: 7,
+                          gap: 7,
+                          padding: "8px 10px",
+                          border: "none",
+                          borderBottom: "1px solid var(--border)",
                           background: active ? "var(--bg-selected)" : "transparent",
                           color: active ? "var(--text)" : "var(--text-muted)",
                           cursor: "pointer",
                           textAlign: "left",
                           fontSize: 11,
-                          marginBottom: 4,
+                          fontFamily: "var(--font-mono)",
                         }}
                       >
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" style={{ color: active ? "var(--accent)" : "var(--text-dim)", flexShrink: 0 }}>
-                          <path d="M3 6.5A2.5 2.5 0 0 1 5.5 4H10l2 2.5h6.5A2.5 2.5 0 0 1 21 9v8.5A2.5 2.5 0 0 1 18.5 20h-13A2.5 2.5 0 0 1 3 17.5v-11Z" />
-                        </svg>
+                        {active ? (
+                          <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+                            <polyline points="1.5 5 4 7.5 8.5 2.5" />
+                          </svg>
+                        ) : (
+                          <span style={{ width: 10, flexShrink: 0 }} />
+                        )}
                         <span style={{ minWidth: 0, flex: 1 }}>
                           <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-                            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: active ? 700 : 600 }}>
+                            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: active ? 650 : 500 }}>
                               {project.displayName}
                             </span>
                             {!project.exists && <span style={{ flexShrink: 0, color: "#f87171", fontSize: 10 }}>missing</span>}
@@ -624,27 +667,37 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
                 </div>
               )}
 
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
-                <button
-                  type="button"
-                  onClick={() => void handleDefaultCwd()}
-                  style={projectActionButtonStyle}
-                >
-                  Default
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCustomPathError(null);
-                    setFolderPickerOpen(true);
-                  }}
-                  style={projectActionButtonStyle}
-                >
-                  Add path
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void handleDefaultCwd();
+                }}
+                style={projectMenuActionStyle}
+              >
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+                  <path d="M1 3A1 1 0 0 1 2 2H4L5 3.5H8.5a.5.5 0 0 1 .5.5v4a.5.5 0 0 1-.5.5h-7A.5.5 0 0 1 1 8V3Z" />
+                </svg>
+                <span>Use default directory</span>
+              </button>
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setCustomPathError(null);
+                  setProjectDropdownOpen(false);
+                  setFolderPickerOpen(true);
+                }}
+                style={projectMenuActionStyle}
+              >
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" style={{ flexShrink: 0 }}>
+                  <line x1="5" y1="1" x2="5" y2="9" />
+                  <line x1="1" y1="5" x2="9" y2="5" />
+                </svg>
+                <span>Add path...</span>
+              </button>
               {customPathError && (
-                <div style={{ padding: "0 2px", color: "#f87171", fontSize: 10, lineHeight: 1.4 }}>
+                <div style={{ padding: "6px 10px 8px", color: "#f87171", fontSize: 10, lineHeight: 1.4, overflowWrap: "anywhere" }}>
                   {customPathError}
                 </div>
               )}
@@ -664,8 +717,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         }}
       />
 
-      {/* Current project sessions */}
-      <div style={{ flex: "1 1 auto", overflowY: "auto", padding: "6px 8px 8px", minHeight: 120 }}>
+      {/* Session list */}
+      <div style={{ flex: "1 1 auto", overflowY: "auto", padding: 0, minHeight: 80 }}>
         {loading && (
           <div style={{ padding: "16px 14px", color: "var(--text-muted)", fontSize: 12 }}>
             Loading...
@@ -1099,14 +1152,16 @@ function SessionItem({
   );
 }
 
-const projectActionButtonStyle: React.CSSProperties = {
-  height: 28,
-  padding: "0 8px",
-  border: "1px solid var(--border)",
-  borderRadius: 6,
-  background: "var(--bg)",
+const projectMenuActionStyle: React.CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  gap: 7,
+  width: "100%",
+  padding: "8px 10px",
+  background: "none",
+  border: "none",
   color: "var(--text-muted)",
   cursor: "pointer",
+  textAlign: "left",
   fontSize: 11,
-  fontWeight: 550,
 };
