@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.28 - 2026-06-05
+
+### Changed
+
+- Reworked the left sidebar Channel/Project area into expanded project groups with each project's chat history listed directly under the project.
+- Expand only the first project by default while preserving manual project collapse state.
+
+### Fixed
+
+- Surface image-input support in the model list and mark image-capable models in the chat input selector.
+- Warn and block sending pasted/attached images when the selected model explicitly does not support image input, preventing silent `image omitted` responses.
+
 ## 0.8.27 - 2026-06-05
 
 ### Changed

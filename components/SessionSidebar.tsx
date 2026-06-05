@@ -19,6 +19,33 @@ interface Props {
 }
 
 const SESSION_TRUNCATE_LIMIT = 10;
+const COLLAPSED_PROJECTS_KEY = "annovibe:sidebar:collapsed-projects";
+const LEGACY_COLLAPSED_PROJECTS_KEY = "pidex:sidebar:collapsed-projects";
+const COLLAPSED_PROJECTS_INITIALIZED_KEY = "annovibe:sidebar:collapsed-projects:init-v2";
+
+function loadCollapsedProjects(): Set<string> {
+  if (typeof window === "undefined") return new Set();
+  try {
+    const raw = window.localStorage.getItem(COLLAPSED_PROJECTS_KEY)
+      ?? window.localStorage.getItem(LEGACY_COLLAPSED_PROJECTS_KEY);
+    return raw ? new Set(JSON.parse(raw) as string[]) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function saveCollapsedProjects(collapsed: Set<string>): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(COLLAPSED_PROJECTS_KEY, JSON.stringify([...collapsed]));
+}
+
+function sameStringSet(a: Set<string>, b: Set<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const item of a) {
+    if (!b.has(item)) return false;
+  }
+  return true;
+}
 
 async function getResponseError(label: string, res: Response): Promise<string> {
   const fallback = `${label}: HTTP ${res.status}`;
@@ -62,6 +89,14 @@ function projectNameFromCwd(cwd: string, homeDir?: string): string {
 
 function projectLastAccessed(project: ProjectInfo): string {
   return project.lastAccessed ?? project.created ?? "";
+}
+
+interface ProjectGroup {
+  project: ProjectInfo;
+  cwd: string;
+  displayName: string;
+  sessions: SessionInfo[];
+  lastAccessed: string;
 }
 
 interface SessionTreeNode {
@@ -217,10 +252,12 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const [customPathError, setCustomPathError] = useState<string | null>(null);
   const [folderPickerOpen, setFolderPickerOpen] = useState(false);
   const [conversationSearchOpen, setConversationSearchOpen] = useState(false);
-  const [sessionsExpanded, setSessionsExpanded] = useState(false);
+  const [expandedSessionGroups, setExpandedSessionGroups] = useState<Set<string>>(() => new Set());
+  const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(() => loadCollapsedProjects());
   const [projectDropdownOpen, setProjectDropdownOpen] = useState(false);
   const selectingSessionRef = useRef(false);
   const projectSelectSyncRef = useRef(false);
+  const projectCollapseInitializedRef = useRef(false);
   const projectPickerRef = useRef<HTMLDivElement>(null);
   const loadSessions = useCallback(async (showLoading = false) => {
     try {
@@ -316,9 +353,15 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const chooseProject = useCallback((cwd: string) => {
     projectSelectSyncRef.current = true;
     setSelectedCwd(cwd);
-    setSessionsExpanded(false);
     setProjectDropdownOpen(false);
     setCustomPathError(null);
+    setCollapsedProjects((prev) => {
+      if (!prev.has(cwd)) return prev;
+      const next = new Set(prev);
+      next.delete(cwd);
+      saveCollapsedProjects(next);
+      return next;
+    });
     onCwdChange?.(cwd);
     touchProject(cwd);
   }, [onCwdChange, touchProject]);
@@ -412,31 +455,81 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     });
   }, [allSessions, effectiveCwd, homeDir, projects]);
 
-  const currentProjectSessions = useMemo(
-    () => allSessions
-      .filter((session) => session.cwd === effectiveCwd)
-      .sort((a, b) => b.modified.localeCompare(a.modified)),
-    [allSessions, effectiveCwd],
-  );
+  const projectGroups = useMemo<ProjectGroup[]>(() => {
+    const sessionsByCwd = new Map<string, SessionInfo[]>();
+    for (const session of allSessions) {
+      const cwd = session.cwd || "";
+      if (!sessionsByCwd.has(cwd)) sessionsByCwd.set(cwd, []);
+      sessionsByCwd.get(cwd)!.push(session);
+    }
 
-  const currentSessionTree = useMemo(() => buildSessionTree(currentProjectSessions), [currentProjectSessions]);
-  const flatRootCount = currentSessionTree.length;
-  let visibleSessionTree = currentSessionTree;
-  if (flatRootCount > SESSION_TRUNCATE_LIMIT && !sessionsExpanded) {
-    visibleSessionTree = currentSessionTree.slice(0, SESSION_TRUNCATE_LIMIT);
-    const activeRoot = currentSessionTree.find((node) => containsSession(node, selectedSessionId));
-    if (activeRoot && !visibleSessionTree.includes(activeRoot)) visibleSessionTree = [...visibleSessionTree, activeRoot];
-  }
-  const hiddenSessionCount = flatRootCount - visibleSessionTree.length;
+    return sortedProjects.map((project) => {
+      const sessions = [...(sessionsByCwd.get(project.cwd) ?? [])]
+        .sort((a, b) => b.modified.localeCompare(a.modified));
+      return {
+        project,
+        cwd: project.cwd,
+        displayName: project.displayName || projectNameFromCwd(project.cwd, homeDir),
+        sessions,
+        lastAccessed: projectLastAccessed(project) || sessions[0]?.modified || "",
+      };
+    });
+  }, [allSessions, homeDir, sortedProjects]);
+
+  useEffect(() => {
+    if (projectGroups.length === 0 || projectCollapseInitializedRef.current) return;
+    projectCollapseInitializedRef.current = true;
+
+    const firstCwd = projectGroups[0]?.cwd;
+    if (!firstCwd) return;
+
+    if (typeof window !== "undefined" && window.localStorage.getItem(COLLAPSED_PROJECTS_INITIALIZED_KEY)) {
+      return;
+    }
+
+    const next = new Set(projectGroups.slice(1).map((group) => group.cwd));
+    setCollapsedProjects((prev) => {
+      if (sameStringSet(prev, next)) return prev;
+      saveCollapsedProjects(next);
+      return next;
+    });
+    if (typeof window !== "undefined") window.localStorage.setItem(COLLAPSED_PROJECTS_INITIALIZED_KEY, "1");
+  }, [projectGroups]);
 
   const handleSelectSessionFromList = useCallback((session: SessionInfo, isRestore = false) => {
     if (session.cwd !== effectiveCwd) {
       selectingSessionRef.current = true;
       setSelectedCwd(session.cwd);
     }
+    setCollapsedProjects((prev) => {
+      if (!prev.has(session.cwd)) return prev;
+      const next = new Set(prev);
+      next.delete(session.cwd);
+      saveCollapsedProjects(next);
+      return next;
+    });
     touchProject(session.cwd);
     onSelectSession(session, isRestore);
   }, [onSelectSession, effectiveCwd, touchProject]);
+
+  const toggleProjectCollapsed = useCallback((cwd: string) => {
+    setCollapsedProjects((prev) => {
+      const next = new Set(prev);
+      if (next.has(cwd)) next.delete(cwd);
+      else next.add(cwd);
+      saveCollapsedProjects(next);
+      return next;
+    });
+  }, []);
+
+  const toggleExpandedSessions = useCallback((cwd: string) => {
+    setExpandedSessionGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(cwd)) next.delete(cwd);
+      else next.add(cwd);
+      return next;
+    });
+  }, []);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden" }}>
@@ -717,8 +810,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         }}
       />
 
-      {/* Session list */}
-      <div style={{ flex: "1 1 auto", overflowY: "auto", padding: 0, minHeight: 80 }}>
+      {/* Project/session list */}
+      <div style={{ flex: "1 1 auto", overflowY: "auto", padding: "6px 8px 8px", minHeight: 80 }}>
         {loading && (
           <div style={{ padding: "16px 14px", color: "var(--text-muted)", fontSize: 12 }}>
             Loading...
@@ -729,68 +822,103 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
             {error}
           </div>
         )}
-        {!loading && !error && !effectiveCwd && (
+        {!loading && !error && projectGroups.length === 0 && (
           <div style={{ padding: "16px 14px", color: "var(--text-muted)", fontSize: 12 }}>
             Open or create a project to start chatting.
           </div>
         )}
-        {!loading && !error && effectiveCwd && (
-          <>
-            {currentProjectSessions.length === 0 ? (
-              <button
-                type="button"
-                onClick={() => createSessionInCwd(effectiveCwd)}
-                style={{
-                  width: "100%",
-                  padding: "12px",
-                  background: "transparent",
-                  border: "none",
-                  color: "var(--text-muted)",
-                  cursor: "pointer",
-                  textAlign: "left",
-                  fontSize: 12,
+        {!loading && !error && projectGroups.map((group) => {
+          const isCollapsed = collapsedProjects.has(group.cwd);
+          const isCurrentProject = group.cwd === effectiveCwd;
+          const isExpandedSessions = expandedSessionGroups.has(group.cwd);
+          const tree = buildSessionTree(group.sessions);
+          const flatRootCount = tree.length;
+          let visibleTree = tree;
+          if (flatRootCount > SESSION_TRUNCATE_LIMIT && !isExpandedSessions) {
+            visibleTree = tree.slice(0, SESSION_TRUNCATE_LIMIT);
+            const activeRoot = tree.find((node) => containsSession(node, selectedSessionId));
+            if (activeRoot && !visibleTree.includes(activeRoot)) visibleTree = [...visibleTree, activeRoot];
+          }
+          const hiddenCount = flatRootCount - visibleTree.length;
+
+          return (
+            <div key={group.cwd || "__no_project"} style={{ marginBottom: 6 }}>
+              <ProjectGroupHeader
+                group={group}
+                homeDir={homeDir}
+                isCurrent={isCurrentProject}
+                isCollapsed={isCollapsed}
+                onToggle={() => toggleProjectCollapsed(group.cwd)}
+                onSelect={() => chooseProject(group.cwd)}
+                onNewSession={(event) => {
+                  event.stopPropagation();
+                  chooseProject(group.cwd);
+                  createSessionInCwd(group.cwd);
                 }}
-                onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; e.currentTarget.style.color = "var(--text)"; }}
-                onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = "var(--text-muted)"; }}
-              >
-                Start a new session in this project
-              </button>
-            ) : (
-              visibleSessionTree.map((node) => (
-                <SessionTreeItem
-                  key={node.session.id}
-                  node={node}
-                  selectedSessionId={selectedSessionId}
-                  onSelectSession={handleSelectSessionFromList}
-                  onRenamed={loadSessions}
-                  onSessionDeleted={(id) => {
-                    onSessionDeleted?.(id);
-                    loadSessions();
-                  }}
-                  depth={0}
-                />
-              ))
-            )}
-            {(sessionsExpanded || hiddenSessionCount > 0) && flatRootCount > SESSION_TRUNCATE_LIMIT && (
-              <button
-                type="button"
-                onClick={() => setSessionsExpanded((value) => !value)}
-                style={{
-                  width: "100%",
-                  padding: "6px 10px",
-                  background: "transparent",
-                  border: "none",
-                  color: "var(--text-dim)",
-                  cursor: "pointer",
-                  fontSize: 11,
-                  textAlign: "center",
-                }}
-              >
-                {sessionsExpanded ? "Show less" : `Show ${Math.max(0, hiddenSessionCount)} more`}
-              </button>
-            )}
-          </>
-        )}
+              />
+              {!isCollapsed && (
+                <div style={{ marginTop: 2, overflow: "hidden", borderRadius: 7 }}>
+                  {group.sessions.length === 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        chooseProject(group.cwd);
+                        createSessionInCwd(group.cwd);
+                      }}
+                      style={{
+                        width: "100%",
+                        padding: "10px 12px",
+                        background: "transparent",
+                        border: "none",
+                        color: "var(--text-muted)",
+                        cursor: "pointer",
+                        textAlign: "left",
+                        fontSize: 12,
+                      }}
+                      onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; e.currentTarget.style.color = "var(--text)"; }}
+                      onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = "var(--text-muted)"; }}
+                    >
+                      Start a new session in this project
+                    </button>
+                  ) : (
+                    visibleTree.map((node) => (
+                      <SessionTreeItem
+                        key={node.session.id}
+                        node={node}
+                        selectedSessionId={selectedSessionId}
+                        onSelectSession={handleSelectSessionFromList}
+                        onRenamed={loadSessions}
+                        onSessionDeleted={(id) => {
+                          onSessionDeleted?.(id);
+                          loadSessions();
+                        }}
+                        depth={0}
+                      />
+                    ))
+                  )}
+                  {(isExpandedSessions || hiddenCount > 0) && flatRootCount > SESSION_TRUNCATE_LIMIT && (
+                    <button
+                      type="button"
+                      onClick={() => toggleExpandedSessions(group.cwd)}
+                      style={{
+                        width: "100%",
+                        padding: "6px 10px",
+                        background: "transparent",
+                        border: "none",
+                        color: "var(--text-dim)",
+                        cursor: "pointer",
+                        fontSize: 11,
+                        textAlign: "center",
+                      }}
+                    >
+                      {isExpandedSessions ? "Show less" : `Show ${Math.max(0, hiddenCount)} more`}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
 
       <ProjectFolderPicker
@@ -799,6 +927,150 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         onClose={() => setFolderPickerOpen(false)}
         onSelect={(path) => void handleFolderPickerSelect(path)}
       />
+    </div>
+  );
+}
+
+function ProjectGroupHeader({
+  group,
+  homeDir,
+  isCurrent,
+  isCollapsed,
+  onToggle,
+  onSelect,
+  onNewSession,
+}: {
+  group: ProjectGroup;
+  homeDir: string;
+  isCurrent: boolean;
+  isCollapsed: boolean;
+  onToggle: () => void;
+  onSelect: () => void;
+  onNewSession: (event: React.MouseEvent) => void;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const last = group.lastAccessed;
+
+  const handleClick = useCallback(() => {
+    if (isCurrent) {
+      onToggle();
+    } else {
+      onSelect();
+    }
+  }, [isCurrent, onSelect, onToggle]);
+
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={handleClick}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          handleClick();
+        }
+      }}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      title={group.cwd}
+      style={{
+        width: "100%",
+        minHeight: 42,
+        display: "flex",
+        alignItems: "center",
+        gap: 7,
+        padding: "7px 8px",
+        background: isCurrent ? "var(--bg-selected)" : hovered ? "var(--bg-hover)" : "transparent",
+        border: "none",
+        borderLeft: isCurrent ? "2px solid var(--accent)" : "2px solid transparent",
+        borderRadius: 7,
+        color: "var(--text)",
+        cursor: "pointer",
+        textAlign: "left",
+        overflow: "hidden",
+        transition: "background 0.12s",
+      }}
+    >
+      <svg
+        width="10"
+        height="10"
+        viewBox="0 0 10 10"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        style={{
+          transform: isCollapsed ? "none" : "rotate(90deg)",
+          transition: "transform 0.15s",
+          flexShrink: 0,
+          color: "var(--text-dim)",
+        }}
+      >
+        <polyline points="3 2 7 5 3 8" />
+      </svg>
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, color: isCurrent ? "var(--accent)" : "var(--text-dim)" }}>
+        {isCollapsed ? (
+          <path d="M1.5 4.5A1.5 1.5 0 0 1 3 3h3l1.2 1.5H13A1.5 1.5 0 0 1 14.5 6v5A1.5 1.5 0 0 1 13 12.5H3A1.5 1.5 0 0 1 1.5 11V4.5Z" />
+        ) : (
+          <path d="M1.5 5A1.5 1.5 0 0 1 3 3.5h3l1.2 1.5H13A1.5 1.5 0 0 1 14.5 6.5L13.6 11A1.5 1.5 0 0 1 12.1 12.5H3A1.5 1.5 0 0 1 1.5 11V5Z" />
+        )}
+      </svg>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 12, fontWeight: isCurrent ? 650 : 600, color: "var(--text)" }}>
+            {group.displayName}
+          </span>
+          {!group.project.exists && <span style={{ flexShrink: 0, color: "#f87171", fontSize: 10 }}>missing</span>}
+        </div>
+        <div style={{ marginTop: 2, display: "flex", gap: 8, minWidth: 0, color: "var(--text-dim)", fontSize: 10 }}>
+          <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontFamily: "var(--font-mono)" }}>
+            {shortenCwd(group.cwd, homeDir)}
+          </span>
+          <span style={{ flexShrink: 0 }}>
+            {group.sessions.length} chat{group.sessions.length === 1 ? "" : "s"}
+          </span>
+          {last && <span style={{ flexShrink: 0 }}>{formatRelativeTime(last)}</span>}
+        </div>
+      </div>
+      <button
+        type="button"
+        onClick={onNewSession}
+        title="New chat in this project"
+        tabIndex={hovered ? 0 : -1}
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          width: 24,
+          height: 24,
+          padding: 0,
+          border: "1px solid var(--border)",
+          borderRadius: 6,
+          background: "var(--bg-hover)",
+          color: "var(--text-muted)",
+          cursor: "pointer",
+          flexShrink: 0,
+          opacity: hovered ? 1 : 0,
+          pointerEvents: hovered ? "auto" : "none",
+          transition: "opacity 0.12s, background 0.12s, color 0.12s, border-color 0.12s",
+        }}
+        onMouseEnter={(e) => {
+          e.currentTarget.style.background = "var(--bg-selected)";
+          e.currentTarget.style.color = "var(--accent)";
+          e.currentTarget.style.borderColor = "rgba(37,99,235,0.35)";
+        }}
+        onMouseLeave={(e) => {
+          e.currentTarget.style.background = "var(--bg-hover)";
+          e.currentTarget.style.color = "var(--text-muted)";
+          e.currentTarget.style.borderColor = "var(--border)";
+        }}
+      >
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round">
+          <line x1="6" y1="1.5" x2="6" y2="10.5" />
+          <line x1="1.5" y1="6" x2="10.5" y2="6" />
+        </svg>
+      </button>
     </div>
   );
 }

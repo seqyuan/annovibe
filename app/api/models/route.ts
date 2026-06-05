@@ -3,9 +3,16 @@ import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 
 export const dynamic = "force-dynamic";
 
+type ModelListItem = {
+  id: string;
+  name: string;
+  provider: string;
+  input?: string[];
+};
+
 export async function GET() {
   const nameMap = new Map<string, string>();
-  let modelList: { id: string; name: string; provider: string }[] = [];
+  let modelList: ModelListItem[] = [];
   let defaultModel: { provider: string; modelId: string } | null = null;
   const thinkingLevels: Record<string, string[]> = {};
   const thinkingLevelMaps: Record<string, Record<string, string | null>> = {};
@@ -15,10 +22,11 @@ export async function GET() {
     const authStorage = AuthStorage.create();
     const registry = ModelRegistry.create(authStorage);
     const available = registry.getAvailable();
-    modelList = available.map((m: { id: string; name: string; provider: string }) => ({
+    modelList = available.map((m) => ({
       id: m.id,
       name: m.name,
       provider: m.provider,
+      ...(Array.isArray(m.input) ? { input: [...m.input] } : {}),
     }));
     for (const m of available) {
       const key = `${m.provider}:${m.id}`;

@@ -23,6 +23,7 @@ interface ModelOption {
   provider: string;
   modelId: string;
   name: string;
+  input?: string[];
 }
 
 interface Props {
@@ -33,7 +34,7 @@ interface Props {
   isStreaming: boolean;
   model?: { provider: string; modelId: string } | null;
   modelNames?: Record<string, string>;
-  modelList?: { id: string; name: string; provider: string }[];
+  modelList?: { id: string; name: string; provider: string; input?: string[] }[];
   onModelChange?: (provider: string, modelId: string) => void;
   onCompact?: () => void;
   onAbortCompaction?: () => void;
@@ -295,6 +296,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const [subagentsReady, setSubagentsReady] = useState<boolean | null>(null);
   const [attachedImages, setAttachedImages] = useState<AttachedImage[]>([]);
   const [attachedDocs, setAttachedDocs] = useState<AttachedDocument[]>([]);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -429,9 +431,49 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     setAttachedDocs([]);
   }, []);
 
+  // Build model options: prefer modelList (has provider info), fallback to modelNames.
+  const modelOptions: ModelOption[] = (() => {
+    if (modelList && modelList.length > 0) {
+      return modelList.map((m) => ({ provider: m.provider, modelId: m.id, name: m.name, input: m.input }));
+    }
+    return Object.entries(modelNames ?? {}).map(([modelId, name]) => ({
+      provider: model?.provider ?? "unknown",
+      modelId,
+      name,
+    }));
+  })();
+
+  // Group options by provider, preserving insertion order.
+  const modelsByProvider: { provider: string; options: ModelOption[] }[] = [];
+  for (const opt of modelOptions) {
+    const group = modelsByProvider.find((g) => g.provider === opt.provider);
+    if (group) group.options.push(opt);
+    else modelsByProvider.push({ provider: opt.provider, options: [opt] });
+  }
+
+  const currentName = model
+    ? (modelOptions.find((o) => o.modelId === model.modelId && o.provider === model.provider)?.name ?? model.modelId)
+    : modelOptions.length > 0 ? modelOptions[0].name : null;
+
+  const currentModelOption = model
+    ? modelOptions.find((o) => o.modelId === model.modelId && o.provider === model.provider)
+    : modelOptions[0];
+  const currentModelSupportsImages = currentModelOption?.input?.includes("image") ?? true;
+  const imageUnsupported = attachedImages.length > 0 && currentModelOption?.input !== undefined && !currentModelSupportsImages;
+  const hasSendContent = !!value.trim() || attachedImages.length > 0 || attachedDocs.length > 0;
+  const canSend = hasSendContent && !imageUnsupported;
+
+  useEffect(() => {
+    if (!imageUnsupported) setAttachmentError(null);
+  }, [imageUnsupported]);
+
   const handleSend = useCallback(() => {
     const msg = value.trim();
     if (!msg && !attachedImages.length && !attachedDocs.length) return;
+    if (attachedImages.length && !currentModelSupportsImages) {
+      setAttachmentError("当前模型不支持图片输入。请切换到带 image 标记的模型后再发送。");
+      return;
+    }
     if (isStreaming) return;
     onSend(
       msg,
@@ -443,11 +485,15 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto";
     }
-  }, [value, attachedImages, attachedDocs, isStreaming, onSend, clearAttachments]);
+  }, [value, attachedImages, attachedDocs, currentModelSupportsImages, isStreaming, onSend, clearAttachments]);
 
   const sendQueued = useCallback((mode: "steer" | "followup") => {
     const msg = value.trim();
     if (!msg && !attachedImages.length && !attachedDocs.length) return;
+    if (attachedImages.length && !currentModelSupportsImages) {
+      setAttachmentError("当前模型不支持图片输入。请切换到带 image 标记的模型后再发送。");
+      return;
+    }
     const imgs = attachedImages.length ? attachedImages : undefined;
     const docs = attachedDocs.length ? attachedDocs : undefined;
     if (mode === "steer" && onSteer) {
@@ -458,7 +504,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     setValue("");
     clearAttachments();
     if (textareaRef.current) textareaRef.current.style.height = "auto";
-  }, [value, attachedImages, attachedDocs, onSteer, onFollowUp, clearAttachments]);
+  }, [value, attachedImages, attachedDocs, currentModelSupportsImages, onSteer, onFollowUp, clearAttachments]);
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -492,30 +538,6 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   }, [processFiles]);
 
 
-
-  // Build model options: prefer modelList (has provider info), fallback to modelNames
-  const modelOptions: ModelOption[] = (() => {
-    if (modelList && modelList.length > 0) {
-      return modelList.map((m) => ({ provider: m.provider, modelId: m.id, name: m.name }));
-    }
-    return Object.entries(modelNames ?? {}).map(([modelId, name]) => ({
-      provider: model?.provider ?? "unknown",
-      modelId,
-      name,
-    }));
-  })();
-
-  // Group options by provider, preserving insertion order
-  const modelsByProvider: { provider: string; options: ModelOption[] }[] = [];
-  for (const opt of modelOptions) {
-    const group = modelsByProvider.find((g) => g.provider === opt.provider);
-    if (group) group.options.push(opt);
-    else modelsByProvider.push({ provider: opt.provider, options: [opt] });
-  }
-
-  const currentName = model
-    ? (modelOptions.find((o) => o.modelId === model.modelId && o.provider === model.provider)?.name ?? model.modelId)
-    : modelOptions.length > 0 ? modelOptions[0].name : null;
 
   // Close dropdowns on outside click
   useEffect(() => {
@@ -624,38 +646,64 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         )}
         {/* Attachments preview */}
         {(attachedImages.length > 0 || attachedDocs.length > 0) && (
-          <div style={{ display: "flex", gap: 6, marginBottom: 6, flexWrap: "wrap", alignItems: "flex-end" }}>
-            {attachedImages.map((img, i) => (
-              <div key={`img-${i}`} style={{ position: "relative", flexShrink: 0 }}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={img.previewUrl}
-                  alt=""
-                  style={{ width: 56, height: 56, objectFit: "cover", borderRadius: 6, border: "1px solid var(--border)", display: "block" }}
+          <div style={{ marginBottom: 6 }}>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "flex-end" }}>
+              {attachedImages.map((img, i) => (
+                <div key={`img-${i}`} style={{ position: "relative", flexShrink: 0 }}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={img.previewUrl}
+                    alt=""
+                    style={{
+                      width: 56,
+                      height: 56,
+                      objectFit: "cover",
+                      borderRadius: 6,
+                      border: `1px solid ${imageUnsupported ? "rgba(220,38,38,0.45)" : "var(--border)"}`,
+                      display: "block",
+                    }}
+                  />
+                  <button
+                    onClick={() => removeImage(i)}
+                    style={{
+                      position: "absolute", top: -4, right: -4,
+                      width: 16, height: 16, borderRadius: "50%",
+                      background: "var(--bg-panel)", border: "1px solid var(--border)",
+                      display: "flex", alignItems: "center", justifyContent: "center",
+                      cursor: "pointer", padding: 0, color: "var(--text-muted)",
+                    }}
+                  >
+                    <svg width="8" height="8" viewBox="0 0 8 8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+                      <line x1="1" y1="1" x2="7" y2="7" /><line x1="7" y1="1" x2="1" y2="7" />
+                    </svg>
+                  </button>
+                </div>
+              ))}
+              {attachedDocs.map((doc, i) => (
+                <DocAttachmentPreview
+                  key={`doc-${i}`}
+                  doc={doc}
+                  onRemove={() => removeDoc(i)}
                 />
-                <button
-                  onClick={() => removeImage(i)}
-                  style={{
-                    position: "absolute", top: -4, right: -4,
-                    width: 16, height: 16, borderRadius: "50%",
-                    background: "var(--bg-panel)", border: "1px solid var(--border)",
-                    display: "flex", alignItems: "center", justifyContent: "center",
-                    cursor: "pointer", padding: 0, color: "var(--text-muted)",
-                  }}
-                >
-                  <svg width="8" height="8" viewBox="0 0 8 8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-                    <line x1="1" y1="1" x2="7" y2="7" /><line x1="7" y1="1" x2="1" y2="7" />
-                  </svg>
-                </button>
+              ))}
+            </div>
+            {(imageUnsupported || attachmentError) && (
+              <div style={{
+                marginTop: 6,
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+                fontSize: 12,
+                color: "rgba(185,28,28,0.95)",
+              }}>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+                  <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                  <line x1="12" y1="9" x2="12" y2="13" />
+                  <line x1="12" y1="17" x2="12.01" y2="17" />
+                </svg>
+                <span>{attachmentError ?? "当前模型不支持图片输入。请切换到带 image 标记的模型后再发送。"}</span>
               </div>
-            ))}
-            {attachedDocs.map((doc, i) => (
-              <DocAttachmentPreview
-                key={`doc-${i}`}
-                doc={doc}
-                onRemove={() => removeDoc(i)}
-              />
-            ))}
+            )}
           </div>
         )}
 
@@ -710,16 +758,16 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
               {onSteer && (
                 <button
                   onClick={() => sendQueued("steer")}
-                  disabled={!value.trim() && !attachedImages.length && !attachedDocs.length}
-                  title="打断 Agent 当前运行，立即注入消息"
+                  disabled={!canSend}
+                  title={imageUnsupported ? "当前模型不支持图片输入" : "打断 Agent 当前运行，立即注入消息"}
                   style={{
                     display: "flex", alignItems: "center", gap: 5,
                     padding: "7px 12px",
-                    background: (value.trim() || attachedImages.length || attachedDocs.length) ? "rgba(234,179,8,0.12)" : "none",
+                    background: canSend ? "rgba(234,179,8,0.12)" : "none",
                     border: "1px solid rgba(234,179,8,0.35)",
                     borderRadius: 8,
-                    color: (value.trim() || attachedImages.length || attachedDocs.length) ? "rgba(180,130,0,1)" : "var(--text-dim)",
-                    cursor: (value.trim() || attachedImages.length || attachedDocs.length) ? "pointer" : "not-allowed",
+                    color: canSend ? "rgba(180,130,0,1)" : "var(--text-dim)",
+                    cursor: canSend ? "pointer" : "not-allowed",
                     fontSize: 13, fontWeight: 600, letterSpacing: "-0.01em",
                     transition: "background 0.12s",
                   }}
@@ -733,16 +781,16 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
               {onFollowUp && (
                 <button
                   onClick={() => sendQueued("followup")}
-                  disabled={!value.trim() && !attachedImages.length && !attachedDocs.length}
-                  title="在 Agent 完成后排队发送"
+                  disabled={!canSend}
+                  title={imageUnsupported ? "当前模型不支持图片输入" : "在 Agent 完成后排队发送"}
                   style={{
                     display: "flex", alignItems: "center", gap: 5,
                     padding: "7px 12px",
-                    background: (value.trim() || attachedImages.length || attachedDocs.length) ? "rgba(129,140,248,0.12)" : "none",
+                    background: canSend ? "rgba(129,140,248,0.12)" : "none",
                     border: "1px solid rgba(129,140,248,0.35)",
                     borderRadius: 8,
-                    color: (value.trim() || attachedImages.length || attachedDocs.length) ? "rgba(99,102,241,1)" : "var(--text-dim)",
-                    cursor: (value.trim() || attachedImages.length || attachedDocs.length) ? "pointer" : "not-allowed",
+                    color: canSend ? "rgba(99,102,241,1)" : "var(--text-dim)",
+                    cursor: canSend ? "pointer" : "not-allowed",
                     fontSize: 13, fontWeight: 600, letterSpacing: "-0.01em",
                     transition: "background 0.12s",
                   }}
@@ -758,21 +806,22 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
           ) : (
             <button
               onClick={handleSend}
-              disabled={!value.trim() && !attachedImages.length && !attachedDocs.length}
+              disabled={!canSend}
+              title={imageUnsupported ? "当前模型不支持图片输入" : "Send"}
               style={{
                 flexShrink: 0,
                 alignSelf: "flex-end",
                 display: "flex", alignItems: "center", gap: 6,
                 padding: "7px 14px",
-                background: (value.trim() || attachedImages.length || attachedDocs.length) ? "var(--accent)" : "var(--bg-panel)",
+                background: canSend ? "var(--accent)" : "var(--bg-panel)",
                 border: "none",
                 borderRadius: 8,
-                color: (value.trim() || attachedImages.length || attachedDocs.length) ? "#fff" : "var(--text-dim)",
-                cursor: (value.trim() || attachedImages.length || attachedDocs.length) ? "pointer" : "not-allowed",
+                color: canSend ? "#fff" : "var(--text-dim)",
+                cursor: canSend ? "pointer" : "not-allowed",
                 fontSize: 13,
                 fontWeight: 600,
                 letterSpacing: "-0.01em",
-                boxShadow: (value.trim() || attachedImages.length || attachedDocs.length) ? "0 1px 3px rgba(37,99,235,0.25)" : "none",
+                boxShadow: canSend ? "0 1px 3px rgba(37,99,235,0.25)" : "none",
                 transition: "background 0.15s, box-shadow 0.15s",
               }}
             >
@@ -912,7 +961,12 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                                 {isActive
                                   ? <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><polyline points="1.5 5 4 7.5 8.5 2.5" /></svg>
                                   : <span style={{ width: 10, flexShrink: 0 }} />}
-                                {opt.name}
+                                <span style={{ flex: 1 }}>{opt.name}</span>
+                                {opt.input?.includes("image") && (
+                                  <span style={{ fontSize: 10, color: "var(--accent)", fontFamily: "var(--font-mono)", marginLeft: 12 }}>
+                                    image
+                                  </span>
+                                )}
                               </button>
                             );
                           })}
