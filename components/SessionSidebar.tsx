@@ -21,7 +21,7 @@ interface Props {
 const SESSION_TRUNCATE_LIMIT = 10;
 const COLLAPSED_PROJECTS_KEY = "annovibe:sidebar:collapsed-projects";
 const LEGACY_COLLAPSED_PROJECTS_KEY = "pidex:sidebar:collapsed-projects";
-const COLLAPSED_PROJECTS_INITIALIZED_KEY = "annovibe:sidebar:collapsed-projects:init-v2";
+const COLLAPSED_PROJECTS_INITIALIZED_KEY = "annovibe:sidebar:collapsed-projects:init-v3";
 
 function loadCollapsedProjects(): Set<string> {
   if (typeof window === "undefined") return new Set();
@@ -251,14 +251,13 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const [homeDir, setHomeDir] = useState<string>("");
   const [customPathError, setCustomPathError] = useState<string | null>(null);
   const [folderPickerOpen, setFolderPickerOpen] = useState(false);
+  const [folderPickerMode, setFolderPickerMode] = useState<"project" | "chat">("project");
   const [conversationSearchOpen, setConversationSearchOpen] = useState(false);
   const [expandedSessionGroups, setExpandedSessionGroups] = useState<Set<string>>(() => new Set());
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(() => loadCollapsedProjects());
-  const [projectDropdownOpen, setProjectDropdownOpen] = useState(false);
   const selectingSessionRef = useRef(false);
   const projectSelectSyncRef = useRef(false);
   const projectCollapseInitializedRef = useRef(false);
-  const projectPickerRef = useRef<HTMLDivElement>(null);
   const loadSessions = useCallback(async (showLoading = false) => {
     try {
       if (showLoading) {
@@ -295,17 +294,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     fetch("/api/home").then((r) => r.json()).then((d: { home?: string }) => {
       if (d.home) setHomeDir(d.home);
     }).catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    const handler = (event: MouseEvent) => {
-      if (projectPickerRef.current && !projectPickerRef.current.contains(event.target as Node)) {
-        setProjectDropdownOpen(false);
-        setCustomPathError(null);
-      }
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
   }, []);
 
   const restoredRef = useRef(false);
@@ -353,7 +341,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const chooseProject = useCallback((cwd: string) => {
     projectSelectSyncRef.current = true;
     setSelectedCwd(cwd);
-    setProjectDropdownOpen(false);
     setCustomPathError(null);
     setCollapsedProjects((prev) => {
       if (!prev.has(cwd)) return prev;
@@ -392,32 +379,11 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     }
   }, [allSessions, projects, selectedCwd, initialSessionId, onSelectSession, onInitialRestoreDone, touchProject]);
 
-  const handleDefaultCwd = useCallback(async () => {
-    try {
-      const res = await fetch("/api/default-cwd", { method: "POST" });
-      const data = await res.json() as { cwd?: string; error?: string };
-      if (data.cwd) {
-        await registerProject(data.cwd, false);
-        chooseProject(data.cwd);
-        setProjectDropdownOpen(false);
-      }
-    } catch {
-      // ignore
-    }
-  }, [chooseProject, registerProject]);
-
-  const handleFolderPickerSelect = useCallback(async (path: string) => {
-    const ok = await registerProject(path, false);
-    if (!ok) return;
-    chooseProject(path);
-    setFolderPickerOpen(false);
-    setCustomPathError(null);
-  }, [chooseProject, registerProject]);
-
   const effectiveCwd = selectedCwdProp ?? selectedCwd;
 
   const createSessionInCwd = useCallback((cwd: string | null) => {
     if (!cwd) {
+      setFolderPickerMode("chat");
       setFolderPickerOpen(true);
       return;
     }
@@ -429,9 +395,24 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     onNewSession?.(tempId, cwd);
   }, [onNewSession]);
 
+  const handleFolderPickerSelect = useCallback(async (path: string) => {
+    const ok = await registerProject(path, true);
+    if (!ok) return;
+    chooseProject(path);
+    setFolderPickerOpen(false);
+    setCustomPathError(null);
+    if (folderPickerMode === "chat") createSessionInCwd(path);
+  }, [chooseProject, createSessionInCwd, folderPickerMode, registerProject]);
+
   const handleNewSession = useCallback(() => {
     createSessionInCwd(effectiveCwd);
   }, [createSessionInCwd, effectiveCwd]);
+
+  const handleNewProject = useCallback(() => {
+    setFolderPickerMode("project");
+    setCustomPathError(null);
+    setFolderPickerOpen(true);
+  }, []);
 
   const sortedProjects = useMemo(() => {
     const withActive = effectiveCwd && !projects.some((project) => project.cwd === effectiveCwd)
@@ -541,18 +522,17 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
           flexShrink: 0,
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
           <AnnoVibeTitle />
-          <div style={{ display: "flex", gap: 6 }}>
+          <div style={{ display: "flex", gap: 6, minWidth: 0 }}>
             <button
               onClick={handleNewSession}
-              disabled={!effectiveCwd}
               style={{
                 display: "flex", alignItems: "center", justifyContent: "center", gap: 5,
                 background: "var(--bg-hover)",
                 border: "1px solid var(--border)",
-                color: effectiveCwd ? "var(--text-muted)" : "var(--text-dim)",
-                cursor: effectiveCwd ? "pointer" : "not-allowed",
+                color: "var(--text-muted)",
+                cursor: "pointer",
                 height: 32,
                 paddingLeft: 10,
                 paddingRight: 12,
@@ -563,16 +543,15 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
                 flexShrink: 0,
                 transition: "background 0.12s, color 0.12s, border-color 0.12s",
               }}
-              title={effectiveCwd ? `New session in ${effectiveCwd}` : "Select a project first"}
+              title={effectiveCwd ? `New chat in ${effectiveCwd}` : "New chat in a project path"}
               onMouseEnter={(e) => {
-                if (!effectiveCwd) return;
                 e.currentTarget.style.background = "var(--bg-selected)";
                 e.currentTarget.style.color = "var(--accent)";
                 e.currentTarget.style.borderColor = "rgba(37,99,235,0.35)";
               }}
               onMouseLeave={(e) => {
                 e.currentTarget.style.background = "var(--bg-hover)";
-                e.currentTarget.style.color = effectiveCwd ? "var(--text-muted)" : "var(--text-dim)";
+                e.currentTarget.style.color = "var(--text-muted)";
                 e.currentTarget.style.borderColor = "var(--border)";
               }}
             >
@@ -580,7 +559,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
                 <line x1="6" y1="1" x2="6" y2="11" />
                 <line x1="1" y1="6" x2="11" y2="6" />
               </svg>
-              New
+              New Chat
             </button>
             <button
               onClick={() => setConversationSearchOpen(true)}
@@ -616,188 +595,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
           </div>
         </div>
 
-        {/* Project picker */}
-        <div ref={projectPickerRef} style={{ position: "relative" }}>
-          <button
-            type="button"
-            onClick={() => {
-              setProjectDropdownOpen((value) => !value);
-              setCustomPathError(null);
-              void loadSessions(false);
-            }}
-            title={effectiveCwd ?? "Select project"}
-            aria-expanded={projectDropdownOpen}
-            style={{
-              width: "100%",
-              display: "flex",
-              alignItems: "center",
-              gap: 8,
-              padding: "6px 10px",
-              background: effectiveCwd ? "var(--bg-hover)" : "rgba(37,99,235,0.06)",
-              border: effectiveCwd ? "1px solid var(--border)" : "1px solid rgba(37,99,235,0.4)",
-              borderRadius: 7,
-              color: "var(--text)",
-              cursor: "pointer",
-              fontSize: 12,
-              textAlign: "left",
-              transition: "border-color 0.15s, background 0.15s",
-            }}
-          >
-            <span
-              style={{
-                flex: 1,
-                minWidth: 0,
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-                fontFamily: "var(--font-mono)",
-                fontSize: 11,
-                color: effectiveCwd ? "var(--text)" : "var(--text-dim)",
-              }}
-            >
-              {effectiveCwd ? shortenCwd(effectiveCwd, homeDir) : (initialSessionId && !restoredRef.current ? "" : "Select project...")}
-            </span>
-            <svg
-              width="10" height="10" viewBox="0 0 10 10" fill="none"
-              stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
-              style={{ transform: projectDropdownOpen ? "rotate(180deg)" : "none", transition: "transform 0.15s", flexShrink: 0, color: "var(--text-dim)" }}
-            >
-              <polyline points="2 3.5 5 6.5 8 3.5" />
-            </svg>
-          </button>
-
-          {projectDropdownOpen && (
-            <div
-              style={{
-                position: "absolute",
-                top: "calc(100% + 4px)",
-                left: 0,
-                right: 0,
-                zIndex: 100,
-                background: "var(--bg)",
-                border: "1px solid var(--border)",
-                borderRadius: 8,
-                boxShadow: "0 6px 20px rgba(0,0,0,0.10)",
-                overflow: "hidden",
-              }}
-            >
-              {sortedProjects.length === 0 ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setProjectDropdownOpen(false);
-                    setFolderPickerOpen(true);
-                  }}
-                  style={{
-                    width: "100%",
-                    padding: "9px 10px",
-                    border: "none",
-                    borderBottom: "1px solid var(--border)",
-                    background: "none",
-                    color: "var(--text-muted)",
-                    cursor: "pointer",
-                    textAlign: "left",
-                    fontSize: 11,
-                  }}
-                >
-                  Open a project directory
-                </button>
-              ) : (
-                <div style={{ maxHeight: 260, overflowY: "auto" }}>
-                  {sortedProjects.map((project) => {
-                    const active = project.cwd === effectiveCwd;
-                    const last = projectLastAccessed(project);
-                    return (
-                      <button
-                        key={project.cwd}
-                        type="button"
-                        onClick={() => {
-                          chooseProject(project.cwd);
-                          setCustomPathError(null);
-                        }}
-                        title={project.cwd}
-                        style={{
-                          width: "100%",
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 7,
-                          padding: "8px 10px",
-                          border: "none",
-                          borderBottom: "1px solid var(--border)",
-                          background: active ? "var(--bg-selected)" : "transparent",
-                          color: active ? "var(--text)" : "var(--text-muted)",
-                          cursor: "pointer",
-                          textAlign: "left",
-                          fontSize: 11,
-                          fontFamily: "var(--font-mono)",
-                        }}
-                      >
-                        {active ? (
-                          <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-                            <polyline points="1.5 5 4 7.5 8.5 2.5" />
-                          </svg>
-                        ) : (
-                          <span style={{ width: 10, flexShrink: 0 }} />
-                        )}
-                        <span style={{ minWidth: 0, flex: 1 }}>
-                          <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-                            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: active ? 650 : 500 }}>
-                              {project.displayName}
-                            </span>
-                            {!project.exists && <span style={{ flexShrink: 0, color: "#f87171", fontSize: 10 }}>missing</span>}
-                          </span>
-                          <span style={{ display: "block", marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontFamily: "var(--font-mono)", color: "var(--text-dim)", fontSize: 10 }}>
-                            {shortenCwd(project.cwd, homeDir)}
-                          </span>
-                        </span>
-                        <span style={{ flexShrink: 0, color: "var(--text-dim)", fontSize: 10, textAlign: "right" }}>
-                          <span style={{ display: "block" }}>{project.chatCount}</span>
-                          {last && <span style={{ display: "block", marginTop: 2 }}>{formatRelativeTime(last)}</span>}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              <button
-                type="button"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  void handleDefaultCwd();
-                }}
-                style={projectMenuActionStyle}
-              >
-                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-                  <path d="M1 3A1 1 0 0 1 2 2H4L5 3.5H8.5a.5.5 0 0 1 .5.5v4a.5.5 0 0 1-.5.5h-7A.5.5 0 0 1 1 8V3Z" />
-                </svg>
-                <span>Use default directory</span>
-              </button>
-              <button
-                type="button"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  setCustomPathError(null);
-                  setProjectDropdownOpen(false);
-                  setFolderPickerOpen(true);
-                }}
-                style={projectMenuActionStyle}
-              >
-                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" style={{ flexShrink: 0 }}>
-                  <line x1="5" y1="1" x2="5" y2="9" />
-                  <line x1="1" y1="5" x2="9" y2="5" />
-                </svg>
-                <span>Add path...</span>
-              </button>
-              {customPathError && (
-                <div style={{ padding: "6px 10px 8px", color: "#f87171", fontSize: 10, lineHeight: 1.4, overflowWrap: "anywhere" }}>
-                  {customPathError}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-
       </div>
 
       <ConversationSearch
@@ -810,8 +607,65 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         }}
       />
 
+      <div
+        style={{
+          flexShrink: 0,
+          padding: "8px 10px 6px",
+          borderBottom: "1px solid var(--border)",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <span style={{ color: "var(--text-muted)", fontSize: 12, fontWeight: 700 }}>
+            Projects
+          </span>
+          <button
+            type="button"
+            onClick={handleNewProject}
+            title="New project"
+            aria-label="New project"
+            style={{
+              height: 26,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 5,
+              padding: "0 8px",
+              border: "1px solid var(--border)",
+              borderRadius: 6,
+              background: "var(--bg-hover)",
+              color: "var(--text-muted)",
+              cursor: "pointer",
+              fontSize: 11,
+              fontWeight: 600,
+              transition: "background 0.12s, color 0.12s, border-color 0.12s",
+            }}
+            onMouseEnter={(event) => {
+              event.currentTarget.style.background = "var(--bg-selected)";
+              event.currentTarget.style.color = "var(--accent)";
+              event.currentTarget.style.borderColor = "rgba(37,99,235,0.35)";
+            }}
+            onMouseLeave={(event) => {
+              event.currentTarget.style.background = "var(--bg-hover)";
+              event.currentTarget.style.color = "var(--text-muted)";
+              event.currentTarget.style.borderColor = "var(--border)";
+            }}
+          >
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+              <path d="M1.5 4.5A1.5 1.5 0 0 1 3 3h3l1.2 1.5H13A1.5 1.5 0 0 1 14.5 6v4.5A1.5 1.5 0 0 1 13 12H3a1.5 1.5 0 0 1-1.5-1.5v-6Z" />
+              <path d="M11 7v3M9.5 8.5h3" />
+            </svg>
+            New Project
+          </button>
+        </div>
+        {customPathError && (
+          <div style={{ marginTop: 6, color: "#f87171", fontSize: 11, lineHeight: 1.4, overflowWrap: "anywhere" }}>
+            {customPathError}
+          </div>
+        )}
+      </div>
+
       {/* Project/session list */}
-      <div style={{ flex: "1 1 auto", overflowY: "auto", padding: "6px 8px 8px", minHeight: 80 }}>
+      <div style={{ flex: "1 1 auto", overflowY: "auto", padding: "6px 8px 8px", minHeight: 80, scrollbarWidth: "thin", overscrollBehavior: "contain" }}>
         {loading && (
           <div style={{ padding: "16px 14px", color: "var(--text-muted)", fontSize: 12 }}>
             Loading...
@@ -845,7 +699,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
             <div key={group.cwd || "__no_project"} style={{ marginBottom: 6 }}>
               <ProjectGroupHeader
                 group={group}
-                homeDir={homeDir}
                 isCurrent={isCurrentProject}
                 isCollapsed={isCollapsed}
                 onToggle={() => toggleProjectCollapsed(group.cwd)}
@@ -933,7 +786,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
 
 function ProjectGroupHeader({
   group,
-  homeDir,
   isCurrent,
   isCollapsed,
   onToggle,
@@ -941,7 +793,6 @@ function ProjectGroupHeader({
   onNewSession,
 }: {
   group: ProjectGroup;
-  homeDir: string;
   isCurrent: boolean;
   isCollapsed: boolean;
   onToggle: () => void;
@@ -949,7 +800,6 @@ function ProjectGroupHeader({
   onNewSession: (event: React.MouseEvent) => void;
 }) {
   const [hovered, setHovered] = useState(false);
-  const last = group.lastAccessed;
 
   const handleClick = useCallback(() => {
     if (isCurrent) {
@@ -973,20 +823,19 @@ function ProjectGroupHeader({
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       title={group.cwd}
-      style={{
-        width: "100%",
-        minHeight: 42,
-        display: "flex",
-        alignItems: "center",
-        gap: 7,
-        padding: "7px 8px",
-        background: isCurrent ? "var(--bg-selected)" : hovered ? "var(--bg-hover)" : "transparent",
-        border: "none",
-        borderLeft: isCurrent ? "2px solid var(--accent)" : "2px solid transparent",
-        borderRadius: 7,
-        color: "var(--text)",
-        cursor: "pointer",
-        textAlign: "left",
+        style={{
+          width: "100%",
+          minHeight: 30,
+          display: "flex",
+          alignItems: "center",
+          gap: 5,
+          padding: "4px 7px",
+          background: isCurrent && !isCollapsed ? "var(--bg-selected)" : hovered ? "var(--bg-hover)" : "transparent",
+          border: "none",
+          borderRadius: 6,
+          color: "var(--text)",
+          cursor: "pointer",
+          textAlign: "left",
         overflow: "hidden",
         transition: "background 0.12s",
       }}
@@ -1009,30 +858,17 @@ function ProjectGroupHeader({
       >
         <polyline points="3 2 7 5 3 8" />
       </svg>
-      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, color: isCurrent ? "var(--accent)" : "var(--text-dim)" }}>
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, color: isCurrent ? "var(--accent)" : "var(--text-dim)" }}>
         {isCollapsed ? (
           <path d="M1.5 4.5A1.5 1.5 0 0 1 3 3h3l1.2 1.5H13A1.5 1.5 0 0 1 14.5 6v5A1.5 1.5 0 0 1 13 12.5H3A1.5 1.5 0 0 1 1.5 11V4.5Z" />
         ) : (
           <path d="M1.5 5A1.5 1.5 0 0 1 3 3.5h3l1.2 1.5H13A1.5 1.5 0 0 1 14.5 6.5L13.6 11A1.5 1.5 0 0 1 12.1 12.5H3A1.5 1.5 0 0 1 1.5 11V5Z" />
         )}
       </svg>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 12, fontWeight: isCurrent ? 650 : 600, color: "var(--text)" }}>
-            {group.displayName}
-          </span>
-          {!group.project.exists && <span style={{ flexShrink: 0, color: "#f87171", fontSize: 10 }}>missing</span>}
-        </div>
-        <div style={{ marginTop: 2, display: "flex", gap: 8, minWidth: 0, color: "var(--text-dim)", fontSize: 10 }}>
-          <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontFamily: "var(--font-mono)" }}>
-            {shortenCwd(group.cwd, homeDir)}
-          </span>
-          <span style={{ flexShrink: 0 }}>
-            {group.sessions.length} chat{group.sessions.length === 1 ? "" : "s"}
-          </span>
-          {last && <span style={{ flexShrink: 0 }}>{formatRelativeTime(last)}</span>}
-        </div>
-      </div>
+      <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 13, fontWeight: isCurrent ? 650 : 500, color: "var(--text)" }}>
+        {group.displayName}
+      </span>
+      {!group.project.exists && <span style={{ flexShrink: 0, color: "#f87171", fontSize: 10 }}>missing</span>}
       <button
         type="button"
         onClick={onNewSession}
@@ -1042,12 +878,12 @@ function ProjectGroupHeader({
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          width: 24,
-          height: 24,
+          width: 22,
+          height: 22,
           padding: 0,
-          border: "1px solid var(--border)",
-          borderRadius: 6,
-          background: "var(--bg-hover)",
+          border: "none",
+          borderRadius: 5,
+          background: "transparent",
           color: "var(--text-muted)",
           cursor: "pointer",
           flexShrink: 0,
@@ -1056,14 +892,12 @@ function ProjectGroupHeader({
           transition: "opacity 0.12s, background 0.12s, color 0.12s, border-color 0.12s",
         }}
         onMouseEnter={(e) => {
-          e.currentTarget.style.background = "var(--bg-selected)";
+          e.currentTarget.style.background = "var(--bg-hover)";
           e.currentTarget.style.color = "var(--accent)";
-          e.currentTarget.style.borderColor = "rgba(37,99,235,0.35)";
         }}
         onMouseLeave={(e) => {
-          e.currentTarget.style.background = "var(--bg-hover)";
+          e.currentTarget.style.background = "transparent";
           e.currentTarget.style.color = "var(--text-muted)";
-          e.currentTarget.style.borderColor = "var(--border)";
         }}
       >
         <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round">
@@ -1213,8 +1047,7 @@ function SessionItem({
     setConfirmDelete(false);
   }, []);
 
-  // Fixed-height outer wrapper — content swaps in place so the list never reflows
-  const ITEM_HEIGHT = 54;
+  const ITEM_HEIGHT = confirmDelete ? 42 : 34;
 
   return (
     <div
@@ -1225,18 +1058,17 @@ function SessionItem({
         height: ITEM_HEIGHT,
         display: "flex",
         alignItems: "center",
-        paddingLeft: depth > 0 ? depth * 12 + 14 : 14,
-        paddingRight: 8,
+        paddingLeft: depth > 0 ? depth * 12 + 16 : 18,
+        paddingRight: 6,
         cursor: confirmDelete || renaming ? "default" : "pointer",
         background: confirmDelete
           ? "rgba(239,68,68,0.06)"
           : isSelected ? "var(--bg-selected)" : hovered ? "var(--bg-hover)" : "transparent",
-        borderLeft: confirmDelete
-          ? "2px solid #ef4444"
-          : isSelected ? "2px solid var(--accent)" : "2px solid transparent",
+        borderLeft: "none",
+        borderRadius: 6,
         transition: "background 0.1s",
         opacity: deleting ? 0.5 : 1,
-        gap: 6,
+        gap: 5,
         overflow: "hidden",
       }}
     >
@@ -1251,10 +1083,10 @@ function SessionItem({
               onClick={handleDeleteConfirm}
               style={{
                 display: "flex", alignItems: "center", justifyContent: "center", gap: 4,
-                height: 30, padding: "0 11px",
+                height: 28, padding: "0 9px",
                 background: "#ef4444", border: "none",
                 borderRadius: 6, color: "#fff",
-                cursor: "pointer", fontSize: 12, fontWeight: 600,
+                cursor: "pointer", fontSize: 11, fontWeight: 600,
                 whiteSpace: "nowrap",
               }}
             >
@@ -1270,10 +1102,10 @@ function SessionItem({
               onClick={handleDeleteCancel}
               style={{
                 display: "flex", alignItems: "center", justifyContent: "center",
-                height: 30, padding: "0 11px",
+                height: 28, padding: "0 9px",
                 background: "var(--bg)", border: "1px solid var(--border)",
                 borderRadius: 6, color: "var(--text-muted)",
-                cursor: "pointer", fontSize: 12, fontWeight: 500,
+                cursor: "pointer", fontSize: 11, fontWeight: 500,
                 whiteSpace: "nowrap",
               }}
             >
@@ -1302,7 +1134,7 @@ function SessionItem({
             outline: "none",
             background: "var(--bg)",
             color: "var(--text)",
-            height: 30,
+            height: 28,
           }}
         />
       ) : (
@@ -1317,24 +1149,34 @@ function SessionItem({
               <path d="M18 9a9 9 0 0 1-9 9" />
             </svg>
           )}
+          {depth === 0 && (
+            <span
+              aria-hidden="true"
+              style={{
+                width: 5,
+                height: 5,
+                borderRadius: "50%",
+                background: isSelected ? "var(--accent)" : "var(--text-dim)",
+                opacity: isSelected ? 1 : 0.35,
+                flexShrink: 0,
+              }}
+            />
+          )}
           <div style={{ flex: 1, minWidth: 0 }}>
             <div
               style={{
-                fontSize: 12,
-                fontWeight: isSelected ? 500 : 400,
-                lineHeight: 1.4,
+                fontSize: 13,
+                fontWeight: isSelected ? 600 : 500,
+                lineHeight: "18px",
                 overflow: "hidden",
                 textOverflow: "ellipsis",
                 whiteSpace: "nowrap",
                 color: "var(--text)",
+                wordBreak: "break-all",
               }}
               title={title}
             >
               {title}
-            </div>
-            <div style={{ marginTop: 2, display: "flex", gap: 8, color: "var(--text-dim)", fontSize: 11 }}>
-              <span title={session.modified}>{formatRelativeTime(session.modified)}</span>
-              <span>{session.messageCount} msgs</span>
             </div>
           </div>
 
@@ -1358,32 +1200,48 @@ function SessionItem({
             </button>
           )}
 
+          <span
+            title={`${formatRelativeTime(session.modified)} · ${session.messageCount} msgs`}
+            style={{
+              width: 42,
+              flexShrink: 0,
+              color: "var(--text-dim)",
+              fontSize: 11,
+              textAlign: "right",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+              opacity: hovered ? 0 : 1,
+              transition: "opacity 0.12s",
+            }}
+          >
+            {formatRelativeTime(session.modified)}
+          </span>
+
           {/* Action buttons — shown on hover */}
           {hovered && (
-            <div style={{ display: "flex", gap: 4, flexShrink: 0 }}>
+            <div style={{ display: "flex", gap: 2, flexShrink: 0, marginLeft: -42 }}>
               <button
                 onClick={startRename}
                 title="Rename"
                 style={{
                   display: "flex", alignItems: "center", justifyContent: "center",
-                  width: 32, height: 32, padding: 0,
-                  background: "var(--bg-hover)", border: "1px solid var(--border)",
-                  borderRadius: 7, color: "var(--text-muted)",
+                  width: 22, height: 22, padding: 0,
+                  background: "transparent", border: "none",
+                  borderRadius: 5, color: "var(--text-muted)",
                   cursor: "pointer", flexShrink: 0,
                   transition: "background 0.12s, color 0.12s, border-color 0.12s",
                 }}
                 onMouseEnter={(e) => {
-                  e.currentTarget.style.background = "var(--bg-selected)";
+                  e.currentTarget.style.background = "var(--bg-hover)";
                   e.currentTarget.style.color = "var(--accent)";
-                  e.currentTarget.style.borderColor = "rgba(37,99,235,0.35)";
                 }}
                 onMouseLeave={(e) => {
-                  e.currentTarget.style.background = "var(--bg-hover)";
+                  e.currentTarget.style.background = "transparent";
                   e.currentTarget.style.color = "var(--text-muted)";
-                  e.currentTarget.style.borderColor = "var(--border)";
                 }}
               >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
                 </svg>
               </button>
@@ -1392,9 +1250,9 @@ function SessionItem({
                 title="Delete"
                 style={{
                   display: "flex", alignItems: "center", justifyContent: "center",
-                  width: 32, height: 32, padding: 0,
-                  background: "var(--bg-hover)", border: "1px solid var(--border)",
-                  borderRadius: 7, color: "var(--text-muted)",
+                  width: 22, height: 22, padding: 0,
+                  background: "transparent", border: "none",
+                  borderRadius: 5, color: "var(--text-muted)",
                   cursor: "pointer", flexShrink: 0,
                   transition: "background 0.12s, color 0.12s, border-color 0.12s",
                 }}
@@ -1404,12 +1262,11 @@ function SessionItem({
                   e.currentTarget.style.borderColor = "rgba(239,68,68,0.35)";
                 }}
                 onMouseLeave={(e) => {
-                  e.currentTarget.style.background = "var(--bg-hover)";
+                  e.currentTarget.style.background = "transparent";
                   e.currentTarget.style.color = "var(--text-muted)";
-                  e.currentTarget.style.borderColor = "var(--border)";
                 }}
               >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <polyline points="3 6 5 6 21 6" />
                   <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
                   <path d="M10 11v6M14 11v6" />
@@ -1423,17 +1280,3 @@ function SessionItem({
     </div>
   );
 }
-
-const projectMenuActionStyle: React.CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  gap: 7,
-  width: "100%",
-  padding: "8px 10px",
-  background: "none",
-  border: "none",
-  color: "var(--text-muted)",
-  cursor: "pointer",
-  textAlign: "left",
-  fontSize: 11,
-};

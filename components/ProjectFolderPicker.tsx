@@ -105,7 +105,8 @@ export function ProjectFolderPicker({ open, initialPath, onClose, onSelect }: Pr
           <form
             onSubmit={(event) => {
               event.preventDefault();
-              if (pathInput.trim()) void browse(pathInput.trim());
+              const nextPath = pathInput.trim();
+              if (nextPath) onSelect(nextPath);
             }}
             style={{ display: "flex", gap: 8 }}
           >
@@ -115,8 +116,19 @@ export function ProjectFolderPicker({ open, initialPath, onClose, onSelect }: Pr
               placeholder="/path/to/project"
               style={{ flex: 1, minWidth: 0, height: 32, padding: "0 10px", border: "1px solid var(--border)", borderRadius: 6, background: "var(--bg-panel)", color: "var(--text)", fontFamily: "var(--font-mono)", fontSize: 12, outline: "none" }}
             />
-            <button type="submit" style={{ height: 32, padding: "0 11px", border: "1px solid var(--border)", borderRadius: 6, background: "var(--bg-panel)", color: "var(--text-muted)", cursor: "pointer", fontSize: 12 }}>
-              Go
+            <button
+              type="button"
+              onClick={() => {
+                const nextPath = pathInput.trim();
+                if (nextPath) void browse(nextPath);
+              }}
+              disabled={!pathInput.trim() || loading}
+              style={{ height: 32, padding: "0 11px", border: "1px solid var(--border)", borderRadius: 6, background: "var(--bg-panel)", color: pathInput.trim() && !loading ? "var(--text-muted)" : "var(--text-dim)", cursor: pathInput.trim() && !loading ? "pointer" : "default", fontSize: 12 }}
+            >
+              Browse
+            </button>
+            <button type="submit" disabled={!pathInput.trim()} style={{ height: 32, padding: "0 11px", border: "none", borderRadius: 6, background: pathInput.trim() ? "var(--accent)" : "var(--bg-hover)", color: pathInput.trim() ? "#fff" : "var(--text-dim)", cursor: pathInput.trim() ? "pointer" : "default", fontSize: 12, fontWeight: 650 }}>
+              Use Path
             </button>
           </form>
         </div>

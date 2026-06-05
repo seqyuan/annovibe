@@ -680,14 +680,23 @@ function FileExplorerFrame({
         position: "relative",
         display: "flex",
         flexDirection: "column",
-        minHeight: "100%",
+        height: "100%",
+        minHeight: 0,
         outline: isDraggingFiles ? "1px solid rgba(37,99,235,0.45)" : "none",
         outlineOffset: -1,
         background: isDraggingFiles ? "rgba(37,99,235,0.04)" : undefined,
         transition: "background 0.12s, outline-color 0.12s",
       }}
     >
-      <div style={{ flex: 1, minHeight: 0 }}>{children}</div>
+      <div style={{
+        flex: 1,
+        minHeight: 0,
+        overflowY: "auto",
+        overscrollBehavior: "contain",
+        scrollbarWidth: "thin",
+      }}>
+        {children}
+      </div>
       {isDraggingFiles && (
         <div
           style={{

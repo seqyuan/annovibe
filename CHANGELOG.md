@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.29 - 2026-06-05
+
+### Changed
+
+- Reworked the left sidebar into a CodePilot-style expanded project list with compact project headers and chat rows.
+- Kept the Projects header fixed above the scrollable list and reset default project expansion so only the first project opens by default.
+- Updated the project path picker so New Project and first New Chat can use either folder browsing or direct manual path entry.
+
+### Fixed
+
+- Added independent vertical scrolling to the right-panel Files tab so large project file lists stay usable.
+
 ## 0.8.28 - 2026-06-05
 
 ### Changed
