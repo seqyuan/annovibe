@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.33 - 2026-06-06
+
+### Added
+
+- Made assistant Markdown images, user-uploaded chat images, and tool/result image previews clickable, with chat-relative paths resolving against the active session cwd.
+- Added project archive and restore actions in `Settings -> Projects`, including protection against archiving the current project.
+- Added a slash-command button between attachments and model selection with `/compact`, `/init`, and `/memory` shortcuts.
+
+### Changed
+
+- Refined archived-project settings UX so archive state, counts, and actions read more clearly during project management.
+- Moved manual context compaction into the new slash-command menu and removed the separate compact button from the right toolbar.
+
 ## 0.8.32 - 2026-06-06
 
 ### Changed

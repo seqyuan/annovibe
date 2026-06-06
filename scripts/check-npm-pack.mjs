@@ -9,6 +9,7 @@ const FORBIDDEN_PATTERNS = [
   /^\.next\/_events_.*\.json$/,
   /^\.next\/cache(?:\/|$)/,
   /^\.next\/dev(?:\/|$)/,
+  /^\.next\/.*\.nft\.json$/,
   /^\.next\/types(?:\/|$)/,
   /^\.next\/trace(?:$|-build$)/,
   /^\.next\/.*\.map$/,

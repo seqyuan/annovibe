@@ -1,6 +1,6 @@
 {
   "name": "@seqyuan/annovibe",
-  "version": "0.8.32",
+  "version": "0.8.33",
   "description": "AI-native bioinformatics workspace by Annoroad",
   "license": "MIT",
   "bin": {
@@ -12,6 +12,7 @@
     "!.next/_events_*.json",
     "!.next/cache",
     "!.next/dev",
+    "!.next/**/*.nft.json",
     "!.next/types",
     "!.next/**/*.js.map",
     "!.next/trace",

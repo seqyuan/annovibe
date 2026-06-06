@@ -80,6 +80,19 @@ const THINKING_LEVEL_DESC: Record<typeof THINKING_LEVELS[number], string> = {
   xhigh: "最高强度推理",
 };
 
+interface SlashMenuItem {
+  command: string;
+  label: string;
+  description: string;
+  kind: "native" | "shortcut";
+}
+
+const SLASH_MENU_ITEMS: SlashMenuItem[] = [
+  { command: "/compact", label: "/compact", description: "压缩当前上下文", kind: "native" },
+  { command: "/init", label: "/init", description: "快捷插入，交给模型处理初始化任务", kind: "shortcut" },
+  { command: "/memory", label: "/memory", description: "快捷插入，交给模型处理项目记忆任务", kind: "shortcut" },
+];
+
 function DocAttachmentPreview({ doc, onRemove }: { doc: AttachedDocument; onRemove: () => void }) {
   const ext = doc.fileName.split(".").pop()?.toLowerCase() ?? "";
   const icon = getDocIcon(ext);
@@ -291,6 +304,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const [value, setValue] = useState("");
   const [modelDropdownOpen, setModelDropdownOpen] = useState(false);
   const [modelDropdownRect, setModelDropdownRect] = useState<{ top: number; left: number; width: number } | null>(null);
+  const [slashDropdownOpen, setSlashDropdownOpen] = useState(false);
   const [toolDropdownOpen, setToolDropdownOpen] = useState(false);
   const [thinkingDropdownOpen, setThinkingDropdownOpen] = useState(false);
   const [subagentsReady, setSubagentsReady] = useState<boolean | null>(null);
@@ -301,10 +315,35 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const modelDropdownPanelRef = useRef<HTMLDivElement>(null);
+  const slashDropdownRef = useRef<HTMLDivElement>(null);
   const toolDropdownRef = useRef<HTMLDivElement>(null);
   const thinkingDropdownRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const docInputRef = useRef<HTMLInputElement>(null);
+
+  const insertTextAtCursor = useCallback((text: string) => {
+    const ta = textareaRef.current;
+    if (!ta) {
+      setValue((v) => v + (v ? " " : "") + text);
+      return;
+    }
+    const start = ta.selectionStart ?? ta.value.length;
+    const end = ta.selectionEnd ?? ta.value.length;
+    const before = ta.value.slice(0, start);
+    const after = ta.value.slice(end);
+    const sep = before.length > 0 && !before.endsWith(" ") && !before.endsWith("\n") ? " " : "";
+    const newVal = before + sep + text + after;
+    setValue(newVal);
+    requestAnimationFrame(() => {
+      const next = textareaRef.current;
+      if (!next) return;
+      const pos = start + sep.length + text.length;
+      next.setSelectionRange(pos, pos);
+      next.focus();
+      next.style.height = "auto";
+      next.style.height = `${Math.min(next.scrollHeight, 200)}px`;
+    });
+  }, []);
 
   useImperativeHandle(ref, () => ({
     insertIfEmpty(text: string) {
@@ -317,29 +356,10 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         ta.focus();
         ta.style.height = "auto";
         ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
-      });
+        });
     },
     insertText(text: string) {
-      const ta = textareaRef.current;
-      if (!ta) {
-        setValue((v) => v + (v ? " " : "") + text);
-        return;
-      }
-      const start = ta.selectionStart ?? ta.value.length;
-      const end = ta.selectionEnd ?? ta.value.length;
-      const before = ta.value.slice(0, start);
-      const after = ta.value.slice(end);
-      const sep = before.length > 0 && !before.endsWith(" ") ? " " : "";
-      const newVal = before + sep + text + after;
-      setValue(newVal);
-      requestAnimationFrame(() => {
-        if (!ta) return;
-        const pos = start + sep.length + text.length;
-        ta.setSelectionRange(pos, pos);
-        ta.focus();
-        ta.style.height = "auto";
-        ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
-      });
+      insertTextAtCursor(text);
     },
     addImages(files: File[]) {
       processImageFiles(files);
@@ -462,10 +482,29 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const imageUnsupported = attachedImages.length > 0 && currentModelOption?.input !== undefined && !currentModelSupportsImages;
   const hasSendContent = !!value.trim() || attachedImages.length > 0 || attachedDocs.length > 0;
   const canSend = hasSendContent && !imageUnsupported;
+  const slashMenuItems = onCompact ? SLASH_MENU_ITEMS : SLASH_MENU_ITEMS.filter((item) => item.command !== "/compact");
+  const nativeSlashItems = slashMenuItems.filter((item) => item.kind === "native");
+  const shortcutSlashItems = slashMenuItems.filter((item) => item.kind === "shortcut");
 
   useEffect(() => {
     if (!imageUnsupported) setAttachmentError(null);
   }, [imageUnsupported]);
+
+  const handleInsertSlashCommand = useCallback((command: string) => {
+    if (!value.trim()) {
+      setValue(command);
+      requestAnimationFrame(() => {
+        const ta = textareaRef.current;
+        if (!ta) return;
+        ta.focus();
+        ta.setSelectionRange(command.length, command.length);
+        ta.style.height = "auto";
+        ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
+      });
+      return;
+    }
+    insertTextAtCursor(command);
+  }, [insertTextAtCursor, value]);
 
   const handleSend = useCallback(() => {
     const msg = value.trim();
@@ -475,6 +514,18 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       return;
     }
     if (isStreaming) return;
+    if (msg === "/compact" && !attachedImages.length && !attachedDocs.length && onCompact) {
+      if (isCompacting) {
+        onAbortCompaction?.();
+      } else {
+        onCompact();
+      }
+      setValue("");
+      if (textareaRef.current) {
+        textareaRef.current.style.height = "auto";
+      }
+      return;
+    }
     onSend(
       msg,
       attachedImages.length ? attachedImages : undefined,
@@ -485,7 +536,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto";
     }
-  }, [value, attachedImages, attachedDocs, currentModelSupportsImages, isStreaming, onSend, clearAttachments]);
+  }, [value, attachedImages, attachedDocs, currentModelSupportsImages, isStreaming, onSend, clearAttachments, onCompact, onAbortCompaction, isCompacting]);
 
   const sendQueued = useCallback((mode: "steer" | "followup") => {
     const msg = value.trim();
@@ -547,6 +598,9 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         modelDropdownPanelRef.current && !modelDropdownPanelRef.current.contains(e.target as Node)
       ) {
         setModelDropdownOpen(false);
+      }
+      if (slashDropdownRef.current && !slashDropdownRef.current.contains(e.target as Node)) {
+        setSlashDropdownOpen(false);
       }
       if (toolDropdownRef.current && !toolDropdownRef.current.contains(e.target as Node)) {
         setToolDropdownOpen(false);
@@ -837,7 +891,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         {/* Bottom bar: left | center (context) | right */}
         <div className="chat-input-toolbar" style={{ marginTop: 8, display: "flex", alignItems: "center", gap: 6 }}>
 
-          {/* LEFT: attach + model selector (idle) or steer/followup toggle (streaming) */}
+          {/* LEFT: attach + slash commands + model selector (idle) or steer/followup toggle (streaming) */}
           <div className="chat-input-toolbar-left" style={{ flex: "0 0 auto", display: "flex", alignItems: "center", gap: 2 }}>
             <button
               onClick={() => fileInputRef.current?.click()}
@@ -871,6 +925,220 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
               </svg>
             </button>
+            <div ref={slashDropdownRef} style={{ position: "relative" }}>
+              <button
+                onClick={() => {
+                  if (isStreaming) return;
+                  setSlashDropdownOpen((v) => !v);
+                  setModelDropdownOpen(false);
+                  setToolDropdownOpen(false);
+                  setThinkingDropdownOpen(false);
+                }}
+                disabled={isStreaming}
+                title="插入斜杠命令"
+                style={{
+                  position: "relative",
+                  flexShrink: 0,
+                  display: "flex", alignItems: "center", justifyContent: "center",
+                  width: 32, height: 32, padding: 0,
+                  background: slashDropdownOpen ? "var(--bg-hover)" : "none",
+                  border: "none",
+                  borderRadius: 9,
+                  color: compactError ? "#ef4444" : "var(--text-muted)",
+                  cursor: isStreaming ? "not-allowed" : "pointer",
+                  opacity: isStreaming ? 0.5 : 1,
+                  fontSize: 15,
+                  fontWeight: 700,
+                  fontFamily: "var(--font-mono)",
+                  transition: "background 0.12s, color 0.12s",
+                }}
+                onMouseEnter={(e) => {
+                  if (isStreaming) return;
+                  e.currentTarget.style.background = "var(--bg-hover)";
+                  e.currentTarget.style.color = compactError ? "#ef4444" : "var(--text)";
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.background = slashDropdownOpen ? "var(--bg-hover)" : "none";
+                  e.currentTarget.style.color = compactError ? "#ef4444" : "var(--text-muted)";
+                }}
+              >
+                /
+                {compactError && (
+                  <span
+                    style={{
+                      position: "absolute",
+                      top: 7,
+                      right: 7,
+                      width: 5,
+                      height: 5,
+                      borderRadius: "50%",
+                      background: "#ef4444",
+                    }}
+                  />
+                )}
+              </button>
+              {slashDropdownOpen && (
+                <div
+                  style={{
+                    position: "absolute",
+                    bottom: "calc(100% + 6px)",
+                    left: 0,
+                    zIndex: 100,
+                    minWidth: 320,
+                    background: "var(--bg)",
+                    border: "1px solid var(--border)",
+                    borderRadius: 8,
+                    boxShadow: "0 -4px 16px rgba(0,0,0,0.10)",
+                    overflow: "hidden",
+                  }}
+                >
+                  <div
+                    style={{
+                      padding: "6px 10px 4px",
+                      fontSize: 10,
+                      fontWeight: 600,
+                      color: "var(--text-dim)",
+                      textTransform: "uppercase",
+                      letterSpacing: "0.07em",
+                      borderBottom: compactError ? "1px solid var(--border)" : "none",
+                    }}
+                  >
+                    Commands
+                  </div>
+                  {compactError && (
+                    <div
+                      style={{
+                        padding: "7px 10px",
+                        fontSize: 11,
+                        color: "#ef4444",
+                        background: "rgba(239,68,68,0.06)",
+                        borderBottom: "1px solid var(--border)",
+                        lineHeight: 1.45,
+                      }}
+                    >
+                      {compactError}
+                    </div>
+                  )}
+                  {nativeSlashItems.length > 0 && (
+                    <>
+                      <div
+                        style={{
+                          padding: "6px 10px 4px",
+                          fontSize: 10,
+                          fontWeight: 600,
+                          color: "var(--text-dim)",
+                          textTransform: "uppercase",
+                          letterSpacing: "0.07em",
+                        }}
+                      >
+                        Native
+                      </div>
+                      {nativeSlashItems.map((item) => (
+                        <button
+                          key={item.command}
+                          onClick={() => {
+                            setSlashDropdownOpen(false);
+                            if (item.command === "/compact" && isCompacting) {
+                              onAbortCompaction?.();
+                              return;
+                            }
+                            handleInsertSlashCommand(item.command);
+                          }}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 8,
+                            width: "100%",
+                            padding: "8px 12px",
+                            background: "none",
+                            border: "none",
+                            color: item.command === "/compact" && isCompacting ? "#ef4444" : "var(--text-muted)",
+                            cursor: "pointer",
+                            fontSize: 12,
+                            textAlign: "left",
+                          }}
+                          onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
+                          onMouseLeave={(e) => { e.currentTarget.style.background = "none"; }}
+                        >
+                          <span style={{ width: 18, flexShrink: 0, display: "flex", justifyContent: "center", color: item.command === "/compact" && isCompacting ? "#ef4444" : "var(--text-dim)" }}>
+                            {item.command === "/compact" && isCompacting ? (
+                              <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+                                <rect x="2" y="2" width="6" height="6" rx="1" fill="currentColor" />
+                              </svg>
+                            ) : (
+                              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <polyline points="4 14 10 14 10 20" />
+                                <polyline points="20 10 14 10 14 4" />
+                                <line x1="10" y1="14" x2="3" y2="21" />
+                                <line x1="21" y1="3" x2="14" y2="10" />
+                              </svg>
+                            )}
+                          </span>
+                          <span style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "baseline", gap: 8 }}>
+                            <span style={{ fontFamily: "var(--font-mono)", color: "var(--text)" }}>
+                              {item.command === "/compact" && isCompacting ? "停止压缩" : item.label}
+                            </span>
+                            <span style={{ fontSize: 11, color: "var(--text-dim)" }}>
+                              {item.command === "/compact" && isCompacting ? "中止当前压缩任务" : item.description}
+                            </span>
+                          </span>
+                        </button>
+                      ))}
+                    </>
+                  )}
+                  {shortcutSlashItems.length > 0 && (
+                    <>
+                      <div
+                        style={{
+                          marginTop: nativeSlashItems.length > 0 ? 2 : 0,
+                          padding: "6px 10px 4px",
+                          fontSize: 10,
+                          fontWeight: 600,
+                          color: "var(--text-dim)",
+                          textTransform: "uppercase",
+                          letterSpacing: "0.07em",
+                          borderTop: nativeSlashItems.length > 0 ? "1px solid var(--border)" : "none",
+                        }}
+                      >
+                        Prompt Shortcuts
+                      </div>
+                      {shortcutSlashItems.map((item) => (
+                        <button
+                          key={item.command}
+                          onClick={() => {
+                            setSlashDropdownOpen(false);
+                            handleInsertSlashCommand(item.command);
+                          }}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 8,
+                            width: "100%",
+                            padding: "8px 12px",
+                            background: "none",
+                            border: "none",
+                            color: "var(--text-muted)",
+                            cursor: "pointer",
+                            fontSize: 12,
+                            textAlign: "left",
+                          }}
+                          onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
+                          onMouseLeave={(e) => { e.currentTarget.style.background = "none"; }}
+                        >
+                          <span style={{ width: 18, flexShrink: 0, display: "flex", justifyContent: "center", color: "var(--text-dim)", fontFamily: "var(--font-mono)", fontSize: 13 }}>
+                            /
+                          </span>
+                          <span style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "baseline", gap: 8 }}>
+                            <span style={{ fontFamily: "var(--font-mono)", color: "var(--text)" }}>{item.label}</span>
+                            <span style={{ fontSize: 11, color: "var(--text-dim)" }}>{item.description}</span>
+                          </span>
+                        </button>
+                      ))}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
             {/* Model selector — visible always, disabled during streaming */}
             {modelOptions.length > 0 && currentName && onModelChange && (
                 <div ref={dropdownRef} style={{ position: "relative" }}>
@@ -982,7 +1250,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
           {/* spacer */}
           <div className="chat-input-toolbar-spacer" style={{ flex: 1 }} />
 
-          {/* RIGHT: thinking + tools preset + compact + sound (idle) | Stop + sound (streaming) */}
+          {/* RIGHT: thinking + tools preset + sound (idle) | Stop + sound (streaming) */}
           <div className="chat-input-toolbar-right" style={{ flex: "0 0 auto", display: "flex", alignItems: "center", gap: 2, marginLeft: "auto" }}>
             {!isStreaming && onThinkingLevelChange && (
               <div ref={thinkingDropdownRef} style={{ position: "relative" }}>
@@ -1154,57 +1422,6 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                     })}
                   </div>
                 )}
-              </div>
-            )}
-
-            {!isStreaming && onCompact && (
-              <div style={{ position: "relative" }}>
-                {compactError && (
-                  <div style={{
-                    position: "absolute", bottom: "calc(100% + 6px)", right: 0,
-                    background: "#1f2937", color: "#f87171",
-                    fontSize: 11, padding: "4px 8px", borderRadius: 5,
-                    whiteSpace: "nowrap", pointerEvents: "none",
-                    boxShadow: "0 2px 8px rgba(0,0,0,0.2)", zIndex: 50,
-                  }}>
-                    {compactError}
-                  </div>
-                )}
-                <button
-                  onClick={isCompacting ? onAbortCompaction : onCompact}
-                  disabled={isStreaming && !isCompacting}
-                  style={{
-                    display: "flex", alignItems: "center", gap: 5,
-                    padding: "8px 12px",
-                    height: 32,
-                    background: isCompacting ? "rgba(239,68,68,0.08)" : "none",
-                    border: "none",
-                    borderRadius: 9,
-                    color: isCompacting ? "#ef4444" : "var(--text-muted)",
-                    cursor: (isStreaming && !isCompacting) ? "not-allowed" : "pointer",
-                    fontSize: 12, opacity: (isStreaming && !isCompacting) ? 0.5 : 1,
-                    transition: "background 0.12s, color 0.12s",
-                  }}
-                  onMouseEnter={(e) => {
-                    if (isStreaming && !isCompacting) return;
-                    e.currentTarget.style.background = isCompacting ? "rgba(239,68,68,0.16)" : "var(--bg-hover)";
-                    e.currentTarget.style.color = isCompacting ? "#ef4444" : "var(--text)";
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = isCompacting ? "rgba(239,68,68,0.08)" : "none";
-                    e.currentTarget.style.color = isCompacting ? "#ef4444" : "var(--text-muted)";
-                  }}
-                  title={isCompacting ? "停止压缩" : "压缩上下文"}
-                >
-                  {isCompacting ? (
-                    <><svg width="10" height="10" viewBox="0 0 10 10" fill="none"><rect x="2" y="2" width="6" height="6" rx="1" fill="currentColor" /></svg>Compacting…</>
-                  ) : (
-                    <><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <polyline points="4 14 10 14 10 20" /><polyline points="20 10 14 10 14 4" />
-                      <line x1="10" y1="14" x2="3" y2="21" /><line x1="21" y1="3" x2="14" y2="10" />
-                    </svg>Compact</>
-                  )}
-                </button>
               </div>
             )}
 
