@@ -196,7 +196,7 @@ export function ToolsPanel({ refreshKey = 0, visibleAppId, cwd, onOpenApp, onApp
       <div style={{ padding: "10px 12px", borderBottom: "1px solid var(--border)", background: "var(--bg-panel)", flexShrink: 0 }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
           <div>
-            <div style={{ fontSize: 13, fontWeight: 700, color: "var(--text)" }}>Tools</div>
+            <div style={{ fontSize: 13, fontWeight: 700, color: "var(--text)" }}>Status</div>
             <div style={{ marginTop: 3, fontSize: 11, color: "var(--text-dim)" }}>
               {busySessions.length} agent running · {runningCount} explore · {formatBytes(totalBytes)}
             </div>
@@ -205,7 +205,7 @@ export function ToolsPanel({ refreshKey = 0, visibleAppId, cwd, onOpenApp, onApp
             type="button"
             onClick={() => { void loadApps(); void loadRuntime(); }}
             style={buttonStyle}
-            title="Refresh tools"
+            title="Refresh status"
           >
             Refresh
           </button>

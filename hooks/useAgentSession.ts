@@ -5,7 +5,13 @@ import type { AgentMessage, SessionInfo, SessionTreeNode } from "@/lib/types";
 import { normalizeToolCalls } from "@/lib/normalize";
 import { sendAgentCommand } from "@/lib/agent-client";
 import type { ToolEntry } from "@/components/ToolPanel";
-import { getToolNamesForPreset, type ToolPreset } from "@/lib/tool-presets";
+import {
+  getMemoryToolSelectionFromEntries,
+  getPresetFromToolEntries,
+  mergePresetAndMemoryTools,
+  type MemoryToolName,
+  type ToolPreset,
+} from "@/lib/tool-presets";
 
 export interface SessionData {
   sessionId: string;
@@ -122,6 +128,7 @@ export interface UseAgentSessionOptions {
   onSystemPromptChange?: (prompt: string | null) => void;
   setNewSessionModel?: (model: { provider: string; modelId: string } | null) => void;
   setToolPreset?: (preset: ToolPreset) => void;
+  setMemoryTools?: (tools: MemoryToolName[]) => void;
 }
 
 export type ThinkingLevelOption = "auto" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
@@ -171,6 +178,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [modelThinkingLevelMaps, setModelThinkingLevelMaps] = useState<Record<string, Record<string, string | null>>>({});
   const [newSessionModel, setNewSessionModelState] = useState<{ provider: string; modelId: string } | null>(null);
   const [toolPreset, setToolPreset] = useState<ToolPreset>("full");
+  const [memoryTools, setMemoryTools] = useState<MemoryToolName[]>([]);
   const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevelOption>("auto");
   const [retryInfo, setRetryInfo] = useState<{ attempt: number; maxAttempts: number; errorMessage?: string } | null>(null);
   const [contextUsage, setContextUsage] = useState<{ percent: number | null; contextWindow: number; tokens: number | null } | null>(null);
@@ -197,6 +205,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   const setNewSessionModel = opts.setNewSessionModel ?? setNewSessionModelState;
   const setToolPresetState = opts.setToolPreset ?? setToolPreset;
+  const setMemoryToolsState = opts.setMemoryTools ?? setMemoryTools;
 
   const currentModel = currentModelOverride ?? data?.context.model ?? pendingModel ?? null;
   const displayModel = isNew ? newSessionModel : currentModel;
@@ -308,13 +317,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     try {
       const tools = await sendAgentCommand<ToolEntry[]>(sid, { type: "get_tools" });
       if (tools) {
-        const { getPresetFromTools } = await import("@/components/ToolPanel");
-        setToolPresetState(getPresetFromTools(tools));
+        setToolPresetState(getPresetFromToolEntries(tools));
+        setMemoryToolsState(getMemoryToolSelectionFromEntries(tools));
       }
     } catch (e) {
       console.error("Failed to load tools:", e);
     }
-  }, [setToolPresetState]);
+  }, [setMemoryToolsState, setToolPresetState]);
 
   const connectEvents = useCallback((sid: string, options: { replay?: boolean } = {}) => {
     if (eventSourceRef.current) {
@@ -473,7 +482,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (isNew && newSessionCwd) {
         const selectedModel = newSessionModel;
         if (selectedModel) setPendingModel(selectedModel);
-        const toolNames = getToolNamesForPreset(toolPreset);
+        const toolNames = mergePresetAndMemoryTools(toolPreset, memoryTools);
         const res = await fetch("/api/agent/new", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -505,7 +514,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           firstMessage: message,
         });
       } else if (session) {
-        const toolNames = getToolNamesForPreset(toolPreset);
+        const toolNames = mergePresetAndMemoryTools(toolPreset, memoryTools);
         connectEvents(session.id);
         await sendAgentCommand(session.id, {
           type: "prompt",
@@ -522,7 +531,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setAgentPhase(null);
       dispatch({ type: "end" });
     }
-  }, [isNew, newSessionCwd, newSessionModel, toolPreset, thinkingLevel, session, agentRunning, connectEvents, onSessionCreated, buildDocumentAppendix, consumeOptimisticUserMessage, markOptimisticUserMessage]);
+  }, [isNew, newSessionCwd, newSessionModel, toolPreset, memoryTools, thinkingLevel, session, agentRunning, connectEvents, onSessionCreated, buildDocumentAppendix, consumeOptimisticUserMessage, markOptimisticUserMessage]);
 
   const handleAbort = useCallback(async () => {
     const sid = sessionIdRef.current;
@@ -680,8 +689,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, []);
 
   const handleToolPresetChange = useCallback(async (preset: ToolPreset) => {
-    const toolNames = getToolNamesForPreset(preset);
     setToolPresetState(preset);
+    const toolNames = mergePresetAndMemoryTools(preset, memoryTools);
     const sid = sessionIdRef.current;
     if (!sid) return;
     try {
@@ -689,7 +698,19 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } catch (e) {
       console.error("Failed to set tools:", e);
     }
-  }, [setToolPresetState]);
+  }, [memoryTools, setToolPresetState]);
+
+  const handleMemoryToolsChange = useCallback(async (tools: MemoryToolName[]) => {
+    setMemoryToolsState(tools);
+    const toolNames = mergePresetAndMemoryTools(toolPreset, tools);
+    const sid = sessionIdRef.current;
+    if (!sid) return;
+    try {
+      await sendAgentCommand(sid, { type: "set_tools", toolNames });
+    } catch (e) {
+      console.error("Failed to set memory tools:", e);
+    }
+  }, [setMemoryToolsState, toolPreset]);
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
     messagesEndRef.current?.scrollIntoView({ behavior });
@@ -707,10 +728,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   useEffect(() => {
     if (session) {
       sessionIdRef.current = session.id;
-      loadSession(session.id, true, true).then((agentState) => {
+      void (async () => {
+        const agentState = await loadSession(session.id, true, true);
         if (sessionIdRef.current !== session.id) return;
+        await loadTools(session.id);
         if (agentState?.running) {
-          loadTools(session.id);
           // Always reconnect when agent is running — not just when isStreaming.
           // During tool execution isStreaming is false, but the agent is still
           // active and we need to receive tool_result / agent_end events.
@@ -725,14 +747,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           if (agentState.state.systemPrompt !== undefined) setSystemPrompt(agentState.state.systemPrompt ?? null);
           if (agentState.state.thinkingLevel !== undefined) setThinkingLevel((agentState.state.thinkingLevel as ThinkingLevelOption) ?? "auto");
         }
-      });
+      })();
     }
     return () => {
       eventSourceRef.current?.close();
       eventSourceRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [connectEvents, loadSession, loadTools, onBranchDataChange, onSystemPromptChange, session]);
 
   useEffect(() => {
     onSystemPromptChange?.(systemPrompt);
@@ -788,7 +809,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   return {
     // State
     data, loading, error, activeLeafId, messages, entryIds, streamState,
-    agentRunning, modelNames, modelList, modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, toolPreset, thinkingLevel,
+    agentRunning, modelNames, modelList, modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, toolPreset, memoryTools, thinkingLevel,
     retryInfo, contextUsage, systemPrompt, forkingEntryId,
     isCompacting, compactError, currentModel, displayModel, sessionStats,
     agentPhase, agentError,
@@ -799,7 +820,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // Actions
     handleSend, handleAbort, handleFork, handleNavigate, handleModelChange,
     handleCompact, handleSteer, handleFollowUp, handleAbortCompaction,
-    handleToolPresetChange, handleThinkingLevelChange, loadTools, setActiveLeafId, setData, setMessages,
+    handleToolPresetChange, handleMemoryToolsChange, handleThinkingLevelChange, loadTools, setActiveLeafId, setData, setMessages,
     dispatch, setAgentRunning, setForkingEntryId,
     // Subscriptions
     handleAgentEventRef,

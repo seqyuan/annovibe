@@ -524,7 +524,7 @@ export function AppShell() {
   const rightTabs: Tab[] = [
     { id: "files", label: "Files", closable: false, icon: "files" },
     { id: "report", label: "Report", closable: false, icon: "report" },
-    { id: "tools", label: "Tools", closable: false, icon: "tools" },
+    { id: "tools", label: "Status", closable: false, icon: "tools" },
     ...fileTabs,
   ];
   const activeFileTab = fileTabs.find((t) => t.id === activeRightTabId) ?? null;

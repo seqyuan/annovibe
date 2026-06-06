@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useRef, useState, useCallback, useEffect, useImperativeHandle, forwardRef, KeyboardEvent } from "react";
-import type { ToolPreset } from "@/lib/tool-presets";
+import { MEMORY_TOOL_NAMES, type MemoryToolName, type ToolPreset } from "@/lib/tool-presets";
 
 export interface AttachedImage {
   data: string;   // base64, no prefix
@@ -42,6 +42,8 @@ interface Props {
   compactError?: string | null;
   toolPreset?: ToolPreset;
   onToolPresetChange?: (preset: ToolPreset) => void;
+  memoryTools?: MemoryToolName[];
+  onMemoryToolsChange?: (tools: MemoryToolName[]) => void;
   thinkingLevel?: "auto" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
   onThinkingLevelChange?: (level: "auto" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh") => void;
   availableThinkingLevels?: string[] | null;
@@ -67,6 +69,12 @@ const TOOL_PRESET_DESC: Record<typeof TOOL_PRESETS[number], string> = {
   full: "全部内置工具",
   workbench: "全工具 + Workbench 运行时",
   agent: "High + 子代理",
+};
+
+const MEMORY_TOOL_META: Record<MemoryToolName, { label: string; description: string }> = {
+  retain: { label: "retain", description: "保存稳定事实或决策到项目记忆" },
+  recall: { label: "recall", description: "检索项目记忆中的相关上下文" },
+  reflect: { label: "reflect", description: "基于已存记忆做综合回应" },
 };
 
 const THINKING_LEVELS = ["auto", "off", "minimal", "low", "medium", "high", "xhigh"] as const;
@@ -296,6 +304,7 @@ async function extractDocumentText(file: File, arrayBuffer: ArrayBuffer): Promis
 export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   onSend, onAbort, onSteer, onFollowUp, isStreaming, model, modelNames, modelList, onModelChange,
   onCompact, onAbortCompaction, isCompacting, compactError, toolPreset, onToolPresetChange,
+  memoryTools, onMemoryToolsChange,
   thinkingLevel, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
   retryInfo,
   soundEnabled, onSoundToggle,
@@ -305,6 +314,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const [modelDropdownOpen, setModelDropdownOpen] = useState(false);
   const [modelDropdownRect, setModelDropdownRect] = useState<{ top: number; left: number; width: number } | null>(null);
   const [slashDropdownOpen, setSlashDropdownOpen] = useState(false);
+  const [memoryDropdownOpen, setMemoryDropdownOpen] = useState(false);
   const [toolDropdownOpen, setToolDropdownOpen] = useState(false);
   const [thinkingDropdownOpen, setThinkingDropdownOpen] = useState(false);
   const [subagentsReady, setSubagentsReady] = useState<boolean | null>(null);
@@ -316,6 +326,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const dropdownRef = useRef<HTMLDivElement>(null);
   const modelDropdownPanelRef = useRef<HTMLDivElement>(null);
   const slashDropdownRef = useRef<HTMLDivElement>(null);
+  const memoryDropdownRef = useRef<HTMLDivElement>(null);
   const toolDropdownRef = useRef<HTMLDivElement>(null);
   const thinkingDropdownRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -485,6 +496,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const slashMenuItems = onCompact ? SLASH_MENU_ITEMS : SLASH_MENU_ITEMS.filter((item) => item.command !== "/compact");
   const nativeSlashItems = slashMenuItems.filter((item) => item.kind === "native");
   const shortcutSlashItems = slashMenuItems.filter((item) => item.kind === "shortcut");
+  const activeMemoryTools = memoryTools ?? [];
 
   useEffect(() => {
     if (!imageUnsupported) setAttachmentError(null);
@@ -601,6 +613,9 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       }
       if (slashDropdownRef.current && !slashDropdownRef.current.contains(e.target as Node)) {
         setSlashDropdownOpen(false);
+      }
+      if (memoryDropdownRef.current && !memoryDropdownRef.current.contains(e.target as Node)) {
+        setMemoryDropdownOpen(false);
       }
       if (toolDropdownRef.current && !toolDropdownRef.current.contains(e.target as Node)) {
         setToolDropdownOpen(false);
@@ -926,10 +941,11 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
               </svg>
             </button>
             <div ref={slashDropdownRef} style={{ position: "relative" }}>
-              <button
+                <button
                 onClick={() => {
                   if (isStreaming) return;
                   setSlashDropdownOpen((v) => !v);
+                  setMemoryDropdownOpen(false);
                   setModelDropdownOpen(false);
                   setToolDropdownOpen(false);
                   setThinkingDropdownOpen(false);
@@ -1139,6 +1155,130 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 </div>
               )}
             </div>
+            {onMemoryToolsChange && (
+              <div ref={memoryDropdownRef} style={{ position: "relative" }}>
+                <button
+                  onClick={() => {
+                    if (isStreaming) return;
+                    setMemoryDropdownOpen((v) => !v);
+                    setSlashDropdownOpen(false);
+                    setModelDropdownOpen(false);
+                    setToolDropdownOpen(false);
+                    setThinkingDropdownOpen(false);
+                  }}
+                  disabled={isStreaming}
+                  title="选择 retain / recall / reflect"
+                  style={{
+                    position: "relative",
+                    flexShrink: 0,
+                    display: "flex", alignItems: "center", justifyContent: "center",
+                    width: 38, height: 32, padding: 0,
+                    background: memoryDropdownOpen ? "var(--bg-hover)" : "none",
+                    border: "none",
+                    borderRadius: 9,
+                    color: activeMemoryTools.length > 0 ? "var(--accent)" : "var(--text-muted)",
+                    cursor: isStreaming ? "not-allowed" : "pointer",
+                    opacity: isStreaming ? 0.5 : 1,
+                    fontSize: 13,
+                    fontWeight: 700,
+                    fontFamily: "var(--font-mono)",
+                    transition: "background 0.12s, color 0.12s",
+                  }}
+                  onMouseEnter={(e) => {
+                    if (isStreaming) return;
+                    e.currentTarget.style.background = "var(--bg-hover)";
+                    e.currentTarget.style.color = activeMemoryTools.length > 0 ? "var(--accent)" : "var(--text)";
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.background = memoryDropdownOpen ? "var(--bg-hover)" : "none";
+                    e.currentTarget.style.color = activeMemoryTools.length > 0 ? "var(--accent)" : "var(--text-muted)";
+                  }}
+                >
+                  {" >_".trim()}
+                  {activeMemoryTools.length > 0 && (
+                    <span
+                      style={{
+                        position: "absolute",
+                        top: 7,
+                        right: 7,
+                        width: 5,
+                        height: 5,
+                        borderRadius: "50%",
+                        background: "currentColor",
+                      }}
+                    />
+                  )}
+                </button>
+                {memoryDropdownOpen && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      bottom: "calc(100% + 6px)",
+                      left: 0,
+                      zIndex: 100,
+                      minWidth: 280,
+                      background: "var(--bg)",
+                      border: "1px solid var(--border)",
+                      borderRadius: 8,
+                      boxShadow: "0 -4px 16px rgba(0,0,0,0.10)",
+                      overflow: "hidden",
+                    }}
+                  >
+                    <div
+                      style={{
+                        padding: "6px 10px 4px",
+                        fontSize: 10,
+                        fontWeight: 600,
+                        color: "var(--text-dim)",
+                        textTransform: "uppercase",
+                        letterSpacing: "0.07em",
+                        borderBottom: "1px solid var(--border)",
+                      }}
+                    >
+                      Memory Tools
+                    </div>
+                    {MEMORY_TOOL_NAMES.map((toolName) => {
+                      const isActive = activeMemoryTools.includes(toolName);
+                      const meta = MEMORY_TOOL_META[toolName];
+                      return (
+                        <button
+                          key={toolName}
+                          onClick={() => {
+                            const next = isActive
+                              ? activeMemoryTools.filter((name) => name !== toolName)
+                              : [...activeMemoryTools, toolName];
+                            onMemoryToolsChange(next);
+                          }}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 8,
+                            width: "100%",
+                            padding: "8px 12px",
+                            background: isActive ? "var(--bg-selected)" : "none",
+                            border: "none",
+                            color: isActive ? "var(--text)" : "var(--text-muted)",
+                            cursor: "pointer",
+                            fontSize: 12,
+                            textAlign: "left",
+                          }}
+                          onMouseEnter={(e) => { if (!isActive) e.currentTarget.style.background = "var(--bg-hover)"; }}
+                          onMouseLeave={(e) => { if (!isActive) e.currentTarget.style.background = "none"; }}
+                        >
+                          {isActive
+                            ? <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><polyline points="1.5 5 4 7.5 8.5 2.5" /></svg>
+                            : <span style={{ width: 10, flexShrink: 0 }} />}
+                          <span style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "baseline", gap: 8 }}>
+                            <span style={{ fontFamily: "var(--font-mono)", color: "var(--text)" }}>{meta.label}</span>
+                            <span style={{ fontSize: 11, color: "var(--text-dim)" }}>{meta.description}</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
             {/* Model selector — visible always, disabled during streaming */}
             {modelOptions.length > 0 && currentName && onModelChange && (
                 <div ref={dropdownRef} style={{ position: "relative" }}>
@@ -1146,6 +1286,10 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                     onClick={(e) => {
                       const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
                       setModelDropdownRect({ top: rect.top, left: rect.left, width: rect.width });
+                      setSlashDropdownOpen(false);
+                      setMemoryDropdownOpen(false);
+                      setToolDropdownOpen(false);
+                      setThinkingDropdownOpen(false);
                       setModelDropdownOpen((v) => !v);
                     }}
                     disabled={isStreaming}
@@ -1255,7 +1399,14 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             {!isStreaming && onThinkingLevelChange && (
               <div ref={thinkingDropdownRef} style={{ position: "relative" }}>
                 <button
-                  onClick={() => !isStreaming && setThinkingDropdownOpen((v) => !v)}
+                  onClick={() => {
+                    if (isStreaming) return;
+                    setSlashDropdownOpen(false);
+                    setMemoryDropdownOpen(false);
+                    setModelDropdownOpen(false);
+                    setToolDropdownOpen(false);
+                    setThinkingDropdownOpen((v) => !v);
+                  }}
                   disabled={isStreaming}
                   title="切换推理强度"
                   style={{
@@ -1345,7 +1496,14 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             {!isStreaming && onToolPresetChange && (
               <div ref={toolDropdownRef} style={{ position: "relative" }}>
                 <button
-                  onClick={() => !isStreaming && setToolDropdownOpen((v) => !v)}
+                  onClick={() => {
+                    if (isStreaming) return;
+                    setSlashDropdownOpen(false);
+                    setMemoryDropdownOpen(false);
+                    setModelDropdownOpen(false);
+                    setThinkingDropdownOpen(false);
+                    setToolDropdownOpen((v) => !v);
+                  }}
                   disabled={isStreaming}
                   title="切换工具预设"
                   style={{

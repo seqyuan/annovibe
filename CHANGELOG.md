@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.35 - 2026-06-07
+
+### Added
+
+- Added real project-scoped `retain`, `recall`, and `reflect` memory tools in the Pi runtime, backed by a lightweight per-project memory store under `~/.pi/agent/memory/`.
+- Added a new `>_` memory-tool selector between slash commands and model selection so `retain` / `recall` / `reflect` can be toggled directly from the chat input.
+
+### Changed
+
+- Renamed the right-side `Tools` tab and panel heading to `Status` to match its actual runtime/process monitoring role.
+- Aligned tool-state loading so existing sessions refresh both preset state and memory-tool state more reliably when the page reconnects to a live runtime.
+
 ## 0.8.34 - 2026-06-07
 
 ### Added

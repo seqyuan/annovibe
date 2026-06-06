@@ -3,6 +3,7 @@ import { cacheSessionPath } from "./session-reader";
 import type { AgentSessionLike, ToolInfo } from "./pi-types";
 import { readAnnoVibeSettings } from "./annovibe-settings";
 import { registerAnnoVibePlotKernelExtension } from "./plot-kernel-extension";
+import { registerAnnoVibeMemoryExtension } from "./memory-extension";
 import {
   isVisualizationHarness,
   stripWidgetPromptBlocks,
@@ -689,7 +690,7 @@ export async function startRpcSession(
       agentDir,
       settingsManager,
       additionalSkillPaths: plotPackageRoot ? [join(plotPackageRoot, "skills")] : [],
-      extensionFactories: [registerAnnoVibePlotKernelExtension],
+      extensionFactories: [registerAnnoVibePlotKernelExtension, registerAnnoVibeMemoryExtension],
     });
     await resourceLoader.reload();
 

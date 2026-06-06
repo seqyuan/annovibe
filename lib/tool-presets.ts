@@ -6,6 +6,8 @@ export interface ToolEntryLike {
 }
 
 export const SUBAGENT_TOOL_NAME = "subagent";
+export const MEMORY_TOOL_NAMES = ["retain", "recall", "reflect"] as const;
+export type MemoryToolName = typeof MEMORY_TOOL_NAMES[number];
 
 export const PRESET_NONE: string[] = [];
 export const PRESET_DEFAULT: string[] = ["read", "bash", "edit", "write"];
@@ -15,6 +17,10 @@ export const PRESET_AGENT: string[] = [...PRESET_FULL, SUBAGENT_TOOL_NAME];
 
 function sortedKey(names: string[]): string {
   return [...names].sort().join(",");
+}
+
+export function uniqueToolNames(names: string[]): string[] {
+  return [...new Set(names)];
 }
 
 export function getToolNamesForPreset(preset: ToolPreset): string[] {
@@ -35,12 +41,27 @@ export function getToolNamesForPreset(preset: ToolPreset): string[] {
 
 export function getPresetFromToolEntries(tools: ToolEntryLike[]): ToolPreset {
   const activeNames = tools.filter((tool) => tool.active).map((tool) => tool.name);
+  const baseNames = activeNames.filter((name) => !MEMORY_TOOL_NAMES.includes(name as MemoryToolName));
   const active = sortedKey(activeNames);
+  const base = sortedKey(baseNames);
   if (active === "") return "none";
   if (active === sortedKey(PRESET_DEFAULT)) return "default";
   if (active === sortedKey(PRESET_FULL)) return "full";
   if (active === sortedKey(PRESET_WORKBENCH)) return "workbench";
   if (active === sortedKey(PRESET_AGENT)) return "agent";
+  if (base === "") return "none";
+  if (base === sortedKey(PRESET_DEFAULT)) return "default";
+  if (base === sortedKey(PRESET_FULL)) return "full";
+  if (base === sortedKey(PRESET_WORKBENCH)) return "workbench";
+  if (base === sortedKey(PRESET_AGENT)) return "agent";
   if (activeNames.includes(SUBAGENT_TOOL_NAME)) return "agent";
   return "default";
+}
+
+export function getMemoryToolSelectionFromEntries(tools: ToolEntryLike[]): MemoryToolName[] {
+  return MEMORY_TOOL_NAMES.filter((name) => tools.some((tool) => tool.active && tool.name === name));
+}
+
+export function mergePresetAndMemoryTools(preset: ToolPreset, memoryTools: MemoryToolName[]): string[] {
+  return uniqueToolNames([...getToolNamesForPreset(preset), ...memoryTools]);
 }
