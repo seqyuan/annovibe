@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.32 - 2026-06-06
+
+### Changed
+
+- Stabilized project ordering so the sidebar and Settings project list no longer reshuffle by recent activity.
+- Added persistent project pinning and manual drag reordering across both the left sidebar and `Settings -> Projects`.
+- Aligned project management UI state and API responses so rename, remove, pin, and reorder operations refresh both views consistently.
+
 ## 0.8.31 - 2026-06-06
 
 ### Added
