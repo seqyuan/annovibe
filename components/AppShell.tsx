@@ -15,10 +15,12 @@ import { ToolsPanel } from "./ToolsPanel";
 import { TabBar, type Tab } from "./TabBar";
 import { BranchNavigator } from "./BranchNavigator";
 import { SettingsDialog, type SettingsTab } from "./SettingsDialog";
+import { WorkbenchLauncherModal } from "./WorkbenchLauncherModal";
 import { useTheme } from "@/hooks/useTheme";
 import { useResizable } from "@/hooks/useResizable";
 import type { SessionInfo, SessionTreeNode } from "@/lib/types";
 import type { ExternalAppType, SerializedExternalApp } from "@/lib/external-app-types";
+import { getToolNamesForPreset } from "@/lib/tool-presets";
 import type { ChatInputHandle } from "./ChatInput";
 
 interface AppSettings {
@@ -98,6 +100,34 @@ function isPreviewFile(filePath: string): boolean {
   const base = filePath.split(/[\\/]/).pop() ?? filePath;
   const ext = base.toLowerCase().split(".").pop() ?? "";
   return PREVIEW_FILE_EXTS.has(ext);
+}
+
+function buildWorkbenchLaunchPrompt(input: {
+  kernel: PlotKernelLanguage;
+  sourcePath: string;
+  notes: string;
+}): string {
+  const lines = [
+    "Workbench session start.",
+    "",
+    `Kernel: ${input.kernel === "r" ? "R" : "Python"}`,
+  ];
+
+  if (input.sourcePath) {
+    lines.push(`Primary source: ${input.sourcePath}`);
+  }
+
+  if (input.notes) {
+    lines.push("Notes:");
+    lines.push(input.notes);
+  }
+
+  lines.push(
+    "",
+    "Initialize this workbench for analysis. Prefer the warm runtime tools (`kernel_plot_run`, `kernel_plot_artifacts`, `kernel_plot_stop`) for loading data, inspecting object structure, and generating figures or tables. First, verify inputs, outline what can be loaded immediately, and prepare the session for iterative analysis. Keep the first response concise and operational.",
+  );
+
+  return lines.join("\n");
 }
 
 export function AppShell() {
@@ -251,10 +281,12 @@ export function AppShell() {
   }, []);
 
   // Single active panel — only one dropdown open at a time
-  const [activeTopPanel, setActiveTopPanel] = useState<"branches" | "system" | "plot" | null>(null);
+  const [activeTopPanel, setActiveTopPanel] = useState<"branches" | "system" | null>(null);
   const [topPanelPos, setTopPanelPos] = useState<{ top: number; left: number; width: number } | null>(null);
+  const [workbenchOpen, setWorkbenchOpen] = useState(false);
+  const [workbenchBusy, setWorkbenchBusy] = useState(false);
 
-  const toggleTopPanel = useCallback((panel: "branches" | "system" | "plot") => {
+  const toggleTopPanel = useCallback((panel: "branches" | "system") => {
     setActiveTopPanel((cur) => cur === panel ? null : panel);
   }, []);
 
@@ -511,6 +543,7 @@ export function AppShell() {
   const plotRequestKey = `${selectedSession?.id ?? ""}|${settingsCwd ?? ""}`;
   const plotTotalBytes = plotStatus?.totalBytes ?? 0;
   const plotCurrentSessionBytes = plotStatus?.currentSessionBytes ?? 0;
+  const workbenchSessionTitle = selectedSession ? getSessionTitle(selectedSession) : null;
 
   const loadPlotStatus = useCallback(async () => {
     const params = new URLSearchParams();
@@ -532,7 +565,7 @@ export function AppShell() {
     const tick = async () => {
       await loadPlotStatus();
       if (!cancelled) {
-        timer = window.setTimeout(tick, activeTopPanel === "plot" ? 3000 : 8000);
+        timer = window.setTimeout(tick, workbenchOpen ? 3000 : 8000);
       }
     };
     let timer = window.setTimeout(tick, 0);
@@ -540,7 +573,7 @@ export function AppShell() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [activeTopPanel, loadPlotStatus, plotRequestKey]);
+  }, [loadPlotStatus, plotRequestKey, workbenchOpen]);
 
   const handlePlotStop = useCallback(async () => {
     if (!selectedSession?.id || plotBusy) return;
@@ -561,6 +594,67 @@ export function AppShell() {
       setPlotBusy(null);
     }
   }, [loadPlotStatus, plotBusy, selectedSession?.id]);
+
+  const handleLaunchWorkbench = useCallback(async (input: {
+    kernel: PlotKernelLanguage;
+    sourcePath: string;
+    notes: string;
+    parentSessionId: string | null;
+  }) => {
+    if (!settingsCwd || workbenchBusy) return;
+    setWorkbenchBusy(true);
+    setPlotStatusError(null);
+
+    const now = new Date().toISOString();
+    const sessionName = `Workbench · ${input.kernel === "r" ? "R" : "Python"}`;
+    const message = buildWorkbenchLaunchPrompt(input);
+
+    try {
+      const res = await fetch("/api/agent/new", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          cwd: settingsCwd,
+          type: "prompt",
+          message,
+          toolNames: getToolNamesForPreset("workbench"),
+          sessionName,
+          ...(input.parentSessionId ? { parentSessionId: input.parentSessionId } : {}),
+        }),
+      });
+      const data = await res.json().catch(() => ({})) as { sessionId?: string; error?: string };
+      if (!res.ok || data.error || !data.sessionId) {
+        throw new Error(data.error ?? `HTTP ${res.status}`);
+      }
+
+      setWorkbenchOpen(false);
+      setNewSessionCwd(null);
+      setActiveCwd(settingsCwd);
+      setSelectedSession({
+        id: data.sessionId,
+        path: "",
+        cwd: settingsCwd,
+        name: sessionName,
+        created: now,
+        modified: now,
+        messageCount: 1,
+        firstMessage: message,
+        ...(input.parentSessionId ? { parentSessionId: input.parentSessionId } : {}),
+      });
+      setBranchTree([]);
+      setBranchActiveLeafId(null);
+      setSystemPrompt(null);
+      setActiveTopPanel(null);
+      setSessionKey((k) => k + 1);
+      setRefreshKey((k) => k + 1);
+      router.replace(`?session=${encodeURIComponent(data.sessionId)}`, { scroll: false });
+      window.setTimeout(() => { void loadPlotStatus(); }, 600);
+    } catch (error) {
+      setPlotStatusError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setWorkbenchBusy(false);
+    }
+  }, [loadPlotStatus, router, settingsCwd, workbenchBusy]);
 
   const sidebarContent = (
     <>
@@ -840,14 +934,17 @@ export function AppShell() {
               <button
                 type="button"
                 className="topbar-plot-button"
-                onClick={() => toggleTopPanel("plot")}
-                title={`Plot kernels: ${formatPlotBytes(plotTotalBytes)}`}
-                aria-label={`Plot kernels: ${formatPlotBytes(plotTotalBytes)}`}
+                onClick={() => {
+                  setActiveTopPanel(null);
+                  setWorkbenchOpen(true);
+                }}
+                title={plotTotalBytes > 0 ? `Launch Workbench · runtime ${formatPlotBytes(plotTotalBytes)}` : "Launch Workbench"}
+                aria-label={plotTotalBytes > 0 ? `Launch Workbench · runtime ${formatPlotBytes(plotTotalBytes)}` : "Launch Workbench"}
                 style={{
                   display: "flex", alignItems: "center", gap: 6,
                   height: 28, padding: "0 9px",
-                  background: activeTopPanel === "plot" ? "var(--bg-selected)" : plotTotalBytes > 0 ? "rgba(37,99,235,0.08)" : "var(--bg-panel)",
-                  border: `1px solid ${activeTopPanel === "plot" || plotTotalBytes > 0 ? "rgba(37,99,235,0.45)" : "var(--border)"}`,
+                  background: workbenchOpen ? "var(--bg-selected)" : plotTotalBytes > 0 ? "rgba(37,99,235,0.08)" : "var(--bg-panel)",
+                  border: `1px solid ${workbenchOpen || plotTotalBytes > 0 ? "rgba(37,99,235,0.45)" : "var(--border)"}`,
                   borderRadius: 7,
                   cursor: "pointer",
                   color: plotTotalBytes > 0 ? "var(--accent)" : "var(--text-muted)",
@@ -859,7 +956,7 @@ export function AppShell() {
                 onMouseEnter={(e) => { e.currentTarget.style.color = plotTotalBytes > 0 ? "var(--accent)" : "var(--text)"; e.currentTarget.style.background = "var(--bg-hover)"; }}
                 onMouseLeave={(e) => {
                   e.currentTarget.style.color = plotTotalBytes > 0 ? "var(--accent)" : "var(--text-muted)";
-                  e.currentTarget.style.background = activeTopPanel === "plot" ? "var(--bg-selected)" : plotTotalBytes > 0 ? "rgba(37,99,235,0.08)" : "var(--bg-panel)";
+                  e.currentTarget.style.background = workbenchOpen ? "var(--bg-selected)" : plotTotalBytes > 0 ? "rgba(37,99,235,0.08)" : "var(--bg-panel)";
                 }}
               >
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
@@ -867,7 +964,7 @@ export function AppShell() {
                   <path d="M4 19h16" />
                   <path d="m7 16 3-5 4 3 4-7" />
                 </svg>
-                <span className="topbar-plot-label">Plot</span>
+                <span className="topbar-plot-label">Workbench</span>
                 {plotTotalBytes > 0 && <span className="topbar-plot-memory">{formatPlotBytes(plotTotalBytes)}</span>}
               </button>
             </div>
@@ -1085,99 +1182,6 @@ export function AppShell() {
                   )}
                 </div>
               )}
-              {activeTopPanel === "plot" && (
-                <div style={{
-                  background: "var(--bg-panel)",
-                  borderBottom: "1px solid var(--border)",
-                  padding: "12px 16px",
-                }}>
-                  <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
-                    <div>
-                      <div style={{ fontSize: 13, fontWeight: 700, color: "var(--text)", marginBottom: 4 }}>Plot Kernels</div>
-                      <div style={{ fontSize: 12, color: "var(--text-muted)", lineHeight: 1.45 }}>
-                        Total memory {formatPlotBytes(plotTotalBytes)}
-                        {plotCurrentSessionBytes > 0 ? ` · current chat ${formatPlotBytes(plotCurrentSessionBytes)}` : ""}
-                        {" · "}idle timeout {formatIdleTimeout(settings.plotIdleTimeoutMs)}
-                      </div>
-                    </div>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                      <button
-                        type="button"
-                        onClick={() => openSettings("plot-kernels")}
-                        style={{
-                          height: 28,
-                          padding: "0 10px",
-                          border: "1px solid var(--border)",
-                          borderRadius: 6,
-                          background: "var(--bg)",
-                          color: "var(--text-muted)",
-                          cursor: "pointer",
-                          fontSize: 12,
-                        }}
-                      >
-                        Settings
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handlePlotStop()}
-                        disabled={!selectedSession?.id || !!plotBusy}
-                        style={{
-                          height: 28,
-                          padding: "0 10px",
-                          border: "1px solid rgba(248,113,113,0.45)",
-                          borderRadius: 6,
-                          background: "var(--bg)",
-                          color: selectedSession?.id ? "#f87171" : "var(--text-dim)",
-                          cursor: selectedSession?.id && !plotBusy ? "pointer" : "not-allowed",
-                          fontSize: 12,
-                          opacity: plotBusy ? 0.65 : 1,
-                        }}
-                      >
-                        {plotBusy === "all" ? "Releasing..." : "Release current chat"}
-                      </button>
-                    </div>
-                  </div>
-
-                  {plotStatusError && (
-                    <div style={{ marginTop: 10, color: "#f87171", fontSize: 12, lineHeight: 1.45 }}>
-                      {plotStatusError}
-                    </div>
-                  )}
-
-                  <div style={{ marginTop: 12, display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10 }}>
-                    {(["python", "r"] as const).map((language) => {
-                      const kernels = (plotStatus?.kernels ?? []).filter((kernel) => kernel.language === language);
-                      const bytes = kernels.reduce((sum, kernel) => sum + kernel.rssBytes, 0);
-                      return (
-                        <div key={language} style={{ border: "1px solid var(--border)", borderRadius: 7, background: "var(--bg)", padding: 10, minWidth: 0 }}>
-                          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                            <div style={{ fontSize: 12, fontWeight: 650, color: "var(--text)" }}>{language === "python" ? "Python" : "R"}</div>
-                            <div style={{ fontSize: 12, color: bytes > 0 ? "var(--accent)" : "var(--text-dim)", fontFamily: "var(--font-mono)", fontVariantNumeric: "tabular-nums" }}>
-                              {formatPlotBytes(bytes)}
-                            </div>
-                          </div>
-                          <div style={{ marginTop: 6, color: "var(--text-dim)", fontSize: 11, lineHeight: 1.45 }}>
-                            {kernels.length > 0 ? `${kernels.length} process${kernels.length === 1 ? "" : "es"}` : "No warm kernel detected"}
-                          </div>
-                          {kernels.length > 0 && (
-                            <div style={{ marginTop: 7, display: "flex", flexDirection: "column", gap: 4 }}>
-                              {kernels.slice(0, 3).map((kernel) => (
-                                <div key={`${kernel.pid}:${kernel.language}`} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, color: "var(--text-muted)", fontSize: 11, fontFamily: "var(--font-mono)" }}>
-                                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>pid {kernel.pid}</span>
-                                  <span style={{ flexShrink: 0 }}>{formatPlotBytes(kernel.rssBytes)}</span>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                  <div style={{ marginTop: 9, color: "var(--text-dim)", fontSize: 11, lineHeight: 1.45 }}>
-                    Memory is estimated from OS processes; per-variable memory will appear after warmplot exposes kernel object telemetry.
-                  </div>
-                </div>
-              )}
             </div>
           )}
 
@@ -1341,6 +1345,24 @@ export function AppShell() {
           setSettingsOpen(false);
           setModelsRefreshKey((k) => k + 1);
         }}
+      />
+    )}
+    {workbenchOpen && (
+      <WorkbenchLauncherModal
+        cwd={settingsCwd}
+        parentSessionId={selectedSession?.id ?? null}
+        currentSessionTitle={workbenchSessionTitle}
+        runtime={{
+          totalBytes: plotTotalBytes,
+          currentSessionBytes: plotCurrentSessionBytes,
+          idleTimeoutLabel: formatIdleTimeout(settings.plotIdleTimeoutMs),
+        }}
+        runtimeError={plotStatusError}
+        busy={workbenchBusy}
+        onClose={() => setWorkbenchOpen(false)}
+        onLaunch={(input) => handleLaunchWorkbench(input)}
+        onReleaseCurrentRuntime={selectedSession?.id ? (() => { void handlePlotStop(); }) : undefined}
+        onOpenSettings={() => openSettings("workbench-runtime")}
       />
     )}
     <InteractiveAppModal

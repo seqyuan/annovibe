@@ -25,9 +25,9 @@ interface ArtifactsParams {
 const MAX_PREVIEW_CHARS = 4000;
 const MAX_INLINE_IMAGE_BYTES = 2 * 1024 * 1024;
 
-const kernelPlotRunPromptSnippet = "Run short R/Python plotting code in a warm kernel and save artifacts to disk.";
+const kernelPlotRunPromptSnippet = "Run short R/Python Workbench code in a warm kernel and save artifacts to disk.";
 const kernelPlotPromptGuidelines = [
-  "Use kernel_plot_run for iterative R/Python plotting when data should stay in memory across turns.",
+  "Use kernel_plot_run for iterative R/Python Workbench analysis when data should stay in memory across turns.",
   "Use kernel_plot_run with runtime: \"worker\" for one-shot reproducible scripts.",
   "In kernel_plot_run code, save every output under WARMPLOT_OUTPUT_DIR.",
   "Do not rely on notebook display; explicitly save PNG/JPEG/WebP previews plus any SVG, PDF, HTML, CSV, TSV, or JSON files.",
@@ -137,8 +137,8 @@ function artifactsText(artifacts: KernelArtifact[]): string {
 export function registerAnnoVibePlotKernelExtension(pi: ExtensionAPI): void {
   pi.registerTool(defineTool({
     name: "kernel_plot_run",
-    label: "Kernel Plot Run",
-    description: "Execute short R or Python plotting code in a warm kernel-lite runtime or one-shot worker and archive generated artifacts.",
+    label: "Workbench Run",
+    description: "Execute short R or Python Workbench code in a warm kernel-lite runtime or one-shot worker and archive generated artifacts.",
     promptSnippet: kernelPlotRunPromptSnippet,
     promptGuidelines: kernelPlotPromptGuidelines,
     executionMode: "sequential",
@@ -176,9 +176,9 @@ export function registerAnnoVibePlotKernelExtension(pi: ExtensionAPI): void {
 
   pi.registerTool(defineTool({
     name: "kernel_plot_stop",
-    label: "Kernel Plot Stop",
-    description: "Stop the current Pi session's warm plotting kernel for one language or all languages.",
-    promptSnippet: "Stop warm R/Python plotting kernels and release their memory.",
+    label: "Workbench Stop",
+    description: "Stop the current Pi session's warm Workbench kernel for one language or all languages.",
+    promptSnippet: "Stop warm R/Python Workbench kernels and release their memory.",
     promptGuidelines: kernelPlotPromptGuidelines,
     executionMode: "sequential",
     parameters: Type.Object({
@@ -203,9 +203,9 @@ export function registerAnnoVibePlotKernelExtension(pi: ExtensionAPI): void {
 
   pi.registerTool(defineTool({
     name: "kernel_plot_artifacts",
-    label: "Kernel Plot Artifacts",
-    description: "List recent archived plotting artifacts for the current Pi session.",
-    promptSnippet: "List recent R/Python plotting artifact paths for this session.",
+    label: "Workbench Artifacts",
+    description: "List recent archived Workbench artifacts for the current Pi session.",
+    promptSnippet: "List recent R/Python Workbench artifact paths for this session.",
     promptGuidelines: kernelPlotPromptGuidelines,
     parameters: Type.Object({
       limit: Type.Optional(Type.Number({ description: "Maximum number of recent artifacts to list." })),

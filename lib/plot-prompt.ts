@@ -1,5 +1,5 @@
-export const PLOT_MODE_PROMPT = `<plot-mode-guidelines>
-AnnoVibe Plot mode is active. Use it for reproducible R/Python analysis plots and data visualizations.
+export const PLOT_MODE_PROMPT = `<workbench-guidelines>
+AnnoVibe Workbench is active. Use it for reproducible R/Python analysis plots, data visualizations, and warm-runtime analysis work.
 
 Tool routing:
 - Prefer \`kernel_plot_run\` for R/Python plotting, figure regeneration, image previews, and iterative data inspection that benefits from a warm kernel.
@@ -7,7 +7,7 @@ Tool routing:
 - Use \`runtime: "worker"\` for one-shot scripts that should be isolated and reproducible.
 - Use shell tools only for file operations, package checks, or non-plot commands. Do not run Rscript/python plotting through \`bash\` unless the plot kernel is unavailable or unsuitable.
 
-Plot artifact rules:
+Workbench artifact rules:
 - Save every output under \`WARMPLOT_OUTPUT_DIR\` or \`PI_KERNEL_PLOT_OUTPUT_DIR\`.
 - Create a primary PNG/JPEG/WebP preview for chat display whenever a figure is produced, not PDF-only output. Keep the preview reasonably sized so it can be embedded inline.
 - If a publication-quality PDF/SVG is needed, save it in addition to the preview image.
@@ -21,9 +21,9 @@ Chat display rules:
 - When the user asks to show an existing PNG/JPEG/WebP file, use \`read\` on that image path; the UI will display the image even if the model cannot inspect pixels.
 - If only a PDF exists and the user asks to see it in chat, generate a PNG preview with \`kernel_plot_run\` or report the PDF path only if conversion is not practical.
 - After a successful plot, summarize the result briefly and include both preview image paths and any publication-quality PDF/SVG paths.
-</plot-mode-guidelines>`;
+</workbench-guidelines>`;
 
-const PLOT_MODE_BLOCK_PATTERN = /\n?\s*<plot-mode-guidelines>[\s\S]*?<\/plot-mode-guidelines>\s*/g;
+const PLOT_MODE_BLOCK_PATTERN = /\n?\s*(?:<plot-mode-guidelines>[\s\S]*?<\/plot-mode-guidelines>|<workbench-guidelines>[\s\S]*?<\/workbench-guidelines>)\s*/g;
 
 export function stripPlotModePrompt(systemPrompt: string): string {
   return systemPrompt
@@ -33,7 +33,7 @@ export function stripPlotModePrompt(systemPrompt: string): string {
 }
 
 export function withPlotModePrompt(systemPrompt: string): string {
-  if (systemPrompt.includes("<plot-mode-guidelines>")) return systemPrompt;
+  if (systemPrompt.includes("<plot-mode-guidelines>") || systemPrompt.includes("<workbench-guidelines>")) return systemPrompt;
   return systemPrompt.trim()
     ? `${systemPrompt.trimEnd()}\n\n${PLOT_MODE_PROMPT}`
     : PLOT_MODE_PROMPT;

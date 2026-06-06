@@ -1,4 +1,4 @@
-export type ToolPreset = "none" | "default" | "full" | "full-plot" | "agent";
+export type ToolPreset = "none" | "default" | "full" | "workbench" | "agent";
 
 export interface ToolEntryLike {
   name: string;
@@ -10,7 +10,7 @@ export const SUBAGENT_TOOL_NAME = "subagent";
 export const PRESET_NONE: string[] = [];
 export const PRESET_DEFAULT: string[] = ["read", "bash", "edit", "write"];
 export const PRESET_FULL: string[] = ["bash", "read", "edit", "write", "grep", "find", "ls"];
-export const PRESET_FULL_PLOT: string[] = [...PRESET_FULL, "kernel_plot_run", "kernel_plot_stop", "kernel_plot_artifacts"];
+export const PRESET_WORKBENCH: string[] = [...PRESET_FULL, "kernel_plot_run", "kernel_plot_stop", "kernel_plot_artifacts"];
 export const PRESET_AGENT: string[] = [...PRESET_FULL, SUBAGENT_TOOL_NAME];
 
 function sortedKey(names: string[]): string {
@@ -23,8 +23,8 @@ export function getToolNamesForPreset(preset: ToolPreset): string[] {
       return PRESET_NONE;
     case "default":
       return PRESET_DEFAULT;
-    case "full-plot":
-      return PRESET_FULL_PLOT;
+    case "workbench":
+      return PRESET_WORKBENCH;
     case "agent":
       return PRESET_AGENT;
     case "full":
@@ -39,7 +39,7 @@ export function getPresetFromToolEntries(tools: ToolEntryLike[]): ToolPreset {
   if (active === "") return "none";
   if (active === sortedKey(PRESET_DEFAULT)) return "default";
   if (active === sortedKey(PRESET_FULL)) return "full";
-  if (active === sortedKey(PRESET_FULL_PLOT)) return "full-plot";
+  if (active === sortedKey(PRESET_WORKBENCH)) return "workbench";
   if (active === sortedKey(PRESET_AGENT)) return "agent";
   if (activeNames.includes(SUBAGENT_TOOL_NAME)) return "agent";
   return "default";

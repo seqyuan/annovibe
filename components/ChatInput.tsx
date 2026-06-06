@@ -59,13 +59,13 @@ export interface ChatInputHandle {
   addFiles: (files: File[]) => void;
 }
 
-const TOOL_PRESETS = ["off", "default", "full", "plot", "agent"] as const;
-const TOOL_PRESET_MAP: Record<typeof TOOL_PRESETS[number], ToolPreset> = { off: "none", default: "default", full: "full", plot: "full-plot", agent: "agent" };
+const TOOL_PRESETS = ["off", "default", "full", "workbench", "agent"] as const;
+const TOOL_PRESET_MAP: Record<typeof TOOL_PRESETS[number], ToolPreset> = { off: "none", default: "default", full: "full", workbench: "workbench", agent: "agent" };
 const TOOL_PRESET_DESC: Record<typeof TOOL_PRESETS[number], string> = {
   off: "无工具，纯聊天",
   default: "4 项内置工具",
   full: "全部内置工具",
-  plot: "全工具 + 绘图",
+  workbench: "全工具 + Workbench 运行时",
   agent: "High + 子代理",
 };
 

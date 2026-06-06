@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.34 - 2026-06-07
+
+### Added
+
+- Added a top-bar `Workbench` launcher that opens a dedicated analysis-session modal with kernel, source, and notes inputs.
+- Added Workbench child-session startup on `/api/agent/new`, including optional parent-session linking and initial session naming.
+- Added a Workbench design note in `docs/workbench-design.md` to document the session and runtime strategy.
+
+### Changed
+
+- Replaced the old public Plot-mode product surface with `Workbench` across the launcher, tool preset, runtime settings, and runtime tool labels.
+- Aligned runtime controls to `Workbench Runtime` while reusing the existing warm R/Python kernel lifecycle and memory-release behavior.
+- Updated the Workbench system prompt block so warm-runtime guidance uses the new Workbench framing without changing underlying tool ids or API routes.
+
 ## 0.8.33 - 2026-06-06
 
 ### Added

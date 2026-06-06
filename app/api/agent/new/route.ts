@@ -2,13 +2,15 @@ import { NextResponse } from "next/server";
 import { existsSync } from "fs";
 import { randomUUID } from "crypto";
 import { startRpcSession } from "@/lib/rpc-manager";
+import { resolveSessionPath } from "@/lib/session-reader";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 
 // POST /api/agent/new  body: { cwd: string; type: string; message: string; ... }
 // Spawns a brand-new pi session and immediately sends the first command.
 // Returns { sessionId, data } where sessionId is pi's real session id.
 export async function POST(req: Request) {
   try {
-    const body = await req.json() as { cwd?: string; [key: string]: unknown };
+    const body = await req.json() as { cwd?: string; parentSessionId?: string; sessionName?: string; [key: string]: unknown };
     const { cwd, ...command } = body;
 
     if (!cwd || typeof cwd !== "string") {
@@ -19,10 +21,28 @@ export async function POST(req: Request) {
     }
 
     // Use a one-time key so startRpcSession's lock doesn't conflict with real session ids
-    const { provider, modelId, toolNames, thinkingLevel, ...promptCommand } = command as { provider?: string; modelId?: string; toolNames?: string[]; thinkingLevel?: string; [key: string]: unknown };
+    const { provider, modelId, toolNames, thinkingLevel, parentSessionId, sessionName, ...promptCommand } = command as {
+      provider?: string;
+      modelId?: string;
+      toolNames?: string[];
+      thinkingLevel?: string;
+      parentSessionId?: string;
+      sessionName?: string;
+      [key: string]: unknown;
+    };
+
+    let sessionFile = "";
+    if (typeof parentSessionId === "string" && parentSessionId.trim()) {
+      const parentPath = await resolveSessionPath(parentSessionId.trim());
+      if (!parentPath) {
+        return NextResponse.json({ error: "Parent session not found" }, { status: 404 });
+      }
+      const newManager = SessionManager.create(cwd, undefined);
+      sessionFile = newManager.newSession({ parentSession: parentPath }) ?? "";
+    }
 
     const tempKey = `__new__${randomUUID()}`;
-    const { session, realSessionId } = await startRpcSession(tempKey, "", cwd, toolNames);
+    const { session, realSessionId } = await startRpcSession(tempKey, sessionFile, cwd, toolNames);
 
     // Keep the files-route allowed-roots cache (see app/api/files/[...path]/route.ts)
     // in sync so the new cwd is immediately readable via /api/files. Without this,
@@ -37,6 +57,11 @@ export async function POST(req: Request) {
     // Apply pre-selected thinking level before sending the prompt
     if (thinkingLevel) {
       await session.send({ type: "set_thinking_level", level: thinkingLevel });
+    }
+
+    if (typeof sessionName === "string" && sessionName.trim()) {
+      const sm = SessionManager.open(session.sessionFile);
+      sm.appendSessionInfo(sessionName.trim());
     }
 
     const result = await session.send(promptCommand);

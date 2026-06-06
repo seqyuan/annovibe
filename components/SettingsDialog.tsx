@@ -6,7 +6,7 @@ import { SkillsConfig } from "./SkillsConfig";
 import { PlotKernelsConfig } from "./PlotKernelsConfig";
 import { ProjectsConfig } from "./ProjectsConfig";
 
-export type SettingsTab = "projects" | "models" | "skills" | "generative-ui" | "plot-kernels";
+export type SettingsTab = "projects" | "models" | "skills" | "generative-ui" | "workbench-runtime";
 
 interface SettingsDialogProps {
   cwd: string | null;
@@ -156,7 +156,7 @@ export function SettingsDialog({
     { id: "models", label: "Models", description: "~/.pi/agent/models.json", icon: tabIcon("models") },
     { id: "skills", label: "Skills", description: cwd ? "Project and global skills" : "Select a project first", disabled: !cwd, icon: tabIcon("skills") },
     { id: "generative-ui", label: "Generative UI", description: generativeUI ? "Enabled" : "Disabled", icon: tabIcon("generative-ui") },
-    { id: "plot-kernels", label: "Plot Kernels", description: cwd ? "Python / R runtime" : "Global kernels only", icon: tabIcon("plot-kernels") },
+    { id: "workbench-runtime", label: "Workbench Runtime", description: cwd ? "Python / R runtime lifecycle" : "Global runtime lifecycle", icon: tabIcon("workbench-runtime") },
   ];
 
   const activeItem = tabs.find((tab) => tab.id === activeTab) ?? tabs[0];
@@ -281,7 +281,7 @@ export function SettingsDialog({
                 </div>
               </div>
             )}
-            {activeTab === "plot-kernels" && <PlotKernelsConfig cwd={cwd} />}
+            {activeTab === "workbench-runtime" && <PlotKernelsConfig cwd={cwd} />}
           </div>
         </div>
       </div>
