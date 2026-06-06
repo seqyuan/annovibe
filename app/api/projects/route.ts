@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { mkdirSync, statSync } from "fs";
-import { listProjects, removeProject, renameProject, touchProject, upsertProject } from "@/lib/projects";
+import { listProjects, removeProject, renameProject, reorderProjects, setProjectPinned, touchProject, upsertProject } from "@/lib/projects";
 
 function isDirectory(path: string): boolean {
   try {
@@ -46,12 +46,23 @@ export async function POST(req: Request) {
 
 export async function PATCH(req: Request) {
   try {
-    const body = await req.json() as { cwd?: unknown; name?: unknown; touch?: unknown };
+    const body = await req.json() as { cwd?: unknown; name?: unknown; touch?: unknown; pinned?: unknown; order?: unknown };
+    if (Array.isArray(body.order)) {
+      const order = body.order.filter((value): value is string => typeof value === "string" && !!value.trim());
+      if (order.length === 0) {
+        return NextResponse.json({ error: "order is required" }, { status: 400 });
+      }
+      reorderProjects(order);
+      const projects = await listProjects();
+      return NextResponse.json({ ok: true, projects });
+    }
     if (typeof body.cwd !== "string" || !body.cwd.trim()) {
       return NextResponse.json({ error: "cwd is required" }, { status: 400 });
     }
     if (body.touch === true) {
       touchProject(body.cwd);
+    } else if (typeof body.pinned === "boolean") {
+      setProjectPinned(body.cwd, body.pinned);
     } else {
       if (typeof body.name !== "string") {
         return NextResponse.json({ error: "name is required" }, { status: 400 });

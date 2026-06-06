@@ -44,6 +44,8 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
   const [busy, setBusy] = useState<string | null>(null);
   const [editingCwd, setEditingCwd] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
+  const [draggedProjectCwd, setDraggedProjectCwd] = useState<string | null>(null);
+  const [dropTargetCwd, setDropTargetCwd] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const loadProjects = useCallback(async () => {
@@ -68,6 +70,11 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
   const totals = useMemo(() => ({
     projects: projects.length,
     chats: projects.reduce((sum, project) => sum + project.chatCount, 0),
+  }), [projects]);
+
+  const orderStatus = useMemo(() => ({
+    pinnedCount: projects.filter((project) => project.pinned === true).length,
+    hasManualOrder: projects.some((project) => typeof project.sortOrder === "number"),
   }), [projects]);
 
   const addProject = useCallback(async () => {
@@ -126,14 +133,15 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ cwd, name: renameValue }),
       });
-      const data = await res.json() as { error?: string };
+      const data = await res.json() as { projects?: ProjectInfo[]; error?: string };
       if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
       setEditingCwd(null);
       setRenameValue("");
-      await loadProjects();
+      setProjects(data.projects ?? []);
       onProjectsChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      void loadProjects();
     } finally {
       setBusy(null);
     }
@@ -148,16 +156,72 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ cwd }),
       });
-      const data = await res.json() as { error?: string };
+      const data = await res.json() as { projects?: ProjectInfo[]; error?: string };
       if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
-      await loadProjects();
+      setProjects(data.projects ?? []);
       onProjectsChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      void loadProjects();
     } finally {
       setBusy(null);
     }
   }, [loadProjects, onProjectsChanged]);
+
+  const togglePinned = useCallback(async (cwd: string, pinned: boolean) => {
+    setBusy(`pin:${cwd}`);
+    setError(null);
+    try {
+      const res = await fetch("/api/projects", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cwd, pinned }),
+      });
+      const data = await res.json() as { projects?: ProjectInfo[]; error?: string };
+      if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
+      setProjects(data.projects ?? []);
+      onProjectsChanged?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      void loadProjects();
+    } finally {
+      setBusy(null);
+    }
+  }, [loadProjects, onProjectsChanged]);
+
+  const persistProjectOrder = useCallback(async (order: string[]) => {
+    setBusy("reorder");
+    setError(null);
+    try {
+      const res = await fetch("/api/projects", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ order }),
+      });
+      const data = await res.json() as { projects?: ProjectInfo[]; error?: string };
+      if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
+      setProjects(data.projects ?? []);
+      onProjectsChanged?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      void loadProjects();
+    } finally {
+      setBusy(null);
+    }
+  }, [loadProjects, onProjectsChanged]);
+
+  const moveProjectBefore = useCallback((draggedCwd: string, targetCwd: string) => {
+    if (!draggedCwd || !targetCwd || draggedCwd === targetCwd) return;
+    const order = projects.map((project) => project.cwd).filter(Boolean);
+    const draggedIndex = order.indexOf(draggedCwd);
+    const targetIndex = order.indexOf(targetCwd);
+    if (draggedIndex === -1 || targetIndex === -1) return;
+    const next = [...order];
+    next.splice(draggedIndex, 1);
+    const insertIndex = next.indexOf(targetCwd);
+    next.splice(insertIndex, 0, draggedCwd);
+    void persistProjectOrder(next);
+  }, [persistProjectOrder, projects]);
 
   const beginRename = useCallback((project: ProjectInfo) => {
     setEditingCwd(project.cwd);
@@ -213,6 +277,22 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
           </div>
         </div>
 
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "10px 12px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--bg-panel)" }}>
+          <div style={{ minWidth: 0, fontSize: 12, color: "var(--text-muted)", lineHeight: 1.5 }}>
+            Order priority: pinned, manual drag order, project name.
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+            <span style={{ padding: "2px 7px", borderRadius: 999, background: "var(--bg)", color: "var(--text-dim)", fontSize: 11 }}>
+              {orderStatus.hasManualOrder ? "Manual order active" : "Name order active"}
+            </span>
+            {orderStatus.pinnedCount > 0 && (
+              <span style={{ padding: "2px 7px", borderRadius: 999, background: "rgba(37,99,235,0.12)", color: "var(--accent)", fontSize: 11 }}>
+                {orderStatus.pinnedCount} pinned
+              </span>
+            )}
+          </div>
+        </div>
+
         {error && (
           <div style={{ padding: "9px 11px", border: "1px solid rgba(248,113,113,0.35)", borderRadius: 7, color: "#f87171", background: "rgba(248,113,113,0.08)", fontSize: 12 }}>
             {error}
@@ -230,7 +310,36 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
               const editing = editingCwd === project.cwd;
               const last = projectLastAccessed(project);
               return (
-                <div key={project.cwd} style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 12, alignItems: "center", padding: "12px 14px", borderBottom: "1px solid var(--border)", background: active ? "var(--bg-selected)" : "var(--bg)" }}>
+                <div
+                  key={project.cwd}
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "minmax(0, 1fr) auto",
+                    gap: 12,
+                    alignItems: "center",
+                    padding: "12px 14px",
+                    borderBottom: "1px solid var(--border)",
+                    borderTop: dropTargetCwd === project.cwd ? "2px solid var(--accent)" : "2px solid transparent",
+                    background: active ? "var(--bg-selected)" : "var(--bg)",
+                    opacity: draggedProjectCwd === project.cwd ? 0.55 : 1,
+                  }}
+                  onDragOver={(event) => {
+                    if (!draggedProjectCwd || draggedProjectCwd === project.cwd || busy === "reorder") return;
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = "move";
+                    setDropTargetCwd(project.cwd);
+                  }}
+                  onDragLeave={() => {
+                    if (dropTargetCwd === project.cwd) setDropTargetCwd(null);
+                  }}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    const draggedCwd = event.dataTransfer.getData("text/project-cwd") || draggedProjectCwd;
+                    setDropTargetCwd(null);
+                    setDraggedProjectCwd(null);
+                    if (draggedCwd) moveProjectBefore(draggedCwd, project.cwd);
+                  }}
+                >
                   <div style={{ minWidth: 0 }}>
                     {editing ? (
                       <input
@@ -244,15 +353,29 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
                         style={{ width: "min(360px, 100%)", height: 30, padding: "0 9px", border: "1px solid var(--accent)", borderRadius: 6, background: "var(--bg)", color: "var(--text)", fontSize: 13, outline: "none" }}
                       />
                     ) : (
-                      <div style={{ color: "var(--text)", fontSize: 13, fontWeight: active ? 750 : 650, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                        {project.displayName}
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                        <div style={{ minWidth: 0, color: "var(--text)", fontSize: 13, fontWeight: active ? 750 : 650, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {project.displayName}
+                        </div>
+                        {project.pinned && (
+                          <span style={{ flexShrink: 0, color: "var(--accent)", display: "flex", alignItems: "center" }} title="Pinned project">
+                            <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="M5 2.5h6l-1.8 4v3.2l1.3 2.3H5.5l1.3-2.3V6.5L5 2.5Z" />
+                            </svg>
+                          </span>
+                        )}
+                        {!project.exists && (
+                          <span style={{ flexShrink: 0, color: "#f87171", fontSize: 10 }}>
+                            missing
+                          </span>
+                        )}
                       </div>
                     )}
                     <div style={{ marginTop: 4, color: "var(--text-dim)", fontSize: 11, fontFamily: "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={project.cwd}>
                       {shortenPath(project.cwd)}
                     </div>
                     <div style={{ marginTop: 5, color: "var(--text-muted)", fontSize: 11 }}>
-                      {project.chatCount} chats / last {formatRelativeTime(last)}{!project.exists ? " / path missing" : ""}
+                      {project.chatCount} chats / last {formatRelativeTime(last)}
                     </div>
                   </div>
                   <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -266,8 +389,70 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
                         <button type="button" onClick={() => onSelectProject?.(project.cwd)} style={{ height: 28, padding: "0 9px", border: "1px solid var(--border)", borderRadius: 6, background: active ? "var(--accent)" : "var(--bg-panel)", color: active ? "#fff" : "var(--text-muted)", cursor: "pointer", fontSize: 12 }}>
                           {active ? "Current" : "Switch"}
                         </button>
+                        <button
+                          type="button"
+                          disabled={busy === `pin:${project.cwd}`}
+                          onClick={() => void togglePinned(project.cwd, !(project.pinned === true))}
+                          title={project.pinned ? "Unpin project" : "Pin project"}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            width: 28,
+                            height: 28,
+                            padding: 0,
+                            border: "1px solid var(--border)",
+                            borderRadius: 6,
+                            background: "var(--bg-panel)",
+                            color: project.pinned ? "var(--accent)" : "var(--text-muted)",
+                            cursor: busy === `pin:${project.cwd}` ? "wait" : "pointer",
+                          }}
+                        >
+                          <svg width="12" height="12" viewBox="0 0 16 16" fill={project.pinned ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M5 2.5h6l-1.8 4v3.2l1.3 2.3H5.5l1.3-2.3V6.5L5 2.5Z" />
+                          </svg>
+                        </button>
                         <button type="button" onClick={() => beginRename(project)} style={{ height: 28, padding: "0 9px", border: "1px solid var(--border)", borderRadius: 6, background: "var(--bg-panel)", color: "var(--text-muted)", cursor: "pointer", fontSize: 12 }}>Rename</button>
                         <button type="button" disabled={busy === `remove:${project.cwd}`} onClick={() => void removeProject(project.cwd)} style={{ height: 28, padding: "0 9px", border: "1px solid rgba(248,113,113,0.35)", borderRadius: 6, background: "transparent", color: "#f87171", cursor: "pointer", fontSize: 12 }}>Remove</button>
+                        <div
+                          role="button"
+                          tabIndex={-1}
+                          draggable
+                          onDragStart={(event) => {
+                            if (busy === "reorder") return;
+                            setDraggedProjectCwd(project.cwd);
+                            event.dataTransfer.effectAllowed = "move";
+                            event.dataTransfer.setData("text/project-cwd", project.cwd);
+                          }}
+                          onDragEnd={() => {
+                            setDraggedProjectCwd(null);
+                            setDropTargetCwd(null);
+                          }}
+                          title="Drag to reorder"
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            width: 28,
+                            height: 28,
+                            border: "1px solid var(--border)",
+                            borderRadius: 6,
+                            background: "var(--bg-panel)",
+                            color: "var(--text-dim)",
+                            cursor: busy === "reorder" ? "wait" : "grab",
+                            opacity: busy === "reorder" ? 0.65 : 1,
+                            flexShrink: 0,
+                          }}
+                        >
+                          <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+                            <circle cx="3" cy="2.5" r="1" />
+                            <circle cx="9" cy="2.5" r="1" />
+                            <circle cx="3" cy="6" r="1" />
+                            <circle cx="9" cy="6" r="1" />
+                            <circle cx="3" cy="9.5" r="1" />
+                            <circle cx="9" cy="9.5" r="1" />
+                          </svg>
+                        </div>
                       </>
                     )}
                   </div>

@@ -195,6 +195,8 @@ export interface ProjectInfo {
   lastAccessed: string | null;
   created: string | null;
   hidden?: boolean;
+  pinned?: boolean;
+  sortOrder?: number | null;
   exists: boolean;
   source: "session" | "manual" | "both";
 }

@@ -255,6 +255,9 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const [conversationSearchOpen, setConversationSearchOpen] = useState(false);
   const [expandedSessionGroups, setExpandedSessionGroups] = useState<Set<string>>(() => new Set());
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(() => loadCollapsedProjects());
+  const [draggedProjectCwd, setDraggedProjectCwd] = useState<string | null>(null);
+  const [dropTargetCwd, setDropTargetCwd] = useState<string | null>(null);
+  const [projectActionBusy, setProjectActionBusy] = useState<string | null>(null);
   const selectingSessionRef = useRef(false);
   const projectSelectSyncRef = useRef(false);
   const projectCollapseInitializedRef = useRef(false);
@@ -422,17 +425,20 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
           chatCount: allSessions.filter((session) => session.cwd === effectiveCwd).length,
           lastAccessed: null,
           created: null,
+          pinned: false,
+          sortOrder: null,
           exists: true,
           source: "manual" as const,
         }]
       : [];
     return [...withActive, ...projects].sort((a, b) => {
-      if (effectiveCwd && a.cwd === effectiveCwd) return -1;
-      if (effectiveCwd && b.cwd === effectiveCwd) return 1;
-      const aTime = projectLastAccessed(a);
-      const bTime = projectLastAccessed(b);
-      if (aTime !== bTime) return bTime.localeCompare(aTime);
-      return a.displayName.localeCompare(b.displayName);
+      const aPinned = a.pinned === true;
+      const bPinned = b.pinned === true;
+      if (aPinned !== bPinned) return aPinned ? -1 : 1;
+      const aOrder = typeof a.sortOrder === "number" ? a.sortOrder : Number.MAX_SAFE_INTEGER;
+      const bOrder = typeof b.sortOrder === "number" ? b.sortOrder : Number.MAX_SAFE_INTEGER;
+      if (aOrder !== bOrder) return aOrder - bOrder;
+      return a.displayName.localeCompare(b.displayName, undefined, { numeric: true, sensitivity: "base" });
     });
   }, [allSessions, effectiveCwd, homeDir, projects]);
 
@@ -511,6 +517,59 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
       return next;
     });
   }, []);
+
+  const persistProjectOrder = useCallback(async (order: string[]) => {
+    setProjectActionBusy("reorder");
+    try {
+      const res = await fetch("/api/projects", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ order }),
+      });
+      const data = await res.json() as { projects?: ProjectInfo[]; error?: string };
+      if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
+      setProjects(data.projects ?? []);
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      void loadSessions(false);
+    } finally {
+      setProjectActionBusy(null);
+    }
+  }, [loadSessions]);
+
+  const toggleProjectPinned = useCallback(async (cwd: string, pinned: boolean) => {
+    setProjectActionBusy(`pin:${cwd}`);
+    try {
+      const res = await fetch("/api/projects", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cwd, pinned }),
+      });
+      const data = await res.json() as { projects?: ProjectInfo[]; error?: string };
+      if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
+      setProjects(data.projects ?? []);
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      void loadSessions(false);
+    } finally {
+      setProjectActionBusy(null);
+    }
+  }, [loadSessions]);
+
+  const moveProjectBefore = useCallback((draggedCwd: string, targetCwd: string) => {
+    if (!draggedCwd || !targetCwd || draggedCwd === targetCwd) return;
+    const order = sortedProjects.map((project) => project.cwd).filter(Boolean);
+    const draggedIndex = order.indexOf(draggedCwd);
+    const targetIndex = order.indexOf(targetCwd);
+    if (draggedIndex === -1 || targetIndex === -1) return;
+    const next = [...order];
+    next.splice(draggedIndex, 1);
+    const insertIndex = next.indexOf(targetCwd);
+    next.splice(insertIndex, 0, draggedCwd);
+    void persistProjectOrder(next);
+  }, [persistProjectOrder, sortedProjects]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden" }}>
@@ -696,17 +755,53 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
           const hiddenCount = flatRootCount - visibleTree.length;
 
           return (
-            <div key={group.cwd || "__no_project"} style={{ marginBottom: 6 }}>
+            <div
+              key={group.cwd || "__no_project"}
+              style={{
+                marginBottom: 6,
+                borderTop: dropTargetCwd === group.cwd ? "2px solid var(--accent)" : "2px solid transparent",
+                paddingTop: dropTargetCwd === group.cwd ? 2 : 0,
+                opacity: draggedProjectCwd === group.cwd ? 0.55 : 1,
+              }}
+              onDragOver={(event) => {
+                if (!draggedProjectCwd || draggedProjectCwd === group.cwd) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "move";
+                setDropTargetCwd(group.cwd);
+              }}
+              onDragLeave={() => {
+                if (dropTargetCwd === group.cwd) setDropTargetCwd(null);
+              }}
+              onDrop={(event) => {
+                event.preventDefault();
+                const draggedCwd = event.dataTransfer.getData("text/project-cwd") || draggedProjectCwd;
+                setDropTargetCwd(null);
+                setDraggedProjectCwd(null);
+                if (draggedCwd) moveProjectBefore(draggedCwd, group.cwd);
+              }}
+            >
               <ProjectGroupHeader
                 group={group}
                 isCurrent={isCurrentProject}
                 isCollapsed={isCollapsed}
+                isDragging={draggedProjectCwd === group.cwd}
+                pinBusy={projectActionBusy === `pin:${group.cwd}`}
                 onToggle={() => toggleProjectCollapsed(group.cwd)}
                 onSelect={() => chooseProject(group.cwd)}
+                onTogglePinned={() => void toggleProjectPinned(group.cwd, !(group.project.pinned === true))}
                 onNewSession={(event) => {
                   event.stopPropagation();
                   chooseProject(group.cwd);
                   createSessionInCwd(group.cwd);
+                }}
+                onDragStart={(event) => {
+                  setDraggedProjectCwd(group.cwd);
+                  event.dataTransfer.effectAllowed = "move";
+                  event.dataTransfer.setData("text/project-cwd", group.cwd);
+                }}
+                onDragEnd={() => {
+                  setDraggedProjectCwd(null);
+                  setDropTargetCwd(null);
                 }}
               />
               {!isCollapsed && (
@@ -788,16 +883,26 @@ function ProjectGroupHeader({
   group,
   isCurrent,
   isCollapsed,
+  isDragging,
+  pinBusy,
   onToggle,
   onSelect,
+  onTogglePinned,
   onNewSession,
+  onDragStart,
+  onDragEnd,
 }: {
   group: ProjectGroup;
   isCurrent: boolean;
   isCollapsed: boolean;
+  isDragging?: boolean;
+  pinBusy?: boolean;
   onToggle: () => void;
   onSelect: () => void;
+  onTogglePinned: () => void;
   onNewSession: (event: React.MouseEvent) => void;
+  onDragStart: (event: React.DragEvent<HTMLDivElement>) => void;
+  onDragEnd: () => void;
 }) {
   const [hovered, setHovered] = useState(false);
 
@@ -813,7 +918,10 @@ function ProjectGroupHeader({
     <div
       role="button"
       tabIndex={0}
+      draggable
       onClick={handleClick}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
       onKeyDown={(event) => {
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
@@ -834,7 +942,7 @@ function ProjectGroupHeader({
           border: "none",
           borderRadius: 6,
           color: "var(--text)",
-          cursor: "pointer",
+          cursor: isDragging ? "grabbing" : "pointer",
           textAlign: "left",
         overflow: "hidden",
         transition: "background 0.12s",
@@ -868,7 +976,43 @@ function ProjectGroupHeader({
       <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 13, fontWeight: isCurrent ? 650 : 500, color: "var(--text)" }}>
         {group.displayName}
       </span>
+      {group.project.pinned && (
+        <span style={{ flexShrink: 0, fontSize: 10, color: "var(--accent)" }}>
+          pinned
+        </span>
+      )}
       {!group.project.exists && <span style={{ flexShrink: 0, color: "#f87171", fontSize: 10 }}>missing</span>}
+      <button
+        type="button"
+        onClick={(event) => {
+          event.stopPropagation();
+          onTogglePinned();
+        }}
+        disabled={pinBusy}
+        title={group.project.pinned ? "Unpin project" : "Pin project"}
+        tabIndex={hovered ? 0 : -1}
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          width: 22,
+          height: 22,
+          padding: 0,
+          border: "none",
+          borderRadius: 5,
+          background: "transparent",
+          color: group.project.pinned ? "var(--accent)" : "var(--text-muted)",
+          cursor: pinBusy ? "wait" : "pointer",
+          flexShrink: 0,
+          opacity: hovered || group.project.pinned ? 1 : 0,
+          pointerEvents: hovered || group.project.pinned ? "auto" : "none",
+          transition: "opacity 0.12s, background 0.12s, color 0.12s",
+        }}
+      >
+        <svg width="12" height="12" viewBox="0 0 16 16" fill={group.project.pinned ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M5 2.5h6l-1.8 4v3.2l1.3 2.3H5.5l1.3-2.3V6.5L5 2.5Z" />
+        </svg>
+      </button>
       <button
         type="button"
         onClick={onNewSession}
@@ -905,6 +1049,30 @@ function ProjectGroupHeader({
           <line x1="1.5" y1="6" x2="10.5" y2="6" />
         </svg>
       </button>
+      <span
+        title="Drag to reorder projects"
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          width: 18,
+          height: 22,
+          flexShrink: 0,
+          color: "var(--text-dim)",
+          opacity: hovered ? 1 : 0,
+          transition: "opacity 0.12s",
+          cursor: "grab",
+        }}
+      >
+        <svg width="10" height="12" viewBox="0 0 10 12" fill="currentColor" aria-hidden="true">
+          <circle cx="2" cy="2" r="1" />
+          <circle cx="8" cy="2" r="1" />
+          <circle cx="2" cy="6" r="1" />
+          <circle cx="8" cy="6" r="1" />
+          <circle cx="2" cy="10" r="1" />
+          <circle cx="8" cy="10" r="1" />
+        </svg>
+      </span>
     </div>
   );
 }
