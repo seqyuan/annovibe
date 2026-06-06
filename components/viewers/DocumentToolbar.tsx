@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { FileStatusBar, FileToolbarButton } from "@/components/FileViewerParts";
 
 interface Props {
   fileName?: string;
@@ -12,67 +13,43 @@ interface Props {
 }
 
 export function DocumentToolbar({ fileName, pageInfo, onZoomIn, onZoomOut, zoom, extra }: Props) {
-  return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 12,
-        padding: "4px 16px",
-        borderBottom: "1px solid var(--border)",
-        fontSize: 11,
-        color: "var(--text-dim)",
-        background: "var(--bg)",
-        flexShrink: 0,
-        minHeight: 32,
-      }}
-    >
-      {fileName && (
-        <span style={{ fontFamily: "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 300 }} title={fileName}>
-          {fileName}
-        </span>
-      )}
-      <span style={{ marginLeft: "auto" }} />
+  const trailing = (
+    <>
       {pageInfo && <span>{pageInfo}</span>}
       {zoom !== undefined && onZoomOut && onZoomIn && (
         <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-          <button
+          <FileToolbarButton
             onClick={onZoomOut}
             title="Zoom out"
-            style={toolbarBtnStyle}
+            style={{ width: 24, height: 24, padding: 0, lineHeight: 1 }}
           >
             <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
               <line x1="2" y1="5" x2="8" y2="5" />
             </svg>
-          </button>
+          </FileToolbarButton>
           <span style={{ minWidth: 36, textAlign: "center", fontVariantNumeric: "tabular-nums" }}>{Math.round(zoom * 100)}%</span>
-          <button
+          <FileToolbarButton
             onClick={onZoomIn}
             title="Zoom in"
-            style={toolbarBtnStyle}
+            style={{ width: 24, height: 24, padding: 0, lineHeight: 1 }}
           >
             <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
               <line x1="5" y1="2" x2="5" y2="8" />
               <line x1="2" y1="5" x2="8" y2="5" />
             </svg>
-          </button>
+          </FileToolbarButton>
         </div>
       )}
       {extra}
-    </div>
+    </>
+  );
+
+  return (
+    <FileStatusBar
+      pathLabel={fileName ?? "document"}
+      title={fileName}
+      trailing={trailing}
+      style={{ minHeight: 32 }}
+    />
   );
 }
-
-const toolbarBtnStyle: React.CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  width: 24,
-  height: 24,
-  padding: 0,
-  background: "none",
-  border: "1px solid var(--border)",
-  borderRadius: 4,
-  color: "var(--text-muted)",
-  cursor: "pointer",
-};

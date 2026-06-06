@@ -1,15 +1,20 @@
 "use client";
 
-import type { CSSProperties } from "react";
-import { useState } from "react";
+import type { AnchorHTMLAttributes, CSSProperties, ImgHTMLAttributes } from "react";
+import { useMemo } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
+import { Streamdown } from "streamdown";
+import type { ExtraProps } from "streamdown";
+import { cjk } from "@streamdown/cjk";
+import { math } from "@streamdown/math";
+import { mermaid } from "@streamdown/mermaid";
 import { useTheme } from "@/hooks/useTheme";
+import { MarkdownCodeBlock } from "@/components/MarkdownCodeBlock";
 import { isMermaidLanguage, MermaidDiagram } from "@/components/MermaidDiagram";
 import { WidgetRenderer } from "@/components/WidgetRenderer";
+import { createSharedShikiPlugin } from "@/lib/streamdown-shiki-plugin";
 import { parseShowWidgets } from "@/lib/widget-utils";
-import { resolveCodeTheme } from "@/lib/code-theme";
 import { encodeFilePathForApi, getFileName, normalizeFilePathSlashes } from "@/lib/file-paths";
 
 interface Props {
@@ -22,31 +27,16 @@ interface Props {
   onWidgetSendMessage?: (message: string) => void;
   renderVisualCodeBlocks?: boolean;
   enableImageGallery?: boolean;
+  /** When true, skip Shiki highlighting and show plain text to avoid excessive async work during streaming. */
+  isStreaming?: boolean;
+  renderer?: "react-markdown" | "streamdown";
+  testAsyncCodeDelayMs?: number;
 }
 
 interface MarkdownGalleryItem {
   src: string;
   alt?: string;
   caption?: string;
-}
-
-function copyText(text: string): Promise<void> {
-  if (navigator.clipboard?.writeText) {
-    return navigator.clipboard.writeText(text);
-  }
-  try {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.style.position = "fixed";
-    ta.style.opacity = "0";
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand("copy");
-    document.body.removeChild(ta);
-    return Promise.resolve();
-  } catch {
-    return Promise.reject();
-  }
 }
 
 function getLanguage(className?: string): string {
@@ -314,82 +304,198 @@ function parseMarkdownWidget(code: string): { title?: string; code: string } | n
   return widget?.type === "widget" ? { title: widget.title, code: widget.code } : null;
 }
 
-function MarkdownCodeBlock({
+function MarkdownLink({
+  href,
+  children,
+  baseFilePath,
+  onOpenLocalFile,
+  title,
+  ...props
+}: AnchorHTMLAttributes<HTMLAnchorElement> & {
+  baseFilePath?: string;
+  onOpenLocalFile?: (filePath: string, fileName: string) => void;
+}) {
+  const resolvedPath = resolveLocalMarkdownPath(baseFilePath, href);
+  const isLocalFile = !!resolvedPath;
+  const isExternal = !!href && isExternalUrl(href);
+
+  return (
+    <a
+      {...props}
+      href={isLocalFile ? fileReadUrl(resolvedPath) : href}
+      target={isExternal ? "_blank" : undefined}
+      rel={isExternal ? "noreferrer" : undefined}
+      onClick={(event) => {
+        if (!resolvedPath || !onOpenLocalFile) return;
+        event.preventDefault();
+        onOpenLocalFile(resolvedPath, getFileName(resolvedPath));
+      }}
+      title={isLocalFile ? resolvedPath : title}
+    >
+      {children}
+    </a>
+  );
+}
+
+function MarkdownImage({
+  src,
+  alt,
+  title,
+  baseFilePath,
+  ...props
+}: ImgHTMLAttributes<HTMLImageElement> & {
+  baseFilePath?: string;
+}) {
+  const source = typeof src === "string" ? src : undefined;
+  const resolvedPath = resolveLocalMarkdownPath(baseFilePath, source);
+  const resolvedSrc = resolvedPath ? fileReadUrl(resolvedPath) : source;
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      {...props}
+      src={resolvedSrc}
+      alt={alt ?? ""}
+      loading="lazy"
+      title={resolvedPath ?? title}
+    />
+  );
+}
+
+function MarkdownBlockRenderer({
   code,
   language,
   variant,
+  isStreaming = false,
+  baseFilePath,
+  onOpenLocalFile,
+  onWidgetSendMessage,
+  renderVisualCodeBlocks = false,
+  testAsyncCodeDelayMs = 0,
 }: {
   code: string;
   language: string;
   variant: "chat" | "file";
+  isStreaming?: boolean;
+  baseFilePath?: string;
+  onOpenLocalFile?: (filePath: string, fileName: string) => void;
+  onWidgetSendMessage?: (message: string) => void;
+  renderVisualCodeBlocks?: boolean;
+  testAsyncCodeDelayMs?: number;
 }) {
-  const { isDark } = useTheme();
-  const [copied, setCopied] = useState(false);
-  const showLineNumbers = variant === "chat";
+  if (isMermaidLanguage(language)) {
+    return <MermaidDiagram chart={code} />;
+  }
 
-  const copy = () => {
-    copyText(code).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    });
-  };
+  if (isWidgetLanguage(language)) {
+    const widget = parseMarkdownWidget(code);
+    if (widget) {
+      return (
+        <WidgetRenderer
+          code={widget.code}
+          isStreaming={false}
+          title={widget.title}
+          onSendMessage={onWidgetSendMessage}
+        />
+      );
+    }
+  }
+
+  if (isGalleryLanguage(language)) {
+    const items = parseGalleryItems(code);
+    if (items) {
+      return (
+        <ReportImageGallery
+          items={items}
+          baseFilePath={baseFilePath}
+          onOpenLocalFile={onOpenLocalFile}
+        />
+      );
+    }
+  }
+
+  if (renderVisualCodeBlocks && isVisualCodeBlock(language, code)) {
+    return (
+      <WidgetRenderer
+        code={code}
+        isStreaming={false}
+        title={`${language || "visual"} preview`}
+        onSendMessage={onWidgetSendMessage}
+      />
+    );
+  }
 
   return (
-    <div
-      className={`markdown-code-block markdown-code-block-${variant}`}
-      style={{
-        position: "relative",
-        marginTop: variant === "file" ? 12 : 4,
-        marginBottom: variant === "file" ? 12 : 4,
-        borderRadius: 6,
-        overflow: "hidden",
-        border: "1px solid var(--border)",
-      }}
-    >
-      <div
+    <MarkdownCodeBlock
+      code={code}
+      language={language}
+      variant={variant}
+      isStreaming={isStreaming}
+      testAsyncDelayMs={testAsyncCodeDelayMs}
+    />
+  );
+}
+
+function StreamdownCodeBlock({
+  children,
+  className,
+  node,
+  baseFilePath,
+  onOpenLocalFile,
+  onWidgetSendMessage,
+  renderVisualCodeBlocks = false,
+  isStreaming = false,
+  testAsyncCodeDelayMs = 0,
+  ...props
+}: React.HTMLAttributes<HTMLElement> & ExtraProps & {
+  baseFilePath?: string;
+  onOpenLocalFile?: (filePath: string, fileName: string) => void;
+  onWidgetSendMessage?: (message: string) => void;
+  renderVisualCodeBlocks?: boolean;
+  isStreaming?: boolean;
+  testAsyncCodeDelayMs?: number;
+}) {
+  void node;
+  const blockProps = props as React.HTMLAttributes<HTMLElement> & {
+    "data-incomplete"?: boolean | string;
+  };
+  const codeValue = typeof children === "string"
+    ? children
+    : Array.isArray(children)
+      ? children.map((child) => typeof child === "string" ? child : "").join("")
+      : "";
+  const code = codeValue.replace(/\n$/, "");
+  const language = getLanguage(className);
+  const isBlock = "data-block" in props;
+
+  if (!isBlock) {
+    return (
+      <code
         style={{
-          padding: "3px 10px",
-          background: "var(--bg-panel)",
-          borderBottom: "1px solid var(--border)",
-          fontSize: 11,
-          color: "var(--text-dim)",
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
+          background: "var(--bg-selected)",
+          padding: "1px 4px",
+          borderRadius: 3,
+          fontFamily: "var(--font-mono)",
+          fontSize: "0.9em",
         }}
+        {...props}
       >
-        <span>{language || "text"}</span>
-        <button
-          onClick={copy}
-          style={{
-            background: "none",
-            border: "none",
-            color: "var(--text-muted)",
-            cursor: "pointer",
-            fontSize: 11,
-          }}
-        >
-          {copied ? "copied" : "copy"}
-        </button>
-      </div>
-      <SyntaxHighlighter
-        language={language || "text"}
-        style={resolveCodeTheme(isDark)}
-        showLineNumbers={showLineNumbers}
-        lineNumberStyle={{ color: "var(--text-dim)", fontStyle: "normal" }}
-        customStyle={{
-          margin: 0,
-          padding: variant === "file" ? "12px 16px" : "10px 12px",
-          fontSize: variant === "file" ? 13 : 12.5,
-          lineHeight: 1.6,
-          borderRadius: 0,
-          background: "var(--bg)",
-        }}
-        codeTagProps={{ style: { fontFamily: "var(--font-mono)" } }}
-      >
-        {code}
-      </SyntaxHighlighter>
-    </div>
+        {children}
+      </code>
+    );
+  }
+
+  return (
+    <MarkdownBlockRenderer
+      code={code}
+      language={language}
+      variant="chat"
+      isStreaming={isStreaming || !!blockProps["data-incomplete"]}
+      baseFilePath={baseFilePath}
+      onOpenLocalFile={onOpenLocalFile}
+      onWidgetSendMessage={onWidgetSendMessage}
+      renderVisualCodeBlocks={renderVisualCodeBlocks}
+      testAsyncCodeDelayMs={testAsyncCodeDelayMs}
+    />
   );
 }
 
@@ -403,8 +509,81 @@ export function MarkdownRenderer({
   onWidgetSendMessage,
   renderVisualCodeBlocks = false,
   enableImageGallery = false,
+  isStreaming = false,
+  renderer = "react-markdown",
+  testAsyncCodeDelayMs = 0,
 }: Props) {
+  const { isDark } = useTheme();
   const renderedContent = enableImageGallery ? preprocessImageGalleries(content) : content;
+  const streamdownPlugins = useMemo(
+    () => (isStreaming
+      ? { cjk, math, mermaid }
+      : { cjk, math, mermaid, code: createSharedShikiPlugin(isDark) }),
+    [isDark, isStreaming],
+  );
+
+  const shouldUseStreamdown =
+    renderer === "streamdown" &&
+    !baseFilePath &&
+    !enableImageGallery;
+
+  if (shouldUseStreamdown) {
+    return (
+      <div className={className} style={style}>
+        <Streamdown
+          mode={isStreaming ? "streaming" : "static"}
+          isAnimating={!!isStreaming}
+          plugins={streamdownPlugins}
+          components={{
+            code: ({ children, className, node, ...props }) => {
+              void node;
+              return (
+                <StreamdownCodeBlock
+                  {...props}
+                  node={node}
+                  className={className}
+                  baseFilePath={baseFilePath}
+                  onOpenLocalFile={onOpenLocalFile}
+                  onWidgetSendMessage={onWidgetSendMessage}
+                  renderVisualCodeBlocks={renderVisualCodeBlocks}
+                  isStreaming={isStreaming}
+                  testAsyncCodeDelayMs={testAsyncCodeDelayMs}
+                >
+                  {children}
+                </StreamdownCodeBlock>
+              );
+            },
+            a: ({ href, children, node, ...props }) => {
+              void node;
+              return (
+                <MarkdownLink
+                  {...props}
+                  href={href}
+                  baseFilePath={baseFilePath}
+                  onOpenLocalFile={onOpenLocalFile}
+                >
+                  {children}
+                </MarkdownLink>
+              );
+            },
+            img: ({ src, alt, node, ...props }) => {
+              void node;
+              return (
+                <MarkdownImage
+                  {...props}
+                  src={src}
+                  alt={alt}
+                  baseFilePath={baseFilePath}
+                />
+              );
+            },
+          }}
+        >
+          {renderedContent}
+        </Streamdown>
+      </div>
+    );
+  }
 
   return (
     <div className={className} style={style}>
@@ -418,54 +597,18 @@ export function MarkdownRenderer({
             const code = raw.replace(/\n$/, "");
             const isBlock = className?.includes("language-") || raw.includes("\n");
 
-            if (isBlock && isMermaidLanguage(language)) {
-              return <MermaidDiagram chart={code} />;
-            }
-
-            if (isBlock && isWidgetLanguage(language)) {
-              const widget = parseMarkdownWidget(code);
-              if (widget) {
-                return (
-                  <WidgetRenderer
-                    code={widget.code}
-                    isStreaming={false}
-                    title={widget.title}
-                    onSendMessage={onWidgetSendMessage}
-                  />
-                );
-              }
-            }
-
-            if (isBlock && isGalleryLanguage(language)) {
-              const items = parseGalleryItems(code);
-              if (items) {
-                return (
-                  <ReportImageGallery
-                    items={items}
-                    baseFilePath={baseFilePath}
-                    onOpenLocalFile={onOpenLocalFile}
-                  />
-                );
-              }
-            }
-
-            if (isBlock && renderVisualCodeBlocks && isVisualCodeBlock(language, code)) {
-              return (
-                <WidgetRenderer
-                  code={code}
-                  isStreaming={false}
-                  title={`${language || "visual"} preview`}
-                  onSendMessage={onWidgetSendMessage}
-                />
-              );
-            }
-
             if (isBlock) {
               return (
-                <MarkdownCodeBlock
+                <MarkdownBlockRenderer
                   code={code}
                   language={language}
                   variant={codeBlockVariant}
+                  isStreaming={isStreaming}
+                  baseFilePath={baseFilePath}
+                  onOpenLocalFile={onOpenLocalFile}
+                  onWidgetSendMessage={onWidgetSendMessage}
+                  renderVisualCodeBlocks={renderVisualCodeBlocks}
+                  testAsyncCodeDelayMs={testAsyncCodeDelayMs}
                 />
               );
             }
@@ -490,40 +633,25 @@ export function MarkdownRenderer({
           },
           a({ href, children, node, ...props }) {
             void node;
-            const resolvedPath = resolveLocalMarkdownPath(baseFilePath, href);
-            const isLocalFile = !!resolvedPath;
-            const isExternal = !!href && isExternalUrl(href);
-
             return (
-              <a
+              <MarkdownLink
                 {...props}
-                href={isLocalFile ? fileReadUrl(resolvedPath) : href}
-                target={isExternal ? "_blank" : undefined}
-                rel={isExternal ? "noreferrer" : undefined}
-                onClick={(event) => {
-                  if (!resolvedPath || !onOpenLocalFile) return;
-                  event.preventDefault();
-                  onOpenLocalFile(resolvedPath, getFileName(resolvedPath));
-                }}
-                title={isLocalFile ? resolvedPath : props.title}
+                href={href}
+                baseFilePath={baseFilePath}
+                onOpenLocalFile={onOpenLocalFile}
               >
                 {children}
-              </a>
+              </MarkdownLink>
             );
           },
           img({ src, alt, node, ...props }) {
             void node;
-            const source = typeof src === "string" ? src : undefined;
-            const resolvedPath = resolveLocalMarkdownPath(baseFilePath, source);
-            const resolvedSrc = resolvedPath ? fileReadUrl(resolvedPath) : source;
             return (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
+              <MarkdownImage
                 {...props}
-                src={resolvedSrc}
-                alt={alt ?? ""}
-                loading="lazy"
-                title={resolvedPath ?? props.title}
+                src={src}
+                alt={alt}
+                baseFilePath={baseFilePath}
               />
             );
           },

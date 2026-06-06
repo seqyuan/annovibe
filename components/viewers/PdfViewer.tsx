@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback } from "react";
-import { DocumentToolbar } from "./DocumentToolbar";
+import { FileToolbarButton } from "@/components/FileViewerParts";
+import { DocumentCanvasStage } from "./DocumentCanvas";
+import { DocumentSurface } from "./DocumentSurface";
 
 // Dynamic import for pdfjs-dist to avoid SSR issues with canvas.
 // Use the legacy bundle because the modern PDF.js worker requires newer
@@ -132,75 +134,56 @@ export function PdfViewer({ arrayBuffer, fileName }: Props) {
   }, [zoom]);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden" }}>
-      <DocumentToolbar
-        fileName={fileName}
-        pageInfo={pageCount > 0 ? `Page ${currentPage} / ${pageCount}` : undefined}
-        zoom={zoom}
-        onZoomIn={() => setZoom((z) => Math.min(z + 0.25, 3))}
-        onZoomOut={() => setZoom((z) => Math.max(z - 0.25, 0.25))}
-        extra={
-          pageCount > 1 && (
-            <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-              <button
-                onClick={() => setCurrentPage((p) => Math.max(p - 1, 1))}
-                disabled={currentPage <= 1}
-                style={{ ...toolbarBtnStyle, opacity: currentPage <= 1 ? 0.4 : 1 }}
-              >
-                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
-                  <polyline points="6 2 3 5 6 8" />
-                </svg>
-              </button>
-              <span style={{ fontSize: 11, color: "var(--text-dim)", minWidth: 28, textAlign: "center" }}>
-                {currentPage}/{pageCount}
-              </span>
-              <button
-                onClick={() => setCurrentPage((p) => Math.min(p + 1, pageCount))}
-                disabled={currentPage >= pageCount}
-                style={{ ...toolbarBtnStyle, opacity: currentPage >= pageCount ? 0.4 : 1 }}
-              >
-                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
-                  <polyline points="4 2 7 5 4 8" />
-                </svg>
-              </button>
-            </div>
-          )
-        }
-      />
-      <div
-        style={{
-          flex: 1,
-          overflow: "auto",
-          background: "#525659",
-          display: "flex",
-          justifyContent: "center",
-          padding: 16,
-        }}
-      >
-        {loading && (
-          <div style={{ color: "#ccc", fontSize: 13, display: "flex", alignItems: "center", gap: 6, alignSelf: "flex-start", marginTop: 40 }}>
-            Loading PDF...
+    <DocumentSurface
+      fileName={fileName}
+      pageInfo={pageCount > 0 ? `Page ${currentPage} / ${pageCount}` : undefined}
+      zoom={zoom}
+      onZoomIn={() => setZoom((z) => Math.min(z + 0.25, 3))}
+      onZoomOut={() => setZoom((z) => Math.max(z - 0.25, 0.25))}
+      loading={loading}
+      loadingLabel="Loading PDF..."
+      error={error}
+      bodyStyle={{
+        background: "#525659",
+        display: "flex",
+        justifyContent: "center",
+        padding: 16,
+      }}
+      extra={
+        pageCount > 1 && (
+          <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+            <FileToolbarButton
+              onClick={() => setCurrentPage((p) => Math.max(p - 1, 1))}
+              title="Previous page"
+              disabled={currentPage <= 1}
+              style={{ width: 24, height: 24, padding: 0, lineHeight: 1 }}
+            >
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+                <polyline points="6 2 3 5 6 8" />
+              </svg>
+            </FileToolbarButton>
+            <span style={{ fontSize: 11, color: "var(--text-dim)", minWidth: 28, textAlign: "center" }}>
+              {currentPage}/{pageCount}
+            </span>
+            <FileToolbarButton
+              onClick={() => setCurrentPage((p) => Math.min(p + 1, pageCount))}
+              title="Next page"
+              disabled={currentPage >= pageCount}
+              style={{ width: 24, height: 24, padding: 0, lineHeight: 1 }}
+            >
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+                <polyline points="4 2 7 5 4 8" />
+              </svg>
+            </FileToolbarButton>
           </div>
-        )}
-        {error && (
-          <div style={{ color: "#f87171", fontSize: 13, alignSelf: "flex-start", marginTop: 40 }}>{error}</div>
-        )}
-        <div ref={containerRef} style={{ visibility: loading ? "hidden" : "visible" }} />
-      </div>
-    </div>
+        )
+      }
+    >
+      {!loading && !error && (
+        <DocumentCanvasStage style={{ minWidth: "100%" }}>
+          <div ref={containerRef} />
+        </DocumentCanvasStage>
+      )}
+    </DocumentSurface>
   );
 }
-
-const toolbarBtnStyle: React.CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  width: 24,
-  height: 24,
-  padding: 0,
-  background: "none",
-  border: "1px solid var(--border)",
-  borderRadius: 4,
-  color: "var(--text-muted)",
-  cursor: "pointer",
-};

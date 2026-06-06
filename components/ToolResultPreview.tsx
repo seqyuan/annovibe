@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { TerminalOutput } from "@/components/TerminalOutput";
 import { encodeFilePathForApi, getFileName, normalizeFilePathSlashes } from "@/lib/file-paths";
 import type { ImageContent } from "@/lib/types";
 
@@ -295,24 +296,14 @@ export function ToolResultPreview({
         </div>
       )}
       {hasText && (
-        <pre
-          style={{
-            margin: 0,
-            padding: "8px 10px",
-            color: isError ? "#f87171" : (isEmpty ? "var(--text-dim)" : "var(--text-muted)"),
-            fontSize: 12,
-            lineHeight: 1.5,
-            overflow: "auto",
-            maxHeight: 400,
-            background: "var(--bg)",
-            whiteSpace: "pre-wrap",
-            wordBreak: "break-all",
-            fontStyle: isEmpty ? "italic" : "normal",
-            opacity: isEmpty ? 0.6 : 1,
-          }}
-        >
-          {isEmpty ? "(no output)" : text}
-        </pre>
+        <TerminalOutput
+          text={isEmpty ? "(no output)" : text}
+          maxHeight={400}
+          collapsible
+          textColor={isError ? "#f87171" : (isEmpty ? "var(--text-dim)" : "var(--text-muted)")}
+          background="var(--bg)"
+          empty={isEmpty}
+        />
       )}
     </div>
   );

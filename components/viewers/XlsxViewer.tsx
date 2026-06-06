@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { DocumentToolbar } from "./DocumentToolbar";
+import { SegmentedToggle } from "@/components/FileViewerParts";
+import { DocumentSurface } from "./DocumentSurface";
 
 interface Props {
   arrayBuffer: ArrayBuffer;
@@ -75,69 +76,53 @@ export function XlsxViewer({ arrayBuffer, fileName }: Props) {
   }, [activeSheet, sheets]);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden" }}>
-      <DocumentToolbar
-        fileName={fileName}
-        extra={
-          sheets.length > 1 && (
-            <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
-              {sheets.map((s, i) => (
-                <button
-                  key={i}
-                  onClick={() => setActiveSheet(i)}
-                  style={{
-                    padding: "2px 10px",
-                    fontSize: 11,
-                    border: "1px solid var(--border)",
-                    borderBottom: i === activeSheet ? "2px solid var(--accent)" : "1px solid var(--border)",
-                    borderRadius: "4px 4px 0 0",
-                    background: i === activeSheet ? "var(--bg-selected)" : "none",
-                    color: i === activeSheet ? "var(--text)" : "var(--text-muted)",
-                    cursor: "pointer",
-                    fontWeight: i === activeSheet ? 600 : 400,
-                    transition: "background 0.12s",
-                  }}
-                  onMouseEnter={(e) => {
-                    if (i !== activeSheet) e.currentTarget.style.background = "var(--bg-hover)";
-                  }}
-                  onMouseLeave={(e) => {
-                    if (i !== activeSheet) e.currentTarget.style.background = "none";
-                  }}
-                >
-                  {s.name}
-                </button>
-              ))}
-            </div>
-          )
-        }
-      />
-      <div
-        style={{
-          flex: 1,
-          overflow: "auto",
-          background: "var(--bg-panel)",
-        }}
-      >
-        {loading && (
-          <div style={{ color: "var(--text-muted)", fontSize: 13, padding: "40px 16px", textAlign: "center" }}>
-            Loading spreadsheet...
+    <DocumentSurface
+      fileName={fileName}
+      loading={loading}
+      loadingLabel="Loading spreadsheet..."
+      error={error}
+      bodyStyle={{
+        background: "var(--bg-panel)",
+      }}
+      extra={
+        sheets.length > 1 && (
+          <div style={{ display: "flex", alignItems: "center", maxWidth: "min(520px, 48vw)" }}>
+            <SegmentedToggle
+              options={sheets.map((sheet, index) => ({
+                key: sheet.name,
+                label: (
+                  <span
+                    title={sheet.name}
+                    style={{
+                      display: "block",
+                      maxWidth: 120,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {sheet.name}
+                  </span>
+                ),
+                active: index === activeSheet,
+                onClick: () => setActiveSheet(index),
+              }))}
+            />
           </div>
-        )}
-        {error && (
-          <div style={{ color: "#f87171", fontSize: 13, padding: "40px 16px", textAlign: "center" }}>{error}</div>
-        )}
-        {!loading && !error && sheets.length > 0 && (
-          <div
-            ref={tableRef}
-            style={{
-              padding: "0 16px 16px",
-              overflow: frozen ? "auto" : "visible",
-            }}
-            dangerouslySetInnerHTML={{ __html: sheets[activeSheet]?.html ?? "" }}
-            className="xlsx-preview"
-          />
-        )}
-      </div>
-    </div>
+        )
+      }
+    >
+      {!loading && !error && sheets.length > 0 && (
+        <div
+          ref={tableRef}
+          style={{
+            padding: "0 16px 16px",
+            overflow: frozen ? "auto" : "visible",
+          }}
+          dangerouslySetInnerHTML={{ __html: sheets[activeSheet]?.html ?? "" }}
+          className="xlsx-preview"
+        />
+      )}
+    </DocumentSurface>
   );
 }

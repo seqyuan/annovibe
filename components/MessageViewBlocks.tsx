@@ -1,0 +1,282 @@
+"use client";
+
+import { useMemo } from "react";
+import { MarkdownRenderer } from "@/components/MarkdownRenderer";
+import { SurfaceShimmer } from "@/components/Shimmer";
+import { Thinking } from "@/components/ThinkingPanel";
+import { ToolCall } from "@/components/ToolCallPanel";
+import { deriveToolStatus, getToolStatusColor } from "@/components/ToolStatusBadge";
+import {
+  extractLocalImagePreviewPaths,
+  ImagePreviewGrid,
+  LocalImagePathPreviewGrid,
+} from "@/components/ToolResultPreview";
+import { WidgetRenderer } from "@/components/WidgetRenderer";
+import { hasReportUpdateFence, stripReportUpdateFences } from "@/lib/report-update-parser";
+import { hasWidgetFence, parseShowWidgets } from "@/lib/widget-utils";
+import type {
+  AssistantContentBlock,
+  TextContent,
+  ThinkingContent,
+  ToolCallContent,
+  ToolResultMessage,
+} from "@/lib/types";
+
+interface AssistantBlockViewProps {
+  block: AssistantContentBlock;
+  toolResults?: Map<string, ToolResultMessage>;
+  isStreaming?: boolean;
+  streamingDuration?: number;
+  toolCallDurations?: Map<string, number>;
+  onSendMessage?: (content: string) => void;
+  renderVisualCodeBlocks?: boolean;
+  cwd?: string;
+}
+
+export function AssistantBlockView({
+  block,
+  toolResults,
+  isStreaming,
+  streamingDuration,
+  toolCallDurations,
+  onSendMessage,
+  renderVisualCodeBlocks,
+  cwd,
+}: AssistantBlockViewProps) {
+  if (block.type === "text") {
+    return (
+      <TextBlock
+        block={block}
+        isStreaming={isStreaming}
+        onSendMessage={onSendMessage}
+        renderVisualCodeBlocks={renderVisualCodeBlocks}
+        cwd={cwd}
+      />
+    );
+  }
+
+  if (block.type === "image") {
+    return <ImagePreviewGrid images={[block]} />;
+  }
+
+  if (block.type === "thinking") {
+    return <ThinkingBlock block={block} duration={streamingDuration} isStreaming={isStreaming} />;
+  }
+
+  const result = toolResults?.get(block.toolCallId);
+  const duration = toolCallDurations?.get(block.toolCallId);
+  return (
+    <ToolCallBlock
+      block={block}
+      result={result}
+      duration={duration}
+      isStreaming={isStreaming}
+      cwd={cwd}
+    />
+  );
+}
+
+function TextBlock({
+  block,
+  isStreaming,
+  onSendMessage,
+  renderVisualCodeBlocks,
+  cwd,
+}: {
+  block: TextContent;
+  isStreaming?: boolean;
+  onSendMessage?: (content: string) => void;
+  renderVisualCodeBlocks?: boolean;
+  cwd?: string;
+}) {
+  const displayText = stripReportUpdateFences(block.text);
+  const segments = parseShowWidgets(displayText);
+  const hasWidgets = segments.some((segment) => segment.type === "widget");
+  const hasReportUpdate = hasReportUpdateFence(block.text);
+
+  if (!hasWidgets) {
+    if (hasReportUpdate && !displayText.trim()) {
+      return <ReportUpdatePlaceholder isStreaming={isStreaming} />;
+    }
+
+    if (isStreaming && hasWidgetFence(displayText)) {
+      const text = segments
+        .filter((segment) => segment.type === "text")
+        .map((segment) => segment.content)
+        .join("\n\n");
+
+      return (
+        <>
+          {text && (
+            <TextBlockMarkdown
+              text={text}
+              isStreaming={isStreaming}
+              onSendMessage={onSendMessage}
+              renderVisualCodeBlocks={renderVisualCodeBlocks}
+              cwd={cwd}
+            />
+          )}
+          <WidgetLoadingPlaceholder />
+        </>
+      );
+    }
+
+    return (
+      <TextBlockMarkdown
+        text={displayText}
+        isStreaming={isStreaming}
+        onSendMessage={onSendMessage}
+        renderVisualCodeBlocks={renderVisualCodeBlocks}
+        cwd={cwd}
+      />
+    );
+  }
+
+  return (
+    <>
+      {segments.map((segment, index) =>
+        segment.type === "text" ? (
+          <TextBlockMarkdown
+            key={index}
+            text={segment.content}
+            isStreaming={isStreaming}
+            onSendMessage={onSendMessage}
+            renderVisualCodeBlocks={renderVisualCodeBlocks}
+            cwd={cwd}
+          />
+        ) : (
+          <WidgetRenderer
+            key={index}
+            code={segment.code}
+            isStreaming={!!segment.partial}
+            title={segment.title}
+            showOverlay={segment.showOverlay}
+            onSendMessage={onSendMessage}
+          />
+        ),
+      )}
+    </>
+  );
+}
+
+function ReportUpdatePlaceholder({ isStreaming }: { isStreaming?: boolean }) {
+  return (
+    <div
+      style={{
+        border: "1px solid var(--border)",
+        borderRadius: 6,
+        padding: "8px 10px",
+        background: "var(--bg-panel)",
+        color: "var(--text-muted)",
+        fontSize: 12,
+      }}
+    >
+      {isStreaming ? "Updating analysis report..." : "Analysis report updated"}
+    </div>
+  );
+}
+
+function TextBlockMarkdown({
+  text,
+  isStreaming,
+  onSendMessage,
+  renderVisualCodeBlocks,
+  cwd,
+}: {
+  text: string;
+  isStreaming?: boolean;
+  onSendMessage?: (content: string) => void;
+  renderVisualCodeBlocks?: boolean;
+  cwd?: string;
+}) {
+  const imagePaths = useMemo(() => extractLocalImagePreviewPaths(text, cwd), [cwd, text]);
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: imagePaths.length > 0 ? 8 : 0 }}>
+      <MarkdownRenderer
+        content={text}
+        onWidgetSendMessage={onSendMessage}
+        renderVisualCodeBlocks={renderVisualCodeBlocks}
+        isStreaming={isStreaming}
+        renderer="streamdown"
+      />
+      {imagePaths.length > 0 && <LocalImagePathPreviewGrid imagePaths={imagePaths} />}
+    </div>
+  );
+}
+
+function WidgetLoadingPlaceholder() {
+  return <SurfaceShimmer height={88} style={{ border: "1px solid var(--border)" }} />;
+}
+
+function ThinkingBlock({
+  block,
+  duration,
+  isStreaming,
+}: {
+  block: ThinkingContent;
+  duration?: number;
+  isStreaming?: boolean;
+}) {
+  return (
+    <Thinking
+      content={block.thinking}
+      durationLabel={duration !== undefined ? `${duration}s` : null}
+      isStreaming={isStreaming}
+      buttonStyle={{
+        width: "100%",
+        padding: "6px 10px",
+        fontSize: 12,
+      }}
+      containerStyle={{ fontSize: 13 }}
+      contentStyle={{ background: "var(--bg-panel)" }}
+    />
+  );
+}
+
+function ToolCallBlock({
+  block,
+  result,
+  duration,
+  isStreaming,
+  cwd,
+}: {
+  block: ToolCallContent;
+  result?: ToolResultMessage;
+  duration?: number;
+  isStreaming?: boolean;
+  cwd?: string;
+}) {
+  const status = deriveToolStatus(result, isStreaming);
+  const statusColor = getToolStatusColor(status);
+
+  return (
+    <ToolCall
+      tool={block}
+      result={result}
+      status={status}
+      durationLabel={duration !== undefined ? `${duration}s` : null}
+      cwd={cwd}
+      titleStyle={{ color: statusColor }}
+      collapsedPreviewBackground={`color-mix(in srgb, ${statusColor} 5%, transparent)`}
+      buttonStyle={{
+        display: "flex",
+        alignItems: "center",
+        gap: 7,
+        width: "100%",
+        padding: "6px 10px",
+        background: "none",
+        border: "none",
+        color: "var(--text-muted)",
+        cursor: "pointer",
+        fontSize: 12,
+        textAlign: "left",
+        minWidth: 0,
+      }}
+      containerStyle={{
+        border: `1px solid color-mix(in srgb, ${statusColor} 38%, transparent)`,
+        background: `color-mix(in srgb, ${statusColor} 8%, transparent)`,
+      }}
+    />
+  );
+}

@@ -1,0 +1,553 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { CodeMirrorEditor } from "@/components/CodeMirrorEditor";
+import { DataTableViewer } from "@/components/DataTableViewer";
+import { FileCodeSurface } from "@/components/FileCodeSurface";
+import {
+  FileDiffView,
+  FileToolbarButton,
+  FileViewerBody,
+  FileViewerEmptyState,
+  FileViewerRoot,
+  FileStatusBar,
+  LiveIndicator,
+  SegmentedToggle,
+  formatFileSize,
+} from "@/components/FileViewerParts";
+import { MarkdownRenderer } from "@/components/MarkdownRenderer";
+import { useTheme } from "@/hooks/useTheme";
+import { encodeFilePathForApi, getFileName, getRelativeFilePath } from "@/lib/file-paths";
+
+interface Props {
+  filePath: string;
+  cwd?: string;
+  onOpenFile?: (filePath: string, fileName: string) => void;
+}
+
+interface FileData {
+  content: string;
+  language: string;
+  size: number;
+  mtime?: string;
+}
+
+type DiffLine =
+  | { type: "unchanged"; text: string; lineNo: number }
+  | { type: "removed"; text: string; lineNo: number }
+  | { type: "added"; text: string; lineNo: number };
+
+function getTableDelimiter(filePath: string): "," | "\t" | null {
+  const base = getFileName(filePath);
+  const ext = base.toLowerCase().split(".").pop() ?? "";
+  if (ext === "csv") return ",";
+  if (ext === "tsv") return "\t";
+  return null;
+}
+
+function diffLines(oldLines: string[], newLines: string[]): DiffLine[] {
+  const m = oldLines.length;
+  const n = newLines.length;
+  const max = m + n;
+  const v: number[] = new Array(2 * max + 1).fill(0);
+  const trace: number[][] = [];
+
+  for (let d = 0; d <= max; d++) {
+    trace.push([...v]);
+    for (let k = -d; k <= d; k += 2) {
+      let x: number;
+      if (k === -d || (k !== d && v[k - 1 + max] < v[k + 1 + max])) {
+        x = v[k + 1 + max];
+      } else {
+        x = v[k - 1 + max] + 1;
+      }
+      let y = x - k;
+      while (x < m && y < n && oldLines[x] === newLines[y]) {
+        x++;
+        y++;
+      }
+      v[k + max] = x;
+      if (x >= m && y >= n) {
+        const result: DiffLine[] = [];
+        let cx = m;
+        let cy = n;
+        for (let dd = d; dd > 0; dd--) {
+          const pv = trace[dd - 1];
+          const pk = cx - cy;
+          let prevK: number;
+          if (pk === -dd || (pk !== dd && pv[pk - 1 + max] < pv[pk + 1 + max])) {
+            prevK = pk + 1;
+          } else {
+            prevK = pk - 1;
+          }
+          const prevX = pv[prevK + max];
+          const prevY = prevX - prevK;
+          while (cx > prevX && cy > prevY) {
+            cx--;
+            cy--;
+            result.unshift({ type: "unchanged", text: oldLines[cx], lineNo: cx + 1 });
+          }
+          if (dd > 0) {
+            if (cx > prevX) {
+              cx--;
+              result.unshift({ type: "removed", text: oldLines[cx], lineNo: cx + 1 });
+            } else {
+              cy--;
+              result.unshift({ type: "added", text: newLines[cy], lineNo: cy + 1 });
+            }
+          }
+        }
+        while (cx > 0 && cy > 0) {
+          cx--;
+          cy--;
+          result.unshift({ type: "unchanged", text: oldLines[cx], lineNo: cx + 1 });
+        }
+        return result;
+      }
+    }
+  }
+
+  return [
+    ...oldLines.map((text, index) => ({ type: "removed" as const, text, lineNo: index + 1 })),
+    ...newLines.map((text, index) => ({ type: "added" as const, text, lineNo: index + 1 })),
+  ];
+}
+
+function DiffView({ oldContent, newContent, language }: { oldContent: string; newContent: string; language: string }) {
+  void language;
+  const oldLines = oldContent.split("\n");
+  const newLines = newContent.split("\n");
+  const diff = diffLines(oldLines, newLines);
+  return <FileDiffView diff={diff} />;
+}
+
+export function TextFileViewer({ filePath, cwd, onOpenFile }: Props) {
+  const { isDark } = useTheme();
+  const [data, setData] = useState<FileData | null>(null);
+  const [prevContent, setPrevContent] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [previewMode, setPreviewMode] = useState(false);
+  const [viewMode, setViewMode] = useState<"source" | "diff">("source");
+  const [wrapLines, setWrapLines] = useState(false);
+  const [watching, setWatching] = useState(false);
+  const [changeCount, setChangeCount] = useState(0);
+  const [editing, setEditing] = useState(false);
+  const [editedContent, setEditedContent] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [externalChangeWhileEditing, setExternalChangeWhileEditing] = useState(false);
+  const [saveConflict, setSaveConflict] = useState(false);
+  const [editBaseMtime, setEditBaseMtime] = useState<string | null>(null);
+  const esRef = useRef<EventSource | null>(null);
+  const editingRef = useRef(false);
+  editingRef.current = editing;
+
+  const fetchContent = useCallback((nextFilePath: string, isRefresh = false) => {
+    const encoded = encodeFilePathForApi(nextFilePath);
+    return fetch(`/api/files/${encoded}?type=read`)
+      .then((response) => response.json())
+      .then((nextData: FileData & { error?: string }) => {
+        if (nextData.error) {
+          setError(nextData.error);
+          return null;
+        }
+        if (isRefresh) {
+          setData((prev) => {
+            if (prev) setPrevContent(prev.content);
+            return nextData;
+          });
+          setChangeCount((count) => count + 1);
+        } else {
+          setData(nextData);
+        }
+        setError(null);
+        return nextData;
+      })
+      .catch((fetchError) => {
+        setError(String(fetchError));
+        return null;
+      });
+  }, []);
+
+  useEffect(() => {
+    setLoading(true);
+    setError(null);
+    setData(null);
+    setPrevContent(null);
+    setPreviewMode(false);
+    setViewMode("source");
+    setWrapLines(false);
+    setChangeCount(0);
+    setWatching(false);
+
+    if (esRef.current) {
+      esRef.current.close();
+      esRef.current = null;
+    }
+
+    fetchContent(filePath)
+      .then((nextData) => {
+        if (nextData?.language === "markdown" || getTableDelimiter(filePath)) {
+          setPreviewMode(true);
+        }
+      })
+      .finally(() => setLoading(false));
+
+    const encoded = encodeFilePathForApi(filePath);
+    const es = new EventSource(`/api/files/${encoded}?type=watch`);
+    esRef.current = es;
+
+    es.addEventListener("connected", () => {
+      setWatching(true);
+    });
+
+    es.addEventListener("change", () => {
+      if (editingRef.current) {
+        setExternalChangeWhileEditing(true);
+      } else {
+        fetchContent(filePath, true);
+      }
+    });
+
+    es.addEventListener("error", () => {
+      setWatching(false);
+    });
+
+    es.onerror = () => {
+      setWatching(false);
+    };
+
+    return () => {
+      es.close();
+      esRef.current = null;
+    };
+  }, [filePath, fetchContent]);
+
+  const handleStartEdit = useCallback(() => {
+    if (!data) return;
+    setEditing(true);
+    setEditedContent(data.content);
+    setEditBaseMtime(data.mtime ?? null);
+    setSaveConflict(false);
+    setSaveError(null);
+    setExternalChangeWhileEditing(false);
+    setPreviewMode(false);
+    setViewMode("source");
+  }, [data]);
+
+  const handleSave = useCallback(async (force = false) => {
+    const encoded = encodeFilePathForApi(filePath);
+    setSaving(true);
+    setSaveConflict(false);
+    setSaveError(null);
+    try {
+      const response = await fetch(`/api/files/${encoded}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          content: editedContent,
+          ...(force || !editBaseMtime ? {} : { baseMtime: editBaseMtime }),
+        }),
+      });
+      if (response.status === 409) {
+        const body = await response.json().catch(() => ({ error: "File changed on disk since it was opened" }));
+        setSaveConflict(true);
+        setExternalChangeWhileEditing(true);
+        throw new Error((body as { error?: string }).error ?? "File changed on disk since it was opened");
+      }
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({ error: String(response.status) }));
+        throw new Error((body as { error?: string }).error ?? `HTTP ${response.status}`);
+      }
+      const refreshed = await fetchContent(filePath, true);
+      setEditBaseMtime(refreshed?.mtime ?? null);
+      setEditing(false);
+      setExternalChangeWhileEditing(false);
+      setSaveConflict(false);
+    } catch (saveErr) {
+      setSaveError(saveErr instanceof Error ? saveErr.message : String(saveErr));
+    } finally {
+      setSaving(false);
+    }
+  }, [editBaseMtime, editedContent, fetchContent, filePath]);
+
+  const handleCancelEdit = useCallback(() => {
+    setEditing(false);
+    setExternalChangeWhileEditing(false);
+    setSaveConflict(false);
+    setSaveError(null);
+    setEditBaseMtime(null);
+  }, []);
+
+  const handleAcceptExternalChange = useCallback(async () => {
+    const fresh = await fetchContent(filePath, true);
+    if (!fresh) return;
+    setEditedContent(fresh.content);
+    setEditBaseMtime(fresh.mtime ?? null);
+    setExternalChangeWhileEditing(false);
+    setSaveConflict(false);
+    setSaveError(null);
+    setError(null);
+  }, [fetchContent, filePath]);
+
+  if (loading) {
+    return (
+      <FileViewerEmptyState>Loading...</FileViewerEmptyState>
+    );
+  }
+
+  if (error) {
+    return (
+      <FileViewerEmptyState tone="error">{error}</FileViewerEmptyState>
+    );
+  }
+
+  if (!data) return null;
+
+  const isHtml = data.language === "html";
+  const isMarkdown = data.language === "markdown";
+  const tableDelimiter = getTableDelimiter(filePath);
+  const isTable = tableDelimiter !== null;
+  const lines = data.content.split("\n");
+  const hasDiff = prevContent !== null && prevContent !== data.content;
+
+  return (
+    <FileViewerRoot>
+      <FileStatusBar
+        pathLabel={getRelativeFilePath(filePath, cwd)}
+        title={filePath}
+        trailing={(
+          <>
+            <span>{data.language}</span>
+            {viewMode === "source" && <span>{lines.length} lines</span>}
+            <span>{formatFileSize(data.size)}</span>
+            <LiveIndicator watching={watching} />
+
+            {!editing ? (
+              <FileToolbarButton
+                onClick={handleStartEdit}
+                title="Edit file"
+                style={{ fontWeight: 600 }}
+              >
+                Edit
+              </FileToolbarButton>
+            ) : (
+              <>
+                {(externalChangeWhileEditing || saveConflict || saveError) && (
+                  <span
+                    title="File changed on disk while editing"
+                    style={{
+                      padding: "2px 8px",
+                      fontSize: 11,
+                      background: "rgba(234,179,8,0.1)",
+                      color: "#b8860b",
+                      border: "1px solid rgba(234,179,8,0.3)",
+                      borderRadius: 5,
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 4,
+                    }}
+                  >
+                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <circle cx="12" cy="12" r="10" />
+                      <line x1="12" y1="8" x2="12" y2="12" />
+                      <line x1="12" y1="16" x2="12.01" y2="16" />
+                    </svg>
+                    {saveError ?? "External change"}
+                    {(externalChangeWhileEditing || saveConflict) && (
+                      <FileToolbarButton
+                        onClick={handleAcceptExternalChange}
+                        style={{
+                          marginLeft: 4,
+                          fontSize: 10,
+                          background: "rgba(234,179,8,0.2)",
+                          color: "#b8860b",
+                          border: "1px solid rgba(234,179,8,0.3)",
+                          borderRadius: 3,
+                          fontWeight: 600,
+                        }}
+                      >
+                        Reload
+                      </FileToolbarButton>
+                    )}
+                    {saveConflict && (
+                      <FileToolbarButton
+                        onClick={() => void handleSave(true)}
+                        disabled={saving}
+                        emphasis="danger"
+                        style={{
+                          marginLeft: 4,
+                          fontSize: 10,
+                          borderRadius: 3,
+                          fontWeight: 600,
+                        }}
+                      >
+                        Overwrite
+                      </FileToolbarButton>
+                    )}
+                  </span>
+                )}
+                <FileToolbarButton
+                  onClick={() => void handleSave()}
+                  disabled={saving}
+                  title="Save file (Ctrl+S)"
+                  emphasis="primary"
+                  style={{ fontWeight: 600 }}
+                >
+                  {saving ? "Saving…" : "Save"}
+                </FileToolbarButton>
+                <FileToolbarButton
+                  onClick={handleCancelEdit}
+                  title="Cancel editing"
+                  emphasis="danger"
+                  style={{ fontWeight: 600 }}
+                >
+                  Cancel
+                </FileToolbarButton>
+              </>
+            )}
+
+            {hasDiff && (
+              <SegmentedToggle
+                options={[
+                  {
+                    key: "source",
+                    label: "Source",
+                    active: viewMode === "source",
+                    onClick: () => setViewMode("source"),
+                  },
+                  {
+                    key: "diff",
+                    label: <>Diff {changeCount > 0 && <span style={{ color: "#4ade80", marginLeft: 2 }}>+{changeCount}</span>}</>,
+                    active: viewMode === "diff",
+                    onClick: () => setViewMode("diff"),
+                  },
+                ]}
+              />
+            )}
+
+            {viewMode === "source" && !previewMode && (
+              <FileToolbarButton
+                onClick={() => setWrapLines((value) => !value)}
+                title={wrapLines ? "Disable word wrap" : "Enable word wrap"}
+                active={wrapLines}
+              >
+                wrap
+              </FileToolbarButton>
+            )}
+
+            {isHtml && viewMode === "source" && (
+              <SegmentedToggle
+                options={[
+                  {
+                    key: "code",
+                    label: "Code",
+                    active: !previewMode,
+                    onClick: () => setPreviewMode(false),
+                  },
+                  {
+                    key: "preview",
+                    label: "Preview",
+                    active: previewMode,
+                    onClick: () => setPreviewMode(true),
+                  },
+                ]}
+              />
+            )}
+
+            {isMarkdown && viewMode === "source" && (
+              <SegmentedToggle
+                options={[
+                  {
+                    key: "preview",
+                    label: "Preview",
+                    active: previewMode,
+                    onClick: () => setPreviewMode(true),
+                  },
+                  {
+                    key: "raw",
+                    label: editing ? "Edit" : "Raw",
+                    active: !previewMode,
+                    onClick: () => setPreviewMode(false),
+                  },
+                ]}
+              />
+            )}
+
+            {isTable && viewMode === "source" && (
+              <SegmentedToggle
+                options={[
+                  {
+                    key: "table",
+                    label: "Table",
+                    active: previewMode,
+                    onClick: () => setPreviewMode(true),
+                  },
+                  {
+                    key: "raw",
+                    label: "Raw",
+                    active: !previewMode,
+                    onClick: () => setPreviewMode(false),
+                  },
+                ]}
+              />
+            )}
+          </>
+        )}
+      />
+
+      <FileViewerBody>
+        {editing && !(isMarkdown && previewMode) ? (
+          <CodeMirrorEditor
+            initialContent={editedContent}
+            language={data.language}
+            isDark={isDark}
+            onChange={setEditedContent}
+            onSave={() => void handleSave()}
+          />
+        ) : editing && isMarkdown && previewMode ? (
+          <MarkdownRenderer
+            content={editedContent}
+            className="markdown-body markdown-file-preview"
+            codeBlockVariant="file"
+            baseFilePath={filePath}
+            onOpenLocalFile={onOpenFile}
+            style={{ padding: "28px 36px", maxWidth: 920, margin: "0 auto" }}
+          />
+        ) : viewMode === "diff" && hasDiff ? (
+          <DiffView oldContent={prevContent!} newContent={data.content} language={data.language} />
+        ) : isHtml && previewMode ? (
+          <iframe
+            srcDoc={data.content}
+            sandbox="allow-scripts"
+            style={{ width: "100%", height: "100%", border: "none", background: "var(--bg)" }}
+            title="HTML preview"
+          />
+        ) : isMarkdown && previewMode ? (
+          <MarkdownRenderer
+            content={data.content}
+            className="markdown-body markdown-file-preview"
+            codeBlockVariant="file"
+            baseFilePath={filePath}
+            onOpenLocalFile={onOpenFile}
+            style={{ padding: "28px 36px", maxWidth: 920, margin: "0 auto" }}
+          />
+        ) : isTable && previewMode && tableDelimiter ? (
+          <DataTableViewer
+            content={data.content}
+            delimiter={tableDelimiter}
+            fileName={getFileName(filePath)}
+          />
+        ) : (
+          <FileCodeSurface
+            code={data.content}
+            language={data.language}
+            isDark={isDark}
+            wrapLines={wrapLines}
+          />
+        )}
+      </FileViewerBody>
+    </FileViewerRoot>
+  );
+}

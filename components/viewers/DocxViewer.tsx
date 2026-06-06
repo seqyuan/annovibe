@@ -1,7 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { DocumentToolbar } from "./DocumentToolbar";
+import {
+  DocumentCanvasCard,
+  DocumentCanvasStage,
+} from "./DocumentCanvas";
+import { DocumentSurface } from "./DocumentSurface";
 
 interface Props {
   arrayBuffer: ArrayBuffer;
@@ -61,37 +65,34 @@ export function DocxViewer({ arrayBuffer, fileName }: Props) {
   }, [arrayBuffer]);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden" }}>
-      <DocumentToolbar fileName={fileName} />
-      <div
-        style={{
-          flex: 1,
-          overflow: "auto",
-          background: "#e8e8e8",
-          padding: "24px 0",
-        }}
-      >
-        {loading && (
-          <div style={{ color: "var(--text-muted)", fontSize: 13, padding: "40px 16px", textAlign: "center" }}>
-            Loading document...
-          </div>
-        )}
-        {error && (
-          <div style={{ color: "#f87171", fontSize: 13, padding: "40px 16px", textAlign: "center" }}>{error}</div>
-        )}
-        <div
-          ref={containerRef}
-          style={{
-            maxWidth: 816,
-            margin: "0 auto",
-            background: "#fff",
-            boxShadow: "0 1px 4px rgba(0,0,0,0.12)",
-            minHeight: 100,
-            visibility: loading ? "hidden" : "visible",
-          }}
-          className="docx-preview-container"
-        />
-      </div>
-    </div>
+    <DocumentSurface
+      fileName={fileName}
+      loading={loading}
+      loadingLabel="Loading document..."
+      error={error}
+      bodyStyle={{
+        background: "#e8e8e8",
+        padding: "24px 0",
+      }}
+    >
+      {!loading && !error && (
+        <DocumentCanvasStage>
+          <DocumentCanvasCard
+            style={{
+              width: "100%",
+              maxWidth: 816,
+              minHeight: 100,
+              visibility: loading ? "hidden" : "visible",
+              boxShadow: "0 1px 4px rgba(0,0,0,0.12)",
+            }}
+          >
+            <div
+              ref={containerRef}
+              className="docx-preview-container"
+            />
+          </DocumentCanvasCard>
+        </DocumentCanvasStage>
+      )}
+    </DocumentSurface>
   );
 }

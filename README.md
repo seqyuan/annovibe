@@ -69,6 +69,25 @@ npm install
 npm run dev   # 端口 30141
 ```
 
+- 日常开发不要运行 `npm run build` 或 `next build`；这只用于发布前验证。
+- `npm run dev` 使用开发态 `.next`，此时 `npm run pack:check` 失败是预期行为，因为它要求生产构建产物。
+
+## 发布校验
+
+发布前执行：
+
+```bash
+npm run build
+npm run pack:check
+npm pack --dry-run --json --ignore-scripts
+```
+
+- npm 包只发布最小运行集：生产 `.next`、`bin/`、默认 markdown、`public/`、`next.config.ts`、`package.json`。
+- 不发布 `app/`、`components/`、`hooks/`、`docs/`、`scripts/`、`node_modules`、dev `.next`、source map、trace 文件。
+- 前端构建期依赖保持在 `devDependencies`，运行时 `dependencies` 只保留安装后真正需要的包。
+
+更完整说明见 [docs/release-package-guardrails.md](docs/release-package-guardrails.md)。
+
 ## 项目结构
 
 ```

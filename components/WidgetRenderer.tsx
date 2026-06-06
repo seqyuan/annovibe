@@ -58,11 +58,17 @@ export function WidgetRenderer({ code, isStreaming, title, showOverlay, onSendMe
   const hasReceivedFirstHeight = useRef((heightCache.get(getHeightCacheKey(code)) ?? 0) > 0);
   const heightLockedRef = useRef(false);
   const initialIsDarkRef = useRef(isDark);
+  const [srcdoc, setSrcdoc] = useState(() =>
+    buildReceiverSrcdoc(getWidgetIframeStyleBlock({}), initialIsDarkRef.current),
+  );
 
   const hasCDN = useMemo(() => CDN_PATTERN.test(code), [code]);
-  const srcdoc = useMemo(() => {
-    const vars = typeof document === "undefined" ? {} : resolveWidgetThemeVars();
-    return buildReceiverSrcdoc(getWidgetIframeStyleBlock(vars), initialIsDarkRef.current);
+
+  useEffect(() => {
+    setSrcdoc(buildReceiverSrcdoc(
+      getWidgetIframeStyleBlock(resolveWidgetThemeVars()),
+      initialIsDarkRef.current,
+    ));
   }, []);
 
   // postMessage handler
@@ -372,6 +378,7 @@ export function WidgetRenderer({ code, isStreaming, title, showOverlay, onSendMe
         )}
         <div style={{ display: "flex", alignItems: "center", gap: 4, marginLeft: actionStatus ? 0 : "auto", flexShrink: 0 }}>
           <button
+            type="button"
             onClick={copyShowWidgetSource}
             title="Copy show-widget source"
             aria-label="Copy show-widget source"
@@ -383,6 +390,7 @@ export function WidgetRenderer({ code, isStreaming, title, showOverlay, onSendMe
             </svg>
           </button>
           <button
+            type="button"
             onClick={copyWidgetHtml}
             title="Copy widget HTML/SVG"
             aria-label="Copy widget HTML/SVG"
@@ -394,6 +402,7 @@ export function WidgetRenderer({ code, isStreaming, title, showOverlay, onSendMe
             </svg>
           </button>
           <button
+            type="button"
             onClick={exportPng}
             disabled={isStreaming || isExporting}
             title={isStreaming ? "PNG export is available after streaming finishes" : "Export widget as PNG"}
@@ -414,6 +423,7 @@ export function WidgetRenderer({ code, isStreaming, title, showOverlay, onSendMe
             )}
           </button>
           <button
+            type="button"
             onClick={() => setIsFullscreen((v) => !v)}
             title={isFullscreen ? "Exit full screen" : "View full screen"}
             aria-label={isFullscreen ? "Exit full screen" : "View full screen"}
@@ -436,8 +446,10 @@ export function WidgetRenderer({ code, isStreaming, title, showOverlay, onSendMe
             )}
           </button>
           <button
+            type="button"
             onClick={() => setShowCode((v) => !v)}
             title={showCode ? "Show widget preview" : "Show widget code"}
+            aria-pressed={showCode}
             style={codeButtonStyle}
           >
             {showCode ? "Preview" : "Code"}

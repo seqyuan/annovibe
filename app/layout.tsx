@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { Noto_Sans_Mono } from "next/font/google";
+import Script from "next/script";
 import "./globals.css";
+import "katex/dist/katex.min.css";
 
 const notoSansMono = Noto_Sans_Mono({
   subsets: ["latin", "cyrillic"],
@@ -25,11 +27,9 @@ export default function RootLayout({
   return (
     <html lang="en" className={notoSansMono.variable} suppressHydrationWarning>
       <head>
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `(function(){try{var t=localStorage.getItem("pi-theme");if(t==="dark")document.documentElement.classList.add("dark")}catch(e){}})();`,
-          }}
-        />
+        <Script id="theme-init" strategy="beforeInteractive">
+          {`(function(){try{var t=localStorage.getItem("pi-theme");if(t==="dark")document.documentElement.classList.add("dark")}catch(e){}})();`}
+        </Script>
       </head>
       <body style={{ height: "100dvh", display: "flex", flexDirection: "column" }}>
         {children}

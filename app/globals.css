@@ -1,5 +1,11 @@
 @import "tailwindcss";
 
+@source "../node_modules/streamdown/dist/*.js";
+@source "../node_modules/@streamdown/code/dist/*.js";
+@source "../node_modules/@streamdown/cjk/dist/*.js";
+@source "../node_modules/@streamdown/math/dist/*.js";
+@source "../node_modules/@streamdown/mermaid/dist/*.js";
+
 @theme {
   --color-bg: var(--bg);
   --color-bg-panel: var(--bg-panel);
@@ -33,6 +39,17 @@
   --assistant-bg: #ffffff;
   --tool-bg: #f9fafb;
   --bg-subtle: rgba(0,0,0,0.03);
+  --background: var(--bg);
+  --foreground: var(--text);
+  --card: var(--bg-panel);
+  --card-foreground: var(--text);
+  --muted: var(--bg-hover);
+  --muted-foreground: var(--text-muted);
+  --border: #e0e0e0;
+  --input: var(--border);
+  --primary: var(--accent);
+  --primary-foreground: #ffffff;
+  --radius: 0.375rem;
 }
 
 html.dark {
@@ -50,6 +67,15 @@ html.dark {
   --assistant-bg: #1a1a1a;
   --tool-bg: #1f2937;
   --bg-subtle: rgba(255,255,255,0.04);
+  --background: var(--bg);
+  --foreground: var(--text);
+  --card: var(--bg-panel);
+  --card-foreground: var(--text);
+  --muted: var(--bg-hover);
+  --muted-foreground: var(--text-muted);
+  --input: var(--border);
+  --primary: var(--accent);
+  --primary-foreground: #0f172a;
 }
 
 /* Theme toggle: circular wipe via View Transitions API.
@@ -224,13 +250,14 @@ pre, code {
   to { background-position: -200% 0; }
 }
 
-.process-running-text {
-  background: linear-gradient(90deg, var(--text-dim) 0%, var(--text-muted) 50%, var(--text-dim) 100%);
-  background-size: 200% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: widget-shimmer 1.5s ease-in-out infinite;
+@keyframes text-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+
+@keyframes surface-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
 }
 
 /* File viewer markdown preview — document reading surface */

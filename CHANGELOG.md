@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.8.31 - 2026-06-06
+
+### Added
+
+- Expanded compound component coverage across message, process, file, and document UI surfaces, including shared disclosure, canvas, outline, toolbar, and code/file shells.
+- Added generative UI smoke fixtures and assertions that verify shared compounds render and expand independently.
+- Added npm package release guardrails with `pack:check`, stricter publish-content validation, and a source-minimized release policy.
+
+### Changed
+
+- Moved build-only frontend packages to `devDependencies` so published runtime installs stay smaller and cleaner.
+- Documented release/package validation steps in the README and release guardrails notes.
+
+### Fixed
+
+- Stabilized `MessageView` timestamps and smoke fixtures to avoid SSR/client hydration mismatches.
+- Replaced the root layout inline script with `next/script` to remove script-render warnings during hydration.
+- Made Shiki smoke validation wait for real async highlighting completion instead of relying on fixed timing.
+
 ## 0.8.30 - 2026-06-05
 
 ### Added
@@ -7,6 +26,11 @@
 - Added a CodePilot-style Process Panel in the center chat that folds assistant thinking and tool exploration into one compact timeline.
 - Added status-aware tool rows with inline SVG icons, running/success/error/unknown states, long-name truncation, detail expansion, and grouped context-gathering tools.
 - Added shared tool result preview rendering so tool details can reuse text, image, and local-path preview behavior.
+- Added npm package release guardrails with `pack:check`, stricter publish-content validation, and a source-minimized release policy.
+
+### Changed
+
+- Moved build-only frontend packages to `devDependencies` so published runtime installs stay smaller and cleaner.
 
 ### Fixed
 
