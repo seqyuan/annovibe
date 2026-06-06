@@ -278,19 +278,30 @@ export function renameProject(cwdInput: string, nameInput: string): void {
 }
 
 export function removeProject(cwdInput: string): void {
+  setProjectHidden(cwdInput, true);
+}
+
+export function setProjectHidden(cwdInput: string, hidden: boolean): void {
   const cwd = normalizeCwd(cwdInput);
   if (!cwd) throw new Error("cwd is required");
   const registry = readRegistry();
-  const prev = registry.projects[cwd];
-  registry.projects[cwd] = {
-    cwd,
-    addedAt: prev?.addedAt ?? new Date().toISOString(),
-    lastAccessed: new Date().toISOString(),
-    ...(prev?.name ? { name: prev.name } : {}),
-    ...(prev?.pinned === true ? { pinned: true } : {}),
-    ...(typeof prev?.sortOrder === "number" && Number.isFinite(prev.sortOrder) ? { sortOrder: prev.sortOrder } : {}),
-    hidden: true,
-  };
+  const record = ensureProjectRecord(registry, cwd);
+  record.lastAccessed = new Date().toISOString();
+  record.hidden = hidden;
+
+  if (registry.manualOrder) {
+    const ordered = Object.values(registry.projects)
+      .filter((project) => !project.hidden && project.cwd !== cwd)
+      .sort((a, b) => compareProjectRecords(a, b, true))
+      .map((project) => project.cwd);
+
+    if (!hidden) {
+      ordered.push(cwd);
+    }
+
+    reindexVisibleProjects(registry, ordered);
+  }
+
   writeRegistry(registry);
 }
 

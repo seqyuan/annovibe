@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { mkdirSync, statSync } from "fs";
-import { listProjects, removeProject, renameProject, reorderProjects, setProjectPinned, touchProject, upsertProject } from "@/lib/projects";
+import { listProjects, removeProject, renameProject, reorderProjects, setProjectHidden, setProjectPinned, touchProject, upsertProject } from "@/lib/projects";
 
 function isDirectory(path: string): boolean {
   try {
@@ -46,7 +46,7 @@ export async function POST(req: Request) {
 
 export async function PATCH(req: Request) {
   try {
-    const body = await req.json() as { cwd?: unknown; name?: unknown; touch?: unknown; pinned?: unknown; order?: unknown };
+    const body = await req.json() as { cwd?: unknown; name?: unknown; touch?: unknown; pinned?: unknown; hidden?: unknown; order?: unknown };
     if (Array.isArray(body.order)) {
       const order = body.order.filter((value): value is string => typeof value === "string" && !!value.trim());
       if (order.length === 0) {
@@ -61,6 +61,8 @@ export async function PATCH(req: Request) {
     }
     if (body.touch === true) {
       touchProject(body.cwd);
+    } else if (typeof body.hidden === "boolean") {
+      setProjectHidden(body.cwd, body.hidden);
     } else if (typeof body.pinned === "boolean") {
       setProjectPinned(body.cwd, body.pinned);
     } else {

@@ -10,6 +10,8 @@ interface ProjectsConfigProps {
   onProjectsChanged?: () => void;
 }
 
+const PROJECTS_QUERY = "/api/projects?includeHidden=1";
+
 function formatRelativeTime(dateStr: string | null): string {
   if (!dateStr) return "Never";
   const date = new Date(dateStr);
@@ -51,7 +53,7 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
   const loadProjects = useCallback(async () => {
     try {
       setLoading(true);
-      const res = await fetch("/api/projects");
+      const res = await fetch(PROJECTS_QUERY);
       const data = await res.json() as { projects?: ProjectInfo[]; error?: string };
       if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
       setProjects(data.projects ?? []);
@@ -68,14 +70,25 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
   }, [loadProjects]);
 
   const totals = useMemo(() => ({
-    projects: projects.length,
+    projects: projects.filter((project) => !project.hidden).length,
+    archived: projects.filter((project) => project.hidden).length,
     chats: projects.reduce((sum, project) => sum + project.chatCount, 0),
   }), [projects]);
 
   const orderStatus = useMemo(() => ({
-    pinnedCount: projects.filter((project) => project.pinned === true).length,
-    hasManualOrder: projects.some((project) => typeof project.sortOrder === "number"),
+    pinnedCount: projects.filter((project) => !project.hidden && project.pinned === true).length,
+    hasManualOrder: projects.some((project) => !project.hidden && typeof project.sortOrder === "number"),
   }), [projects]);
+
+  const visibleProjects = useMemo(
+    () => projects.filter((project) => !project.hidden),
+    [projects],
+  );
+
+  const archivedProjects = useMemo(
+    () => projects.filter((project) => project.hidden),
+    [projects],
+  );
 
   const addProject = useCallback(async () => {
     const cwd = pathValue.trim();
@@ -133,12 +146,12 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ cwd, name: renameValue }),
       });
-      const data = await res.json() as { projects?: ProjectInfo[]; error?: string };
+      const data = await res.json() as { error?: string };
       if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
       setEditingCwd(null);
       setRenameValue("");
-      setProjects(data.projects ?? []);
       onProjectsChanged?.();
+      await loadProjects();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       void loadProjects();
@@ -148,18 +161,39 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
   }, [loadProjects, onProjectsChanged, renameValue]);
 
   const removeProject = useCallback(async (cwd: string) => {
-    setBusy(`remove:${cwd}`);
+    setBusy(`archive:${cwd}`);
     setError(null);
     try {
       const res = await fetch("/api/projects", {
-        method: "DELETE",
+        method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cwd }),
+        body: JSON.stringify({ cwd, hidden: true }),
       });
-      const data = await res.json() as { projects?: ProjectInfo[]; error?: string };
+      const data = await res.json() as { error?: string };
       if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
-      setProjects(data.projects ?? []);
       onProjectsChanged?.();
+      await loadProjects();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      void loadProjects();
+    } finally {
+      setBusy(null);
+    }
+  }, [loadProjects, onProjectsChanged]);
+
+  const restoreProject = useCallback(async (cwd: string) => {
+    setBusy(`restore:${cwd}`);
+    setError(null);
+    try {
+      const res = await fetch("/api/projects", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cwd, hidden: false }),
+      });
+      const data = await res.json() as { error?: string };
+      if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
+      onProjectsChanged?.();
+      await loadProjects();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       void loadProjects();
@@ -177,10 +211,10 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ cwd, pinned }),
       });
-      const data = await res.json() as { projects?: ProjectInfo[]; error?: string };
+      const data = await res.json() as { error?: string };
       if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
-      setProjects(data.projects ?? []);
       onProjectsChanged?.();
+      await loadProjects();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       void loadProjects();
@@ -198,10 +232,10 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ order }),
       });
-      const data = await res.json() as { projects?: ProjectInfo[]; error?: string };
+      const data = await res.json() as { error?: string };
       if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
-      setProjects(data.projects ?? []);
       onProjectsChanged?.();
+      await loadProjects();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       void loadProjects();
@@ -212,7 +246,7 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
 
   const moveProjectBefore = useCallback((draggedCwd: string, targetCwd: string) => {
     if (!draggedCwd || !targetCwd || draggedCwd === targetCwd) return;
-    const order = projects.map((project) => project.cwd).filter(Boolean);
+    const order = visibleProjects.map((project) => project.cwd).filter(Boolean);
     const draggedIndex = order.indexOf(draggedCwd);
     const targetIndex = order.indexOf(targetCwd);
     if (draggedIndex === -1 || targetIndex === -1) return;
@@ -221,7 +255,7 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
     const insertIndex = next.indexOf(targetCwd);
     next.splice(insertIndex, 0, draggedCwd);
     void persistProjectOrder(next);
-  }, [persistProjectOrder, projects]);
+  }, [persistProjectOrder, visibleProjects]);
 
   const beginRename = useCallback((project: ProjectInfo) => {
     setEditingCwd(project.cwd);
@@ -236,7 +270,7 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
           <div>
             <div style={{ fontSize: 15, fontWeight: 750, color: "var(--text)" }}>Projects</div>
             <div style={{ marginTop: 4, fontSize: 12, color: "var(--text-muted)" }}>
-              {totals.projects} projects / {totals.chats} chats
+              {totals.projects} active / {totals.archived} archived / {totals.chats} chats
             </div>
           </div>
           <button
@@ -279,7 +313,7 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
 
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "10px 12px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--bg-panel)" }}>
           <div style={{ minWidth: 0, fontSize: 12, color: "var(--text-muted)", lineHeight: 1.5 }}>
-            Order priority: pinned, manual drag order, project name.
+            Active projects sort by pinned, manual drag order, then project name. Archived projects stay out of the sidebar until restored.
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
             <span style={{ padding: "2px 7px", borderRadius: 999, background: "var(--bg)", color: "var(--text-dim)", fontSize: 11 }}>
@@ -302,10 +336,10 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
         <div style={{ border: "1px solid var(--border)", borderRadius: 8, overflow: "hidden" }}>
           {loading ? (
             <div style={{ padding: 16, color: "var(--text-muted)", fontSize: 12 }}>Loading...</div>
-          ) : projects.length === 0 ? (
+          ) : visibleProjects.length === 0 ? (
             <div style={{ padding: 16, color: "var(--text-muted)", fontSize: 12 }}>No projects yet.</div>
           ) : (
-            projects.map((project) => {
+            visibleProjects.map((project) => {
               const active = project.cwd === activeCwd;
               const editing = editingCwd === project.cwd;
               const last = projectLastAccessed(project);
@@ -413,7 +447,7 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
                           </svg>
                         </button>
                         <button type="button" onClick={() => beginRename(project)} style={{ height: 28, padding: "0 9px", border: "1px solid var(--border)", borderRadius: 6, background: "var(--bg-panel)", color: "var(--text-muted)", cursor: "pointer", fontSize: 12 }}>Rename</button>
-                        <button type="button" disabled={busy === `remove:${project.cwd}`} onClick={() => void removeProject(project.cwd)} style={{ height: 28, padding: "0 9px", border: "1px solid rgba(248,113,113,0.35)", borderRadius: 6, background: "transparent", color: "#f87171", cursor: "pointer", fontSize: 12 }}>Remove</button>
+                        <button type="button" disabled={busy === `archive:${project.cwd}`} onClick={() => void removeProject(project.cwd)} style={{ height: 28, padding: "0 9px", border: "1px solid rgba(248,113,113,0.35)", borderRadius: 6, background: "transparent", color: "#f87171", cursor: "pointer", fontSize: 12 }}>Archive</button>
                         <div
                           role="button"
                           tabIndex={-1}
@@ -461,6 +495,42 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
             })
           )}
         </div>
+
+        {archivedProjects.length > 0 && (
+          <div style={{ border: "1px solid var(--border)", borderRadius: 8, overflow: "hidden", background: "var(--bg-panel)" }}>
+            <div style={{ padding: "10px 12px", borderBottom: "1px solid var(--border)", fontSize: 12, fontWeight: 650, color: "var(--text)" }}>
+              Archived Projects
+            </div>
+            {archivedProjects.map((project) => {
+              const last = projectLastAccessed(project);
+              return (
+                <div key={project.cwd} style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 12, alignItems: "center", padding: "12px 14px", borderBottom: "1px solid var(--border)" }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ color: "var(--text)", fontSize: 13, fontWeight: 650, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {project.displayName}
+                    </div>
+                    <div style={{ marginTop: 4, color: "var(--text-dim)", fontSize: 11, fontFamily: "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={project.cwd}>
+                      {shortenPath(project.cwd)}
+                    </div>
+                    <div style={{ marginTop: 5, color: "var(--text-muted)", fontSize: 11 }}>
+                      {project.chatCount} chats / last {formatRelativeTime(last)}
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <button
+                      type="button"
+                      disabled={busy === `restore:${project.cwd}`}
+                      onClick={() => void restoreProject(project.cwd)}
+                      style={{ height: 28, padding: "0 9px", border: "1px solid var(--border)", borderRadius: 6, background: "var(--bg)", color: "var(--text-muted)", cursor: "pointer", fontSize: 12 }}
+                    >
+                      Restore
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
       <ProjectFolderPicker
         open={folderPickerOpen}
