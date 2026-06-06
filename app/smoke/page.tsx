@@ -42,7 +42,7 @@ import {
   DocumentCanvasStage,
 } from "@/components/viewers/DocumentCanvas";
 import { useTheme } from "@/hooks/useTheme";
-import type { AssistantMessage, CustomMessage, ToolCallContent, ToolResultMessage } from "@/lib/types";
+import type { AssistantMessage, CustomMessage, ToolCallContent, ToolResultMessage, UserMessage } from "@/lib/types";
 
 const SMOKE_CWD = "/tmp/annovibe-smoke";
 const FILE_VIEWER_SMOKE_PATH = `${SMOKE_CWD}/README.smoke.md`;
@@ -252,6 +252,8 @@ const MESSAGE_VIEW_MESSAGE: AssistantMessage = {
       text: [
         "Streaming markdown from the real MessageView.",
         "",
+        "![Relative smoke image](./public/file.svg)",
+        "",
         "```ts",
         LONG_CODE,
         "```",
@@ -275,6 +277,24 @@ const MESSAGE_VIEW_MESSAGE: AssistantMessage = {
       total: 0.003,
     },
   },
+};
+
+const USER_IMAGE_MESSAGE: UserMessage = {
+  role: "user",
+  timestamp: fixtureTimestamp(0),
+  content: [
+    {
+      type: "image",
+      source: {
+        type: "url",
+        url: GALLERY_IMAGE_1,
+      },
+    },
+    {
+      type: "text",
+      text: "Uploaded image preview",
+    },
+  ],
 };
 
 const REPORT_UPDATE_MESSAGE: AssistantMessage = {
@@ -1114,6 +1134,14 @@ export default function SmokePage() {
             modelNames={{ "smoke:gpt-5": "Smoke GPT-5" }}
             cwd={SMOKE_CWD}
             renderVisualCodeBlocks
+          />
+        </SmokePanel>
+
+        <SmokePanel title="User Image Message" dataSmoke="user-image-message">
+          <MessageView
+            message={USER_IMAGE_MESSAGE}
+            modelNames={{ "smoke:gpt-5": "Smoke GPT-5" }}
+            cwd={SMOKE_CWD}
           />
         </SmokePanel>
 

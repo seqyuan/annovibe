@@ -195,6 +195,7 @@ function TextBlockMarkdown({
     <div style={{ display: "flex", flexDirection: "column", gap: imagePaths.length > 0 ? 8 : 0 }}>
       <MarkdownRenderer
         content={text}
+        cwd={cwd}
         onWidgetSendMessage={onSendMessage}
         renderVisualCodeBlocks={renderVisualCodeBlocks}
         isStreaming={isStreaming}

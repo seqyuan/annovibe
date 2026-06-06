@@ -77,6 +77,7 @@ def main() -> int:
         compound_panel = page.locator('[data-smoke="compound-components"]')
         process_panel = page.locator('[data-smoke="process-panel"]')
         message_view_panel = page.locator('[data-smoke="message-view"]')
+        user_image_message_panel = page.locator('[data-smoke="user-image-message"]')
         custom_message_panel = page.locator('[data-smoke="custom-message-view"]')
         widget_streaming_panel = page.locator('[data-smoke="widget-streaming"]')
         widget_no_shimmer_panel = page.locator('[data-smoke="widget-no-shimmer"]')
@@ -686,12 +687,14 @@ def main() -> int:
                 const opened = node.querySelector('[data-smoke-local-opened]')?.getAttribute('data-smoke-local-opened') || '';
                 const gallery = node.querySelector('.report-image-gallery');
                 const imageSrcs = [...(gallery?.querySelectorAll('img') ?? [])].map((img) => img.getAttribute('src'));
+                const imageHrefs = [...(gallery?.querySelectorAll('a[href]') ?? [])].map((link) => link.getAttribute('href'));
                 const captions = [...(gallery?.querySelectorAll('figcaption') ?? [])].map((caption) => caption.textContent?.trim()).filter(Boolean);
                 return {
                     opened,
                     hasGallery: !!gallery,
                     imageCount: imageSrcs.length,
                     imageSrcs,
+                    imageHrefs,
                     captions,
                 };
             }"""
@@ -700,6 +703,7 @@ def main() -> int:
         expect(local_paths_info["hasGallery"], "local image markdown should be converted into gallery")
         expect(local_paths_info["imageCount"] == 2, "local gallery should contain two images")
         expect(all(isinstance(src, str) and src.startswith("/api/files/") for src in local_paths_info["imageSrcs"]), "local gallery images should resolve to /api/files paths")
+        expect(all(isinstance(href, str) and href.startswith("/api/files/") for href in local_paths_info["imageHrefs"]), "local gallery image links should resolve to /api/files paths")
         expect("Local file asset" in local_paths_info["captions"], "local gallery first caption missing")
         expect("Local globe asset" in local_paths_info["captions"], "local gallery second caption missing")
 
@@ -726,6 +730,32 @@ def main() -> int:
         )
         expect(local_preview_info["imageCount"] == 2, "local preview message should render two local image previews")
         expect(all(isinstance(src, str) and src.startswith("/api/files/") for src in local_preview_info["imageSrcs"]), "local preview images should resolve to /api/files paths")
+
+        message_view_image_info = message_view_panel.evaluate(
+            """node => {
+                const markdownImageLink = node.querySelector('a[href^="/api/files/"] img');
+                const markdownImageAnchor = markdownImageLink?.closest('a[href]');
+                return {
+                    hasMarkdownImageLink: !!markdownImageAnchor,
+                    markdownImageHref: markdownImageAnchor?.getAttribute('href') ?? '',
+                };
+            }"""
+        )
+        expect(message_view_image_info["hasMarkdownImageLink"], "assistant markdown image should be clickable in MessageView")
+        expect(message_view_image_info["markdownImageHref"].startswith("/api/files/"), "assistant markdown image should resolve relative path via cwd")
+
+        user_image_info = user_image_message_panel.evaluate(
+            """node => {
+                const imageAnchor = node.querySelector('a[href] img');
+                const anchor = imageAnchor?.closest('a[href]');
+                return {
+                    hasUserImageLink: !!anchor,
+                    userImageHref: anchor?.getAttribute('href') ?? '',
+                };
+            }"""
+        )
+        expect(user_image_info["hasUserImageLink"], "user message image should be clickable")
+        expect(user_image_info["userImageHref"].startswith("data:image/"), "user message image link should open the image source directly")
 
         reduced_motion_toggle = page.locator('[data-smoke-control="reduced-motion-toggle"]')
         reduced_motion_toggle.click()
@@ -865,9 +895,11 @@ def main() -> int:
             "markdown_copy_no_language": no_lang_markdown_value == "```\nconst unlabeledFence = true;\n```",
             "plain_copy_no_language": no_lang_plain_value == "const unlabeledFence = true;",
             "local_markdown_link_opens_file": local_paths_info["opened"].endswith("/docs/generative-ui-upgrade-plan.md"),
-            "local_image_gallery_resolves_api_paths": local_paths_info["hasGallery"] and local_paths_info["imageCount"] == 2 and all(isinstance(src, str) and src.startswith("/api/files/") for src in local_paths_info["imageSrcs"]),
+            "local_image_gallery_resolves_api_paths": local_paths_info["hasGallery"] and local_paths_info["imageCount"] == 2 and all(isinstance(src, str) and src.startswith("/api/files/") for src in local_paths_info["imageSrcs"]) and all(isinstance(href, str) and href.startswith("/api/files/") for href in local_paths_info["imageHrefs"]),
             "cjk_link_boundary_preserved": cjk_info["href"] in ("https://example.com", "https://example.com/") and cjk_info["text"] == "https://example.com" and "，后面还有中文句子。" in cjk_info["fullText"],
             "local_preview_paths_render_images": local_preview_info["imageCount"] == 2 and all(isinstance(src, str) and src.startswith("/api/files/") for src in local_preview_info["imageSrcs"]),
+            "message_view_markdown_image_clickable": message_view_image_info["hasMarkdownImageLink"] and message_view_image_info["markdownImageHref"].startswith("/api/files/"),
+            "user_message_image_clickable": user_image_info["hasUserImageLink"] and user_image_info["userImageHref"].startswith("data:image/"),
             "non_cdn_widget_has_no_shimmer": widget_no_shimmer_info["hasWidgetIframe"] and (not widget_no_shimmer_info["hasWidgetShimmer"]),
             "shiki_cache_hit": shiki_cache_info["cachedSource"] == "cache" and shiki_cache_info["cachedHasColorSpans"],
             "shiki_async_progressive": async_initial["source"] == "raw" and async_initial["colorSpanCount"] == 0 and async_after["source"] == "async" and async_after["colorSpanCount"] > 0,

@@ -182,20 +182,31 @@ function UserMessageView({
               const src = imageContentSrc(img);
               if (!src) return null;
               return (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
+                <a
                   key={index}
-                  src={src}
-                  alt=""
+                  href={src}
+                  target="_blank"
+                  rel="noreferrer"
+                  title="Open image"
                   style={{
-                    maxWidth: 240,
-                    maxHeight: 240,
-                    borderRadius: 6,
-                    objectFit: "contain",
                     display: "block",
-                    border: "1px solid rgba(59,130,246,0.15)",
+                    cursor: "zoom-in",
                   }}
-                />
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={src}
+                    alt=""
+                    style={{
+                      maxWidth: 240,
+                      maxHeight: 240,
+                      borderRadius: 6,
+                      objectFit: "contain",
+                      display: "block",
+                      border: "1px solid rgba(59,130,246,0.15)",
+                    }}
+                  />
+                </a>
               );
             })}
           </UserMessageMedia>

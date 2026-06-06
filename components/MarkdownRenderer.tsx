@@ -15,7 +15,7 @@ import { isMermaidLanguage, MermaidDiagram } from "@/components/MermaidDiagram";
 import { WidgetRenderer } from "@/components/WidgetRenderer";
 import { createSharedShikiPlugin } from "@/lib/streamdown-shiki-plugin";
 import { parseShowWidgets } from "@/lib/widget-utils";
-import { encodeFilePathForApi, getFileName, normalizeFilePathSlashes } from "@/lib/file-paths";
+import { encodeFilePathForApi, getFileName, resolveLocalPath } from "@/lib/file-paths";
 
 interface Props {
   content: string;
@@ -23,6 +23,7 @@ interface Props {
   style?: CSSProperties;
   codeBlockVariant?: "chat" | "file";
   baseFilePath?: string;
+  cwd?: string;
   onOpenLocalFile?: (filePath: string, fileName: string) => void;
   onWidgetSendMessage?: (message: string) => void;
   renderVisualCodeBlocks?: boolean;
@@ -82,38 +83,19 @@ function safeDecodeUri(value: string): string {
   }
 }
 
-function normalizeResolvedPath(filePath: string): string {
-  const normalized = normalizeFilePathSlashes(filePath);
-  const absolute = normalized.startsWith("/");
-  const parts: string[] = [];
-  for (const part of normalized.split("/")) {
-    if (!part || part === ".") continue;
-    if (part === "..") {
-      if (parts.length > 0 && parts[parts.length - 1] !== "..") parts.pop();
-      else if (!absolute) parts.push(part);
-      continue;
-    }
-    parts.push(part);
-  }
-  return `${absolute ? "/" : ""}${parts.join("/")}`;
-}
-
-function dirname(filePath: string): string {
-  const normalized = normalizeFilePathSlashes(filePath);
-  const index = normalized.lastIndexOf("/");
-  return index >= 0 ? normalized.slice(0, index) : "";
-}
-
-function resolveLocalMarkdownPath(baseFilePath: string | undefined, url: string | undefined): string | null {
-  if (!baseFilePath || !url) return null;
+function resolveLocalMarkdownPath(
+  baseFilePath: string | undefined,
+  cwd: string | undefined,
+  url: string | undefined,
+): string | null {
+  if (!url) return null;
   if (url.startsWith("#") || isExternalUrl(url)) return null;
 
   const pathPart = splitMarkdownUrl(url);
   if (!pathPart) return null;
 
   const decodedPath = safeDecodeUri(pathPart);
-  if (decodedPath.startsWith("/")) return normalizeResolvedPath(decodedPath);
-  return normalizeResolvedPath(`${dirname(baseFilePath)}/${decodedPath}`);
+  return resolveLocalPath(decodedPath, cwd, baseFilePath);
 }
 
 function fileReadUrl(filePath: string): string {
@@ -221,10 +203,12 @@ function parseGalleryItems(code: string): MarkdownGalleryItem[] | null {
 function ReportImageGallery({
   items,
   baseFilePath,
+  cwd,
   onOpenLocalFile,
 }: {
   items: MarkdownGalleryItem[];
   baseFilePath?: string;
+  cwd?: string;
   onOpenLocalFile?: (filePath: string, fileName: string) => void;
 }) {
   const single = items.length === 1;
@@ -239,7 +223,7 @@ function ReportImageGallery({
       }}
     >
       {items.map((item, index) => {
-        const resolvedPath = resolveLocalMarkdownPath(baseFilePath, item.src);
+        const resolvedPath = resolveLocalMarkdownPath(baseFilePath, cwd, item.src);
         const src = resolvedPath ? fileReadUrl(resolvedPath) : item.src;
         const alt = item.alt ?? item.caption ?? `Figure ${index + 1}`;
         const image = (
@@ -308,14 +292,16 @@ function MarkdownLink({
   href,
   children,
   baseFilePath,
+  cwd,
   onOpenLocalFile,
   title,
   ...props
 }: AnchorHTMLAttributes<HTMLAnchorElement> & {
   baseFilePath?: string;
+  cwd?: string;
   onOpenLocalFile?: (filePath: string, fileName: string) => void;
 }) {
-  const resolvedPath = resolveLocalMarkdownPath(baseFilePath, href);
+  const resolvedPath = resolveLocalMarkdownPath(baseFilePath, cwd, href);
   const isLocalFile = !!resolvedPath;
   const isExternal = !!href && isExternalUrl(href);
 
@@ -342,14 +328,18 @@ function MarkdownImage({
   alt,
   title,
   baseFilePath,
+  cwd,
+  onOpenLocalFile,
   ...props
 }: ImgHTMLAttributes<HTMLImageElement> & {
   baseFilePath?: string;
+  cwd?: string;
+  onOpenLocalFile?: (filePath: string, fileName: string) => void;
 }) {
   const source = typeof src === "string" ? src : undefined;
-  const resolvedPath = resolveLocalMarkdownPath(baseFilePath, source);
+  const resolvedPath = resolveLocalMarkdownPath(baseFilePath, cwd, source);
   const resolvedSrc = resolvedPath ? fileReadUrl(resolvedPath) : source;
-  return (
+  const image = (
     // eslint-disable-next-line @next/next/no-img-element
     <img
       {...props}
@@ -357,7 +347,30 @@ function MarkdownImage({
       alt={alt ?? ""}
       loading="lazy"
       title={resolvedPath ?? title}
+      style={{
+        ...(props.style ?? {}),
+        cursor: resolvedSrc ? "zoom-in" : props.style?.cursor,
+      }}
     />
+  );
+
+  if (!resolvedSrc) return image;
+
+  return (
+    <a
+      href={resolvedSrc}
+      target="_blank"
+      rel="noreferrer"
+      title={resolvedPath ?? title ?? "Open image"}
+      style={{ display: "inline-block", maxWidth: "100%" }}
+      onClick={(event) => {
+        if (!resolvedPath || !onOpenLocalFile) return;
+        event.preventDefault();
+        onOpenLocalFile(resolvedPath, getFileName(resolvedPath));
+      }}
+    >
+      {image}
+    </a>
   );
 }
 
@@ -367,6 +380,7 @@ function MarkdownBlockRenderer({
   variant,
   isStreaming = false,
   baseFilePath,
+  cwd,
   onOpenLocalFile,
   onWidgetSendMessage,
   renderVisualCodeBlocks = false,
@@ -377,6 +391,7 @@ function MarkdownBlockRenderer({
   variant: "chat" | "file";
   isStreaming?: boolean;
   baseFilePath?: string;
+  cwd?: string;
   onOpenLocalFile?: (filePath: string, fileName: string) => void;
   onWidgetSendMessage?: (message: string) => void;
   renderVisualCodeBlocks?: boolean;
@@ -407,6 +422,7 @@ function MarkdownBlockRenderer({
         <ReportImageGallery
           items={items}
           baseFilePath={baseFilePath}
+          cwd={cwd}
           onOpenLocalFile={onOpenLocalFile}
         />
       );
@@ -440,6 +456,7 @@ function StreamdownCodeBlock({
   className,
   node,
   baseFilePath,
+  cwd,
   onOpenLocalFile,
   onWidgetSendMessage,
   renderVisualCodeBlocks = false,
@@ -448,6 +465,7 @@ function StreamdownCodeBlock({
   ...props
 }: React.HTMLAttributes<HTMLElement> & ExtraProps & {
   baseFilePath?: string;
+  cwd?: string;
   onOpenLocalFile?: (filePath: string, fileName: string) => void;
   onWidgetSendMessage?: (message: string) => void;
   renderVisualCodeBlocks?: boolean;
@@ -491,6 +509,7 @@ function StreamdownCodeBlock({
       variant="chat"
       isStreaming={isStreaming || !!blockProps["data-incomplete"]}
       baseFilePath={baseFilePath}
+      cwd={cwd}
       onOpenLocalFile={onOpenLocalFile}
       onWidgetSendMessage={onWidgetSendMessage}
       renderVisualCodeBlocks={renderVisualCodeBlocks}
@@ -505,6 +524,7 @@ export function MarkdownRenderer({
   style,
   codeBlockVariant = "chat",
   baseFilePath,
+  cwd,
   onOpenLocalFile,
   onWidgetSendMessage,
   renderVisualCodeBlocks = false,
@@ -543,6 +563,7 @@ export function MarkdownRenderer({
                   node={node}
                   className={className}
                   baseFilePath={baseFilePath}
+                  cwd={cwd}
                   onOpenLocalFile={onOpenLocalFile}
                   onWidgetSendMessage={onWidgetSendMessage}
                   renderVisualCodeBlocks={renderVisualCodeBlocks}
@@ -560,6 +581,7 @@ export function MarkdownRenderer({
                   {...props}
                   href={href}
                   baseFilePath={baseFilePath}
+                  cwd={cwd}
                   onOpenLocalFile={onOpenLocalFile}
                 >
                   {children}
@@ -574,6 +596,8 @@ export function MarkdownRenderer({
                   src={src}
                   alt={alt}
                   baseFilePath={baseFilePath}
+                  cwd={cwd}
+                  onOpenLocalFile={onOpenLocalFile}
                 />
               );
             },
@@ -605,6 +629,7 @@ export function MarkdownRenderer({
                   variant={codeBlockVariant}
                   isStreaming={isStreaming}
                   baseFilePath={baseFilePath}
+                  cwd={cwd}
                   onOpenLocalFile={onOpenLocalFile}
                   onWidgetSendMessage={onWidgetSendMessage}
                   renderVisualCodeBlocks={renderVisualCodeBlocks}
@@ -638,6 +663,7 @@ export function MarkdownRenderer({
                 {...props}
                 href={href}
                 baseFilePath={baseFilePath}
+                cwd={cwd}
                 onOpenLocalFile={onOpenLocalFile}
               >
                 {children}
@@ -652,6 +678,8 @@ export function MarkdownRenderer({
                 src={src}
                 alt={alt}
                 baseFilePath={baseFilePath}
+                cwd={cwd}
+                onOpenLocalFile={onOpenLocalFile}
               />
             );
           },

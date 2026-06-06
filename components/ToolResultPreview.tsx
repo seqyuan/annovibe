@@ -2,13 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import { TerminalOutput } from "@/components/TerminalOutput";
-import { encodeFilePathForApi, getFileName, normalizeFilePathSlashes } from "@/lib/file-paths";
+import { encodeFilePathForApi, getFileName, resolveLocalPath } from "@/lib/file-paths";
 import type { ImageContent } from "@/lib/types";
 
 const PREVIEW_PATH_RE = /(?:file:\/\/)?(?:(?:[A-Za-z]:[\\/])|\/|~\/|\.{1,2}[\\/]|[A-Za-z0-9_.-]+[\\/])[^`"'<>|\s{}\[\]]+?\.(?:png|jpe?g|webp|gif|svg|bmp|avif|pdf)(?=$|[\s`"'<>|{}\[\]),.;:!?])/gi;
 const IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif|svg|bmp|avif)$/i;
 const PDF_EXT_RE = /\.pdf$/i;
-const WINDOWS_ABSOLUTE_RE = /^[A-Za-z]:[\\/]/;
 const MAX_LOCAL_PREVIEW_PATHS = 24;
 
 export function imageContentSrc(image: ImageContent): string | null {
@@ -24,42 +23,8 @@ export function fileReadUrl(filePath: string): string {
   return `/api/files/${encodeFilePathForApi(filePath)}?type=read`;
 }
 
-export function normalizeResolvedPath(filePath: string): string {
-  const normalized = normalizeFilePathSlashes(filePath);
-  const absolute = normalized.startsWith("/") || WINDOWS_ABSOLUTE_RE.test(normalized);
-  if (WINDOWS_ABSOLUTE_RE.test(normalized)) return normalized;
-
-  const parts: string[] = [];
-  for (const part of normalized.split("/")) {
-    if (!part || part === ".") continue;
-    if (part === "..") {
-      if (parts.length > 0 && parts[parts.length - 1] !== "..") parts.pop();
-      else if (!absolute) parts.push(part);
-      continue;
-    }
-    parts.push(part);
-  }
-  return `${absolute ? "/" : ""}${parts.join("/")}`;
-}
-
 export function resolveLocalPreviewPath(rawPath: string, cwd?: string): string | null {
-  let value = rawPath
-    .trim()
-    .replace(/^file:\/\//i, "")
-    .replace(/[),.;:!?]+$/g, "");
-
-  if (!value || value.startsWith("//")) return null;
-  value = normalizeFilePathSlashes(value);
-
-  if (value.startsWith("/") || WINDOWS_ABSOLUTE_RE.test(value)) {
-    return normalizeResolvedPath(value);
-  }
-  if (value.startsWith("~/")) {
-    const homeMatch = cwd?.match(/^(\/Users\/[^/]+|\/home\/[^/]+)(?:\/|$)/);
-    return homeMatch ? normalizeResolvedPath(`${homeMatch[1]}/${value.slice(2)}`) : null;
-  }
-  if (!cwd) return null;
-  return normalizeResolvedPath(`${cwd.replace(/\/+$/, "")}/${value.replace(/^\.?\//, "")}`);
+  return resolveLocalPath(rawPath, cwd);
 }
 
 export function extractLocalImagePreviewPaths(text: string | null | undefined, cwd?: string): string[] {
