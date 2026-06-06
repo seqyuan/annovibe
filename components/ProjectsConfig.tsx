@@ -6,7 +6,7 @@ import { ProjectFolderPicker } from "./ProjectFolderPicker";
 
 interface ProjectsConfigProps {
   activeCwd: string | null;
-  onSelectProject?: (cwd: string) => void;
+  onSelectProject?: (cwd: string, options?: { closeDialog?: boolean }) => void;
   onProjectsChanged?: () => void;
 }
 
@@ -46,6 +46,7 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
   const [busy, setBusy] = useState<string | null>(null);
   const [editingCwd, setEditingCwd] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
+  const [archivedOpen, setArchivedOpen] = useState(true);
   const [draggedProjectCwd, setDraggedProjectCwd] = useState<string | null>(null);
   const [dropTargetCwd, setDropTargetCwd] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -160,7 +161,26 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
     }
   }, [loadProjects, onProjectsChanged, renameValue]);
 
-  const removeProject = useCallback(async (cwd: string) => {
+  const archiveProject = useCallback(async (project: ProjectInfo) => {
+    const cwd = project.cwd;
+    const isCurrentProject = cwd === activeCwd;
+    const fallbackProject = isCurrentProject
+      ? visibleProjects.find((candidate) => candidate.cwd !== cwd) ?? null
+      : null;
+
+    setError(null);
+    if (isCurrentProject && !fallbackProject) {
+      setError("Restore or add another active project before archiving the current project.");
+      return;
+    }
+
+    if (isCurrentProject && fallbackProject && typeof window !== "undefined") {
+      const confirmed = window.confirm(
+        `Archive the current project "${project.displayName}" and switch to "${fallbackProject.displayName}"?`,
+      );
+      if (!confirmed) return;
+    }
+
     setBusy(`archive:${cwd}`);
     setError(null);
     try {
@@ -171,7 +191,11 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
       });
       const data = await res.json() as { error?: string };
       if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
-      onProjectsChanged?.();
+      if (isCurrentProject && fallbackProject && onSelectProject) {
+        onSelectProject(fallbackProject.cwd, { closeDialog: false });
+      } else {
+        onProjectsChanged?.();
+      }
       await loadProjects();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -179,7 +203,7 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
     } finally {
       setBusy(null);
     }
-  }, [loadProjects, onProjectsChanged]);
+  }, [activeCwd, loadProjects, onProjectsChanged, onSelectProject, visibleProjects]);
 
   const restoreProject = useCallback(async (cwd: string) => {
     setBusy(`restore:${cwd}`);
@@ -447,7 +471,15 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
                           </svg>
                         </button>
                         <button type="button" onClick={() => beginRename(project)} style={{ height: 28, padding: "0 9px", border: "1px solid var(--border)", borderRadius: 6, background: "var(--bg-panel)", color: "var(--text-muted)", cursor: "pointer", fontSize: 12 }}>Rename</button>
-                        <button type="button" disabled={busy === `archive:${project.cwd}`} onClick={() => void removeProject(project.cwd)} style={{ height: 28, padding: "0 9px", border: "1px solid rgba(248,113,113,0.35)", borderRadius: 6, background: "transparent", color: "#f87171", cursor: "pointer", fontSize: 12 }}>Archive</button>
+                        <button
+                          type="button"
+                          disabled={busy === `archive:${project.cwd}`}
+                          onClick={() => void archiveProject(project)}
+                          title={active && visibleProjects.length <= 1 ? "Add or restore another project before archiving the current project" : undefined}
+                          style={{ height: 28, padding: "0 9px", border: "1px solid rgba(248,113,113,0.35)", borderRadius: 6, background: "transparent", color: "#f87171", cursor: "pointer", fontSize: 12 }}
+                        >
+                          {active ? "Archive Current" : "Archive"}
+                        </button>
                         <div
                           role="button"
                           tabIndex={-1}
@@ -498,10 +530,48 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
 
         {archivedProjects.length > 0 && (
           <div style={{ border: "1px solid var(--border)", borderRadius: 8, overflow: "hidden", background: "var(--bg-panel)" }}>
-            <div style={{ padding: "10px 12px", borderBottom: "1px solid var(--border)", fontSize: 12, fontWeight: 650, color: "var(--text)" }}>
-              Archived Projects
-            </div>
-            {archivedProjects.map((project) => {
+            <button
+              type="button"
+              onClick={() => setArchivedOpen((open) => !open)}
+              aria-expanded={archivedOpen}
+              style={{
+                width: "100%",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+                padding: "10px 12px",
+                border: "none",
+                borderBottom: archivedOpen ? "1px solid var(--border)" : "none",
+                background: "transparent",
+                color: "var(--text)",
+                cursor: "pointer",
+                fontSize: 12,
+                fontWeight: 650,
+              }}
+            >
+              <span style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                <svg
+                  width="10"
+                  height="10"
+                  viewBox="0 0 10 10"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  style={{ flexShrink: 0, transform: archivedOpen ? "rotate(90deg)" : "rotate(0deg)", transition: "transform 0.15s ease" }}
+                  aria-hidden="true"
+                >
+                  <path d="M3 2l3 3-3 3" />
+                </svg>
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>Archived Projects</span>
+              </span>
+              <span style={{ flexShrink: 0, padding: "2px 7px", borderRadius: 999, background: "var(--bg)", color: "var(--text-dim)", fontSize: 11 }}>
+                {archivedProjects.length}
+              </span>
+            </button>
+            {archivedOpen && archivedProjects.map((project) => {
               const last = projectLastAccessed(project);
               return (
                 <div key={project.cwd} style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 12, alignItems: "center", padding: "12px 14px", borderBottom: "1px solid var(--border)" }}>

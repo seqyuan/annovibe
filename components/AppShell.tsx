@@ -315,9 +315,11 @@ export function AppShell() {
     router.replace("/", { scroll: false });
   }, [router]);
 
-  const handleProjectSelect = useCallback((cwd: string) => {
+  const handleProjectSelect = useCallback((cwd: string, options?: { closeDialog?: boolean }) => {
     handleCwdChange(cwd);
-    setSettingsOpen(false);
+    if (options?.closeDialog !== false) {
+      setSettingsOpen(false);
+    }
     setRefreshKey((k) => k + 1);
   }, [handleCwdChange]);
 

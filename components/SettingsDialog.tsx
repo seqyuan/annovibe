@@ -15,7 +15,7 @@ interface SettingsDialogProps {
   onGenerativeUIToggle: () => void;
   onClose: () => void;
   onModelsChanged?: () => void;
-  onProjectSelect?: (cwd: string) => void;
+  onProjectSelect?: (cwd: string, options?: { closeDialog?: boolean }) => void;
   onProjectsChanged?: () => void;
 }
 
