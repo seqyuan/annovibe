@@ -8,6 +8,7 @@ import type { ToolEntry } from "@/components/ToolPanel";
 import {
   getMemoryToolSelectionFromEntries,
   getPresetFromToolEntries,
+  MEMORY_TOOL_NAMES,
   mergePresetAndMemoryTools,
   type MemoryToolName,
   type ToolPreset,
@@ -178,7 +179,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [modelThinkingLevelMaps, setModelThinkingLevelMaps] = useState<Record<string, Record<string, string | null>>>({});
   const [newSessionModel, setNewSessionModelState] = useState<{ provider: string; modelId: string } | null>(null);
   const [toolPreset, setToolPreset] = useState<ToolPreset>("full");
-  const [memoryTools, setMemoryTools] = useState<MemoryToolName[]>([]);
+  const [memoryTools, setMemoryTools] = useState<MemoryToolName[]>([...MEMORY_TOOL_NAMES]);
   const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevelOption>("auto");
   const [retryInfo, setRetryInfo] = useState<{ attempt: number; maxAttempts: number; errorMessage?: string } | null>(null);
   const [contextUsage, setContextUsage] = useState<{ percent: number | null; contextWindow: number; tokens: number | null } | null>(null);
