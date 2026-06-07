@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.37 - 2026-06-07
+
+### Changed
+
+- Improved mobile chat ergonomics by hiding the crowded topbar chat-node controls on phones and tightening the input toolbar spacing, button sizing, and sticky composer gutters.
+- Refined the mobile composer layout so the message box uses full width cleanly while keeping the toolbar controls compact and easier to tap.
+
 ## 0.8.36 - 2026-06-07
 
 ### Added

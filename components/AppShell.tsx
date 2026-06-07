@@ -130,10 +130,24 @@ function buildWorkbenchLaunchPrompt(input: {
   return lines.join("\n");
 }
 
+function useIsMobile() {
+  const [isMobile, setIsMobile] = useState(false);
+
+  useEffect(() => {
+    const onResize = () => setIsMobile(window.innerWidth <= 768);
+    onResize();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  return isMobile;
+}
+
 export function AppShell() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { isDark, toggleTheme } = useTheme();
+  const isMobile = useIsMobile();
   const [selectedSession, setSelectedSession] = useState<SessionInfo | null>(null);
   // When user clicks +, we only store the cwd — no fake session id
   const [newSessionCwd, setNewSessionCwd] = useState<string | null>(null);
@@ -887,7 +901,7 @@ export function AppShell() {
             )}
           </div>
 
-          {showChat && (
+          {showChat && !isMobile && (
             <div className="topbar-chat-tools" style={{ display: "flex", alignItems: "center", gap: 6, height: 28, flexShrink: 0 }}>
               <div className="topbar-branches-control" style={{ height: "100%", display: "flex", alignItems: "stretch" }}>
                 <BranchNavigator
