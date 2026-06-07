@@ -663,39 +663,28 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
 
   // Close dropdowns on outside click / tap
   useEffect(() => {
-    const handler = (event: MouseEvent | TouchEvent) => {
+    if (!modelDropdownOpen && !slashDropdownOpen && !memoryDropdownOpen && !toolDropdownOpen && !thinkingDropdownOpen && !mobileOverflowOpen) return;
+
+    const handler = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Node)) return;
 
-      if (
-        dropdownRef.current && !dropdownRef.current.contains(target) &&
-        modelDropdownPanelRef.current && !modelDropdownPanelRef.current.contains(target)
-      ) {
-        setModelDropdownOpen(false);
-      }
-      if (slashDropdownRef.current && !slashDropdownRef.current.contains(target)) {
-        setSlashDropdownOpen(false);
-      }
-      if (memoryDropdownRef.current && !memoryDropdownRef.current.contains(target)) {
-        setMemoryDropdownOpen(false);
-      }
-      if (toolDropdownRef.current && !toolDropdownRef.current.contains(target)) {
-        setToolDropdownOpen(false);
-      }
-      if (thinkingDropdownRef.current && !thinkingDropdownRef.current.contains(target)) {
-        setThinkingDropdownOpen(false);
-      }
-      if (mobileOverflowRef.current && !mobileOverflowRef.current.contains(target)) {
-        setMobileOverflowOpen(false);
-      }
+      const insideModelTrigger = !!dropdownRef.current?.contains(target);
+      const insideModelPanel = !!modelDropdownPanelRef.current?.contains(target);
+      if (!insideModelTrigger && !insideModelPanel) setModelDropdownOpen(false);
+
+      if (!slashDropdownRef.current?.contains(target)) setSlashDropdownOpen(false);
+      if (!memoryDropdownRef.current?.contains(target)) setMemoryDropdownOpen(false);
+      if (!toolDropdownRef.current?.contains(target)) setToolDropdownOpen(false);
+      if (!thinkingDropdownRef.current?.contains(target)) setThinkingDropdownOpen(false);
+      if (!mobileOverflowRef.current?.contains(target)) setMobileOverflowOpen(false);
     };
-    document.addEventListener("mousedown", handler);
-    document.addEventListener("touchstart", handler, { passive: true });
+
+    document.addEventListener("pointerdown", handler, true);
     return () => {
-      document.removeEventListener("mousedown", handler);
-      document.removeEventListener("touchstart", handler);
+      document.removeEventListener("pointerdown", handler, true);
     };
-  }, []);
+  }, [modelDropdownOpen, slashDropdownOpen, memoryDropdownOpen, toolDropdownOpen, thinkingDropdownOpen, mobileOverflowOpen]);
 
   useEffect(() => {
     if (!onToolPresetChange) return;

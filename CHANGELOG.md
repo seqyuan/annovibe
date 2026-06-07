@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.8.36 - 2026-06-07
+
+### Added
+
+- Added project memory promotion API support so memory candidates can be promoted into durable memory or context records from the status panel.
+
+### Changed
+
+- Expanded the runtime status endpoint to include per-project memory status when a cwd is provided.
+- Extended the file API with raw serving support for static text, image, audio, and document assets to improve direct preview and embedding flows.
+- Improved chat input controls with a dedicated memory-tool selector and more robust dropdown interaction handling for slash commands, reasoning level, and tool presets.
+
+### Fixed
+
+- Fixed input-toolbar dropdowns that could fail to open reliably for the slash-command, `>_`, and `auto/full` controls.
+- Updated TypeScript dev include paths to match the current Next.js dev type output layout.
+
 ## 0.8.35 - 2026-06-07
 
 ### Added
