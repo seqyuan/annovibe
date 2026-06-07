@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.38 - 2026-06-07
+
+### Changed
+
+- Reworked the mobile chat input menus into bottom sheets with backdrop dismissal so `/>_`, model, thinking, tools, memory, and overflow controls open reliably on phones.
+- Expanded mobile model-name visibility and improved the New Chat empty state with a compact current-project card showing the active project name and path.
+
 ## 0.8.37 - 2026-06-07
 
 ### Changed

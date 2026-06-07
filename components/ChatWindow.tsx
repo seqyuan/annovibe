@@ -12,6 +12,13 @@ import { useDragDrop } from "@/hooks/useDragDrop";
 import { parseReportUpdates } from "@/lib/report-update-parser";
 import { APP_NAME } from "@/lib/brand";
 
+function projectNameFromCwd(cwd: string | null | undefined): string | null {
+  if (!cwd) return null;
+  const trimmed = cwd.replace(/[\\/]+$/, "");
+  const parts = trimmed.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] || cwd;
+}
+
 interface Props {
   session: SessionInfo | null;
   newSessionCwd: string | null;
@@ -339,6 +346,8 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
   }, [activeLeafId, agentRunning, messages, onReportUpdated, session?.id, streamState.isStreaming]);
 
   const isEmptyNew = isNew && messages.length === 0 && !streamState.isStreaming && !agentRunning;
+  const currentProjectCwd = data?.info?.cwd ?? session?.cwd ?? newSessionCwd ?? null;
+  const currentProjectName = projectNameFromCwd(currentProjectCwd);
 
   const isMobile = useIsMobile();
   const [subagentPanelOpen, setSubagentPanelOpen] = useState(false);
@@ -467,14 +476,59 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
               className="mb-3"
               style={{
                 display: "flex",
-                alignItems: "center",
+                flexDirection: "column",
+                alignItems: "stretch",
                 justifyContent: "flex-start",
-                gap: 12,
+                gap: 10,
                 marginLeft: 16,
                 marginRight: 16,
                 fontFamily: "var(--font-mono)",
               }}
             >
+              {currentProjectName && (
+                <div
+                  style={{
+                    padding: isMobile ? "7px 9px" : "9px 12px",
+                    border: "1px solid var(--border)",
+                    borderRadius: isMobile ? 9 : 10,
+                    background: "linear-gradient(180deg, var(--bg-panel), rgba(127,127,127,0.03))",
+                    minWidth: 0,
+                    display: "flex",
+                    alignItems: "flex-start",
+                    gap: isMobile ? 8 : 10,
+                    boxShadow: isMobile ? "0 2px 10px rgba(0,0,0,0.04)" : "none",
+                  }}
+                >
+                  <div
+                    aria-hidden
+                    style={{
+                      flex: "0 0 auto",
+                      width: isMobile ? 18 : 20,
+                      height: isMobile ? 18 : 20,
+                      borderRadius: 6,
+                      marginTop: 1,
+                      background: "rgba(37,99,235,0.10)",
+                      border: "1px solid rgba(37,99,235,0.20)",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      color: "var(--accent)",
+                    }}
+                  >
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M3 7.5 12 4l9 3.5-9 3.5-9-3.5Z" />
+                      <path d="M7 10v4.5c0 .8 2.2 2 5 2s5-1.2 5-2V10" />
+                    </svg>
+                  </div>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontSize: 9, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 2 }}>Current Project</div>
+                    <div style={{ fontSize: isMobile ? 12.5 : 14, color: "var(--text)", fontWeight: 700, lineHeight: 1.3, wordBreak: "break-word" }}>{currentProjectName}</div>
+                    {currentProjectCwd && (
+                      <div title={currentProjectCwd} style={{ fontSize: 10.5, color: "var(--text-dim)", marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{currentProjectCwd}</div>
+                    )}
+                  </div>
+                </div>
+              )}
               <div style={{ display: "flex", alignItems: "baseline", gap: 10, minWidth: 0, flex: 1, lineHeight: 1.4 }}>
                 <span style={{ fontSize: 23, color: "var(--text)", fontWeight: 750, letterSpacing: 0 }}>{APP_NAME}</span>
                 <span style={{ fontSize: 14, minWidth: 0, overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>

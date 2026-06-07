@@ -608,10 +608,7 @@ span.linenumber {
   .chat-input-toolbar-left,
   .chat-input-toolbar-right {
     min-width: 0;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
+    overflow: visible;
   }
   .chat-input-toolbar-left {
     flex: 1 1 100% !important;
@@ -619,10 +616,6 @@ span.linenumber {
   .chat-input-toolbar-right {
     flex: 1 1 100% !important;
     margin-left: 0 !important;
-  }
-  .chat-input-toolbar-left::-webkit-scrollbar,
-  .chat-input-toolbar-right::-webkit-scrollbar {
-    display: none;
   }
   .chat-input-toolbar-left > *,
   .chat-input-toolbar-right > * {
