@@ -301,6 +301,21 @@ async function extractDocumentText(file: File, arrayBuffer: ArrayBuffer): Promis
   }
 }
 
+function useIsMobile(breakpoint = 768): boolean {
+  const [isMobile, setIsMobile] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const media = window.matchMedia(`(max-width: ${breakpoint}px)`);
+    const update = () => setIsMobile(media.matches);
+    update();
+    media.addEventListener?.("change", update);
+    return () => media.removeEventListener?.("change", update);
+  }, [breakpoint]);
+
+  return isMobile;
+}
+
 export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   onSend, onAbort, onSteer, onFollowUp, isStreaming, model, modelNames, modelList, onModelChange,
   onCompact, onAbortCompaction, isCompacting, compactError, toolPreset, onToolPresetChange,
@@ -317,9 +332,42 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const [memoryDropdownOpen, setMemoryDropdownOpen] = useState(false);
   const [toolDropdownOpen, setToolDropdownOpen] = useState(false);
   const [thinkingDropdownOpen, setThinkingDropdownOpen] = useState(false);
+  const [mobileOverflowOpen, setMobileOverflowOpen] = useState(false);
   const [subagentsReady, setSubagentsReady] = useState<boolean | null>(null);
   const [attachedImages, setAttachedImages] = useState<AttachedImage[]>([]);
   const [attachedDocs, setAttachedDocs] = useState<AttachedDocument[]>([]);
+  const isMobile = useIsMobile();
+  const mobileSecondaryLabelStyle = isMobile ? { display: "none" as const } : undefined;
+  const mobileCompactButtonSize = isMobile ? 28 : 32;
+  const mobileCompactButtonPadding = isMobile ? "6px 8px" : "8px 12px";
+  const mobileCompactMenuMinWidth = isMobile ? 160 : 180;
+  const showMobileSecondaryMenu = isMobile && !isStreaming;
+  const mobileOverflowIconColor = mobileOverflowOpen ? "var(--text)" : "var(--text-muted)";
+  const mobileCardButtonStyle: React.CSSProperties = {
+    padding: "7px 8px",
+    borderRadius: 8,
+    background: "var(--bg-panel)",
+    border: "1px solid var(--border)",
+    width: "100%",
+    textAlign: "left",
+    cursor: "pointer",
+  };
+  const mobileComposerStyle: React.CSSProperties = isMobile ? {
+    position: "sticky",
+    bottom: 0,
+    zIndex: 30,
+    padding: "8px 10px calc(env(safe-area-inset-bottom, 0px) + 8px)",
+    paddingRight: 10,
+    background: "linear-gradient(to top, color-mix(in srgb, var(--bg) 96%, transparent), color-mix(in srgb, var(--bg) 86%, transparent))",
+    backdropFilter: "blur(10px)",
+    WebkitBackdropFilter: "blur(10px)",
+    borderTop: "1px solid color-mix(in srgb, var(--border) 65%, transparent)",
+  } : {
+    flexShrink: 0,
+    background: "transparent",
+    padding: "0 16px 8px",
+    paddingRight: 52,
+  };
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -329,6 +377,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const memoryDropdownRef = useRef<HTMLDivElement>(null);
   const toolDropdownRef = useRef<HTMLDivElement>(null);
   const thinkingDropdownRef = useRef<HTMLDivElement>(null);
+  const mobileOverflowRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const docInputRef = useRef<HTMLInputElement>(null);
 
@@ -497,6 +546,16 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const nativeSlashItems = slashMenuItems.filter((item) => item.kind === "native");
   const shortcutSlashItems = slashMenuItems.filter((item) => item.kind === "shortcut");
   const activeMemoryTools = memoryTools ?? [];
+  const displayMemoryLabel = activeMemoryTools.length > 0 ? `${activeMemoryTools.length} enabled` : "off";
+  const mobileModelSummary = currentName ?? "Default";
+  const mobileThinkingSummary = (() => {
+    const lvl = thinkingLevel ?? "auto";
+    if (lvl === "auto" || !thinkingLevelMap) return lvl;
+    const mapped = thinkingLevelMap[lvl];
+    return mapped != null ? mapped : lvl;
+  })();
+  const mobileToolSummary = Object.entries(TOOL_PRESET_MAP).find(([, v]) => v === (toolPreset ?? "full"))?.[0] ?? "full";
+
 
   useEffect(() => {
     if (!imageUnsupported) setAttachmentError(null);
@@ -602,30 +661,40 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
 
 
 
-  // Close dropdowns on outside click
+  // Close dropdowns on outside click / tap
   useEffect(() => {
-    const handler = (e: MouseEvent) => {
+    const handler = (event: MouseEvent | TouchEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+
       if (
-        dropdownRef.current && !dropdownRef.current.contains(e.target as Node) &&
-        modelDropdownPanelRef.current && !modelDropdownPanelRef.current.contains(e.target as Node)
+        dropdownRef.current && !dropdownRef.current.contains(target) &&
+        modelDropdownPanelRef.current && !modelDropdownPanelRef.current.contains(target)
       ) {
         setModelDropdownOpen(false);
       }
-      if (slashDropdownRef.current && !slashDropdownRef.current.contains(e.target as Node)) {
+      if (slashDropdownRef.current && !slashDropdownRef.current.contains(target)) {
         setSlashDropdownOpen(false);
       }
-      if (memoryDropdownRef.current && !memoryDropdownRef.current.contains(e.target as Node)) {
+      if (memoryDropdownRef.current && !memoryDropdownRef.current.contains(target)) {
         setMemoryDropdownOpen(false);
       }
-      if (toolDropdownRef.current && !toolDropdownRef.current.contains(e.target as Node)) {
+      if (toolDropdownRef.current && !toolDropdownRef.current.contains(target)) {
         setToolDropdownOpen(false);
       }
-      if (thinkingDropdownRef.current && !thinkingDropdownRef.current.contains(e.target as Node)) {
+      if (thinkingDropdownRef.current && !thinkingDropdownRef.current.contains(target)) {
         setThinkingDropdownOpen(false);
+      }
+      if (mobileOverflowRef.current && !mobileOverflowRef.current.contains(target)) {
+        setMobileOverflowOpen(false);
       }
     };
     document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
+    document.addEventListener("touchstart", handler, { passive: true });
+    return () => {
+      document.removeEventListener("mousedown", handler);
+      document.removeEventListener("touchstart", handler);
+    };
   }, []);
 
   useEffect(() => {
@@ -646,12 +715,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
 
   return (
     <div
-      style={{
-        flexShrink: 0,
-        background: "transparent",
-        padding: "0 16px 8px",
-        paddingRight: 52, // 16px base + 36px for ChatMinimap alignment
-      }}
+      style={mobileComposerStyle}
     >
       {/* Hidden file inputs */}
       <input
@@ -678,7 +742,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
           e.target.value = "";
         }}
       />
-      <div style={{ maxWidth: 820, margin: "0 auto", position: "relative" }}>
+      <div style={{ maxWidth: 820, margin: "0 auto", position: "relative", width: "100%" }}>
         {cornerBadge && (
           <div
             style={{
@@ -701,9 +765,9 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         {/* Retry banner */}
         {retryInfo && (
           <div style={{
-            marginBottom: 8, padding: "5px 10px",
+            marginBottom: isMobile ? 6 : 8, padding: isMobile ? "4px 8px" : "5px 10px",
             background: "rgba(234,179,8,0.08)", border: "1px solid rgba(234,179,8,0.25)",
-            borderRadius: 6, fontSize: 12, color: "rgba(180,130,0,0.9)",
+            borderRadius: 6, fontSize: isMobile ? 11 : 12, color: "rgba(180,130,0,0.9)",
             display: "flex", alignItems: "center", gap: 6,
           }}>
             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
@@ -762,7 +826,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 display: "flex",
                 alignItems: "center",
                 gap: 6,
-                fontSize: 12,
+                fontSize: isMobile ? 11 : 12,
                 color: "rgba(185,28,28,0.95)",
               }}>
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
@@ -824,13 +888,13 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
 
           {isStreaming ? (
             <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0, alignSelf: "flex-end" }}>
-              {onSteer && (
+              {!isMobile && onSteer && (
                 <button
                   onClick={() => sendQueued("steer")}
                   disabled={!canSend}
                   title={imageUnsupported ? "当前模型不支持图片输入" : "打断 Agent 当前运行，立即注入消息"}
                   style={{
-                    display: "flex", alignItems: "center", gap: 5,
+                    display: "flex", alignItems: "center", gap: isMobile ? 3 : 5,
                     padding: "7px 12px",
                     background: canSend ? "rgba(234,179,8,0.12)" : "none",
                     border: "1px solid rgba(234,179,8,0.35)",
@@ -847,13 +911,13 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   Steer
                 </button>
               )}
-              {onFollowUp && (
+              {!isMobile && onFollowUp && (
                 <button
                   onClick={() => sendQueued("followup")}
                   disabled={!canSend}
                   title={imageUnsupported ? "当前模型不支持图片输入" : "在 Agent 完成后排队发送"}
                   style={{
-                    display: "flex", alignItems: "center", gap: 5,
+                    display: "flex", alignItems: "center", gap: isMobile ? 3 : 5,
                     padding: "7px 12px",
                     background: canSend ? "rgba(129,140,248,0.12)" : "none",
                     border: "1px solid rgba(129,140,248,0.35)",
@@ -880,14 +944,14 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
               style={{
                 flexShrink: 0,
                 alignSelf: "flex-end",
-                display: "flex", alignItems: "center", gap: 6,
-                padding: "7px 14px",
+                display: "flex", alignItems: "center", gap: isMobile ? 4 : 6,
+                padding: isMobile ? "6px 10px" : "7px 14px",
                 background: canSend ? "var(--accent)" : "var(--bg-panel)",
                 border: "none",
                 borderRadius: 8,
                 color: canSend ? "#fff" : "var(--text-dim)",
                 cursor: canSend ? "pointer" : "not-allowed",
-                fontSize: 13,
+                fontSize: isMobile ? 12 : 13,
                 fontWeight: 600,
                 letterSpacing: "-0.01em",
                 boxShadow: canSend ? "0 1px 3px rgba(37,99,235,0.25)" : "none",
@@ -904,19 +968,19 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         </div>
 
         {/* Bottom bar: left | center (context) | right */}
-        <div className="chat-input-toolbar" style={{ marginTop: 8, display: "flex", alignItems: "center", gap: 6 }}>
+        <div className="chat-input-toolbar" style={{ marginTop: isMobile ? 6 : 8, display: "flex", alignItems: "center", gap: isMobile ? 4 : 6, flexWrap: isMobile ? "wrap" : "nowrap" }}>
 
           {/* LEFT: attach + slash commands + model selector (idle) or steer/followup toggle (streaming) */}
-          <div className="chat-input-toolbar-left" style={{ flex: "0 0 auto", display: "flex", alignItems: "center", gap: 2 }}>
+          <div className="chat-input-toolbar-left" style={{ flex: "0 0 auto", display: "flex", alignItems: "center", gap: isMobile ? 1 : 2 }}>
             <button
               onClick={() => fileInputRef.current?.click()}
               disabled={isStreaming}
               title="Attach image (right-click for document)"
               style={{
                 flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
-                width: 32, height: 32, padding: 0,
+                width: isMobile ? 28 : 32, height: isMobile ? 28 : 32, padding: 0,
                 background: "none", border: "none",
-                borderRadius: 9,
+                borderRadius: isMobile ? 8 : 9,
                 color: attachedImages.length || attachedDocs.length ? "var(--accent)" : "var(--text-muted)",
                 cursor: isStreaming ? "not-allowed" : "pointer",
                 opacity: isStreaming ? 0.5 : 1,
@@ -956,10 +1020,10 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   position: "relative",
                   flexShrink: 0,
                   display: "flex", alignItems: "center", justifyContent: "center",
-                  width: 32, height: 32, padding: 0,
+                  width: isMobile ? 28 : 32, height: isMobile ? 28 : 32, padding: 0,
                   background: slashDropdownOpen ? "var(--bg-hover)" : "none",
                   border: "none",
-                  borderRadius: 9,
+                  borderRadius: isMobile ? 8 : 9,
                   color: compactError ? "#ef4444" : "var(--text-muted)",
                   cursor: isStreaming ? "not-allowed" : "pointer",
                   opacity: isStreaming ? 0.5 : 1,
@@ -1063,14 +1127,14 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                           style={{
                             display: "flex",
                             alignItems: "center",
-                            gap: 8,
+                            gap: isMobile ? 6 : 8,
                             width: "100%",
-                            padding: "8px 12px",
+                            padding: mobileCompactButtonPadding,
                             background: "none",
                             border: "none",
                             color: item.command === "/compact" && isCompacting ? "#ef4444" : "var(--text-muted)",
                             cursor: "pointer",
-                            fontSize: 12,
+                            fontSize: isMobile ? 11 : 12,
                             textAlign: "left",
                           }}
                           onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
@@ -1130,12 +1194,12 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                             alignItems: "center",
                             gap: 8,
                             width: "100%",
-                            padding: "8px 12px",
+                            padding: mobileCompactButtonPadding,
                             background: "none",
                             border: "none",
                             color: "var(--text-muted)",
                             cursor: "pointer",
-                            fontSize: 12,
+                            fontSize: isMobile ? 11 : 12,
                             textAlign: "left",
                           }}
                           onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
@@ -1172,10 +1236,10 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                     position: "relative",
                     flexShrink: 0,
                     display: "flex", alignItems: "center", justifyContent: "center",
-                    width: 38, height: 32, padding: 0,
+                    width: 38, height: mobileCompactButtonSize, padding: 0,
                     background: memoryDropdownOpen ? "var(--bg-hover)" : "none",
                     border: "none",
-                    borderRadius: 9,
+                    borderRadius: isMobile ? 8 : 9,
                     color: activeMemoryTools.length > 0 ? "var(--accent)" : "var(--text-muted)",
                     cursor: isStreaming ? "not-allowed" : "pointer",
                     opacity: isStreaming ? 0.5 : 1,
@@ -1216,7 +1280,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                       bottom: "calc(100% + 6px)",
                       left: 0,
                       zIndex: 100,
-                      minWidth: 280,
+                      minWidth: isMobile ? 220 : 280,
                       background: "var(--bg)",
                       border: "1px solid var(--border)",
                       borderRadius: 8,
@@ -1254,12 +1318,12 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                             alignItems: "center",
                             gap: 8,
                             width: "100%",
-                            padding: "8px 12px",
+                            padding: mobileCompactButtonPadding,
                             background: isActive ? "var(--bg-selected)" : "none",
                             border: "none",
                             color: isActive ? "var(--text)" : "var(--text-muted)",
                             cursor: "pointer",
-                            fontSize: 12,
+                            fontSize: isMobile ? 11 : 12,
                             textAlign: "left",
                           }}
                           onMouseEnter={(e) => { if (!isActive) e.currentTarget.style.background = "var(--bg-hover)"; }}
@@ -1295,15 +1359,15 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                     disabled={isStreaming}
                     style={{
                       display: "flex", alignItems: "center", gap: 6,
-                      padding: "8px 12px",
-                      height: 32,
-                      maxWidth: 220, overflow: "hidden",
+                      padding: mobileCompactButtonPadding,
+                      height: mobileCompactButtonSize,
+                      maxWidth: isMobile ? 44 : 220, overflow: "hidden",
                       background: modelDropdownOpen ? "var(--bg-hover)" : "none",
                       border: "none",
-                      borderRadius: 9,
+                      borderRadius: isMobile ? 8 : 9,
                       color: "var(--text-muted)",
                       cursor: isStreaming ? "not-allowed" : "pointer",
-                      fontSize: 12,
+                      fontSize: isMobile ? 11 : 12,
                       opacity: isStreaming ? 0.5 : 1,
                       transition: "background 0.12s, color 0.12s",
                     }}
@@ -1363,7 +1427,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                                   background: isActive ? "var(--bg-selected)" : "none",
                                   border: "none",
                                   color: isActive ? "var(--text)" : "var(--text-muted)",
-                                  cursor: "pointer", fontSize: 12, textAlign: "left",
+                                  cursor: "pointer", fontSize: isMobile ? 11 : 12, textAlign: "left",
                                   fontWeight: isActive ? 600 : 400,
                                   whiteSpace: "nowrap",
                                 }}
@@ -1373,7 +1437,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                                 {isActive
                                   ? <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><polyline points="1.5 5 4 7.5 8.5 2.5" /></svg>
                                   : <span style={{ width: 10, flexShrink: 0 }} />}
-                                <span style={{ flex: 1 }}>{opt.name}</span>
+                                <span style={{ flex: isMobile ? "0 0 100%" : 1, width: isMobile ? "100%" : undefined, height: isMobile ? 0 : undefined }}>{opt.name}</span>
                                 {opt.input?.includes("image") && (
                                   <span style={{ fontSize: 10, color: "var(--accent)", fontFamily: "var(--font-mono)", marginLeft: 12 }}>
                                     image
@@ -1392,11 +1456,105 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
           </div>
 
           {/* spacer */}
-          <div className="chat-input-toolbar-spacer" style={{ flex: 1 }} />
+          <div className="chat-input-toolbar-spacer" style={{ display: showMobileSecondaryMenu ? "none" : undefined, flex: isMobile ? "0 0 100%" : 1, width: isMobile ? "100%" : undefined, height: isMobile ? 0 : undefined }} />
 
           {/* RIGHT: thinking + tools preset + sound (idle) | Stop + sound (streaming) */}
           <div className="chat-input-toolbar-right" style={{ flex: "0 0 auto", display: "flex", alignItems: "center", gap: 2, marginLeft: "auto" }}>
-            {!isStreaming && onThinkingLevelChange && (
+            {showMobileSecondaryMenu && (
+              <div ref={mobileOverflowRef} style={{ position: "relative" }}>
+                <button
+                  onClick={() => {
+                    setSlashDropdownOpen(false);
+                    setMemoryDropdownOpen(false);
+                    setModelDropdownOpen(false);
+                    setToolDropdownOpen(false);
+                    setThinkingDropdownOpen(false);
+                    setMobileOverflowOpen((v) => !v);
+                  }}
+                  title="更多设置"
+                  style={{
+                    display: "flex", alignItems: "center", justifyContent: "center",
+                    width: 28, height: 28, padding: 0,
+                    background: mobileOverflowOpen ? "var(--bg-hover)" : "none",
+                    border: "none",
+                    borderRadius: 8,
+                    color: mobileOverflowIconColor,
+                    cursor: "pointer",
+                    transition: "background 0.12s, color 0.12s",
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.background = "var(--bg-hover)";
+                    e.currentTarget.style.color = "var(--text)";
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.background = mobileOverflowOpen ? "var(--bg-hover)" : "none";
+                    e.currentTarget.style.color = mobileOverflowOpen ? "var(--text)" : "var(--text-muted)";
+                  }}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                    <circle cx="5" cy="12" r="1.5" />
+                    <circle cx="12" cy="12" r="1.5" />
+                    <circle cx="19" cy="12" r="1.5" />
+                  </svg>
+                </button>
+                {mobileOverflowOpen && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      right: 0,
+                      bottom: "calc(100% + 6px)",
+                      zIndex: 110,
+                      minWidth: 220,
+                      background: "var(--bg)",
+                      border: "1px solid var(--border)",
+                      borderRadius: 10,
+                      boxShadow: "0 -6px 20px rgba(0,0,0,0.12)",
+                      padding: "6px",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 4,
+                    }}
+                  >
+                    <div style={{ padding: "4px 6px 2px", fontSize: 10, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.07em" }}>More</div>
+                    <div style={{ fontSize: 11, color: "var(--text-dim)", padding: "0 6px 4px" }}>模型、推理、工具等设置已收进这里。</div>
+                    <div style={{ display: "grid", gap: 4 }}>
+                      <button
+                        onClick={() => { setMobileOverflowOpen(false); setThinkingDropdownOpen(false); setToolDropdownOpen(false); setMemoryDropdownOpen(false); setModelDropdownOpen(true); }}
+                        style={mobileCardButtonStyle}
+                      >
+                        <div style={{ fontSize: "10px", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Model</div>
+                        <div style={{ fontSize: 12, color: "var(--text)", marginTop: 2, wordBreak: "break-word" }}>{mobileModelSummary}</div>
+                      </button>
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4 }}>
+                        <button
+                          onClick={() => { setMobileOverflowOpen(false); setModelDropdownOpen(false); setToolDropdownOpen(false); setMemoryDropdownOpen(false); setThinkingDropdownOpen(true); }}
+                          style={mobileCardButtonStyle}
+                        >
+                          <div style={{ fontSize: "10px", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Thinking</div>
+                          <div style={{ fontSize: 12, color: "var(--text)", marginTop: 2 }}>{mobileThinkingSummary}</div>
+                        </button>
+                        <button
+                          onClick={() => { setMobileOverflowOpen(false); setModelDropdownOpen(false); setThinkingDropdownOpen(false); setMemoryDropdownOpen(false); setToolDropdownOpen(true); }}
+                          style={mobileCardButtonStyle}
+                        >
+                          <div style={{ fontSize: "10px", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Tools</div>
+                          <div style={{ fontSize: 12, color: "var(--text)", marginTop: 2 }}>{mobileToolSummary}</div>
+                        </button>
+                      </div>
+                      <button
+                        onClick={() => { setMobileOverflowOpen(false); setModelDropdownOpen(false); setThinkingDropdownOpen(false); setToolDropdownOpen(false); setMemoryDropdownOpen(true); }}
+                        style={mobileCardButtonStyle}
+                      >
+                        <div style={{ fontSize: "10px", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Memory</div>
+                        <div style={{ fontSize: 12, color: activeMemoryTools.length > 0 ? "var(--accent)" : "var(--text)", marginTop: 2 }}>{displayMemoryLabel}</div>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {!showMobileSecondaryMenu && !isStreaming && onThinkingLevelChange && (
               <div ref={thinkingDropdownRef} style={{ position: "relative" }}>
                 <button
                   onClick={() => {
@@ -1410,15 +1568,15 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   disabled={isStreaming}
                   title="切换推理强度"
                   style={{
-                    display: "flex", alignItems: "center", gap: 5,
-                    padding: "8px 12px",
-                    height: 32,
+                    display: "flex", alignItems: "center", gap: isMobile ? 3 : 5,
+                    padding: mobileCompactButtonPadding,
+                    height: mobileCompactButtonSize,
                     background: thinkingDropdownOpen ? "var(--bg-hover)" : "none",
                     border: "none",
-                    borderRadius: 9,
+                    borderRadius: isMobile ? 8 : 9,
                     color: "var(--text-muted)",
                     cursor: isStreaming ? "not-allowed" : "pointer",
-                    fontSize: 12,
+                    fontSize: isMobile ? 11 : 12,
                     opacity: isStreaming ? 0.5 : 1,
                     transition: "background 0.12s, color 0.12s",
                   }}
@@ -1437,7 +1595,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                     <line x1="7" y1="18" x2="12" y2="18" />
                     <line x1="8" y1="21" x2="11" y2="21" />
                   </svg>
-                  <span>{(() => {
+                  <span style={mobileSecondaryLabelStyle}>{(() => {
                     const lvl = thinkingLevel ?? "auto";
                     if (lvl === "auto" || !thinkingLevelMap) return lvl;
                     const mapped = thinkingLevelMap[lvl];
@@ -1449,7 +1607,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                     position: "absolute", bottom: "calc(100% + 6px)", right: 0,
                     zIndex: 100, background: "var(--bg)", border: "1px solid var(--border)",
                     borderRadius: 8, boxShadow: "0 -4px 16px rgba(0,0,0,0.10)",
-                    overflow: "hidden", minWidth: 180,
+                    overflow: "hidden", minWidth: mobileCompactMenuMinWidth,
                   }}>
                     {THINKING_LEVELS.filter((lvl) => {
                       if (!availableThinkingLevels) return true;
@@ -1471,7 +1629,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                             background: isActive ? "var(--bg-selected)" : "none",
                             border: "none",
                             color: isActive ? "var(--text)" : "var(--text-muted)",
-                            cursor: "pointer", fontSize: 12, textAlign: "left",
+                            cursor: "pointer", fontSize: isMobile ? 11 : 12, textAlign: "left",
                             fontWeight: isActive ? 600 : 400,
                             whiteSpace: "nowrap",
                           }}
@@ -1493,7 +1651,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 )}
               </div>
             )}
-            {!isStreaming && onToolPresetChange && (
+            {!showMobileSecondaryMenu && !isStreaming && onToolPresetChange && (
               <div ref={toolDropdownRef} style={{ position: "relative" }}>
                 <button
                   onClick={() => {
@@ -1507,15 +1665,15 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   disabled={isStreaming}
                   title="切换工具预设"
                   style={{
-                    display: "flex", alignItems: "center", gap: 5,
-                    padding: "8px 12px",
-                    height: 32,
+                    display: "flex", alignItems: "center", gap: isMobile ? 3 : 5,
+                    padding: mobileCompactButtonPadding,
+                    height: mobileCompactButtonSize,
                     background: toolDropdownOpen ? "var(--bg-hover)" : "none",
                     border: "none",
-                    borderRadius: 9,
+                    borderRadius: isMobile ? 8 : 9,
                     color: "var(--text-muted)",
                     cursor: isStreaming ? "not-allowed" : "pointer",
-                    fontSize: 12,
+                    fontSize: isMobile ? 11 : 12,
                     opacity: isStreaming ? 0.5 : 1,
                     transition: "background 0.12s, color 0.12s",
                   }}
@@ -1532,14 +1690,14 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
                   </svg>
-                  <span>{Object.entries(TOOL_PRESET_MAP).find(([, v]) => v === (toolPreset ?? "full"))?.[0] ?? "full"}</span>
+                  <span style={mobileSecondaryLabelStyle}>{Object.entries(TOOL_PRESET_MAP).find(([, v]) => v === (toolPreset ?? "full"))?.[0] ?? "full"}</span>
                 </button>
                 {toolDropdownOpen && (
                   <div style={{
                     position: "absolute", bottom: "calc(100% + 6px)", right: 0,
                     zIndex: 100, background: "var(--bg)", border: "1px solid var(--border)",
                     borderRadius: 8, boxShadow: "0 -4px 16px rgba(0,0,0,0.10)",
-                    overflow: "hidden", minWidth: 120,
+                    overflow: "hidden", minWidth: isMobile ? 110 : 120,
                   }}>
                     {TOOL_PRESETS.map((lvl) => {
                       const preset = TOOL_PRESET_MAP[lvl];
@@ -1562,7 +1720,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                             background: isActive ? "var(--bg-selected)" : "none",
                             border: "none",
                             color: isActive ? "var(--text)" : "var(--text-muted)",
-                            cursor: disabled ? "not-allowed" : "pointer", fontSize: 12, textAlign: "left",
+                            cursor: disabled ? "not-allowed" : "pointer", fontSize: isMobile ? 11 : 12, textAlign: "left",
                             fontWeight: isActive ? 600 : 400,
                             opacity: disabled ? 0.5 : 1,
                             whiteSpace: "nowrap",
@@ -1590,13 +1748,13 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 style={{
                   display: "flex", alignItems: "center", gap: 6,
                   padding: "8px 14px",
-                  height: 32,
+                  height: mobileCompactButtonSize,
                   background: "rgba(239,68,68,0.08)",
                   border: "1px solid rgba(239,68,68,0.3)",
-                  borderRadius: 9,
+                  borderRadius: isMobile ? 8 : 9,
                   color: "#ef4444",
                   cursor: "pointer",
-                  fontSize: 12, fontWeight: 600,
+                  fontSize: isMobile ? 11 : 12, fontWeight: 600,
                   whiteSpace: "nowrap", letterSpacing: "-0.01em",
                   transition: "background 0.12s",
                 }}
@@ -1616,10 +1774,10 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 title={soundEnabled ? "关闭完成提示音" : "开启完成提示音"}
                 style={{
                   display: "flex", alignItems: "center", justifyContent: "center",
-                  width: 32, height: 32, padding: 0,
+                  width: isMobile ? 28 : 32, height: isMobile ? 28 : 32, padding: 0,
                   background: "none",
                   border: "none",
-                  borderRadius: 9,
+                  borderRadius: isMobile ? 8 : 9,
                   color: soundEnabled ? "var(--text-muted)" : "var(--text-dim)",
                   cursor: "pointer",
                   opacity: soundEnabled ? 1 : 0.55,

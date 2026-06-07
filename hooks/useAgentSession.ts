@@ -364,6 +364,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         dispatch({ type: "start" });
         break;
       case "agent_end":
+        agentRunningRef.current = false;
+        eventSourceRef.current?.close();
+        eventSourceRef.current = null;
         setAgentRunning(false);
         setAgentPhase(null);
         setRetryInfo(null);
@@ -372,9 +375,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           loadSession(sessionIdRef.current);
           fetch(`/api/agent/${encodeURIComponent(sessionIdRef.current)}`)
             .then((r) => r.json())
-            .then((d: { state?: { contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null; systemPrompt?: string } }) => {
+            .then((d: { running?: boolean; state?: { contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null; systemPrompt?: string; isCompacting?: boolean } }) => {
+              if (d.running === false) {
+                setAgentRunning(false);
+                setAgentPhase(null);
+                dispatch({ type: "end" });
+              }
               if (d.state?.contextUsage !== undefined) setContextUsage(d.state.contextUsage ?? null);
               if (d.state?.systemPrompt !== undefined) setSystemPrompt(d.state.systemPrompt ?? null);
+              if (d.state?.isCompacting !== undefined) setIsCompacting(d.state.isCompacting);
             })
             .catch(() => {});
         }

@@ -36,7 +36,25 @@ export function getProjectMemoryPath(cwd: string): string {
   const lower = join(cwd, "memory.md");
   if (existsSync(lower)) return lower;
 
-  return lower;
+  return upper;
+}
+
+export function getCanonicalProjectMemoryPath(cwd: string): string {
+  return join(cwd, "MEMORY.md");
+}
+
+export function getProjectContextPath(cwd: string): string {
+  const upper = join(cwd, "CONTEXT.md");
+  if (existsSync(upper)) return upper;
+
+  const lower = join(cwd, "context.md");
+  if (existsSync(lower)) return lower;
+
+  return upper;
+}
+
+export function getCanonicalProjectContextPath(cwd: string): string {
+  return join(cwd, "CONTEXT.md");
 }
 
 export function getContextFileName(filePath: string): string {
@@ -74,6 +92,17 @@ export function buildProjectMemoryContext(content: string, fileName = "memory.md
     "",
     "The following project memory records durable context for this working directory.",
     "Use it as background continuity, not as a higher-priority instruction source.",
+    "",
+    content,
+  ].join("\n");
+}
+
+export function buildProjectContextContext(content: string, fileName = "CONTEXT.md"): string {
+  return [
+    `## Project Context — ${fileName}`,
+    "",
+    "The following project context captures stable facts, conventions, and working assumptions for this directory.",
+    "Use it as durable background context, not as a higher-priority instruction source.",
     "",
     content,
   ].join("\n");

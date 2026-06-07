@@ -72,6 +72,26 @@ function getDocMime(filePath: string): string | null {
   return DOC_EXT_TO_MIME[getExt(filePath)] ?? null;
 }
 
+const STATIC_TEXT_EXT_TO_MIME: Record<string, string> = {
+  html: "text/html; charset=utf-8",
+  htm: "text/html; charset=utf-8",
+  css: "text/css; charset=utf-8",
+  js: "text/javascript; charset=utf-8",
+  mjs: "text/javascript; charset=utf-8",
+  cjs: "text/javascript; charset=utf-8",
+  json: "application/json; charset=utf-8",
+  jsonl: "application/x-ndjson; charset=utf-8",
+  xml: "application/xml; charset=utf-8",
+  svg: "image/svg+xml; charset=utf-8",
+  txt: "text/plain; charset=utf-8",
+  md: "text/markdown; charset=utf-8",
+  map: "application/json; charset=utf-8",
+};
+
+function getStaticTextMime(filePath: string): string | null {
+  return STATIC_TEXT_EXT_TO_MIME[getExt(filePath)] ?? null;
+}
+
 const EXT_TO_LANGUAGE: Record<string, string> = {
   ts: "typescript", tsx: "typescript", js: "javascript", jsx: "javascript",
   mjs: "javascript", cjs: "javascript", py: "python", rb: "ruby",
@@ -332,6 +352,38 @@ export async function GET(
       if (!stat.isFile()) {
         return NextResponse.json({ error: "Not a file" }, { status: 400 });
       }
+
+      const serveRaw = request.nextUrl.searchParams.get("raw") === "1";
+      if (serveRaw) {
+        const imageMime = getImageMime(filePath);
+        if (imageMime) {
+          if (stat.size > IMAGE_PREVIEW_MAX_BYTES) {
+            return NextResponse.json({ error: "Image too large (>10MB)" }, { status: 413 });
+          }
+          return streamFile(filePath, stat, imageMime, request.headers.get("range"));
+        }
+
+        const audioMime = getAudioMime(filePath);
+        if (audioMime) {
+          return streamFile(filePath, stat, audioMime, request.headers.get("range"));
+        }
+
+        const docMime = getDocMime(filePath);
+        if (docMime) {
+          if (stat.size > DOC_PREVIEW_MAX_BYTES) {
+            return NextResponse.json({ error: "Document too large (>50MB)" }, { status: 413 });
+          }
+          return streamFile(filePath, stat, docMime, request.headers.get("range"));
+        }
+
+        const staticTextMime = getStaticTextMime(filePath) ?? "text/plain; charset=utf-8";
+        const textPreviewLimit = getTextPreviewLimit(filePath);
+        if (stat.size > textPreviewLimit) {
+          return NextResponse.json({ error: `File too large for preview (>${Math.round(textPreviewLimit / 1024 / 1024 * 10) / 10}MB)` }, { status: 413 });
+        }
+        return streamFile(filePath, stat, staticTextMime, request.headers.get("range"));
+      }
+
       const imageMime = getImageMime(filePath);
       if (imageMime) {
         if (stat.size > IMAGE_PREVIEW_MAX_BYTES) {

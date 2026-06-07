@@ -15,10 +15,12 @@ import { hasPlotModeTool, stripPlotModePrompt, withPlotModePrompt } from "./plot
 import {
   buildGlobalHarnessContext,
   buildGlobalSoulContext,
+  buildProjectContextContext,
   buildProjectMemoryContext,
   getContextFileName,
   getGlobalHarnessPath,
   getGlobalSoulPath,
+  getProjectContextPath,
   getProjectMemoryPath,
 } from "./context-files";
 import { readFileSync, existsSync } from "fs";
@@ -556,6 +558,14 @@ function buildFinalBaseSystemPrompt(input: {
     try {
       const content = readFileSync(memoryPath, "utf-8").trim();
       if (content) promptParts.push(buildProjectMemoryContext(content, getContextFileName(memoryPath)));
+    } catch { /* ignore */ }
+  }
+
+  const projectContextPath = getProjectContextPath(input.cwd);
+  if (existsSync(projectContextPath)) {
+    try {
+      const content = readFileSync(projectContextPath, "utf-8").trim();
+      if (content) promptParts.push(buildProjectContextContext(content, getContextFileName(projectContextPath)));
     } catch { /* ignore */ }
   }
 

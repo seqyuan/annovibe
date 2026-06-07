@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { deriveToolStatus } from "@/components/ToolStatusBadge";
 import {
   ProcessContextGroup,
@@ -29,7 +29,23 @@ export interface ProcessPanelProps {
 
 const EMPTY_THINKING_BLOCKS: ThinkingItem[] = [];
 
+function useIsMobile(breakpoint = 768): boolean {
+  const [isMobile, setIsMobile] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const media = window.matchMedia(`(max-width: ${breakpoint}px)`);
+    const update = () => setIsMobile(media.matches);
+    update();
+    media.addEventListener?.("change", update);
+    return () => media.removeEventListener?.("change", update);
+  }, [breakpoint]);
+
+  return isMobile;
+}
+
 export function ProcessPanel({ tools, results, durations, thinkingBlocks = EMPTY_THINKING_BLOCKS, isStreaming, cwd }: ProcessPanelProps) {
+  const isMobile = useIsMobile();
   const items = useMemo<ProcessItem[]>(() => {
     const next: ProcessItem[] = [];
     thinkingBlocks.forEach((block, index) => {
@@ -54,7 +70,8 @@ export function ProcessPanel({ tools, results, durations, thinkingBlocks = EMPTY
   const runningTools = toolItems.filter((item) => item.status === "running");
   const hasRunning = runningTools.length > 0;
   const [manuallyExpanded, setManuallyExpanded] = useState<boolean | null>(null);
-  const expanded = manuallyExpanded ?? (!!isStreaming || hasRunning);
+  const defaultExpanded = isMobile ? false : (!!isStreaming || hasRunning);
+  const expanded = manuallyExpanded ?? defaultExpanded;
   const total = toolItems.length + thinkingBlocks.length;
   const runningDescription = runningTools[runningTools.length - 1]?.meta.summary;
 
@@ -69,7 +86,7 @@ export function ProcessPanel({ tools, results, durations, thinkingBlocks = EMPTY
         total={total}
         summary={summaryParts.join(" · ")}
         runningDescription={runningDescription}
-        onToggle={() => setManuallyExpanded((value) => !(value ?? (!!isStreaming || hasRunning)))}
+        onToggle={() => setManuallyExpanded((value) => !(value ?? defaultExpanded))}
       />
 
       {expanded && (

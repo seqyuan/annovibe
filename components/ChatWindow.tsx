@@ -40,6 +40,26 @@ function phaseLabel(phase: AgentPhase): string {
   return "Thinking...";
 }
 
+
+function useIsMobile(breakpoint = 768) {
+  const [isMobile, setIsMobile] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const media = window.matchMedia(`(max-width: ${breakpoint - 1}px)`);
+    const update = () => setIsMobile(media.matches);
+    update();
+    if (typeof media.addEventListener === "function") {
+      media.addEventListener("change", update);
+      return () => media.removeEventListener("change", update);
+    }
+    media.addListener(update);
+    return () => media.removeListener(update);
+  }, [breakpoint]);
+
+  return isMobile;
+}
+
 const TYPEWRITER_PHRASES = [
   "annotate and analyze.",
   "vibe code bioinformatics.",
@@ -320,6 +340,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
 
   const isEmptyNew = isNew && messages.length === 0 && !streamState.isStreaming && !agentRunning;
 
+  const isMobile = useIsMobile();
   const [subagentPanelOpen, setSubagentPanelOpen] = useState(false);
   const subagentRuns = extractSubagentRuns(messages);
   const activeSubagentCount = subagentRuns.filter((run) => run.status === "running").length;
@@ -329,6 +350,12 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       setSubagentPanelOpen(false);
     }
   }, [subagentRuns.length, subagentPanelOpen]);
+
+  useEffect(() => {
+    if (isMobile && subagentPanelOpen) {
+      setSubagentPanelOpen(false);
+    }
+  }, [isMobile, subagentPanelOpen]);
 
   const availableThinkingLevels = displayModelValue
     ? (modelThinkingLevels[`${displayModelValue.provider}:${displayModelValue.modelId}`] ?? null)
@@ -462,7 +489,10 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       <>
       <div className="relative flex flex-1 overflow-hidden">
         <div ref={scrollContainerRef} className="flex-1 overflow-y-auto pt-4 [scrollbar-width:none]">
-          <div className="mx-auto max-w-[820px] px-4">
+          <div
+            className="mx-auto max-w-[820px] px-4"
+            style={isMobile ? { paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 128px)" } : undefined}
+          >
 
             {(() => {
               let lastUserIdx = -1;
@@ -550,19 +580,21 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
             <div ref={messagesEndRef} />
           </div>
         </div>
-        <ChatMinimap
-          messages={messages}
-          streamingMessage={streamState.streamingMessage}
-          scrollContainer={scrollContainerRef}
-          messageRefs={messageRefs}
-        />
+        {!isMobile && (
+          <ChatMinimap
+            messages={messages}
+            streamingMessage={streamState.streamingMessage}
+            scrollContainer={scrollContainerRef}
+            messageRefs={messageRefs}
+          />
+        )}
         {subagentRuns.length > 0 && (
           <button
             onClick={() => setSubagentPanelOpen((v) => !v)}
             title={subagentPanelOpen ? "Hide subagent runs" : "Show subagent runs"}
             style={{
               position: "absolute",
-              right: subagentPanelOpen ? 260 : 40,
+              right: isMobile ? 8 : (subagentPanelOpen ? 260 : 40),
               top: 8,
               minWidth: 28,
               height: 28,
@@ -601,10 +633,10 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
           <div
             style={{
               position: "absolute",
-              right: 48,
+              right: isMobile ? 8 : 48,
               top: 4,
               bottom: 4,
-              width: 250,
+              width: isMobile ? "calc(100vw - 16px)" : 250,
               background: "var(--bg)",
               border: "1px solid var(--border)",
               borderRadius: 8,

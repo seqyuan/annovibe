@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CodeMirrorEditor } from "@/components/CodeMirrorEditor";
 import { DataTableViewer } from "@/components/DataTableViewer";
 import { FileCodeSurface } from "@/components/FileCodeSurface";
@@ -43,6 +43,26 @@ function getTableDelimiter(filePath: string): "," | "\t" | null {
   if (ext === "csv") return ",";
   if (ext === "tsv") return "\t";
   return null;
+}
+
+
+function getHtmlPreviewBaseHref(filePath: string) {
+  const dirPath = filePath.includes("/") ? filePath.slice(0, filePath.lastIndexOf("/")) : ".";
+  const encodedDir = encodeFilePathForApi(dirPath);
+  return `/api/files/${encodedDir}/?type=read&raw=1`;
+}
+
+function buildHtmlPreview(content: string, filePath: string) {
+  const baseHref = getHtmlPreviewBaseHref(filePath);
+  const baseTag = `<base href="${baseHref}">`;
+
+  if (/<head(\s[^>]*)?>/i.test(content)) {
+    return content.replace(/<head(\s[^>]*)?>/i, (match) => `${match}${baseTag}`);
+  }
+  if (/<html(\s[^>]*)?>/i.test(content)) {
+    return content.replace(/<html(\s[^>]*)?>/i, (match) => `${match}<head>${baseTag}</head>`);
+  }
+  return `<!doctype html><html><head>${baseTag}</head><body>${content}</body></html>`;
 }
 
 function diffLines(oldLines: string[], newLines: string[]): DiffLine[] {
@@ -131,6 +151,7 @@ export function TextFileViewer({ filePath, cwd, onOpenFile }: Props) {
   const [previewMode, setPreviewMode] = useState(false);
   const [viewMode, setViewMode] = useState<"source" | "diff">("source");
   const [wrapLines, setWrapLines] = useState(false);
+  const [htmlPreviewVersion, setHtmlPreviewVersion] = useState(0);
   const [watching, setWatching] = useState(false);
   const [changeCount, setChangeCount] = useState(0);
   const [editing, setEditing] = useState(false);
@@ -178,6 +199,7 @@ export function TextFileViewer({ filePath, cwd, onOpenFile }: Props) {
     setPreviewMode(false);
     setViewMode("source");
     setWrapLines(false);
+    setHtmlPreviewVersion(0);
     setChangeCount(0);
     setWatching(false);
 
@@ -280,6 +302,10 @@ export function TextFileViewer({ filePath, cwd, onOpenFile }: Props) {
     setEditBaseMtime(null);
   }, []);
 
+  const handleRefreshHtmlPreview = useCallback(() => {
+    setHtmlPreviewVersion((version) => version + 1);
+  }, []);
+
   const handleAcceptExternalChange = useCallback(async () => {
     const fresh = await fetchContent(filePath, true);
     if (!fresh) return;
@@ -311,6 +337,12 @@ export function TextFileViewer({ filePath, cwd, onOpenFile }: Props) {
   const isTable = tableDelimiter !== null;
   const lines = data.content.split("\n");
   const hasDiff = prevContent !== null && prevContent !== data.content;
+  const htmlPreviewDoc = useMemo(() => (isHtml ? buildHtmlPreview(data.content, filePath) : ""), [data.content, filePath, isHtml]);
+  const htmlPreviewUrl = useMemo(() => {
+    if (!isHtml) return "";
+    const separator = getHtmlPreviewBaseHref(filePath).includes("?") ? "&" : "?";
+    return `${getHtmlPreviewBaseHref(filePath)}${encodeURIComponent(getFileName(filePath))}${separator}v=${htmlPreviewVersion}`;
+  }, [filePath, htmlPreviewVersion, isHtml]);
 
   return (
     <FileViewerRoot>
@@ -437,6 +469,25 @@ export function TextFileViewer({ filePath, cwd, onOpenFile }: Props) {
               </FileToolbarButton>
             )}
 
+            {isHtml && previewMode && (
+              <>
+                <FileToolbarButton
+                  onClick={handleRefreshHtmlPreview}
+                  title="Reload the HTML preview"
+                >
+                  Refresh preview
+                </FileToolbarButton>
+                {htmlPreviewUrl && (
+                  <FileToolbarButton
+                    onClick={() => window.open(htmlPreviewUrl, "_blank", "noopener,noreferrer")}
+                    title="Open HTML preview in a new tab"
+                  >
+                    Open in new tab
+                  </FileToolbarButton>
+                )}
+              </>
+            )}
+
             {isHtml && viewMode === "source" && (
               <SegmentedToggle
                 options={[
@@ -519,8 +570,9 @@ export function TextFileViewer({ filePath, cwd, onOpenFile }: Props) {
           <DiffView oldContent={prevContent!} newContent={data.content} language={data.language} />
         ) : isHtml && previewMode ? (
           <iframe
-            srcDoc={data.content}
-            sandbox="allow-scripts"
+            key={htmlPreviewVersion}
+            srcDoc={htmlPreviewDoc}
+            sandbox="allow-same-origin allow-scripts"
             style={{ width: "100%", height: "100%", border: "none", background: "var(--bg)" }}
             title="HTML preview"
           />

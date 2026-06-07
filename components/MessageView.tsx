@@ -223,6 +223,7 @@ function UserMessageView({
           <MessageHoverReveal visible={hovered || !!forking}>
             {canNavigate && (
               <MessageActionButton
+                iconOnlyOnMobile
                 onClick={() => {
                   onNavigate!(prevAssistantEntryId!);
                   onEditContent?.(content);
@@ -238,6 +239,7 @@ function UserMessageView({
             )}
             {canFork && (
               <MessageActionButton
+                iconOnlyOnMobile
                 onClick={() => {
                   onFork!(entryId!);
                 }}
@@ -418,7 +420,7 @@ function AssistantMessageView({
           </MessageHoverReveal>
         )}
 
-        {time && !isStreaming && (
+        {time && (
           <MessageTimestamp alignEnd>{time}</MessageTimestamp>
         )}
       </MessageFooter>

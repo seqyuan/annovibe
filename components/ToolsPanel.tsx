@@ -34,6 +34,25 @@ interface RuntimeStatus {
   sessions: RuntimeSessionStatus[];
 }
 
+interface MemoryStatusSummary {
+  filePath: string;
+  count: number;
+  candidateCount: number;
+  byType: Record<"fact" | "context" | "preference" | "decision" | "note", number>;
+  recent: MemoryStatusItem[];
+  topCandidates: MemoryStatusItem[];
+}
+
+interface MemoryStatusItem {
+  id: string;
+  content: string;
+  timestamp: string;
+  importance: number;
+  memoryType: "fact" | "context" | "preference" | "decision" | "note";
+  candidate: "none" | "spark" | "project_memory";
+  promotedTo: Array<"memory" | "context">;
+}
+
 interface Props {
   refreshKey?: number;
   visibleAppId?: string | null;
@@ -92,8 +111,11 @@ function relativePath(app: SerializedExternalApp, cwd?: string | null): string {
 export function ToolsPanel({ refreshKey = 0, visibleAppId, cwd, onOpenApp, onAppChanged, onAppsChanged }: Props) {
   const [apps, setApps] = useState<SerializedExternalApp[]>([]);
   const [runtime, setRuntime] = useState<RuntimeStatus | null>(null);
+  const [memory, setMemory] = useState<MemoryStatusSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
+  const [memoryActionError, setMemoryActionError] = useState<string | null>(null);
+  const [busyMemoryAction, setBusyMemoryAction] = useState<string | null>(null);
   const [busyAppId, setBusyAppId] = useState<string | null>(null);
   const [busySessionId, setBusySessionId] = useState<string | null>(null);
   const [expandedLogs, setExpandedLogs] = useState<string | null>(null);
@@ -122,15 +144,18 @@ export function ToolsPanel({ refreshKey = 0, visibleAppId, cwd, onOpenApp, onApp
 
   const loadRuntime = useCallback(async () => {
     try {
-      const res = await fetch("/api/agent/runtime", { cache: "no-store" });
-      const data = await res.json() as RuntimeStatus & { error?: string };
+      const params = new URLSearchParams();
+      if (cwd) params.set("cwd", cwd);
+      const res = await fetch(`/api/agent/runtime${params.toString() ? `?${params}` : ""}`, { cache: "no-store" });
+      const data = await res.json() as RuntimeStatus & { memory?: MemoryStatusSummary | null; error?: string };
       if (!res.ok || !Array.isArray(data.sessions)) throw new Error(data.error ?? `HTTP ${res.status}`);
       setRuntime(data);
+      setMemory(data.memory ?? null);
       setRuntimeError(null);
     } catch (err) {
       setRuntimeError(err instanceof Error ? err.message : String(err));
     }
-  }, []);
+  }, [cwd]);
 
   useEffect(() => {
     void loadApps();
@@ -185,6 +210,27 @@ export function ToolsPanel({ refreshKey = 0, visibleAppId, cwd, onOpenApp, onApp
     }
   }, [loadRuntime]);
 
+  const promoteMemory = useCallback(async (memoryId: string, target: "memory" | "context") => {
+    if (!cwd) return;
+    const actionId = `${memoryId}:${target}`;
+    setBusyMemoryAction(actionId);
+    setMemoryActionError(null);
+    try {
+      const res = await fetch("/api/memory/promote", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cwd, memoryId, target }),
+      });
+      const data = await res.json().catch(() => ({})) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+      await loadRuntime();
+    } catch (err) {
+      setMemoryActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyMemoryAction(null);
+    }
+  }, [cwd, loadRuntime]);
+
   const runningCount = apps.filter((app) => app.running).length;
   const totalBytes = apps.reduce((sum, app) => sum + (app.running ? app.rssBytes ?? 0 : 0), 0);
   const runtimeSessions = runtime?.sessions ?? [];
@@ -218,6 +264,11 @@ export function ToolsPanel({ refreshKey = 0, visibleAppId, cwd, onOpenApp, onApp
         {runtimeError && (
           <div style={{ marginTop: 8, padding: "7px 8px", border: "1px solid rgba(248,113,113,0.25)", borderRadius: 6, background: "rgba(248,113,113,0.08)", color: "#f87171", fontSize: 11 }}>
             {runtimeError}
+          </div>
+        )}
+        {memoryActionError && (
+          <div style={{ marginTop: 8, padding: "7px 8px", border: "1px solid rgba(248,113,113,0.25)", borderRadius: 6, background: "rgba(248,113,113,0.08)", color: "#f87171", fontSize: 11 }}>
+            {memoryActionError}
           </div>
         )}
       </div>
@@ -299,6 +350,48 @@ export function ToolsPanel({ refreshKey = 0, visibleAppId, cwd, onOpenApp, onApp
                     </div>
                   );
                 })}
+              </div>
+            )}
+          </section>
+
+          <section>
+            <SectionHeader
+              title="Memory"
+              subtitle={memory ? `${memory.count} stored · ${memory.candidateCount} candidates` : cwd ? "loading" : "No project selected"}
+            />
+            {!cwd ? (
+              <EmptyState label="Select a project to inspect memory status." />
+            ) : !memory ? (
+              <EmptyState label="Memory status unavailable." />
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <div style={{
+                  border: "1px solid var(--border)",
+                  borderRadius: 8,
+                  background: "var(--bg-panel)",
+                  padding: 10,
+                }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "5px 10px", fontSize: 11, color: "var(--text-muted)" }}>
+                    <Metric label="fact" value={String(memory.byType.fact)} />
+                    <Metric label="context" value={String(memory.byType.context)} />
+                    <Metric label="decision" value={String(memory.byType.decision)} />
+                    <Metric label="preference" value={String(memory.byType.preference)} />
+                    <Metric label="note" value={String(memory.byType.note)} />
+                    <Metric label="candidates" value={String(memory.candidateCount)} color={memory.candidateCount > 0 ? "var(--accent)" : undefined} />
+                  </div>
+                  <div title={memory.filePath} style={{ marginTop: 8, fontSize: 11, color: "var(--text-dim)", fontFamily: "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {getRelativeFilePath(memory.filePath, cwd)}
+                  </div>
+                </div>
+
+                <MemoryList
+                  title="Promotion Candidates"
+                  emptyLabel="No promotion candidates yet."
+                  items={memory.topCandidates}
+                  onPromote={promoteMemory}
+                  busyAction={busyMemoryAction}
+                />
+                <MemoryList title="Recent Memory" emptyLabel="No memory stored for this project." items={memory.recent} />
               </div>
             )}
           </section>
@@ -414,6 +507,115 @@ function Metric({ label, value, color }: { label: string; value: string; color?:
     <div style={{ minWidth: 0, display: "flex", alignItems: "center", gap: 5 }}>
       <span style={{ color: "var(--text-dim)", flexShrink: 0 }}>{label}</span>
       <span style={{ color: color ?? "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontFamily: "var(--font-mono)" }}>{value}</span>
+    </div>
+  );
+}
+
+function MemoryList({
+  title,
+  emptyLabel,
+  items,
+  onPromote,
+  busyAction,
+}: {
+  title: string;
+  emptyLabel: string;
+  items: MemoryStatusItem[];
+  onPromote?: (memoryId: string, target: "memory" | "context") => void;
+  busyAction?: string | null;
+}) {
+  return (
+    <div style={{
+      border: "1px solid var(--border)",
+      borderRadius: 8,
+      background: "var(--bg-panel)",
+      overflow: "hidden",
+    }}>
+      <div style={{ padding: "8px 10px", borderBottom: "1px solid var(--border)", fontSize: 12, fontWeight: 700, color: "var(--text)" }}>
+        {title}
+      </div>
+      {items.length === 0 ? (
+        <div style={{ padding: "14px 10px", fontSize: 12, color: "var(--text-dim)", textAlign: "center" }}>
+          {emptyLabel}
+        </div>
+      ) : (
+        <div style={{ display: "flex", flexDirection: "column" }}>
+          {items.map((item, index) => (
+            <div
+              key={item.id}
+              style={{
+                padding: "9px 10px",
+                borderTop: index === 0 ? "none" : "1px solid var(--border)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 5,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                <span style={{
+                  fontSize: 10,
+                  color: item.candidate === "project_memory" ? "#f59e0b" : item.candidate === "spark" ? "var(--accent)" : "var(--text-dim)",
+                  fontWeight: 700,
+                  textTransform: "uppercase",
+                  flexShrink: 0,
+                }}>
+                  {item.candidate === "none" ? item.memoryType : item.candidate}
+                </span>
+                <span style={{ fontSize: 11, color: "var(--text-dim)", fontFamily: "var(--font-mono)", flexShrink: 0 }}>
+                  {item.importance.toFixed(2)}
+                </span>
+                <span style={{ fontSize: 11, color: "var(--text-dim)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {new Date(item.timestamp).toLocaleString()}
+                </span>
+              </div>
+              <div
+                title={item.content}
+                style={{
+                  fontSize: 12,
+                  color: "var(--text)",
+                  lineHeight: 1.45,
+                  display: "-webkit-box",
+                  WebkitLineClamp: 3,
+                  WebkitBoxOrient: "vertical",
+                  overflow: "hidden",
+                }}
+              >
+                {item.content}
+              </div>
+              {onPromote && (
+                <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    disabled={item.promotedTo.includes("memory") || busyAction === `${item.id}:context` || busyAction === `${item.id}:memory`}
+                    onClick={() => void onPromote(item.id, "memory")}
+                    style={{
+                      ...buttonStyle,
+                      height: 24,
+                      padding: "0 8px",
+                      opacity: item.promotedTo.includes("memory") || busyAction === `${item.id}:context` || busyAction === `${item.id}:memory` ? 0.55 : 1,
+                    }}
+                  >
+                    {item.promotedTo.includes("memory") ? "In MEMORY.md" : busyAction === `${item.id}:memory` ? "Saving..." : "To MEMORY.md"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={item.promotedTo.includes("context") || busyAction === `${item.id}:context` || busyAction === `${item.id}:memory`}
+                    onClick={() => void onPromote(item.id, "context")}
+                    style={{
+                      ...buttonStyle,
+                      height: 24,
+                      padding: "0 8px",
+                      opacity: item.promotedTo.includes("context") || busyAction === `${item.id}:context` || busyAction === `${item.id}:memory` ? 0.55 : 1,
+                    }}
+                  >
+                    {item.promotedTo.includes("context") ? "In CONTEXT.md" : busyAction === `${item.id}:context` ? "Saving..." : "To CONTEXT.md"}
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import type { CSSProperties, ReactNode } from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { copyText } from "@/lib/clipboard";
 
 interface MessageCopyButtonProps {
@@ -53,6 +53,7 @@ interface MessageActionButtonProps {
   style?: CSSProperties;
   onMouseEnterColor?: string;
   onMouseLeaveColor?: string;
+  iconOnlyOnMobile?: boolean;
 }
 
 interface UserMessageBubbleProps {
@@ -76,6 +77,22 @@ interface CustomMessageCardProps {
 interface CustomMessageIconRowProps {
   icon: ReactNode;
   children: ReactNode;
+}
+
+
+function useIsMobile(breakpoint = 768): boolean {
+  const [isMobile, setIsMobile] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const media = window.matchMedia(`(max-width: ${breakpoint}px)`);
+    const update = () => setIsMobile(media.matches);
+    update();
+    media.addEventListener?.("change", update);
+    return () => media.removeEventListener?.("change", update);
+  }, [breakpoint]);
+
+  return isMobile;
 }
 
 function getTpsBadgeColor(tps: number): string {
@@ -108,6 +125,7 @@ export function MessageFooter({
   justify = "flex-start",
   style,
 }: MessageFooterProps) {
+  const isMobile = useIsMobile();
   return (
     <div
       data-message-surface="footer"
@@ -115,7 +133,7 @@ export function MessageFooter({
         display: "flex",
         alignItems: "center",
         justifyContent: justify,
-        gap: 6,
+        gap: isMobile ? 4 : 6,
         marginTop: 4,
         ...style,
       }}
@@ -175,7 +193,9 @@ export function MessageActionButton({
   style,
   onMouseEnterColor = "var(--accent)",
   onMouseLeaveColor = "var(--text-dim)",
+  iconOnlyOnMobile = false,
 }: MessageActionButtonProps) {
+  const isMobile = useIsMobile();
   return (
     <button
       onClick={onClick}
@@ -205,7 +225,7 @@ export function MessageActionButton({
         if (!disabled) e.currentTarget.style.color = onMouseLeaveColor;
       }}
     >
-      {children}
+      {iconOnlyOnMobile && isMobile && Array.isArray(children) ? children[0] : children}
     </button>
   );
 }
@@ -215,12 +235,13 @@ export function UserMessageRoot({
   hovered,
   onHoverChange,
 }: Omit<MessageShellProps, "style">) {
+  const isMobile = useIsMobile();
   return (
     <MessageShell
       hovered={hovered}
       onHoverChange={onHoverChange}
       style={{
-        marginBottom: 16,
+        marginBottom: isMobile ? 12 : 16,
         display: "flex",
         flexDirection: "column",
         alignItems: "flex-end",
@@ -232,8 +253,9 @@ export function UserMessageRoot({
 }
 
 export function UserMessageBubble({ children }: UserMessageBubbleProps) {
+  const isMobile = useIsMobile();
   return (
-    <div style={{ display: "flex", alignItems: "flex-end", gap: 6, maxWidth: "85%" }}>
+    <div style={{ display: "flex", alignItems: "flex-end", gap: isMobile ? 4 : 6, maxWidth: isMobile ? "92%" : "85%" }}>
       <div
         style={{
           flex: 1,
@@ -241,7 +263,7 @@ export function UserMessageBubble({ children }: UserMessageBubbleProps) {
           background: "var(--user-bg)",
           border: "1px solid rgba(59,130,246,0.2)",
           borderRadius: 12,
-          padding: "8px 12px",
+          padding: isMobile ? "7px 10px" : "8px 12px",
           fontSize: 14,
           lineHeight: 1.6,
           color: "var(--text)",
@@ -259,13 +281,14 @@ export function UserMessageMedia({
   children,
   hasBody = false,
 }: UserMessageMediaProps) {
+  const isMobile = useIsMobile();
   return (
     <div
       style={{
         display: "flex",
-        gap: 6,
+        gap: isMobile ? 4 : 6,
         flexWrap: "wrap",
-        marginBottom: hasBody ? 8 : 0,
+        marginBottom: hasBody ? (isMobile ? 6 : 8) : 0,
       }}
     >
       {children}
@@ -278,11 +301,12 @@ export function AssistantMessageRoot({
   hovered,
   onHoverChange,
 }: Omit<MessageShellProps, "style">) {
+  const isMobile = useIsMobile();
   return (
     <MessageShell
       hovered={hovered}
       onHoverChange={onHoverChange}
-      style={{ marginBottom: 16 }}
+      style={{ marginBottom: isMobile ? 12 : 16 }}
     >
       {children}
     </MessageShell>
@@ -290,8 +314,9 @@ export function AssistantMessageRoot({
 }
 
 export function AssistantMessageBody({ children }: AssistantMessageBodyProps) {
+  const isMobile = useIsMobile();
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: isMobile ? 6 : 8 }}>
       {children}
     </div>
   );
@@ -342,6 +367,7 @@ export function MessageCopyButton({
   style,
 }: MessageCopyButtonProps) {
   const [copied, setCopied] = useState(false);
+  const isMobile = useIsMobile();
 
   const handleCopy = () => {
     copyText(text).then(() => {
@@ -388,7 +414,7 @@ export function MessageCopyButton({
           <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
         </svg>
       )}
-      {copied ? "Copied" : "Copy"}
+      <span style={isMobile ? { display: "none" } : undefined}>{copied ? "Copied" : "Copy"}</span>
     </button>
   );
 }
