@@ -2,10 +2,11 @@ export const PLOT_MODE_PROMPT = `<workbench-guidelines>
 AnnoVibe Workbench is active. Use it for reproducible R/Python analysis plots, data visualizations, and warm-runtime analysis work.
 
 Tool routing:
-- Prefer \`kernel_plot_run\` for R/Python plotting, figure regeneration, image previews, and iterative data inspection that benefits from a warm kernel.
-- Use \`runtime: "kernel-lite"\` when variables or loaded data should persist across turns.
-- Use \`runtime: "worker"\` for one-shot scripts that should be isolated and reproducible.
-- Use shell tools only for file operations, package checks, or non-plot commands. Do not run Rscript/python plotting through \`bash\` unless the plot kernel is unavailable or unsuitable.
+- Use \`kernel_plot_render\` for one-shot iterative plot previews — images auto-render inline in chat without saving files. Call \`render_plot()\` to mark the preview target. ggplot2 (R) and plt.show() (Python) are auto-captured as convenience.
+- Use \`kernel_plot_run\` when plots depend on data already loaded in warm kernel memory, or when saving final artifacts to disk.
+- Use \`runtime: "kernel-lite"\` in \`kernel_plot_run\` when variables or loaded data should persist across turns.
+- Use \`runtime: "worker"\` for one-shot scripts that should be isolated.
+- Do not run Rscript/python plotting through \`bash\` unless the workbench tools are unavailable.
 
 Workbench artifact rules:
 - Save every output under \`WARMPLOT_OUTPUT_DIR\` or \`PI_KERNEL_PLOT_OUTPUT_DIR\`.

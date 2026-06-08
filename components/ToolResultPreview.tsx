@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { ImagePreviewWithSave } from "./ImagePreviewWithSave";
 import { TerminalOutput } from "@/components/TerminalOutput";
 import { encodeFilePathForApi, getFileName, resolveLocalPath } from "@/lib/file-paths";
 import type { ImageContent } from "@/lib/types";
@@ -235,12 +236,14 @@ export function ToolResultPreview({
   isError,
   images,
   imagePaths,
+  toolDetails,
 }: {
   text: string;
   isEmpty: boolean;
   isError: boolean;
   images: ImageContent[];
   imagePaths: string[];
+  toolDetails?: unknown;
 }) {
   const hasText = !isEmpty || text.trim().length > 0;
   return (
@@ -252,7 +255,19 @@ export function ToolResultPreview({
     >
       {images.length > 0 && (
         <div style={{ padding: "10px 10px 0", background: "var(--bg)" }}>
-          <ImagePreviewGrid images={images} />
+          {(toolDetails as { schema?: string; replayToken?: string; saveTargetKind?: string } | null)
+            ?.schema === "kernel-plot.render.v1" ? (
+            <ImagePreviewWithSave
+              imageData={images[0].data ?? (images[0].source as { data?: string })?.data ?? ""}
+              mimeType={images[0].mimeType ?? (images[0].source as { media_type?: string })?.media_type ?? "image/png"}
+              width={null}
+              height={null}
+              replayToken={(toolDetails as { replayToken?: string }).replayToken ?? null}
+              saveTargetKind={(toolDetails as { saveTargetKind?: "object" | "device" }).saveTargetKind ?? null}
+            />
+          ) : (
+            <ImagePreviewGrid images={images} />
+          )}
         </div>
       )}
       {imagePaths.length > 0 && (

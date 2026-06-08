@@ -5,6 +5,10 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 export interface AnnoVibeSettings {
   generativeUI: boolean;
   plotIdleTimeoutMs: number;
+  saveFormat: "png" | "pdf" | "svg";
+  saveDpi: number;
+  saveWidth: number;
+  saveHeight: number;
 }
 
 export const DEFAULT_PLOT_IDLE_TIMEOUT_MS = 48 * 60 * 60 * 1000;
@@ -12,6 +16,10 @@ export const DEFAULT_PLOT_IDLE_TIMEOUT_MS = 48 * 60 * 60 * 1000;
 const DEFAULT_SETTINGS: AnnoVibeSettings = {
   generativeUI: true,
   plotIdleTimeoutMs: DEFAULT_PLOT_IDLE_TIMEOUT_MS,
+  saveFormat: "pdf",
+  saveDpi: 300,
+  saveWidth: 800,
+  saveHeight: 600,
 };
 
 function getSettingsPath(): string {
@@ -33,6 +41,13 @@ function normalizeSettings(raw: unknown): AnnoVibeSettings {
       ? data.generativeUI
       : DEFAULT_SETTINGS.generativeUI,
     plotIdleTimeoutMs,
+    saveFormat: (data.saveFormat as string) === "png" || data.saveFormat === "svg" ? data.saveFormat as "png" | "svg" : "pdf",
+    saveDpi: typeof data.saveDpi === "number" && Number.isFinite(data.saveDpi) && data.saveDpi >= 72 && data.saveDpi <= 1200
+      ? data.saveDpi : DEFAULT_SETTINGS.saveDpi,
+    saveWidth: typeof data.saveWidth === "number" && Number.isFinite(data.saveWidth) && data.saveWidth >= 100 && data.saveWidth <= 8000
+      ? data.saveWidth : DEFAULT_SETTINGS.saveWidth,
+    saveHeight: typeof data.saveHeight === "number" && Number.isFinite(data.saveHeight) && data.saveHeight >= 100 && data.saveHeight <= 8000
+      ? data.saveHeight : DEFAULT_SETTINGS.saveHeight,
   };
 }
 

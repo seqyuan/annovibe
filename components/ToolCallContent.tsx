@@ -162,6 +162,7 @@ export function ToolCallOutput({
         isError={result.isError ?? false}
         images={model.resultImages}
         imagePaths={model.mergedImagePaths}
+        toolDetails={result.details ?? null}
       />
     );
   }

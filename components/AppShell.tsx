@@ -124,7 +124,7 @@ function buildWorkbenchLaunchPrompt(input: {
 
   lines.push(
     "",
-    "Initialize this workbench for analysis. Prefer the warm runtime tools (`kernel_plot_run`, `kernel_plot_artifacts`, `kernel_plot_stop`) for loading data, inspecting object structure, and generating figures or tables. First, verify inputs, outline what can be loaded immediately, and prepare the session for iterative analysis. Keep the first response concise and operational.",
+    "Initialize this workbench for analysis. Prefer the warm runtime tools (`kernel_plot_run`, `kernel_plot_render`, `kernel_plot_artifacts`, `kernel_plot_stop`) for loading data, inspecting object structure, and generating figures or tables. Use `kernel_plot_render` for quick iterative plots that appear inline. Use `kernel_plot_run` when working with data already in warm memory or when saving final artifacts. First, verify inputs, outline what can be loaded immediately, and prepare the session for iterative analysis. Keep the first response concise and operational.",
   );
 
   return lines.join("\n");
