@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.41 - 2026-06-08
+
+### Fixed
+
+- Fixed mobile Safari crash when opening markdown files in file viewer. EventSource error handlers now call `close()` to prevent Safari's infinite retry loop.
+- Restored Steer and Follow-up buttons on mobile during streaming (icon-only).
+- Restored Workbench button on mobile topbar (compact "WB" label).
+- Passed `cwd` to `MarkdownRenderer` so `~/path` references in markdown files resolve correctly.
+
+### Added
+
+- Added refresh button next to "New Project" in sidebar to refresh projects and sessions.
+
 ## 0.8.40 - 2026-06-08
 
 ### Changed
