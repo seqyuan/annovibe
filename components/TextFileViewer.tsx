@@ -214,7 +214,8 @@ export function TextFileViewer({ filePath, cwd, onOpenFile }: Props) {
           setPreviewMode(true);
         }
       })
-      .finally(() => setLoading(false));
+      .finally(() => setLoading(false))
+      .catch(() => {}); // prevent unhandled rejection from fetchContent
 
     const encoded = encodeFilePathForApi(filePath);
     const es = new EventSource(`/api/files/${encoded}?type=watch`);
@@ -234,10 +235,15 @@ export function TextFileViewer({ filePath, cwd, onOpenFile }: Props) {
 
     es.addEventListener("error", () => {
       setWatching(false);
+      // Close on error to stop Safari's infinite retry loop.
+      // Safari auto-reconnects on EventSource error by default;
+      // without close(), repeated failures can crash the tab on iOS.
+      es.close();
     });
 
     es.onerror = () => {
       setWatching(false);
+      es.close();
     };
 
     return () => {
@@ -562,6 +568,7 @@ export function TextFileViewer({ filePath, cwd, onOpenFile }: Props) {
             content={editedContent}
             className="markdown-body markdown-file-preview"
             codeBlockVariant="file"
+            cwd={cwd}
             baseFilePath={filePath}
             onOpenLocalFile={onOpenFile}
             style={{ padding: "28px 36px", maxWidth: 920, margin: "0 auto" }}
@@ -581,6 +588,7 @@ export function TextFileViewer({ filePath, cwd, onOpenFile }: Props) {
             content={data.content}
             className="markdown-body markdown-file-preview"
             codeBlockVariant="file"
+            cwd={cwd}
             baseFilePath={filePath}
             onOpenLocalFile={onOpenFile}
             style={{ padding: "28px 36px", maxWidth: 920, margin: "0 auto" }}

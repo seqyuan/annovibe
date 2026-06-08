@@ -927,15 +927,15 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
           />
 
           {isStreaming ? (
-            <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0, alignSelf: "flex-end" }}>
-              {!isMobile && onSteer && (
+            <div style={{ display: "flex", alignItems: "center", gap: isMobile ? 4 : 6, flexShrink: 0, alignSelf: "flex-end" }}>
+              {onSteer && (
                 <button
                   onClick={() => sendQueued("steer")}
                   disabled={!canSend}
                   title={imageUnsupported ? "当前模型不支持图片输入" : "打断 Agent 当前运行，立即注入消息"}
                   style={{
-                    display: "flex", alignItems: "center", gap: isMobile ? 3 : 5,
-                    padding: "7px 12px",
+                    display: "flex", alignItems: "center", gap: isMobile ? 0 : 5,
+                    padding: isMobile ? "6px 8px" : "7px 12px",
                     background: canSend ? "rgba(234,179,8,0.12)" : "none",
                     border: "1px solid rgba(234,179,8,0.35)",
                     borderRadius: 8,
@@ -948,17 +948,17 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   <svg width="12" height="12" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M5 1 L9 5 L5 9" /><line x1="1" y1="5" x2="9" y2="5" />
                   </svg>
-                  Steer
+                  {!isMobile && "Steer"}
                 </button>
               )}
-              {!isMobile && onFollowUp && (
+              {onFollowUp && (
                 <button
                   onClick={() => sendQueued("followup")}
                   disabled={!canSend}
                   title={imageUnsupported ? "当前模型不支持图片输入" : "在 Agent 完成后排队发送"}
                   style={{
-                    display: "flex", alignItems: "center", gap: isMobile ? 3 : 5,
-                    padding: "7px 12px",
+                    display: "flex", alignItems: "center", gap: isMobile ? 0 : 5,
+                    padding: isMobile ? "6px 8px" : "7px 12px",
                     background: canSend ? "rgba(129,140,248,0.12)" : "none",
                     border: "1px solid rgba(129,140,248,0.35)",
                     borderRadius: 8,
@@ -972,7 +972,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                     <line x1="5" y1="1" x2="5" y2="6" /><polyline points="2.5 3.5 5 1 7.5 3.5" />
                     <line x1="2" y1="9" x2="8" y2="9" />
                   </svg>
-                  Follow-up
+                  {!isMobile && "Follow-up"}
                 </button>
               )}
             </div>
