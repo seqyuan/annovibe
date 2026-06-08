@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+
+interface FileEntry {
+  name: string;
+  isDir: boolean;
+  size: number;
+  modified: string;
+}
 
 type WorkbenchKernel = "r" | "python";
 
@@ -64,12 +71,63 @@ export function WorkbenchLauncherModal({
   const [kernel, setKernel] = useState<WorkbenchKernel>("r");
   const [sourcePath, setSourcePath] = useState("");
   const [notes, setNotes] = useState("");
+  const [showFilePicker, setShowFilePicker] = useState(false);
+  const [pickerEntries, setPickerEntries] = useState<FileEntry[]>([]);
+  const [pickerPath, setPickerPath] = useState("");
+  const [pickerLoading, setPickerLoading] = useState(false);
+  const [pickerError, setPickerError] = useState<string | null>(null);
 
   useEffect(() => {
     setSourcePath("");
     setNotes("");
     setKernel("r");
+    setShowFilePicker(false);
   }, [cwd, parentSessionId, currentSessionTitle]);
+
+  const loadPickerDir = useCallback(async (dir: string) => {
+    if (!dir) return;
+    setPickerLoading(true);
+    setPickerError(null);
+    try {
+      const encoded = dir.split("/").filter(Boolean).map(encodeURIComponent).join("/");
+      const res = await fetch(`/api/files/${encoded}?type=list`);
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error((body as { error?: string }).error ?? `HTTP ${res.status}`);
+      }
+      const data = await res.json() as { entries: FileEntry[]; path: string };
+      setPickerEntries(data.entries);
+      setPickerPath(data.path);
+    } catch (e) {
+      setPickerError(e instanceof Error ? e.message : String(e));
+      setPickerEntries([]);
+    } finally {
+      setPickerLoading(false);
+    }
+  }, []);
+
+  const openPicker = useCallback(() => {
+    if (!cwd) return;
+    setShowFilePicker(true);
+    loadPickerDir(cwd);
+  }, [cwd, loadPickerDir]);
+
+  const navigatePickerDir = useCallback((name: string) => {
+    loadPickerDir(pickerPath ? `${pickerPath.replace(/\/+$/, "")}/${name}` : name);
+  }, [pickerPath, loadPickerDir]);
+
+  const selectPickerFile = useCallback((name: string) => {
+    const full = pickerPath ? `${pickerPath.replace(/\/+$/, "")}/${name}` : name;
+    setSourcePath(full);
+    setShowFilePicker(false);
+  }, [pickerPath]);
+
+  const relevantExtensions = kernel === "r" ? [".rds", ".qs"] : kernel === "python" ? [".h5ad"] : [];
+
+  const isRelevantFile = (name: string): boolean => {
+    const lower = name.toLowerCase();
+    return relevantExtensions.some((ext) => lower.endsWith(ext));
+  };
 
   const sessionHint = useMemo(() => {
     if (parentSessionId && currentSessionTitle) {
@@ -171,24 +229,203 @@ export function WorkbenchLauncherModal({
             <div style={{ fontSize: 13, fontWeight: 700, color: "var(--text)" }}>Sources</div>
             <label style={{ display: "grid", gap: 6 }}>
               <span style={{ fontSize: 11, color: "var(--text-muted)" }}>Primary object or dataset path</span>
-              <input
-                value={sourcePath}
-                onChange={(event) => setSourcePath(event.target.value)}
-                placeholder={kernel === "r" ? "e.g. ./data/sample.rds or ./objects/integrated.qs" : "e.g. ./data/sample.h5ad"}
-                style={{
-                  width: "100%",
-                  height: 34,
-                  padding: "0 10px",
-                  borderRadius: 7,
-                  border: "1px solid var(--border)",
-                  background: "var(--bg-panel)",
-                  color: "var(--text)",
-                  fontSize: 12,
-                  fontFamily: "var(--font-mono)",
-                }}
-              />
+              <div style={{ display: "flex", gap: 6 }}>
+                <input
+                  value={sourcePath}
+                  onChange={(event) => setSourcePath(event.target.value)}
+                  placeholder={kernel === "r" ? "e.g. ./data/sample.rds or ./objects/integrated.qs" : "e.g. ./data/sample.h5ad"}
+                  style={{
+                    flex: 1,
+                    height: 34,
+                    padding: "0 10px",
+                    borderRadius: 7,
+                    border: "1px solid var(--border)",
+                    background: "var(--bg-panel)",
+                    color: "var(--text)",
+                    fontSize: 12,
+                    fontFamily: "var(--font-mono)",
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={openPicker}
+                  disabled={!cwd || busy}
+                  title="Browse project files"
+                  style={{
+                    ...buttonStyle,
+                    whiteSpace: "nowrap",
+                    opacity: !cwd || busy ? 0.5 : 1,
+                    cursor: !cwd || busy ? "not-allowed" : "pointer",
+                  }}
+                >
+                  {showFilePicker ? "Collapse" : "Browse"}
+                </button>
+              </div>
             </label>
-            <label style={{ display: "grid", gap: 6 }}>
+
+            {showFilePicker && cwd && (
+              <div
+                style={{
+                  border: "1px solid var(--border)",
+                  borderRadius: 8,
+                  background: "var(--bg-panel)",
+                  maxHeight: 260,
+                  overflow: "auto",
+                  fontSize: 12,
+                }}
+              >
+                {/* Breadcrumb nav */}
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 4,
+                    padding: "6px 10px",
+                    borderBottom: "1px solid var(--border)",
+                    fontSize: 11,
+                    color: "var(--text-dim)",
+                    fontFamily: "var(--font-mono)",
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => { setShowFilePicker(false); }}
+                    style={{
+                      border: "none",
+                      background: "none",
+                      color: "var(--text-muted)",
+                      cursor: "pointer",
+                      fontSize: 11,
+                      padding: 0,
+                    }}
+                  >
+                    ✕
+                  </button>
+                  <span style={{ color: "var(--text-dim)" }}>|</span>
+                  {pickerPath ? (() => {
+                    const parts = pickerPath.replace(/^\/+/, "").split("/");
+                    const steps: { label: string; dir: string }[] = [];
+                    for (let i = 0; i < parts.length; i++) {
+                      const dir = "/" + parts.slice(0, i + 1).join("/");
+                      steps.push({ label: i === 0 ? shortPath(dir) : parts[i], dir });
+                    }
+                    return steps.map((step, i) => (
+                      <span key={step.dir}>
+                        {i > 0 && <span style={{ margin: "0 2px", color: "var(--text-dim)" }}>/</span>}
+                        <button
+                          type="button"
+                          onClick={() => loadPickerDir(step.dir)}
+                          style={{
+                            border: "none",
+                            background: "none",
+                            color: i === parts.length - 1 ? "var(--text)" : "var(--text-muted)",
+                            cursor: i === parts.length - 1 ? "default" : "pointer",
+                            fontSize: 11,
+                            padding: "2px 1px",
+                            fontWeight: i === parts.length - 1 ? 600 : 400,
+                          }}
+                        >
+                          {step.label}
+                        </button>
+                      </span>
+                    ));
+                  })() : (
+                    <span style={{ color: "var(--text-muted)" }}>Loading...</span>
+                  )}
+                </div>
+
+                {/* Directory entries */}
+                {pickerLoading ? (
+                  <div style={{ padding: "16px 10px", color: "var(--text-dim)", textAlign: "center" }}>
+                    Loading...
+                  </div>
+                ) : pickerError ? (
+                  <div style={{ padding: "16px 10px", color: "#f87171", textAlign: "center" }}>
+                    {pickerError}
+                  </div>
+                ) : pickerEntries.length === 0 ? (
+                  <div style={{ padding: "16px 10px", color: "var(--text-dim)", textAlign: "center" }}>
+                    empty directory
+                  </div>
+                ) : (
+                  <div>
+                    {/* Parent dir link */}
+                    {pickerPath !== cwd && (
+                      <div
+                        onClick={() => {
+                          const parent = pickerPath.replace(/\/+$/, "").split("/").slice(0, -1).join("/") || "/";
+                          loadPickerDir(parent);
+                        }}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 6,
+                          padding: "5px 10px",
+                          cursor: "pointer",
+                          color: "var(--text-muted)",
+                        }}
+                        onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
+                        onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
+                      >
+                        <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+                          <path d="M10 3L5 8l5 5" stroke="var(--text-dim)" strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                        <span style={{ fontSize: 11 }}>..</span>
+                      </div>
+                    )}
+                    {pickerEntries.map((entry) => {
+                      const relevant = !entry.isDir && isRelevantFile(entry.name);
+                      return (
+                        <div
+                          key={entry.name}
+                          onClick={() => {
+                            if (entry.isDir) navigatePickerDir(entry.name);
+                            else selectPickerFile(entry.name);
+                          }}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 6,
+                            padding: "5px 10px",
+                            cursor: entry.isDir ? "pointer" : "pointer",
+                            color: entry.isDir ? "var(--text)" : relevant ? "var(--accent)" : "var(--text-muted)",
+                            fontWeight: relevant ? 600 : 400,
+                          }}
+                          onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
+                          onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
+                        >
+                          {entry.isDir ? (
+                            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                              <path d="M1 4.5A1 1 0 0 1 2 3.5H5.5L7 5H14a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V4.5Z"
+                                stroke="var(--text-dim)" strokeWidth="1" fill="var(--text-dim)" fillOpacity="0.1" />
+                            </svg>
+                          ) : (
+                            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                              <path d="M3 2h7l3 3v9H3V2Z" stroke={relevant ? "var(--accent)" : "var(--text-dim)"} strokeWidth="1" fill={relevant ? "var(--accent)" : "var(--text-dim)"} fillOpacity="0.08" />
+                              <path d="M10 2v3h3" stroke={relevant ? "var(--accent)" : "var(--text-dim)"} strokeWidth="1" fill="none" strokeLinejoin="round" />
+                            </svg>
+                          )}
+                          <span style={{ fontSize: 12 }}>{entry.name}</span>
+                          {relevant && (
+                            <span style={{
+                              fontSize: 10,
+                              color: "var(--accent)",
+                              background: "rgba(37,99,235,0.1)",
+                              padding: "0 5px",
+                              borderRadius: 3,
+                              lineHeight: "16px",
+                            }}>
+                              {entry.name.split(".").pop()}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+            <label style={{ display: "grid", gap: 6, marginTop: 4 }}>
               <span style={{ fontSize: 11, color: "var(--text-muted)" }}>Notes or extra file hints</span>
               <textarea
                 value={notes}

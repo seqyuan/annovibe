@@ -765,6 +765,20 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     };
   }, [connectEvents, loadSession, loadTools, onBranchDataChange, onSystemPromptChange, session]);
 
+  // Auto-refresh session messages every 15 seconds when agent is idle.
+  // This keeps the current device in sync when another browser tab or device
+  // modifies the same .jsonl session file.
+  useEffect(() => {
+    const sid = sessionIdRef.current;
+    if (!sid) return;
+    const timer = window.setInterval(() => {
+      if (!agentRunningRef.current) {
+        loadSession(sid);
+      }
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [loadSession]);
+
   useEffect(() => {
     onSystemPromptChange?.(systemPrompt);
   }, [systemPrompt, onSystemPromptChange]);

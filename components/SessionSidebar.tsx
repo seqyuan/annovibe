@@ -293,6 +293,14 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     loadSessions(isFirst);
   }, [loadSessions, refreshKey]);
 
+  // Auto-refresh sidebar every 15 seconds so new projects/sessions appear automatically.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      loadSessions(false);
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [loadSessions]);
+
   useEffect(() => {
     fetch("/api/home").then((r) => r.json()).then((d: { home?: string }) => {
       if (d.home) setHomeDir(d.home);
@@ -678,38 +686,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
             Projects
           </span>
           <div style={{ display: "flex", alignItems: "center", gap: 4, marginLeft: "auto" }}>
-            <button
-              type="button"
-              onClick={() => loadSessions(false)}
-              title="Refresh projects"
-              aria-label="Refresh projects"
-              style={{
-                width: 26, height: 26,
-                display: "flex", alignItems: "center", justifyContent: "center",
-                border: "1px solid var(--border)",
-                borderRadius: 6,
-                background: "var(--bg-hover)",
-                color: "var(--text-muted)",
-                cursor: "pointer",
-                fontSize: 11,
-                transition: "background 0.12s, color 0.12s",
-              }}
-              onMouseEnter={(event) => {
-                event.currentTarget.style.background = "var(--bg-selected)";
-                event.currentTarget.style.color = "var(--accent)";
-              }}
-              onMouseLeave={(event) => {
-                event.currentTarget.style.background = "var(--bg-hover)";
-                event.currentTarget.style.color = "var(--text-muted)";
-              }}
-            >
-              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M13.5 8a5.5 5.5 0 0 0-10.09-3" />
-                <polyline points="7.5 1.5 3.41 5 7.5 8.5" />
-                <path d="M2.5 8a5.5 5.5 0 0 0 10.09 3" />
-                <polyline points="8.5 14.5 12.59 11 8.5 7.5" />
-              </svg>
-            </button>
             <button
             type="button"
             onClick={handleNewProject}
