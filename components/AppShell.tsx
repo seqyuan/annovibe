@@ -983,6 +983,38 @@ export function AppShell() {
               </button>
             </div>
           )}
+          {/* Mobile: show Workbench button separately since topbar chat tools are hidden */}
+          {showChat && isMobile && (
+            <button
+              type="button"
+              className="topbar-plot-button"
+              onClick={() => {
+                setWorkbenchOpen(true);
+              }}
+              title={plotTotalBytes > 0 ? `Launch Workbench · runtime ${formatPlotBytes(plotTotalBytes)}` : "Launch Workbench"}
+              aria-label={plotTotalBytes > 0 ? `Launch Workbench · runtime ${formatPlotBytes(plotTotalBytes)}` : "Launch Workbench"}
+              style={{
+                display: "flex", alignItems: "center", gap: 4,
+                height: 28, padding: "0 7px", flexShrink: 0,
+                background: workbenchOpen ? "var(--bg-selected)" : plotTotalBytes > 0 ? "rgba(37,99,235,0.08)" : "var(--bg-panel)",
+                border: `1px solid ${workbenchOpen || plotTotalBytes > 0 ? "rgba(37,99,235,0.45)" : "var(--border)"}`,
+                borderRadius: 7,
+                cursor: "pointer",
+                color: plotTotalBytes > 0 ? "var(--accent)" : "var(--text-muted)",
+                fontSize: 11,
+                whiteSpace: "nowrap",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+                <path d="M4 19V5" />
+                <path d="M4 19h16" />
+                <path d="m7 16 3-5 4 3 4-7" />
+              </svg>
+              <span className="topbar-plot-label">WB</span>
+              {plotTotalBytes > 0 && <span className="topbar-plot-memory">{formatPlotBytes(plotTotalBytes)}</span>}
+            </button>
+          )}
           {/* Session stats — right-aligned in top bar */}
           {showChat && (sessionStats || contextUsage) && (() => {
             const t = sessionStats?.tokens;
