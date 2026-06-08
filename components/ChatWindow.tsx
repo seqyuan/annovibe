@@ -6,6 +6,7 @@ import { MessageView } from "./MessageView";
 import { ChatInput, type ChatInputHandle } from "./ChatInput";
 import { ChatMinimap, useMessageRefs } from "./ChatMinimap";
 import { SubagentPanel, extractSubagentRuns } from "./SubagentPanel";
+import { WorkbenchStatusBar } from "./WorkbenchStatusBar";
 import { useAgentSession, type AgentPhase } from "@/hooks/useAgentSession";
 import { useAudio } from "@/hooks/useAudio";
 import { useDragDrop } from "@/hooks/useDragDrop";
@@ -31,6 +32,7 @@ interface Props {
   onSystemPromptChange?: (prompt: string | null) => void;
   onSessionStatsChange?: (stats: { tokens: { input: number; output: number; cacheRead: number; cacheWrite: number }; cost?: number } | null) => void;
   onContextUsageChange?: (usage: { percent: number | null; contextWindow: number; tokens: number | null } | null) => void;
+  onToolPresetActive?: (isWorkbench: boolean) => void;
   onReportUpdated?: () => void;
   generativeUI?: boolean;
 }
@@ -191,7 +193,7 @@ function shouldGenerateAnalysisReport(messages: AgentMessage[]): boolean {
   return FILE_OUTPUT_RE.test(text) || OUTPUT_SUMMARY_RE.test(text) || /\b(saved|wrote|created|exported|generated|output|result)\b|输出|生成|保存|文件/.test(text);
 }
 
-export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked, modelsRefreshKey, chatInputRef, onBranchDataChange, onSystemPromptChange, onSessionStatsChange, onContextUsageChange, onReportUpdated, generativeUI }: Props) {
+export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked, modelsRefreshKey, chatInputRef, onBranchDataChange, onSystemPromptChange, onSessionStatsChange, onContextUsageChange, onToolPresetActive, onReportUpdated, generativeUI }: Props) {
   const {
     data, loading, error, messages, entryIds, streamState,
     activeLeafId, agentRunning, modelNames, modelList, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, memoryTools, thinkingLevel,
@@ -237,6 +239,12 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     onSessionStatsChange?.(sessionStatsRef.current);
   }, [statsKey, onSessionStatsChange]);
   useEffect(() => () => { onSessionStatsChange?.(null); }, [onSessionStatsChange]);
+
+  // Notify AppShell when workbench tool preset is active / deactivated
+  useEffect(() => {
+    onToolPresetActive?.(toolPreset === "workbench");
+    return () => { onToolPresetActive?.(false); };
+  }, [toolPreset, onToolPresetActive]);
 
   // Push context usage up to AppShell as well.
   const ctxKey = contextUsage
@@ -351,6 +359,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
 
   const isMobile = useIsMobile();
   const [subagentPanelOpen, setSubagentPanelOpen] = useState(false);
+  const [workbenchStatusDismissed, setWorkbenchStatusDismissed] = useState(false);
   const subagentRuns = extractSubagentRuns(messages);
   const activeSubagentCount = subagentRuns.filter((run) => run.status === "running").length;
 
@@ -365,6 +374,27 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       setSubagentPanelOpen(false);
     }
   }, [isMobile, subagentPanelOpen]);
+
+  useEffect(() => {
+    setWorkbenchStatusDismissed(false);
+  }, [session?.id]);
+
+  const handleResumeWorkbench = useCallback(() => {
+    if (!session?.id || agentRunning) return;
+    void (async () => {
+      await handleToolPresetChange("workbench");
+      const meta = data?.sessionMeta;
+      if (meta?.initialSourcePath && meta.initialKernel) {
+        const message = [
+          "Resume this Workbench session.",
+          `Reload only the initial data file \`${meta.initialSourcePath}\` using the ${meta.initialKernel.toUpperCase()} runtime.`,
+          "Do not rerun previous analyses or load extra files unless I ask.",
+          "Use the chat history only as context for what to do next.",
+        ].join(" ");
+        await handleSend(message);
+      }
+    })();
+  }, [agentRunning, data?.sessionMeta, handleSend, handleToolPresetChange, session?.id]);
 
   const availableThinkingLevels = displayModelValue
     ? (modelThinkingLevels[`${displayModelValue.provider}:${displayModelValue.modelId}`] ?? null)
@@ -467,6 +497,19 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
             </g>
           </svg>
         </div>
+      )}
+
+      {!workbenchStatusDismissed && (
+        <WorkbenchStatusBar
+          sessionKind={data?.sessionMeta?.sessionKind ?? null}
+          toolPreset={toolPreset}
+          initialSourcePath={data?.sessionMeta?.initialSourcePath ?? null}
+          initialKernel={data?.sessionMeta?.initialKernel ?? null}
+          isNew={isNew}
+          isStreaming={agentRunning}
+          onResume={handleResumeWorkbench}
+          onDismiss={() => setWorkbenchStatusDismissed(true)}
+        />
       )}
 
       {isEmptyNew ? (

@@ -18,6 +18,7 @@ export interface SessionData {
   sessionId: string;
   filePath: string;
   info?: SessionInfo | null;
+  sessionMeta?: SessionInfo["sessionMeta"];
   tree: SessionTreeNode[];
   leafId: string | null;
   context: {

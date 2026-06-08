@@ -1799,7 +1799,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                       background: toolDropdownOpen ? "var(--bg-hover)" : "none",
                       border: "none",
                       borderRadius: isMobile ? 8 : 9,
-                      color: "var(--text-muted)",
+                      color: (toolPreset ?? "full") === "workbench" ? "var(--accent)" : "var(--text-muted)",
                       cursor: isStreaming ? "not-allowed" : "pointer",
                       fontSize: isMobile ? 11 : 12,
                       opacity: isStreaming ? 0.5 : 1,
@@ -1808,11 +1808,11 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                     onMouseEnter={(e) => {
                       if (isStreaming) return;
                       e.currentTarget.style.background = "var(--bg-hover)";
-                      e.currentTarget.style.color = "var(--text)";
+                      e.currentTarget.style.color = (toolPreset ?? "full") === "workbench" ? "var(--accent)" : "var(--text)";
                     }}
                     onMouseLeave={(e) => {
                       e.currentTarget.style.background = toolDropdownOpen ? "var(--bg-hover)" : "none";
-                      e.currentTarget.style.color = "var(--text-muted)";
+                      e.currentTarget.style.color = (toolPreset ?? "full") === "workbench" ? "var(--accent)" : "var(--text-muted)";
                     }}
                   >
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -1851,7 +1851,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                             width: "100%", padding: "7px 12px",
                             background: isActive ? "var(--bg-selected)" : "none",
                             border: "none",
-                            color: isActive ? "var(--text)" : "var(--text-muted)",
+                            color: isActive && lvl === "workbench" ? "var(--accent)" : isActive ? "var(--text)" : "var(--text-muted)",
                             cursor: disabled ? "not-allowed" : "pointer", fontSize: isMobile ? 11 : 12, textAlign: "left",
                             fontWeight: isActive ? 600 : 400,
                             opacity: disabled ? 0.5 : 1,

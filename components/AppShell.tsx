@@ -299,6 +299,7 @@ export function AppShell() {
   const [topPanelPos, setTopPanelPos] = useState<{ top: number; left: number; width: number } | null>(null);
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
   const [workbenchBusy, setWorkbenchBusy] = useState(false);
+  const [toolPresetIsWorkbench, setToolPresetIsWorkbench] = useState(false);
 
   const toggleTopPanel = useCallback((panel: "branches" | "system") => {
     setActiveTopPanel((cur) => cur === panel ? null : panel);
@@ -633,6 +634,7 @@ export function AppShell() {
           message,
           toolNames: getToolNamesForPreset("workbench"),
           sessionName,
+          workbenchMeta: { sourcePath: input.sourcePath, kernel: input.kernel },
           ...(input.parentSessionId ? { parentSessionId: input.parentSessionId } : {}),
         }),
       });
@@ -957,20 +959,20 @@ export function AppShell() {
                 style={{
                   display: "flex", alignItems: "center", gap: 6,
                   height: 28, padding: "0 9px",
-                  background: workbenchOpen ? "var(--bg-selected)" : plotTotalBytes > 0 ? "rgba(37,99,235,0.08)" : "var(--bg-panel)",
-                  border: `1px solid ${workbenchOpen || plotTotalBytes > 0 ? "rgba(37,99,235,0.45)" : "var(--border)"}`,
+                  background: workbenchOpen ? "var(--bg-selected)" : (plotTotalBytes > 0 || toolPresetIsWorkbench) ? "rgba(37,99,235,0.08)" : "var(--bg-panel)",
+                  border: `1px solid ${workbenchOpen || plotTotalBytes > 0 || toolPresetIsWorkbench ? "rgba(37,99,235,0.45)" : "var(--border)"}`,
                   borderRadius: 7,
                   cursor: "pointer",
-                  color: plotTotalBytes > 0 ? "var(--accent)" : "var(--text-muted)",
+                  color: (plotTotalBytes > 0 || toolPresetIsWorkbench) ? "var(--accent)" : "var(--text-muted)",
                   fontSize: 11,
                   whiteSpace: "nowrap",
                   transition: "color 0.1s, background 0.1s",
                   fontVariantNumeric: "tabular-nums",
                 }}
-                onMouseEnter={(e) => { e.currentTarget.style.color = plotTotalBytes > 0 ? "var(--accent)" : "var(--text)"; e.currentTarget.style.background = "var(--bg-hover)"; }}
+                onMouseEnter={(e) => { e.currentTarget.style.color = (plotTotalBytes > 0 || toolPresetIsWorkbench) ? "var(--accent)" : "var(--text)"; e.currentTarget.style.background = "var(--bg-hover)"; }}
                 onMouseLeave={(e) => {
-                  e.currentTarget.style.color = plotTotalBytes > 0 ? "var(--accent)" : "var(--text-muted)";
-                  e.currentTarget.style.background = workbenchOpen ? "var(--bg-selected)" : plotTotalBytes > 0 ? "rgba(37,99,235,0.08)" : "var(--bg-panel)";
+                  e.currentTarget.style.color = (plotTotalBytes > 0 || toolPresetIsWorkbench) ? "var(--accent)" : "var(--text-muted)";
+                  e.currentTarget.style.background = workbenchOpen ? "var(--bg-selected)" : (plotTotalBytes > 0 || toolPresetIsWorkbench) ? "rgba(37,99,235,0.08)" : "var(--bg-panel)";
                 }}
               >
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
@@ -996,11 +998,11 @@ export function AppShell() {
               style={{
                 display: "flex", alignItems: "center", gap: 4,
                 height: 28, padding: "0 7px", flexShrink: 0,
-                background: workbenchOpen ? "var(--bg-selected)" : plotTotalBytes > 0 ? "rgba(37,99,235,0.08)" : "var(--bg-panel)",
-                border: `1px solid ${workbenchOpen || plotTotalBytes > 0 ? "rgba(37,99,235,0.45)" : "var(--border)"}`,
+                background: workbenchOpen ? "var(--bg-selected)" : (plotTotalBytes > 0 || toolPresetIsWorkbench) ? "rgba(37,99,235,0.08)" : "var(--bg-panel)",
+                border: `1px solid ${workbenchOpen || plotTotalBytes > 0 || toolPresetIsWorkbench ? "rgba(37,99,235,0.45)" : "var(--border)"}`,
                 borderRadius: 7,
                 cursor: "pointer",
-                color: plotTotalBytes > 0 ? "var(--accent)" : "var(--text-muted)",
+                color: (plotTotalBytes > 0 || toolPresetIsWorkbench) ? "var(--accent)" : "var(--text-muted)",
                 fontSize: 11,
                 whiteSpace: "nowrap",
                 fontVariantNumeric: "tabular-nums",
@@ -1249,6 +1251,7 @@ export function AppShell() {
               onSystemPromptChange={handleSystemPromptChange}
               onSessionStatsChange={handleSessionStatsChange}
               onContextUsageChange={handleContextUsageChange}
+              onToolPresetActive={setToolPresetIsWorkbench}
               onReportUpdated={() => setReportRefreshKey((k) => k + 1)}
               generativeUI={settings.generativeUI}
             />

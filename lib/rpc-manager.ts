@@ -28,6 +28,7 @@ import { dirname, join } from "path";
 import { createRequire } from "module";
 import { getPiSubagentsStatus } from "./subagents";
 import { PRESET_FULL, SUBAGENT_TOOL_NAME } from "./tool-presets";
+import { getSessionMeta, setSessionMeta, updateSessionMeta } from "./session-meta-store";
 
 const localRequire = createRequire(import.meta.url);
 
@@ -269,6 +270,14 @@ export class AgentSessionWrapper {
 
         const newSessionId = SessionManager.open(newSessionFile, sessionDir).getSessionId();
         cacheSessionPath(newSessionId, newSessionFile);
+        const parentMeta = getSessionMeta(this.sessionId);
+        if (parentMeta) {
+          await setSessionMeta(newSessionId, {
+            ...parentMeta,
+            createdBy: "fork",
+            createdAt: new Date().toISOString(),
+          });
+        }
         this.destroy();
         return { cancelled: false, newSessionId };
       }
@@ -343,6 +352,7 @@ export class AgentSessionWrapper {
         const toolNames = this.filterAvailableToolNames(command.toolNames);
         this.inner.setActiveToolsByName(toolNames);
         this.applyRuntimePrompts();
+        await updateSessionMeta(this.sessionId, { lastToolNames: this.inner.getActiveToolNames() });
         return null;
       }
 
@@ -704,7 +714,8 @@ export async function startRpcSession(
     });
     await resourceLoader.reload();
 
-    const startupToolNames = filterAvailableStartupToolNames(toolNames, agentDir);
+    const metaToolNames = !toolNames && sessionId ? getSessionMeta(sessionId)?.lastToolNames : undefined;
+    const startupToolNames = filterAvailableStartupToolNames(toolNames ?? metaToolNames, agentDir);
     const { session: inner } = await createAgentSession({
       cwd,
       agentDir,

@@ -4,6 +4,7 @@ import { randomUUID } from "crypto";
 import { startRpcSession } from "@/lib/rpc-manager";
 import { resolveSessionPath } from "@/lib/session-reader";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { setSessionMeta } from "@/lib/session-meta-store";
 
 // POST /api/agent/new  body: { cwd: string; type: string; message: string; ... }
 // Spawns a brand-new pi session and immediately sends the first command.
@@ -21,13 +22,14 @@ export async function POST(req: Request) {
     }
 
     // Use a one-time key so startRpcSession's lock doesn't conflict with real session ids
-    const { provider, modelId, toolNames, thinkingLevel, parentSessionId, sessionName, ...promptCommand } = command as {
+    const { provider, modelId, toolNames, thinkingLevel, parentSessionId, sessionName, workbenchMeta, ...promptCommand } = command as {
       provider?: string;
       modelId?: string;
       toolNames?: string[];
       thinkingLevel?: string;
       parentSessionId?: string;
       sessionName?: string;
+      workbenchMeta?: { sourcePath?: string; kernel?: "r" | "python" };
       [key: string]: unknown;
     };
 
@@ -62,6 +64,17 @@ export async function POST(req: Request) {
     if (typeof sessionName === "string" && sessionName.trim()) {
       const sm = SessionManager.open(session.sessionFile);
       sm.appendSessionInfo(sessionName.trim());
+    }
+
+    if (typeof sessionName === "string" && sessionName.trim().startsWith("Workbench")) {
+      await setSessionMeta(realSessionId, {
+        sessionKind: "workbench",
+        lastToolNames: Array.isArray(toolNames) ? toolNames : [],
+        createdBy: "launcher",
+        createdAt: new Date().toISOString(),
+        initialSourcePath: typeof workbenchMeta?.sourcePath === "string" && workbenchMeta.sourcePath ? workbenchMeta.sourcePath : undefined,
+        initialKernel: workbenchMeta?.kernel === "python" ? "python" : "r",
+      });
     }
 
     const result = await session.send(promptCommand);

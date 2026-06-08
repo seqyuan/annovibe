@@ -185,6 +185,16 @@ export interface SessionInfo {
   messageCount: number;
   firstMessage: string;
   parentSessionId?: string; // set if this session was forked from another
+  sessionKind?: "workbench" | "chat";
+  createdBy?: "launcher" | "fork" | "manual";
+  sessionMeta?: {
+    sessionKind: "workbench" | "chat";
+    lastToolNames: string[];
+    createdBy: "launcher" | "fork" | "manual";
+    createdAt: string;
+    initialSourcePath?: string;
+    initialKernel?: "r" | "python";
+  } | null;
 }
 
 export interface ProjectInfo {

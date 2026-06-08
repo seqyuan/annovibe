@@ -1226,6 +1226,7 @@ function SessionItem({
   }, []);
 
   const ITEM_HEIGHT = confirmDelete ? 42 : 34;
+  const isWorkbenchSession = session.sessionKind === "workbench";
 
   return (
     <div
@@ -1340,6 +1341,13 @@ function SessionItem({
               }}
             />
           )}
+          {isWorkbenchSession && (
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+              <path d="M4 19V5" />
+              <path d="M4 19h16" />
+              <path d="m7 16 3-5 4 3 4-7" />
+            </svg>
+          )}
           <div style={{ flex: 1, minWidth: 0 }}>
             <div
               style={{
@@ -1349,7 +1357,7 @@ function SessionItem({
                 overflow: "hidden",
                 textOverflow: "ellipsis",
                 whiteSpace: "nowrap",
-                color: "var(--text)",
+                color: isWorkbenchSession ? "var(--accent)" : "var(--text)",
                 wordBreak: "break-all",
               }}
               title={title}

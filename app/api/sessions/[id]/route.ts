@@ -9,6 +9,7 @@ import {
   listAllSessions,
 } from "@/lib/session-reader";
 import { getRpcSession } from "@/lib/rpc-manager";
+import { getSessionMeta, removeSessionMeta } from "@/lib/session-meta-store";
 
 export async function GET(
   req: Request,
@@ -36,7 +37,9 @@ export async function GET(
       try { cwdExists = statSync(cwd).isDirectory(); } catch { cwdExists = false; }
     }
     const allSessions = await listAllSessions();
-    const parentSessionId = allSessions.find((s) => s.id === id)?.parentSessionId;
+    const matchedSession = allSessions.find((s) => s.id === id);
+    const parentSessionId = matchedSession?.parentSessionId;
+    const sessionMeta = matchedSession?.sessionMeta ?? getSessionMeta(id);
     const info = header ? {
       path: filePath,
       id: header.id,
@@ -54,6 +57,9 @@ export async function GET(
           })()
         : "(no messages)",
       parentSessionId,
+      sessionKind: sessionMeta?.sessionKind,
+      createdBy: sessionMeta?.createdBy,
+      sessionMeta,
     } : null;
 
     const url = new URL(req.url);
@@ -75,6 +81,7 @@ export async function GET(
       tree,
       leafId,
       context,
+      sessionMeta,
       ...(agentState !== undefined ? { agentState } : {}),
     });
   } catch (error) {
@@ -149,6 +156,7 @@ export async function DELETE(
     getRpcSession(id)?.destroy();
     unlinkSync(filePath);
     invalidateSessionPathCache(id);
+    await removeSessionMeta(id);
     return NextResponse.json({ ok: true });
   } catch (error) {
     return NextResponse.json({ error: String(error) }, { status: 500 });
