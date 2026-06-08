@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.40 - 2026-06-08
+
+### Changed
+
+- Replaced `react-syntax-highlighter` with the existing shiki-based highlighter in file code viewer, removing a redundant 8.9 MB dependency.
+- Converted CodeMirror language packs (11 packages) to dynamic imports, reducing initial bundle size and improving editor load time.
+- Deleted `lib/code-theme.ts` (no longer referenced after the syntax-highlighter removal).
+
+## 0.8.39 - 2026-06-07
+
+### Changed
+
+- Memory tools (retain/recall/reflect) enabled by default.
+
 ## 0.8.38 - 2026-06-07
 
 ### Changed

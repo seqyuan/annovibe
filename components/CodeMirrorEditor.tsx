@@ -1,58 +1,52 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { EditorState } from "@codemirror/state";
+import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap, lineNumbers, highlightActiveLine } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { syntaxHighlighting, defaultHighlightStyle } from "@codemirror/language";
 import { oneDark } from "@codemirror/theme-one-dark";
-import { javascript } from "@codemirror/lang-javascript";
-import { python } from "@codemirror/lang-python";
-import { sql } from "@codemirror/lang-sql";
-import { json } from "@codemirror/lang-json";
-import { html } from "@codemirror/lang-html";
-import { css } from "@codemirror/lang-css";
-import { markdown } from "@codemirror/lang-markdown";
-import { xml } from "@codemirror/lang-xml";
-import { rust } from "@codemirror/lang-rust";
-import { go } from "@codemirror/lang-go";
-import { java } from "@codemirror/lang-java";
 import { searchKeymap } from "@codemirror/search";
 import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
 
-function getLanguageExtension(lang: string) {
-  switch (lang) {
-    case "javascript":
-    case "typescript":
-      return javascript({ typescript: lang === "typescript" });
-    case "python":
-      return python();
-    case "sql":
-      return sql();
-    case "json":
-      return json();
-    case "html":
-      return html();
-    case "css":
-    case "scss":
-    case "less":
-      return css();
-    case "markdown":
-      return markdown();
-    case "xml":
-    case "yaml":
-    case "toml":
-      return xml();
-    case "rust":
-      return rust();
-    case "go":
-      return go();
-    case "java":
-      return java();
-    default:
-      return null;
-  }
+// ── Dynamic language extension loader ──
+
+type LangLoader = () => Promise<Extension>;
+
+const langLoaders: Record<string, LangLoader> = {
+  javascript: () => import("@codemirror/lang-javascript").then((m) => m.javascript()),
+  typescript: () => import("@codemirror/lang-javascript").then((m) => m.javascript({ typescript: true })),
+  python: () => import("@codemirror/lang-python").then((m) => m.python()),
+  sql: () => import("@codemirror/lang-sql").then((m) => m.sql()),
+  json: () => import("@codemirror/lang-json").then((m) => m.json()),
+  html: () => import("@codemirror/lang-html").then((m) => m.html()),
+  css: () => import("@codemirror/lang-css").then((m) => m.css()),
+  scss: () => import("@codemirror/lang-css").then((m) => m.css()),
+  less: () => import("@codemirror/lang-css").then((m) => m.css()),
+  markdown: () => import("@codemirror/lang-markdown").then((m) => m.markdown()),
+  xml: () => import("@codemirror/lang-xml").then((m) => m.xml()),
+  yaml: () => import("@codemirror/lang-xml").then((m) => m.xml()),
+  toml: () => import("@codemirror/lang-xml").then((m) => m.xml()),
+  rust: () => import("@codemirror/lang-rust").then((m) => m.rust()),
+  go: () => import("@codemirror/lang-go").then((m) => m.go()),
+  java: () => import("@codemirror/lang-java").then((m) => m.java()),
+};
+
+const loaderCache = new Map<string, Extension>();
+
+async function loadLanguageExtension(lang: string): Promise<Extension | null> {
+  const loader = langLoaders[lang];
+  if (!loader) return null;
+
+  const cached = loaderCache.get(lang);
+  if (cached) return cached;
+
+  const ext = await loader();
+  loaderCache.set(lang, ext);
+  return ext;
 }
+
+// ── Component ──
 
 interface Props {
   initialContent: string;
@@ -74,50 +68,69 @@ export function CodeMirrorEditor({ initialContent, language, isDark, onChange, o
     const container = containerRef.current;
     if (!container) return;
 
-    const langExt = getLanguageExtension(language);
+    let cancelled = false;
+    const oldView = viewRef.current;
 
-    const saveKeymap = onSave
-      ? keymap.of([{ key: "Mod-s", run: () => { onSaveRef.current?.(); return true; }, preventDefault: true }])
-      : [];
+    // Destroy old view immediately (unmount phase or language change)
+    if (oldView) {
+      oldView.destroy();
+      viewRef.current = null;
+    }
 
-    const state = EditorState.create({
-      doc: initialContent,
-      extensions: [
-        lineNumbers(),
-        highlightActiveLine(),
-        history(),
-        syntaxHighlighting(defaultHighlightStyle),
-        keymap.of([...defaultKeymap, ...historyKeymap, ...completionKeymap, ...searchKeymap]),
-        saveKeymap,
-        autocompletion(),
-        ...(isDark ? [oneDark] : []),
-        ...(langExt ? [langExt] : []),
-        EditorView.updateListener.of((update) => {
-          if (update.docChanged) {
-            onChangeRef.current?.(update.state.doc.toString());
-          }
-        }),
-        EditorView.theme({
-          "&": { height: "100%", fontSize: "13px" },
-          ".cm-scroller": { overflow: "auto", fontFamily: "var(--font-mono)" },
-          ".cm-content": { padding: "8px 0" },
-          ".cm-gutters": { borderRight: "1px solid var(--border)", background: "var(--bg)", color: "var(--text-dim)" },
-          "&.cm-focused .cm-selectionBackground, .cm-selectionBackground": { background: isDark ? "#3a3d4e" : "#b4d5fe" },
-        }),
-      ],
-    });
+    void (async () => {
+      const langExt = await loadLanguageExtension(language);
+      if (cancelled || !container) return;
 
-    const view = new EditorView({
-      state,
-      parent: container,
-    });
-    viewRef.current = view;
+      const saveKeymap = onSaveRef.current
+        ? keymap.of([{ key: "Mod-s", run: () => { onSaveRef.current?.(); return true; }, preventDefault: true }])
+        : [];
+
+      const state = EditorState.create({
+        doc: initialContent,
+        extensions: [
+          lineNumbers(),
+          highlightActiveLine(),
+          history(),
+          syntaxHighlighting(defaultHighlightStyle),
+          keymap.of([...defaultKeymap, ...historyKeymap, ...completionKeymap, ...searchKeymap]),
+          saveKeymap,
+          autocompletion(),
+          ...(isDark ? [oneDark] : []),
+          ...(langExt ? [langExt] : []),
+          EditorView.updateListener.of((update) => {
+            if (update.docChanged) {
+              onChangeRef.current?.(update.state.doc.toString());
+            }
+          }),
+          EditorView.theme({
+            "&": { height: "100%", fontSize: "13px" },
+            ".cm-scroller": { overflow: "auto", fontFamily: "var(--font-mono)" },
+            ".cm-content": { padding: "8px 0" },
+            ".cm-gutters": { borderRight: "1px solid var(--border)", background: "var(--bg)", color: "var(--text-dim)" },
+            "&.cm-focused .cm-selectionBackground, .cm-selectionBackground": { background: isDark ? "#3a3d4e" : "#b4d5fe" },
+          }),
+        ],
+      });
+
+      if (cancelled || !container) return;
+
+      // Destroy again in case another effect started while we were awaiting
+      if (viewRef.current) {
+        viewRef.current.destroy();
+      }
+
+      const view = new EditorView({
+        state,
+        parent: container,
+      });
+      viewRef.current = view;
+    })();
 
     return () => {
-      view.destroy();
+      cancelled = true;
+      viewRef.current?.destroy();
       viewRef.current = null;
     };
-    // Only mount once — content updates handled by the key below
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [language, isDark]);
 
