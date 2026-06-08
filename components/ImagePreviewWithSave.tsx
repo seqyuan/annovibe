@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 
 interface SaveDefaults {
   format: "png" | "pdf" | "svg";
@@ -16,7 +16,6 @@ interface Props {
   height: number | null;
   replayToken?: string | null;
   saveTargetKind?: "object" | "device" | null;
-  sessionId?: string;
   saveDefaults?: SaveDefaults;
 }
 
@@ -29,13 +28,30 @@ export function ImagePreviewWithSave({
   height,
   replayToken,
   saveTargetKind,
-  sessionId,
-  saveDefaults = { format: "pdf", dpi: 300, width: 800, height: 600 },
+  saveDefaults: propSaveDefaults,
 }: Props) {
-  const [format, setFormat] = useState<"png" | "pdf" | "svg">(saveDefaults.format);
-  const [dpi, setDpi] = useState(saveDefaults.dpi);
-  const [w, setW] = useState(saveDefaults.width);
-  const [h, setH] = useState(saveDefaults.height);
+  const [defaults, setDefaults] = useState<SaveDefaults>(propSaveDefaults ?? { format: "pdf", dpi: 300, width: 800, height: 600 });
+
+  useEffect(() => {
+    if (propSaveDefaults) return;
+    fetch("/api/settings")
+      .then((r) => r.ok ? r.json() : Promise.reject())
+      .then((d: { settings?: { saveFormat?: string; saveDpi?: number; saveWidth?: number; saveHeight?: number } }) => {
+        if (d.settings) {
+          setDefaults({
+            format: (d.settings.saveFormat === "png" || d.settings.saveFormat === "svg") ? d.settings.saveFormat : "pdf",
+            dpi: d.settings.saveDpi ?? 300,
+            width: d.settings.saveWidth ?? 800,
+            height: d.settings.saveHeight ?? 600,
+          });
+        }
+      })
+      .catch(() => {});
+  }, [propSaveDefaults]);
+  const [format, setFormat] = useState<"png" | "pdf" | "svg">(defaults.format);
+  const [dpi, setDpi] = useState(defaults.dpi);
+  const [w, setW] = useState(defaults.width);
+  const [h, setH] = useState(defaults.height);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -43,14 +59,14 @@ export function ImagePreviewWithSave({
   const showExpired = saveStatus === "expired";
 
   const handleSave = async () => {
-    if (!replayToken || !sessionId) return;
+    if (!replayToken) return;
     setSaveStatus("saving");
     setSaveError(null);
     try {
       const res = await fetch("/api/plot-kernels/save", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ replayToken, sessionId, format, dpi, width: w, height: h }),
+        body: JSON.stringify({ replayToken, format, dpi, width: w, height: h }),
       });
       if (res.status === 410) {
         setSaveStatus("expired");
