@@ -3,6 +3,8 @@ import fs from "fs";
 import path from "path";
 import { listAllSessions } from "@/lib/session-reader";
 
+export const dynamic = "force-dynamic";
+
 const IGNORED_NAMES = new Set([
   "node_modules", ".git", ".next", "dist", "build", "__pycache__",
   ".turbo", ".cache", "coverage", ".pytest_cache", ".mypy_cache",

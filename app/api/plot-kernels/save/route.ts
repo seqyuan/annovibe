@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { createKernelLiteCore } from "@seqyuan/kernel-lite-core";
 import { resolveReplayToken } from "@/lib/replay-token-store";
 
+export const dynamic = "force-dynamic";
+
 export async function POST(req: Request) {
   try {
     const body = await req.json() as {
