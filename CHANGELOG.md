@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.8.43 - 2026-06-09
+
+### Added
+
+- **Jupyter notebook (.ipynb) viewer**: File tree now renders `.ipynb` files as formatted read-only notebooks with Markdown cells, code cells (with execution count badges), and output cells (text/images/errors). Auto-detects R vs Python from code patterns.
+
+### Removed
+
+- **Analysis Report feature**: Removed the entire analysis-report subsystem (Report Tab, `<analysis-report-guidelines>` system prompt injection, `/api/reports` endpoints, `report-store`, `report-update-parser`). Right panel now defaults to Files tab. This reduces system prompt complexity and potential interference with GPT model tool calling behavior.
+
+### Fixed
+
+- `set_tools` sidecar metadata write no longer blocks tool activation: changed from `await` to fire-and-forget `.catch()` so tool switching succeeds even if sidecar write fails.
+- `applyRuntimePrompts` now caches the last applied prompt key (`plotMode + generativeUI`) and skips redundant strip/re-inject cycles. Also removed the unnecessary call from `get_state` (state queries should never rewrite the system prompt). This reduces system prompt churn that could confuse GPT models.
+
 ## 0.8.42 - 2026-06-09
 
 ### Added
