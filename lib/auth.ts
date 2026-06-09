@@ -3,6 +3,8 @@ import { join } from "path";
 import { homedir } from "os";
 import { hashSync, compareSync } from "bcryptjs";
 import { createAuthToken } from "./auth-token";
+import { validatePassword } from "./auth-password-policy";
+import { logAuthEvent } from "./auth-audit";
 
 // Re-export token functions
 export { createAuthToken, verifyAuthToken, getAuthCookieHeader, getClearCookieHeader, getClearLegacyCookieHeader, COOKIE_NAME, LEGACY_COOKIE_NAME } from "./auth-token";
@@ -56,11 +58,15 @@ export function verifyPassword(password: string): boolean {
 }
 
 /** Set or change the password */
-export function setPassword(password: string): void {
+export function setPassword(password: string): string | null {
+  const policy = validatePassword(password);
+  if (!policy.valid) return policy.errors[0] ?? "Invalid password";
   saveAuthConfig({
     passwordHash: hashPassword(password),
     enabled: true,
   });
+  logAuthEvent("password_changed");
+  return null;
 }
 
 /** Disable password auth */
@@ -72,6 +78,7 @@ export function disableAuth(): void {
       const config = JSON.parse(raw) as AuthConfig;
       config.enabled = false;
       saveAuthConfig(config);
+      logAuthEvent("auth_disabled");
     }
   } catch { /* ignore */ }
 }
