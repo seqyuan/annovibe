@@ -12,7 +12,6 @@ import {
   LocalImagePathPreviewGrid,
 } from "@/components/ToolResultPreview";
 import { WidgetRenderer } from "@/components/WidgetRenderer";
-import { hasReportUpdateFence, stripReportUpdateFences } from "@/lib/report-update-parser";
 import { hasWidgetFence, parseShowWidgets } from "@/lib/widget-utils";
 import type {
   AssistantContentBlock,
@@ -89,15 +88,11 @@ function TextBlock({
   renderVisualCodeBlocks?: boolean;
   cwd?: string;
 }) {
-  const displayText = stripReportUpdateFences(block.text);
+  const displayText = block.text;
   const segments = parseShowWidgets(displayText);
   const hasWidgets = segments.some((segment) => segment.type === "widget");
-  const hasReportUpdate = hasReportUpdateFence(block.text);
 
   if (!hasWidgets) {
-    if (hasReportUpdate && !displayText.trim()) {
-      return <ReportUpdatePlaceholder isStreaming={isStreaming} />;
-    }
 
     if (isStreaming && hasWidgetFence(displayText)) {
       const text = segments
@@ -156,23 +151,6 @@ function TextBlock({
         ),
       )}
     </>
-  );
-}
-
-function ReportUpdatePlaceholder({ isStreaming }: { isStreaming?: boolean }) {
-  return (
-    <div
-      style={{
-        border: "1px solid var(--border)",
-        borderRadius: 6,
-        padding: "8px 10px",
-        background: "var(--bg-panel)",
-        color: "var(--text-muted)",
-        fontSize: 12,
-      }}
-    >
-      {isStreaming ? "Updating analysis report..." : "Analysis report updated"}
-    </div>
   );
 }
 

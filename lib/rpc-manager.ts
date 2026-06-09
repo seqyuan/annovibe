@@ -10,7 +10,6 @@ import {
   withWidgetCapabilityPrompt,
 } from "./widget-prompt";
 import { withWidgetGuidelinesForMessage } from "./widget-guidelines";
-import { stripAnalysisReportPrompt, withAnalysisReportPrompt } from "./report-prompt";
 import { hasPlotModeTool, stripPlotModePrompt, withPlotModePrompt } from "./plot-prompt";
 import {
   buildGlobalHarnessContext,
@@ -462,15 +461,14 @@ export class AgentSessionWrapper {
     const plotMode = hasPlotModeTool(activeToolNames);
 
     if (!settings.generativeUI) {
-      const basePrompt = stripPlotModePrompt(stripAnalysisReportPrompt(stripWidgetPromptBlocks(getSessionSystemPrompt(this.inner))));
-      setSessionSystemPrompt(this.inner, applyPlotModePrompt(withAnalysisReportPrompt(basePrompt), plotMode));
+      const basePrompt = stripPlotModePrompt(stripWidgetPromptBlocks(getSessionSystemPrompt(this.inner)));
+      setSessionSystemPrompt(this.inner, applyPlotModePrompt(basePrompt, plotMode));
       return;
     }
 
-    const basePrompt = stripPlotModePrompt(stripAnalysisReportPrompt(stripWidgetPromptBlocks(getSessionSystemPrompt(this.inner))));
+    const basePrompt = stripPlotModePrompt(stripWidgetPromptBlocks(getSessionSystemPrompt(this.inner)));
     const withCapability = withWidgetCapabilityPrompt(basePrompt);
-    const withReport = withAnalysisReportPrompt(withCapability);
-    const withPlot = applyPlotModePrompt(withReport, plotMode);
+    const withPlot = applyPlotModePrompt(withCapability, plotMode);
     const nextPrompt = message ? withWidgetGuidelinesForMessage(
       withPlot,
       message,
@@ -529,10 +527,10 @@ function buildRuntimeSystemPrompt(input: {
   generativeUI: boolean;
   plotMode: boolean;
 }): string {
-  const basePrompt = stripPlotModePrompt(stripAnalysisReportPrompt(stripWidgetPromptBlocks(input.systemPrompt)));
+  const basePrompt = stripPlotModePrompt(stripWidgetPromptBlocks(input.systemPrompt));
   const withUi = input.generativeUI
-    ? withAnalysisReportPrompt(withWidgetCapabilityPrompt(basePrompt))
-    : withAnalysisReportPrompt(basePrompt);
+    ? withWidgetCapabilityPrompt(basePrompt)
+    : basePrompt;
   return applyPlotModePrompt(withUi, input.plotMode);
 }
 

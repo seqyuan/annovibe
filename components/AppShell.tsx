@@ -8,7 +8,6 @@ import { FileViewer } from "./FileViewer";
 import { FilePreviewWindow } from "./FilePreviewWindow";
 import { FileTreePanel } from "./FileTreePanel";
 import { GlobalFileEditor } from "./GlobalFileEditor";
-import { ReportPanel } from "./ReportPanel";
 import { ResizeHandle } from "./ResizeHandle";
 import { InteractiveAppModal } from "./InteractiveAppModal";
 import { ToolsPanel } from "./ToolsPanel";
@@ -318,11 +317,10 @@ export function AppShell() {
   }, [activeTopPanel]);
 
   // Single active panel — only one dropdown open at a time
-  // Right panel — pinned report tab plus file tabs
+  // Right panel — files + tools + open file tabs
   const [fileTabs, setFileTabs] = useState<Tab[]>([]);
-  const [activeRightTabId, setActiveRightTabId] = useState<string>("report");
+  const [activeRightTabId, setActiveRightTabId] = useState<string>("files");
   const [rightPanelOpen, setRightPanelOpen] = useState(false);
-  const [reportRefreshKey, setReportRefreshKey] = useState(0);
   const [interactiveApp, setInteractiveApp] = useState<InteractiveAppWindow | null>(null);
   const [appsRefreshKey, setAppsRefreshKey] = useState(0);
   const [filePreviewWindows, setFilePreviewWindows] = useState<FilePreviewItem[]>([]);
@@ -518,7 +516,7 @@ export function AppShell() {
   }, []);
 
   const handleCloseFileTab = useCallback((tabId: string) => {
-    if (tabId === "report") return;
+    if (tabId === "files") return;
     setFileTabs((prev) => {
       const next = prev.filter((t) => t.id !== tabId);
       return next;
@@ -526,7 +524,7 @@ export function AppShell() {
     setActiveRightTabId((cur) => {
       if (cur !== tabId) return cur;
       const remaining = fileTabs.filter((t) => t.id !== tabId);
-      return remaining.length > 0 ? remaining[remaining.length - 1].id : "report";
+      return remaining.length > 0 ? remaining[remaining.length - 1].id : "files";
     });
   }, [fileTabs]);
 
@@ -538,7 +536,6 @@ export function AppShell() {
 
   const rightTabs: Tab[] = [
     { id: "files", label: "Files", closable: false, icon: "files" },
-    { id: "report", label: "Report", closable: false, icon: "report" },
     { id: "tools", label: "Status", closable: false, icon: "tools" },
     ...fileTabs,
   ];
@@ -1169,8 +1166,8 @@ export function AppShell() {
           <button
             className="topbar-icon-button topbar-right-panel-toggle"
             onClick={() => setRightPanelOpen((v) => !v)}
-            title={rightPanelOpen ? "Hide report panel" : "Show report panel"}
-            aria-label={rightPanelOpen ? "Hide report panel" : "Show report panel"}
+            title={rightPanelOpen ? "Hide right panel" : "Show right panel"}
+            aria-label={rightPanelOpen ? "Hide right panel" : "Show right panel"}
             style={{
               display: "flex", alignItems: "center", justifyContent: "center",
               width: 32, height: 28, padding: 0,
@@ -1252,7 +1249,6 @@ export function AppShell() {
               onSessionStatsChange={handleSessionStatsChange}
               onContextUsageChange={handleContextUsageChange}
               onToolPresetActive={setToolPresetIsWorkbench}
-              onReportUpdated={() => setReportRefreshKey((k) => k + 1)}
               generativeUI={settings.generativeUI}
             />
           ) : showPlaceholder ? (
@@ -1289,7 +1285,7 @@ export function AppShell() {
         />
       )}
 
-      {/* Right panel: report + file viewer */}
+      {/* Right panel: files + tools */}
       <div
         className={`right-panel-container${rightPanelOpen ? " right-panel-open" : " right-panel-closed"}`}
         style={{
@@ -1351,13 +1347,6 @@ export function AppShell() {
               onOpenFile={handleOpenFile}
               onExploreFile={handleExploreFile}
               onAtMention={handleAtMention}
-            />
-          ) : activeRightTabId === "report" ? (
-            <ReportPanel
-              sessionId={selectedSession?.id ?? null}
-              cwd={selectedSession?.cwd ?? activeCwd ?? undefined}
-              refreshKey={reportRefreshKey}
-              onOpenFile={handleOpenFile}
             />
           ) : activeRightTabId === "tools" ? (
             <ToolsPanel

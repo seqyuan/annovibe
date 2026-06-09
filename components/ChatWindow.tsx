@@ -10,7 +10,6 @@ import { WorkbenchStatusBar } from "./WorkbenchStatusBar";
 import { useAgentSession, type AgentPhase } from "@/hooks/useAgentSession";
 import { useAudio } from "@/hooks/useAudio";
 import { useDragDrop } from "@/hooks/useDragDrop";
-import { parseReportUpdates } from "@/lib/report-update-parser";
 import { APP_NAME } from "@/lib/brand";
 
 function projectNameFromCwd(cwd: string | null | undefined): string | null {
@@ -33,7 +32,6 @@ interface Props {
   onSessionStatsChange?: (stats: { tokens: { input: number; output: number; cacheRead: number; cacheWrite: number }; cost?: number } | null) => void;
   onContextUsageChange?: (usage: { percent: number | null; contextWindow: number; tokens: number | null } | null) => void;
   onToolPresetActive?: (isWorkbench: boolean) => void;
-  onReportUpdated?: () => void;
   generativeUI?: boolean;
 }
 
@@ -83,9 +81,6 @@ const TYPEWRITER_PHRASES = [
   "find the next analysis step.",
 ];
 
-const BIO_ANALYSIS_RE = /\b(seurat|scanpy|single[- ]cell|scrna|sc[- ]rna|rna[- ]seq|transcriptom|gene|genes|marker|cell type|cluster|clustering|umap|tsne|pca|qc|mitochondrial|percent\.mt|nfeature|ncount|deg|differential expression|go enrichment|kegg|reactome|pathway|gsea|volcano|heatmap|h5ad|rds|loom|mtx|fastq|bam|vcf|counts?|expression|annotation|doublet|batch|integration|harmony|scvi)\b|生信|单细胞|转录组|基因|表达矩阵|差异表达|富集|通路|聚类|细胞类型|细胞注释|质控|线粒体|标记基因|火山图|热图/i;
-const OUTPUT_SUMMARY_RE = /(?:^|[\s(["'`])(?:\.{1,2}\/|\/|~\/)?[A-Za-z0-9_.@+\-/\\]+\/\s*(?:[:：-]|[0-9]+|含|共|files?|个文件|PDFs?|PNGs?|输出|output|results?)/im;
-const FILE_OUTPUT_RE = /\.(?:csv|tsv|xlsx|xls|pdf|png|jpg|jpeg|svg|html|r|R|py|rds|h5ad|loom|mtx|tsv\.gz|csv\.gz)\b/i;
 
 interface VersionStatus {
   current: string;
@@ -170,30 +165,7 @@ function getMessageText(message: AgentMessage): string {
   }).join("\n");
 }
 
-function getLastUserTopic(messages: AgentMessage[]): string {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i].role !== "user") continue;
-    const text = getMessageText(messages[i]).replace(/\s+/g, " ").trim();
-    if (text) return text.slice(0, 90);
-  }
-  return "Current bioinformatics analysis";
-}
-
-function getCurrentTurnMessages(messages: AgentMessage[]): AgentMessage[] {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i].role === "user") return messages.slice(i);
-  }
-  return messages;
-}
-
-function shouldGenerateAnalysisReport(messages: AgentMessage[]): boolean {
-  if (messages.length === 0) return false;
-  const text = messages.map(getMessageText).join("\n");
-  if (!BIO_ANALYSIS_RE.test(text)) return false;
-  return FILE_OUTPUT_RE.test(text) || OUTPUT_SUMMARY_RE.test(text) || /\b(saved|wrote|created|exported|generated|output|result)\b|输出|生成|保存|文件/.test(text);
-}
-
-export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked, modelsRefreshKey, chatInputRef, onBranchDataChange, onSystemPromptChange, onSessionStatsChange, onContextUsageChange, onToolPresetActive, onReportUpdated, generativeUI }: Props) {
+export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked, modelsRefreshKey, chatInputRef, onBranchDataChange, onSystemPromptChange, onSessionStatsChange, onContextUsageChange, onToolPresetActive, generativeUI }: Props) {
   const {
     data, loading, error, messages, entryIds, streamState,
     activeLeafId, agentRunning, modelNames, modelList, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, memoryTools, thinkingLevel,
@@ -278,8 +250,6 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
 
   const visibleMessages = messages.filter((m) => m.role === "user" || m.role === "assistant");
   const messageRefs = useMessageRefs(visibleMessages.length);
-  const appliedReportUpdatesRef = useRef<Set<string>>(new Set());
-  const generatedReportTopicsRef = useRef<Set<string>>(new Set());
   const toolResultsMap = useMemo(() => {
     const map = new Map<string, ToolResultMessage>();
     for (const msg of messages) {
@@ -290,68 +260,6 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     }
     return map;
   }, [messages]);
-
-  useEffect(() => {
-    appliedReportUpdatesRef.current.clear();
-    generatedReportTopicsRef.current.clear();
-  }, [session?.id]);
-
-  useEffect(() => {
-    if (!session?.id || agentRunning || streamState.isStreaming) return;
-    const updates = messages.flatMap((message) => {
-      if (message.role !== "assistant") return [];
-      const blocks = Array.isArray(message.content) ? message.content : [];
-      return blocks.flatMap((block) => {
-        if (block.type !== "text") return [];
-        return parseReportUpdates(block.text);
-      });
-    });
-    for (const parsed of updates) {
-      const key = `${session.id}:${parsed.raw}`;
-      if (appliedReportUpdatesRef.current.has(key)) continue;
-      appliedReportUpdatesRef.current.add(key);
-      fetch(`/api/reports/${encodeURIComponent(session.id)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "apply_update", update: parsed.update, updateKey: parsed.raw }),
-      })
-        .then((res) => {
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          onReportUpdated?.();
-        })
-        .catch(() => {
-          appliedReportUpdatesRef.current.delete(key);
-        });
-    }
-  }, [agentRunning, messages, onReportUpdated, session?.id, streamState.isStreaming]);
-
-  useEffect(() => {
-    if (!session?.id || agentRunning || streamState.isStreaming) return;
-    const currentTurnMessages = getCurrentTurnMessages(messages);
-    const assistantText = currentTurnMessages
-      .filter((message) => message.role === "assistant")
-      .map(getMessageText)
-      .join("\n");
-    if (parseReportUpdates(assistantText).length > 0) return;
-    if (!shouldGenerateAnalysisReport(currentTurnMessages)) return;
-
-    const topic = getLastUserTopic(messages);
-    const key = `${session.id}:${activeLeafId ?? "latest"}:${topic}`;
-    if (generatedReportTopicsRef.current.has(key)) return;
-    generatedReportTopicsRef.current.add(key);
-    fetch(`/api/reports/${encodeURIComponent(session.id)}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "generate", leafId: activeLeafId, topic }),
-    })
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        onReportUpdated?.();
-      })
-      .catch(() => {
-        generatedReportTopicsRef.current.delete(key);
-      });
-  }, [activeLeafId, agentRunning, messages, onReportUpdated, session?.id, streamState.isStreaming]);
 
   const isEmptyNew = isNew && messages.length === 0 && !streamState.isStreaming && !agentRunning;
   const currentProjectCwd = data?.info?.cwd ?? session?.cwd ?? newSessionCwd ?? null;
