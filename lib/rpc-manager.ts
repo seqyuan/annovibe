@@ -210,7 +210,6 @@ export class AgentSessionWrapper {
       case "get_state": {
         const model = this.inner.model;
         const contextUsage = this.inner.getContextUsage();
-        this.applyRuntimePrompts();
         const systemPrompt = this.inner.agent.state?.systemPrompt ?? "";
         const settings = readAnnoVibeSettings();
         return {
@@ -455,19 +454,28 @@ export class AgentSessionWrapper {
     }
   }
 
+  private _lastAppliedPromptKey = "";
+
   private applyRuntimePrompts(message?: string): void {
     if (!this.inner.agent.state || this.options.systemPromptDisabled) return;
     const settings = readAnnoVibeSettings();
     const activeToolNames = this.inner.getActiveToolNames();
     const plotMode = hasPlotModeTool(activeToolNames);
+    const currentPrompt = getSessionSystemPrompt(this.inner);
+
+    // Build the desired prompt and compare — skip rewrite if identical
+    const msgKey = message ?? "";
+    const promptKey = `${plotMode}|${settings.generativeUI}|${msgKey.length > 0 ? "msg" : "no-msg"}`;
+    if (this._lastAppliedPromptKey === promptKey && currentPrompt.length > 0) return;
 
     if (!settings.generativeUI) {
-      const basePrompt = stripPlotModePrompt(stripWidgetPromptBlocks(getSessionSystemPrompt(this.inner)));
+      const basePrompt = stripPlotModePrompt(stripWidgetPromptBlocks(currentPrompt));
       setSessionSystemPrompt(this.inner, applyPlotModePrompt(basePrompt, plotMode));
+      this._lastAppliedPromptKey = promptKey;
       return;
     }
 
-    const basePrompt = stripPlotModePrompt(stripWidgetPromptBlocks(getSessionSystemPrompt(this.inner)));
+    const basePrompt = stripPlotModePrompt(stripWidgetPromptBlocks(currentPrompt));
     const withCapability = withWidgetCapabilityPrompt(basePrompt);
     const withPlot = applyPlotModePrompt(withCapability, plotMode);
     const nextPrompt = message ? withWidgetGuidelinesForMessage(
@@ -476,6 +484,7 @@ export class AgentSessionWrapper {
       { force: branchHasWidgetOutput(this.inner.sessionManager) },
     ) : withPlot;
     setSessionSystemPrompt(this.inner, nextPrompt);
+    this._lastAppliedPromptKey = promptKey;
   }
 
   private filterAvailableToolNames(input: unknown): string[] {
