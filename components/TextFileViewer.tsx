@@ -323,6 +323,21 @@ export function TextFileViewer({ filePath, cwd, onOpenFile }: Props) {
     setError(null);
   }, [fetchContent, filePath]);
 
+  const fileContent = data?.content ?? "";
+  const language = data?.language ?? "";
+  const isHtml = language === "html";
+  const isMarkdown = language === "markdown";
+  const tableDelimiter = getTableDelimiter(filePath);
+  const isTable = tableDelimiter !== null;
+  const lines = fileContent.split("\n");
+  const hasDiff = data !== null && prevContent !== null && prevContent !== fileContent;
+  const htmlPreviewDoc = useMemo(() => (isHtml ? buildHtmlPreview(fileContent, filePath) : ""), [fileContent, filePath, isHtml]);
+  const htmlPreviewUrl = useMemo(() => {
+    if (!isHtml) return "";
+    const separator = getHtmlPreviewBaseHref(filePath).includes("?") ? "&" : "?";
+    return `${getHtmlPreviewBaseHref(filePath)}${encodeURIComponent(getFileName(filePath))}${separator}v=${htmlPreviewVersion}`;
+  }, [filePath, htmlPreviewVersion, isHtml]);
+
   if (loading) {
     return (
       <FileViewerEmptyState>Loading...</FileViewerEmptyState>
@@ -336,19 +351,6 @@ export function TextFileViewer({ filePath, cwd, onOpenFile }: Props) {
   }
 
   if (!data) return null;
-
-  const isHtml = data.language === "html";
-  const isMarkdown = data.language === "markdown";
-  const tableDelimiter = getTableDelimiter(filePath);
-  const isTable = tableDelimiter !== null;
-  const lines = data.content.split("\n");
-  const hasDiff = prevContent !== null && prevContent !== data.content;
-  const htmlPreviewDoc = useMemo(() => (isHtml ? buildHtmlPreview(data.content, filePath) : ""), [data.content, filePath, isHtml]);
-  const htmlPreviewUrl = useMemo(() => {
-    if (!isHtml) return "";
-    const separator = getHtmlPreviewBaseHref(filePath).includes("?") ? "&" : "?";
-    return `${getHtmlPreviewBaseHref(filePath)}${encodeURIComponent(getFileName(filePath))}${separator}v=${htmlPreviewVersion}`;
-  }, [filePath, htmlPreviewVersion, isHtml]);
 
   return (
     <FileViewerRoot>
