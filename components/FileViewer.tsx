@@ -16,6 +16,7 @@ import { PdfViewer } from "@/components/viewers/PdfViewer";
 import { DocxViewer } from "@/components/viewers/DocxViewer";
 import { XlsxViewer } from "@/components/viewers/XlsxViewer";
 import { PptxViewer } from "@/components/viewers/PptxViewer";
+import { IpynbViewer } from "@/components/viewers/IpynbViewer";
 
 interface Props {
   filePath: string;
@@ -43,6 +44,10 @@ function isAudioPath(filePath: string): boolean {
   const base = getFileName(filePath);
   const ext = base.toLowerCase().split(".").pop() ?? "";
   return AUDIO_EXTS.has(ext);
+}
+
+function isIpynbPath(filePath: string): boolean {
+  return getFileName(filePath).toLowerCase().endsWith(".ipynb");
 }
 
 function isH5adPath(filePath: string): boolean {
@@ -306,6 +311,9 @@ function AudioViewer({ filePath, cwd }: { filePath: string; cwd?: string }) {
 export function FileViewer({ filePath, cwd, onOpenFile }: Props) {
   if (isH5adPath(filePath)) {
     return <BinaryDatasetViewer filePath={filePath} cwd={cwd} />;
+  }
+  if (isIpynbPath(filePath)) {
+    return <IpynbViewer filePath={filePath} cwd={cwd} />;
   }
   if (isImagePath(filePath)) {
     return <ImageViewer filePath={filePath} cwd={cwd} />;
