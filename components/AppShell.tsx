@@ -114,6 +114,8 @@ function buildWorkbenchLaunchPrompt(input: {
 
   if (input.sourcePath) {
     lines.push(`Primary source: ${input.sourcePath}`);
+  } else {
+    lines.push("Primary source: none selected");
   }
 
   if (input.notes) {
@@ -123,7 +125,9 @@ function buildWorkbenchLaunchPrompt(input: {
 
   lines.push(
     "",
-    "Initialize this workbench for analysis. Prefer the warm runtime tools (`kernel_plot_run`, `kernel_plot_render`, `kernel_plot_artifacts`, `kernel_plot_stop`) for loading data, inspecting object structure, and generating figures or tables. Use `kernel_plot_render` for quick iterative plots that appear inline. Use `kernel_plot_run` when working with data already in warm memory or when saving final artifacts. First, verify inputs, outline what can be loaded immediately, and prepare the session for iterative analysis. Keep the first response concise and operational.",
+    input.sourcePath
+      ? "Initialize this workbench for analysis. Prefer the warm runtime tools (`kernel_plot_run`, `kernel_plot_render`, `kernel_plot_artifacts`, `kernel_plot_stop`) for loading data, inspecting object structure, and generating figures or tables. Use `kernel_plot_render` for quick iterative plots that appear inline. Use `kernel_plot_run` when working with data already in warm memory or when saving final artifacts. First, verify the provided input path, load or inspect only that explicit source plus any files mentioned in Notes, and prepare the session for iterative analysis. Keep the first response concise and operational."
+      : "Quick-start this workbench without loading data. Prefer the warm runtime tools (`kernel_plot_run`, `kernel_plot_render`, `kernel_plot_artifacts`, `kernel_plot_stop`) when the user later asks for analysis, plots, or saved artifacts. Do not search the project for `.rds`, `.qs`, `.h5ad`, or other dataset files unless the user explicitly asks. For now, only confirm the selected kernel/runtime is ready and ask what data or task to use next. Keep the first response concise and operational.",
   );
 
   return lines.join("\n");
