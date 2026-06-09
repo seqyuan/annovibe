@@ -351,7 +351,8 @@ export class AgentSessionWrapper {
         const toolNames = this.filterAvailableToolNames(command.toolNames);
         this.inner.setActiveToolsByName(toolNames);
         this.applyRuntimePrompts();
-        await updateSessionMeta(this.sessionId, { lastToolNames: this.inner.getActiveToolNames() });
+        // Sidecar update is best-effort — failure must not block tool activation
+        updateSessionMeta(this.sessionId, { lastToolNames: this.inner.getActiveToolNames() }).catch(() => {});
         return null;
       }
 
