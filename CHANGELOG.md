@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.8.42 - 2026-06-09
+
+### Added
+
+- **Workbench lifecycle management**: Sidecar metadata (`annovibe-session-meta.json`) persists Workbench session identity (sessionKind, lastToolNames, initialSourcePath/initialKernel) across RPC session revivals and forks.
+- **Workbench Status Bar**: Dormant Workbench sessions show a banner with "Resume Workbench" (restore tools + reload initial data) or "Dismiss" (treat as normal chat). Active sessions show "Reload Initial Data".
+- **Sidebar Workbench identity**: Workbench sessions display a blue chart icon and accent-colored name.
+- **Workbench button styling**: Top bar Workbench button turns blue when the active session's tool preset is "workbench". ChatInput tool preset dropdown renders "workbench" label in accent blue when selected.
+- **`kernel_plot_render` tool**: New one-shot R/Python plot render tool that returns images inline in chat without saving to disk. Supports explicit `render_plot()` calls and auto-capture for ggplot2 / matplotlib `plt.show()`.
+- **Image Preview with Save controls**: Inline images from `kernel_plot_render` show a Save bar on hover with format (PDF/PNG/SVG), DPI, width, height pickers. Saved via `POST /api/plot-kernels/save` with opaque replay token (30min TTL).
+- **Workbench Runtime Save defaults**: Settings panel now includes configurable default save format, DPI, width, and height.
+- **15s auto-refresh**: Sidebar (project/session list) and chat session messages both auto-refresh every 15 seconds when idle, keeping multi-device views in sync.
+- **Workbench launcher file browser**: "Browse" button in Sources section opens an inline file tree, defaulting to the project directory, with highlighted relevant file types (.rds/.qs for R, .h5ad for Python).
+
+### Changed
+
+- Removed manual "Refresh projects" button from sidebar header (auto-refresh replaces it).
+
+### Fixed
+
+- `GET /api/sessions/[id]` no longer fails with HTTP 500 when `listAllSessions()` times out on large session directories; falls back gracefully to `getSessionMeta()` only.
+- File upload via drag-and-drop now works reliably: added `force-dynamic` to `/api/files/[...path]` route to prevent Next.js static optimization from breaking `request.formData()` parsing.
+
 ## 0.8.41 - 2026-06-08
 
 ### Fixed
