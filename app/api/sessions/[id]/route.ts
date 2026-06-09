@@ -36,10 +36,17 @@ export async function GET(
     if (cwd) {
       try { cwdExists = statSync(cwd).isDirectory(); } catch { cwdExists = false; }
     }
-    const allSessions = await listAllSessions();
-    const matchedSession = allSessions.find((s) => s.id === id);
-    const parentSessionId = matchedSession?.parentSessionId;
-    const sessionMeta = matchedSession?.sessionMeta ?? getSessionMeta(id);
+    let parentSessionId: string | undefined = undefined;
+    let sessionMeta: ReturnType<typeof getSessionMeta> = null;
+    try {
+      const allSessions = await listAllSessions();
+      const matchedSession = allSessions.find((s) => s.id === id);
+      parentSessionId = matchedSession?.parentSessionId;
+      sessionMeta = matchedSession?.sessionMeta ?? null;
+    } catch {
+      // session listing failed — still load the session
+    }
+    if (!sessionMeta) sessionMeta = getSessionMeta(id);
     const info = header ? {
       path: filePath,
       id: header.id,
