@@ -34,7 +34,8 @@ export async function POST(req: Request) {
     };
 
     let sessionFile = "";
-    if (typeof parentSessionId === "string" && parentSessionId.trim()) {
+    const isWorkbenchSession = workbenchMeta && typeof workbenchMeta === "object";
+    if (!isWorkbenchSession && typeof parentSessionId === "string" && parentSessionId.trim()) {
       const parentPath = await resolveSessionPath(parentSessionId.trim());
       if (!parentPath) {
         return NextResponse.json({ error: "Parent session not found" }, { status: 404 });
@@ -66,7 +67,7 @@ export async function POST(req: Request) {
       sm.appendSessionInfo(sessionName.trim());
     }
 
-    if (typeof sessionName === "string" && sessionName.trim().startsWith("Workbench")) {
+    if (isWorkbenchSession) {
       await setSessionMeta(realSessionId, {
         sessionKind: "workbench",
         lastToolNames: Array.isArray(toolNames) ? toolNames : [],

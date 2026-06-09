@@ -444,9 +444,11 @@ export function AppShell() {
     }
   }, [selectedSession, router]);
 
+  const currentCwd = selectedSession?.cwd ?? newSessionCwd ?? activeCwd ?? null;
+
   const handleOpenFile = useCallback((filePath: string, fileName: string) => {
     if (isStexpFile(filePath) || isStexpFile(fileName)) {
-      setInteractiveApp({ mode: "start", appType: "stexp", filePath, cwd: activeCwd ?? selectedSession?.cwd ?? newSessionCwd ?? null, appId: null });
+      setInteractiveApp({ mode: "start", appType: "stexp", filePath, cwd: currentCwd, appId: null });
       return;
     }
 
@@ -468,13 +470,25 @@ export function AppShell() {
     });
     setActiveRightTabId(tabId);
     setRightPanelOpen(true);
-  }, [activeCwd, newSessionCwd, selectedSession?.cwd]);
+  }, [currentCwd]);
 
   const handleExploreFile = useCallback((filePath: string, fileName: string) => {
     if (isH5adFile(filePath) || isH5adFile(fileName)) {
-      setInteractiveApp({ mode: "start", appType: "h5adexp", filePath, cwd: activeCwd ?? selectedSession?.cwd ?? newSessionCwd ?? null, appId: null });
+      setInteractiveApp({ mode: "start", appType: "h5adexp", filePath, cwd: currentCwd, appId: null });
     }
-  }, [activeCwd, newSessionCwd, selectedSession?.cwd]);
+  }, [currentCwd]);
+
+  const handleOpenWorkbenchLauncher = useCallback((cwd: string) => {
+    setSelectedSession(null);
+    setNewSessionCwd(null);
+    setActiveCwd(cwd);
+    setBranchTree([]);
+    setBranchActiveLeafId(null);
+    setSystemPrompt(null);
+    setActiveTopPanel(null);
+    setWorkbenchOpen(true);
+    router.replace("/", { scroll: false });
+  }, [router]);
 
   const openToolsTab = useCallback(() => {
     setActiveRightTabId("tools");
@@ -543,7 +557,7 @@ export function AppShell() {
   const topBarSessionTitle = selectedSession ? getSessionTitle(selectedSession) : effectiveNewSessionCwd ? "New chat" : "No session";
   const topBarCwd = selectedSession?.cwd ?? effectiveNewSessionCwd ?? activeCwd ?? "";
   const topBarProjectName = topBarCwd ? topBarCwd.replace(/\/+$/, "").split(/[\\/]/).filter(Boolean).pop() || topBarCwd : "";
-  const settingsCwd = activeCwd ?? selectedSession?.cwd ?? newSessionCwd ?? null;
+  const settingsCwd = currentCwd;
   const openSettings = useCallback((tab: SettingsTab = "projects") => {
     setSettingsInitialTab(tab);
     setSettingsOpen(true);
@@ -555,7 +569,6 @@ export function AppShell() {
   const plotRequestKey = `${selectedSession?.id ?? ""}|${settingsCwd ?? ""}`;
   const plotTotalBytes = plotStatus?.totalBytes ?? 0;
   const plotCurrentSessionBytes = plotStatus?.currentSessionBytes ?? 0;
-  const workbenchSessionTitle = selectedSession ? getSessionTitle(selectedSession) : null;
 
   const loadPlotStatus = useCallback(async () => {
     const params = new URLSearchParams();
@@ -611,7 +624,6 @@ export function AppShell() {
     kernel: PlotKernelLanguage;
     sourcePath: string;
     notes: string;
-    parentSessionId: string | null;
   }) => {
     if (!settingsCwd || workbenchBusy) return;
     setWorkbenchBusy(true);
@@ -632,7 +644,6 @@ export function AppShell() {
           toolNames: getToolNamesForPreset("workbench"),
           sessionName,
           workbenchMeta: { sourcePath: input.sourcePath, kernel: input.kernel },
-          ...(input.parentSessionId ? { parentSessionId: input.parentSessionId } : {}),
         }),
       });
       const data = await res.json().catch(() => ({})) as { sessionId?: string; error?: string };
@@ -652,7 +663,6 @@ export function AppShell() {
         modified: now,
         messageCount: 1,
         firstMessage: message,
-        ...(input.parentSessionId ? { parentSessionId: input.parentSessionId } : {}),
       });
       setBranchTree([]);
       setBranchActiveLeafId(null);
@@ -675,6 +685,7 @@ export function AppShell() {
         selectedSessionId={selectedSession?.id ?? null}
         onSelectSession={handleSelectSession}
         onNewSession={handleNewSession}
+        onNewWorkbench={handleOpenWorkbenchLauncher}
         initialSessionId={initialSessionId}
         onInitialRestoreDone={handleInitialRestoreDone}
         refreshKey={refreshKey}
@@ -949,10 +960,10 @@ export function AppShell() {
                 className="topbar-plot-button"
                 onClick={() => {
                   setActiveTopPanel(null);
-                  setWorkbenchOpen(true);
+                  openToolsTab();
                 }}
-                title={plotTotalBytes > 0 ? `Launch Workbench · runtime ${formatPlotBytes(plotTotalBytes)}` : "Launch Workbench"}
-                aria-label={plotTotalBytes > 0 ? `Launch Workbench · runtime ${formatPlotBytes(plotTotalBytes)}` : "Launch Workbench"}
+                title={plotTotalBytes > 0 ? `Open Workbench runtime · ${formatPlotBytes(plotTotalBytes)}` : "Open Workbench runtime status"}
+                aria-label={plotTotalBytes > 0 ? `Open Workbench runtime · ${formatPlotBytes(plotTotalBytes)}` : "Open Workbench runtime status"}
                 style={{
                   display: "flex", alignItems: "center", gap: 6,
                   height: 28, padding: "0 9px",
@@ -988,10 +999,10 @@ export function AppShell() {
               type="button"
               className="topbar-plot-button"
               onClick={() => {
-                setWorkbenchOpen(true);
+                openToolsTab();
               }}
-              title={plotTotalBytes > 0 ? `Launch Workbench · runtime ${formatPlotBytes(plotTotalBytes)}` : "Launch Workbench"}
-              aria-label={plotTotalBytes > 0 ? `Launch Workbench · runtime ${formatPlotBytes(plotTotalBytes)}` : "Launch Workbench"}
+              title={plotTotalBytes > 0 ? `Open Workbench runtime · ${formatPlotBytes(plotTotalBytes)}` : "Open Workbench runtime status"}
+              aria-label={plotTotalBytes > 0 ? `Open Workbench runtime · ${formatPlotBytes(plotTotalBytes)}` : "Open Workbench runtime status"}
               style={{
                 display: "flex", alignItems: "center", gap: 4,
                 height: 28, padding: "0 7px", flexShrink: 0,
@@ -1388,8 +1399,6 @@ export function AppShell() {
     {workbenchOpen && (
       <WorkbenchLauncherModal
         cwd={settingsCwd}
-        parentSessionId={selectedSession?.id ?? null}
-        currentSessionTitle={workbenchSessionTitle}
         runtime={{
           totalBytes: plotTotalBytes,
           currentSessionBytes: plotCurrentSessionBytes,

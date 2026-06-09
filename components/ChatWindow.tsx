@@ -312,6 +312,8 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     ? (modelThinkingLevelMaps[`${displayModelValue.provider}:${displayModelValue.modelId}`] ?? null)
     : null;
 
+  const currentSessionKind = data?.sessionMeta?.sessionKind ?? null;
+
   const chatInputElement = (
     <ChatInput
       ref={chatInputRef}
@@ -329,6 +331,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       isCompacting={isCompacting}
       compactError={compactError}
       toolPreset={toolPreset}
+      sessionKind={currentSessionKind}
       onToolPresetChange={session || isNew ? handleToolPresetChange : undefined}
       memoryTools={memoryTools}
       onMemoryToolsChange={session || isNew ? handleMemoryToolsChange : undefined}
@@ -409,7 +412,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
 
       {!workbenchStatusDismissed && (
         <WorkbenchStatusBar
-          sessionKind={data?.sessionMeta?.sessionKind ?? null}
+          sessionKind={currentSessionKind}
           toolPreset={toolPreset}
           initialSourcePath={data?.sessionMeta?.initialSourcePath ?? null}
           initialKernel={data?.sessionMeta?.initialKernel ?? null}

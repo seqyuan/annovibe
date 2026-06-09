@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 interface FileEntry {
   name: string;
@@ -19,8 +19,6 @@ interface RuntimeSummary {
 
 interface Props {
   cwd: string | null;
-  parentSessionId: string | null;
-  currentSessionTitle: string | null;
   runtime: RuntimeSummary;
   runtimeError?: string | null;
   busy?: boolean;
@@ -29,7 +27,6 @@ interface Props {
     kernel: WorkbenchKernel;
     sourcePath: string;
     notes: string;
-    parentSessionId: string | null;
   }) => Promise<void> | void;
   onReleaseCurrentRuntime?: () => void;
   onOpenSettings?: () => void;
@@ -58,8 +55,6 @@ const buttonStyle: React.CSSProperties = {
 
 export function WorkbenchLauncherModal({
   cwd,
-  parentSessionId,
-  currentSessionTitle,
   runtime,
   runtimeError,
   busy = false,
@@ -82,7 +77,7 @@ export function WorkbenchLauncherModal({
     setNotes("");
     setKernel("r");
     setShowFilePicker(false);
-  }, [cwd, parentSessionId, currentSessionTitle]);
+  }, [cwd]);
 
   const loadPickerDir = useCallback(async (dir: string) => {
     if (!dir) return;
@@ -129,12 +124,7 @@ export function WorkbenchLauncherModal({
     return relevantExtensions.some((ext) => lower.endsWith(ext));
   };
 
-  const sessionHint = useMemo(() => {
-    if (parentSessionId && currentSessionTitle) {
-      return `Starts a dedicated child session from "${currentSessionTitle}".`;
-    }
-    return "Starts a dedicated Workbench session in the current project.";
-  }, [currentSessionTitle, parentSessionId]);
+  const sessionHint = "Starts a dedicated top-level Workbench session in the current project.";
 
   return (
     <div
@@ -461,7 +451,7 @@ export function WorkbenchLauncherModal({
             <div style={{ fontSize: 13, fontWeight: 700, color: "var(--text)" }}>Runtime</div>
             <div style={{ display: "flex", gap: 16, flexWrap: "wrap", fontSize: 12, color: "var(--text-muted)" }}>
               <span>Total memory {formatBytes(runtime.totalBytes)}</span>
-              <span>Current chat {formatBytes(runtime.currentSessionBytes)}</span>
+              <span>Current session {formatBytes(runtime.currentSessionBytes)}</span>
               <span>Idle timeout {runtime.idleTimeoutLabel}</span>
             </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -497,7 +487,7 @@ export function WorkbenchLauncherModal({
           </button>
           <button
             type="button"
-            onClick={() => void onLaunch({ kernel, sourcePath: sourcePath.trim(), notes: notes.trim(), parentSessionId })}
+            onClick={() => void onLaunch({ kernel, sourcePath: sourcePath.trim(), notes: notes.trim() })}
             disabled={busy || !cwd}
             style={{
               ...buttonStyle,

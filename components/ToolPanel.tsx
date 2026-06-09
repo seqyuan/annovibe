@@ -5,7 +5,6 @@ import {
   PRESET_AGENT,
   PRESET_DEFAULT,
   PRESET_FULL,
-  PRESET_WORKBENCH,
   PRESET_NONE,
   SUBAGENT_TOOL_NAME,
   getPresetFromToolEntries,
@@ -18,7 +17,7 @@ export interface ToolEntry {
   active: boolean;
 }
 
-export { PRESET_AGENT, PRESET_DEFAULT, PRESET_FULL, PRESET_WORKBENCH, PRESET_NONE, type ToolPreset };
+export { PRESET_AGENT, PRESET_DEFAULT, PRESET_FULL, PRESET_NONE, type ToolPreset };
 
 export function getPresetFromTools(tools: ToolEntry[]): ToolPreset {
   return getPresetFromToolEntries(tools);
@@ -34,7 +33,6 @@ const PRESETS: { id: ToolPreset; label: string; desc: string; tools: string[] }[
   { id: "none",    label: "Off",  desc: "No tools",                                tools: PRESET_NONE },
   { id: "default", label: "Low",  desc: "read · bash · edit · write",              tools: PRESET_DEFAULT },
   { id: "full",    label: "High", desc: "read · bash · edit · write · grep · find · ls", tools: PRESET_FULL },
-  { id: "workbench", label: "Workbench", desc: "all built-in tools · warm R/Python workbench runtime", tools: PRESET_WORKBENCH },
   { id: "agent", label: "Agent", desc: "High + pi-subagents delegation", tools: PRESET_AGENT },
 ];
 
@@ -77,7 +75,7 @@ export function ToolPanel({ tools, onPreset, onClose }: Props) {
       {/* Segmented control */}
       <div style={{
         display: "grid",
-        gridTemplateColumns: "repeat(5, 1fr)",
+        gridTemplateColumns: "repeat(4, 1fr)",
         background: "var(--bg-panel)",
         borderRadius: 8,
         padding: 3,

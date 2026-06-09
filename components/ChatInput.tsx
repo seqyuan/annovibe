@@ -41,6 +41,7 @@ interface Props {
   isCompacting?: boolean;
   compactError?: string | null;
   toolPreset?: ToolPreset;
+  sessionKind?: "workbench" | "chat" | null;
   onToolPresetChange?: (preset: ToolPreset) => void;
   memoryTools?: MemoryToolName[];
   onMemoryToolsChange?: (tools: MemoryToolName[]) => void;
@@ -61,13 +62,12 @@ export interface ChatInputHandle {
   addFiles: (files: File[]) => void;
 }
 
-const TOOL_PRESETS = ["off", "default", "full", "workbench", "agent"] as const;
-const TOOL_PRESET_MAP: Record<typeof TOOL_PRESETS[number], ToolPreset> = { off: "none", default: "default", full: "full", workbench: "workbench", agent: "agent" };
+const TOOL_PRESETS = ["off", "default", "full", "agent"] as const;
+const TOOL_PRESET_MAP: Record<typeof TOOL_PRESETS[number], ToolPreset> = { off: "none", default: "default", full: "full", agent: "agent" };
 const TOOL_PRESET_DESC: Record<typeof TOOL_PRESETS[number], string> = {
   off: "无工具，纯聊天",
   default: "4 项内置工具",
   full: "全部内置工具",
-  workbench: "全工具 + Workbench 运行时",
   agent: "High + 子代理",
 };
 
@@ -318,7 +318,7 @@ function useIsMobile(breakpoint = 768): boolean {
 
 export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   onSend, onAbort, onSteer, onFollowUp, isStreaming, model, modelNames, modelList, onModelChange,
-  onCompact, onAbortCompaction, isCompacting, compactError, toolPreset, onToolPresetChange,
+  onCompact, onAbortCompaction, isCompacting, compactError, toolPreset, sessionKind, onToolPresetChange,
   memoryTools, onMemoryToolsChange,
   thinkingLevel, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
   retryInfo,
@@ -548,7 +548,8 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const displayMemoryLabel = activeMemoryTools.length > 0 ? `${activeMemoryTools.length} enabled` : "off";
   const canSelectModel = modelOptions.length > 0 && !!currentName && !!onModelChange;
   const canAdjustThinking = !!onThinkingLevelChange;
-  const canAdjustTools = !!onToolPresetChange;
+  const isWorkbenchSession = sessionKind === "workbench";
+  const canAdjustTools = !!onToolPresetChange && !isWorkbenchSession;
   const canAdjustMemory = !!onMemoryToolsChange;
   const mobileModelSummary = currentName ?? "Default";
   const mobileThinkingSummary = (() => {
@@ -557,7 +558,9 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     const mapped = thinkingLevelMap[lvl];
     return mapped != null ? mapped : lvl;
   })();
-  const mobileToolSummary = Object.entries(TOOL_PRESET_MAP).find(([, v]) => v === (toolPreset ?? "full"))?.[0] ?? "full";
+  const mobileToolSummary = (toolPreset ?? "full") === "workbench"
+    ? "workbench"
+    : Object.entries(TOOL_PRESET_MAP).find(([, v]) => v === (toolPreset ?? "full"))?.[0] ?? "full";
   const mobileIconButtonSize = isMobile ? 26 : 32;
   const mobileIconButtonRadius = isMobile ? 7 : 9;
   const mobileToolbarGap = isMobile ? 3 : 6;
@@ -1777,7 +1780,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 )}
               </div>
             )}
-            {((!showMobileSecondaryMenu && !isStreaming) || (isMobile && toolDropdownOpen)) && onToolPresetChange && (
+            {((!showMobileSecondaryMenu && !isStreaming) || (isMobile && toolDropdownOpen)) && canAdjustTools && (
               <div ref={toolDropdownRef} style={{ position: "relative" }}>
                 {!showMobileSecondaryMenu && !isStreaming && (
                   <button
@@ -1818,7 +1821,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
                     </svg>
-                    <span style={mobileSecondaryLabelStyle}>{Object.entries(TOOL_PRESET_MAP).find(([, v]) => v === (toolPreset ?? "full"))?.[0] ?? "full"}</span>
+                    <span style={mobileSecondaryLabelStyle}>{mobileToolSummary}</span>
                   </button>
                 )}
                 {toolDropdownOpen && (
@@ -1851,7 +1854,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                             width: "100%", padding: "7px 12px",
                             background: isActive ? "var(--bg-selected)" : "none",
                             border: "none",
-                            color: isActive && lvl === "workbench" ? "var(--accent)" : isActive ? "var(--text)" : "var(--text-muted)",
+                            color: isActive ? "var(--text)" : "var(--text-muted)",
                             cursor: disabled ? "not-allowed" : "pointer", fontSize: isMobile ? 11 : 12, textAlign: "left",
                             fontWeight: isActive ? 600 : 400,
                             opacity: disabled ? 0.5 : 1,
