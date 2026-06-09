@@ -954,9 +954,15 @@ function NewSessionKindChooser({
         <div style={{ padding: "14px 16px 12px", borderBottom: "1px solid var(--border)", display: "flex", justifyContent: "space-between", gap: 12 }}>
           <div style={{ minWidth: 0 }}>
             <div style={{ color: "var(--text)", fontSize: 14, fontWeight: 750 }}>Start a new session</div>
-            <div title={cwd ?? undefined} style={{ marginTop: 4, color: "var(--text-dim)", fontSize: 11, fontFamily: "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            <div style={{ marginTop: 5, color: "var(--text-dim)", fontSize: 11 }}>Current project</div>
+            <div title={cwd ?? undefined} style={{ marginTop: 2, color: "var(--text)", fontSize: 12, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {projectName}
             </div>
+            {cwd && (
+              <div style={{ marginTop: 2, color: "var(--text-dim)", fontSize: 10, fontFamily: "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {cwd}
+              </div>
+            )}
           </div>
           <button
             type="button"
