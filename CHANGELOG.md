@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.44 - 2026-06-11
+
+### Fixed
+
+- Login rate limiting now uses trusted client IPs only when proxy headers are explicitly enabled, and the sliding-window lockout resets cleanly after a threshold breach.
+- Workbench launcher no longer clears the active session before launch, so cancelling the modal preserves the current chat/session state.
+- Cleaned up remaining lint warnings in image preview and notebook viewer components.
+
 ## 0.8.43 - 2026-06-09
 
 ### Added

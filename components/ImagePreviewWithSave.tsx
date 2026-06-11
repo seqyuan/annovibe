@@ -85,6 +85,8 @@ export function ImagePreviewWithSave({
 
   return (
     <div style={{ position: "relative", display: "inline-block", maxWidth: "100%" }}>
+      {/* Data URL preview; next/image does not add value here. */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src={`data:${mimeType};base64,${imageData}`}
         alt="rendered plot"

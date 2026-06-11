@@ -301,6 +301,7 @@ export function AppShell() {
   const [activeTopPanel, setActiveTopPanel] = useState<"branches" | "system" | null>(null);
   const [topPanelPos, setTopPanelPos] = useState<{ top: number; left: number; width: number } | null>(null);
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
+  const [workbenchLauncherCwd, setWorkbenchLauncherCwd] = useState<string | null>(null);
   const [workbenchBusy, setWorkbenchBusy] = useState(false);
   const [toolPresetIsWorkbench, setToolPresetIsWorkbench] = useState(false);
 
@@ -343,6 +344,8 @@ export function AppShell() {
   const handleCwdChange = useCallback((cwd: string | null) => {
     setActiveCwd(cwd);
     setInteractiveApp(null);
+    setWorkbenchOpen(false);
+    setWorkbenchLauncherCwd(null);
     // Skip if cwd is null (initial mount) or during the initial URL restore.
     if (!cwd || suppressCwdBumpRef.current) return;
     // Close any session that belongs to a different cwd — it no longer
@@ -376,6 +379,8 @@ export function AppShell() {
     setNewSessionCwd(null);
     setActiveCwd(session.cwd);
     setSelectedSession(session);
+    setWorkbenchOpen(false);
+    setWorkbenchLauncherCwd(null);
     setSessionKey((k) => k + 1);
     setSystemPrompt(null);
     setInitialSessionRestored(true);
@@ -396,6 +401,8 @@ export function AppShell() {
     setSelectedSession(null);
     setNewSessionCwd(cwd);
     setActiveCwd(cwd);
+    setWorkbenchOpen(false);
+    setWorkbenchLauncherCwd(null);
     setSessionKey((k) => k + 1);
     setBranchTree([]);
     setBranchActiveLeafId(null);
@@ -409,6 +416,8 @@ export function AppShell() {
     setNewSessionCwd(null);
     setActiveCwd(session.cwd);
     setSelectedSession(session);
+    setWorkbenchOpen(false);
+    setWorkbenchLauncherCwd(null);
     setRefreshKey((k) => k + 1);
     router.replace(`?session=${encodeURIComponent(session.id)}`, { scroll: false });
   }, [router]);
@@ -439,6 +448,8 @@ export function AppShell() {
       const cwd = selectedSession.cwd;
       setSelectedSession(null);
       setNewSessionCwd(cwd ?? null);
+      setWorkbenchOpen(false);
+      setWorkbenchLauncherCwd(null);
       setSessionKey((k) => k + 1);
       setBranchTree([]);
       setBranchActiveLeafId(null);
@@ -483,16 +494,15 @@ export function AppShell() {
   }, [currentCwd]);
 
   const handleOpenWorkbenchLauncher = useCallback((cwd: string) => {
-    setSelectedSession(null);
-    setNewSessionCwd(null);
-    setActiveCwd(cwd);
-    setBranchTree([]);
-    setBranchActiveLeafId(null);
-    setSystemPrompt(null);
+    setWorkbenchLauncherCwd(cwd);
     setActiveTopPanel(null);
     setWorkbenchOpen(true);
-    router.replace("/", { scroll: false });
-  }, [router]);
+  }, []);
+
+  const closeWorkbenchLauncher = useCallback(() => {
+    setWorkbenchOpen(false);
+    setWorkbenchLauncherCwd(null);
+  }, []);
 
   const openToolsTab = useCallback(() => {
     setActiveRightTabId("tools");
@@ -562,6 +572,7 @@ export function AppShell() {
   const topBarCwd = selectedSession?.cwd ?? effectiveNewSessionCwd ?? activeCwd ?? "";
   const topBarProjectName = topBarCwd ? topBarCwd.replace(/\/+$/, "").split(/[\\/]/).filter(Boolean).pop() || topBarCwd : "";
   const settingsCwd = currentCwd;
+  const workbenchCwd = workbenchLauncherCwd ?? settingsCwd;
   const openSettings = useCallback((tab: SettingsTab = "projects") => {
     setSettingsInitialTab(tab);
     setSettingsOpen(true);
@@ -629,7 +640,7 @@ export function AppShell() {
     sourcePath: string;
     notes: string;
   }) => {
-    if (!settingsCwd || workbenchBusy) return;
+    if (!workbenchCwd || workbenchBusy) return;
     setWorkbenchBusy(true);
     setPlotStatusError(null);
 
@@ -642,7 +653,7 @@ export function AppShell() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          cwd: settingsCwd,
+          cwd: workbenchCwd,
           type: "prompt",
           message,
           toolNames: getToolNamesForPreset("workbench"),
@@ -655,13 +666,13 @@ export function AppShell() {
         throw new Error(data.error ?? `HTTP ${res.status}`);
       }
 
-      setWorkbenchOpen(false);
+      closeWorkbenchLauncher();
       setNewSessionCwd(null);
-      setActiveCwd(settingsCwd);
+      setActiveCwd(workbenchCwd);
       setSelectedSession({
         id: data.sessionId,
         path: "",
-        cwd: settingsCwd,
+        cwd: workbenchCwd,
         name: sessionName,
         created: now,
         modified: now,
@@ -681,7 +692,7 @@ export function AppShell() {
     } finally {
       setWorkbenchBusy(false);
     }
-  }, [loadPlotStatus, router, settingsCwd, workbenchBusy]);
+  }, [closeWorkbenchLauncher, loadPlotStatus, router, workbenchBusy, workbenchCwd]);
 
   const sidebarContent = (
     <>
@@ -1402,7 +1413,7 @@ export function AppShell() {
     )}
     {workbenchOpen && (
       <WorkbenchLauncherModal
-        cwd={settingsCwd}
+        cwd={workbenchCwd}
         runtime={{
           totalBytes: plotTotalBytes,
           currentSessionBytes: plotCurrentSessionBytes,
@@ -1410,9 +1421,9 @@ export function AppShell() {
         }}
         runtimeError={plotStatusError}
         busy={workbenchBusy}
-        onClose={() => setWorkbenchOpen(false)}
+        onClose={closeWorkbenchLauncher}
         onLaunch={(input) => handleLaunchWorkbench(input)}
-        onReleaseCurrentRuntime={selectedSession?.id ? (() => { void handlePlotStop(); }) : undefined}
+        onReleaseCurrentRuntime={selectedSession?.id && selectedSession.cwd === workbenchCwd ? (() => { void handlePlotStop(); }) : undefined}
         onOpenSettings={() => openSettings("workbench-runtime")}
       />
     )}

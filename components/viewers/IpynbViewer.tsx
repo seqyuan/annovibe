@@ -20,22 +20,6 @@ interface IpynbOutput {
   name?: string;
 }
 
-const CODE_EXTS = new Set(["py", "r", "js", "ts", "bash", "sh", "sql"]);
-
-function detectLanguage(code: string): string {
-  const trimmed = code.trim();
-  if (trimmed.startsWith("%%")) {
-    const magic = trimmed.split("\n")[0].replace("%%", "").trim().split(" ")[0];
-    if (magic === "bash" || magic === "sh") return "bash";
-    if (magic === "R") return "r";
-    if (magic === "sql") return "sql";
-  }
-  // Heuristic: common R patterns
-  if (trimmed.match(/^(library|require)\s*\(/) || trimmed.match(/<-\s/) || trimmed.includes("%>%")) {
-    return "r";
-  }
-  return "python";
-}
 
 function joinSource(source: string | string[]): string {
   return Array.isArray(source) ? source.join("") : source;
@@ -136,7 +120,7 @@ export function IpynbViewer({ filePath, cwd }: { filePath: string; cwd?: string 
       <FileViewerBody style={{ padding: 0 }}>
         <div style={{ display: "flex", flexDirection: "column" }}>
           {cells.map((cell, index) => (
-            <NotebookCell key={index} cell={cell} index={index} />
+            <NotebookCell key={index} cell={cell} />
           ))}
         </div>
       </FileViewerBody>
@@ -144,7 +128,7 @@ export function IpynbViewer({ filePath, cwd }: { filePath: string; cwd?: string 
   );
 }
 
-function NotebookCell({ cell, index }: { cell: IpynbCell; index: number }) {
+function NotebookCell({ cell }: { cell: IpynbCell }) {
   if (cell.cell_type === "markdown") {
     const source = joinSource(cell.source).trim();
     if (!source) return null;
@@ -157,7 +141,6 @@ function NotebookCell({ cell, index }: { cell: IpynbCell; index: number }) {
 
   if (cell.cell_type === "code") {
     const source = joinSource(cell.source);
-    const lang = detectLanguage(source);
     const execCount = cell.execution_count;
     const hasOutputs = cell.outputs && cell.outputs.length > 0;
 
@@ -223,6 +206,7 @@ function NotebookCell({ cell, index }: { cell: IpynbCell; index: number }) {
                   <div style={{ width: 48, flexShrink: 0 }} />
                   <div style={{ flex: 1, padding: "6px 0" }}>
                     {images.map((img, ii) => (
+                      // eslint-disable-next-line @next/next/no-img-element
                       <img
                         key={ii}
                         src={`data:${img.mimeType};base64,${img.data}`}

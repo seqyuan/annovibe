@@ -154,21 +154,10 @@ function VersionBadge({ status }: { status: VersionStatus | null }) {
   );
 }
 
-function getMessageText(message: AgentMessage): string {
-  const content = message.content;
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  return content.map((block) => {
-    if (block.type === "text") return block.text;
-    if (block.type === "toolCall") return `${block.toolName} ${JSON.stringify(block.input)}`;
-    return "";
-  }).join("\n");
-}
-
 export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked, modelsRefreshKey, chatInputRef, onBranchDataChange, onSystemPromptChange, onSessionStatsChange, onContextUsageChange, onToolPresetActive, generativeUI }: Props) {
   const {
     data, loading, error, messages, entryIds, streamState,
-    activeLeafId, agentRunning, modelNames, modelList, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, memoryTools, thinkingLevel,
+    agentRunning, modelNames, modelList, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, memoryTools, thinkingLevel,
     retryInfo, contextUsage, forkingEntryId,
     isCompacting, compactError, displayModel: displayModelValue, sessionStats,
     agentPhase, agentError,
