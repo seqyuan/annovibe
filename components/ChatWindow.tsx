@@ -15,6 +15,7 @@ import { ThreadGoalPanel } from "./ThreadGoalPanel";
 import { StreamingStatusBar } from "./StreamingStatusBar";
 import { parseGoalSlashCommand, type ThreadGoal } from "@/lib/thread-goal";
 import { derivePromptHistory } from "@/lib/composer-input-history";
+import { PlanPanel, type TaskItem } from "./PlanPanel";
 
 function projectNameFromCwd(cwd: string | null | undefined): string | null {
   if (!cwd) return null;
@@ -167,6 +168,10 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
   const [threadGoal, setThreadGoal] = useState<ThreadGoal | null>(null);
   const [goalSetting, setGoalSetting] = useState(false);
   const [goalClearing, setGoalClearing] = useState(false);
+
+  // Plan mode state
+  const [planMode, setPlanMode] = useState(false);
+  const [planTasks, setPlanTasks] = useState<TaskItem[]>([]);
 
   const {
     data, loading, error, messages, entryIds, streamState,
@@ -365,9 +370,36 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     />
   );
 
-  // Wrap handleSend to intercept /goal commands
+  // Plan task extraction from messages
+  useEffect(() => {
+    if (!planMode) { setPlanTasks([]); return; }
+    const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
+    if (!lastAssistant || !Array.isArray(lastAssistant.content)) { setPlanTasks([]); return; }
+    const text = lastAssistant.content
+      .filter((b): b is { type: "text"; text: string } => (b as { type?: string }).type === "text")
+      .map((b) => (b as { text: string }).text)
+      .join("\n");
+    if (!text) { setPlanTasks([]); return; }
+    const items: TaskItem[] = [];
+    const pattern = /^\s*(\d+)[.)]\s+\*{0,2}([^*\n]+)/gm;
+    for (const m of text.matchAll(pattern)) {
+      const cleaned = m[2].trim().replace(/\*{1,2}$/, "").trim().replace(/\s+/g, " ");
+      if (cleaned.length > 3) {
+        items.push({ id: `task-${items.length}`, step: cleaned.slice(0, 80), status: "pending" as const });
+      }
+    }
+    setPlanTasks(items);
+  }, [messages, planMode]);
+
+  // Wrap handleSend to intercept /goal and /plan commands
   const sendOriginal = handleSend;
   const handleSendWithGoal = useCallback(async (message: string, images?: AttachedImage[], documents?: AttachedDocument[]) => {
+    // Handle /plan toggle
+    if (message.trim() === "/plan" || message.trim().startsWith("/plan ")) {
+      setPlanMode((v) => !v);
+      return;
+    }
+
     const parsed = parseGoalSlashCommand(message);
     if (parsed) {
       if (parsed.kind === "clear") {
@@ -572,6 +604,13 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
                 goal={threadGoal}
                 onClear={handleClearGoal}
                 clearing={goalClearing}
+              />
+            )}
+
+            {planTasks.length > 0 && (
+              <PlanPanel
+                tasks={planTasks}
+                isRunning={agentRunning}
               />
             )}
 
