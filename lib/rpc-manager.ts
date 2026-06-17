@@ -28,6 +28,7 @@ import { createRequire } from "module";
 import { getPiSubagentsStatus } from "./subagents";
 import { PRESET_FULL, SUBAGENT_TOOL_NAME } from "./tool-presets";
 import { getSessionMeta, setSessionMeta, updateSessionMeta } from "./session-meta-store";
+import { injectImChannelPrompt } from "./im/system-prompt";
 
 const localRequire = createRequire(import.meta.url);
 
@@ -693,7 +694,8 @@ export async function startRpcSession(
   sessionId: string,
   sessionFile: string,
   cwd: string,
-  toolNames?: string[]
+  toolNames?: string[],
+  channel?: "web" | "im",
 ): Promise<{ session: AgentSessionWrapper; realSessionId: string }> {
   const registry = getRegistry();
   const locks = getLocks();
@@ -763,6 +765,11 @@ export async function startRpcSession(
       systemPromptDisabled: startupToolNames?.length === 0,
     });
     wrapper.start();
+
+    // Inject IM channel system prompt
+    if (channel === "im") {
+      setSessionSystemPrompt(inner, injectImChannelPrompt(getSessionSystemPrompt(inner)));
+    }
 
     const realSessionId = inner.sessionId as string;
     const realSessionFile = inner.sessionFile as string | undefined;
