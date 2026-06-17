@@ -7,6 +7,7 @@ import { DocumentSurface } from "./DocumentSurface";
 interface Props {
   arrayBuffer: ArrayBuffer;
   fileName?: string;
+  toolbarExtra?: React.ReactNode;
 }
 
 interface SheetInfo {
@@ -35,7 +36,7 @@ function buildSheetPreviewDoc(html: string): string {
   </style></head><body><div class="xlsx-preview">${html}</div></body></html>`;
 }
 
-export function XlsxViewer({ arrayBuffer, fileName }: Props) {
+export function XlsxViewer({ arrayBuffer, fileName, toolbarExtra }: Props) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [sheets, setSheets] = useState<SheetInfo[]>([]);
@@ -87,31 +88,34 @@ export function XlsxViewer({ arrayBuffer, fileName }: Props) {
         background: "var(--bg-panel)",
       }}
       extra={
-        sheets.length > 1 && (
-          <div style={{ display: "flex", alignItems: "center", maxWidth: "min(520px, 48vw)" }}>
-            <SegmentedToggle
-              options={sheets.map((sheet, index) => ({
-                key: sheet.name,
-                label: (
-                  <span
-                    title={sheet.name}
-                    style={{
-                      display: "block",
-                      maxWidth: 120,
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {sheet.name}
-                  </span>
-                ),
-                active: index === activeSheet,
-                onClick: () => setActiveSheet(index),
-              }))}
-            />
-          </div>
-        )
+        <>
+          {toolbarExtra}
+          {sheets.length > 1 && (
+            <div style={{ display: "flex", alignItems: "center", maxWidth: "min(520px, 48vw)" }}>
+              <SegmentedToggle
+                options={sheets.map((sheet, index) => ({
+                  key: sheet.name,
+                  label: (
+                    <span
+                      title={sheet.name}
+                      style={{
+                        display: "block",
+                        maxWidth: 120,
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {sheet.name}
+                    </span>
+                  ),
+                  active: index === activeSheet,
+                  onClick: () => setActiveSheet(index),
+                }))}
+              />
+            </div>
+          )}
+        </>
       }
     >
       {!loading && !error && sheets.length > 0 && (

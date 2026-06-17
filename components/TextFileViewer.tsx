@@ -16,6 +16,7 @@ import {
   formatFileSize,
 } from "@/components/FileViewerParts";
 import { MarkdownRenderer } from "@/components/MarkdownRenderer";
+import { FileDownloadButton } from "@/components/FileDownloadButton";
 import { useTheme } from "@/hooks/useTheme";
 import { encodeFilePathForApi, getFileName, getRelativeFilePath } from "@/lib/file-paths";
 
@@ -378,6 +379,7 @@ export function TextFileViewer({ filePath, cwd, onOpenFile }: Props) {
             <span>{data.language}</span>
             {viewMode === "source" && <span>{lines.length} lines</span>}
             <span>{formatFileSize(data.size)}</span>
+            <FileDownloadButton filePath={filePath} />
             <LiveIndicator watching={watching} />
 
             {!editing ? (

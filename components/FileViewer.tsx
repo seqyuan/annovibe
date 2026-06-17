@@ -17,6 +17,7 @@ import { DocxViewer } from "@/components/viewers/DocxViewer";
 import { XlsxViewer } from "@/components/viewers/XlsxViewer";
 import { PptxViewer } from "@/components/viewers/PptxViewer";
 import { IpynbViewer } from "@/components/viewers/IpynbViewer";
+import { FileDownloadButton } from "@/components/FileDownloadButton";
 
 interface Props {
   filePath: string;
@@ -152,6 +153,7 @@ function ImageViewer({ filePath, cwd }: { filePath: string; cwd?: string }) {
             <span style={{ flexShrink: 0 }}>{ext || "image"}</span>
             {naturalSize && <span>{naturalSize.w} × {naturalSize.h}</span>}
             {formatSizeStr && <span>{formatSizeStr}</span>}
+            <FileDownloadButton filePath={filePath} />
             <LiveIndicator watching={watching} />
           </>
         )}
@@ -274,6 +276,7 @@ function AudioViewer({ filePath, cwd }: { filePath: string; cwd?: string }) {
             <span>{ext || "audio"}</span>
             {duration != null && <span>{formatDuration(duration)}</span>}
             {size != null && <span>{formatFileSize(size)}</span>}
+            <FileDownloadButton filePath={filePath} />
             <LiveIndicator watching={watching} />
           </>
         )}
@@ -430,13 +433,15 @@ function DocumentFileViewer({ filePath, cwd }: { filePath: string; cwd?: string 
 
   const fileName = getRelativeFilePath(filePath, cwd);
 
+  const downloadButton = <FileDownloadButton filePath={filePath} />;
+
   // Wrap with status bar
   return (
     <FileViewerRoot>
-      {docType === "pdf" && <PdfViewer arrayBuffer={arrayBuffer} fileName={fileName} />}
-      {docType === "docx" && <DocxViewer arrayBuffer={arrayBuffer} fileName={fileName} />}
-      {docType === "xlsx" && <XlsxViewer arrayBuffer={arrayBuffer} fileName={fileName} />}
-      {docType === "pptx" && <PptxViewer arrayBuffer={arrayBuffer} fileName={fileName} />}
+      {docType === "pdf" && <PdfViewer arrayBuffer={arrayBuffer} fileName={fileName} toolbarExtra={downloadButton} />}
+      {docType === "docx" && <DocxViewer arrayBuffer={arrayBuffer} fileName={fileName} toolbarExtra={downloadButton} />}
+      {docType === "xlsx" && <XlsxViewer arrayBuffer={arrayBuffer} fileName={fileName} toolbarExtra={downloadButton} />}
+      {docType === "pptx" && <PptxViewer arrayBuffer={arrayBuffer} fileName={fileName} toolbarExtra={downloadButton} />}
       {docType === "other" && (
         <FileViewerEmptyState>
           Unsupported document format: .{ext}

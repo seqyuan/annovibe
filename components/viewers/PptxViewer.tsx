@@ -18,6 +18,7 @@ import { DocumentSurface } from "./DocumentSurface";
 interface Props {
   arrayBuffer: ArrayBuffer;
   fileName?: string;
+  toolbarExtra?: React.ReactNode;
 }
 
 interface SlideInfo {
@@ -25,7 +26,7 @@ interface SlideInfo {
   texts: string[];
 }
 
-export function PptxViewer({ arrayBuffer, fileName }: Props) {
+export function PptxViewer({ arrayBuffer, fileName, toolbarExtra }: Props) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [slides, setSlides] = useState<SlideInfo[]>([]);
@@ -108,33 +109,36 @@ export function PptxViewer({ arrayBuffer, fileName }: Props) {
         padding: 24,
       }}
       extra={
-        slideCount > 1 && (
-          <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-            <FileToolbarButton
-              onClick={() => setActiveSlide((s) => Math.max(s - 1, 0))}
-              title="Previous slide"
-              disabled={activeSlide <= 0}
-              style={{ width: 24, height: 24, padding: 0, lineHeight: 1 }}
-            >
-              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
-                <polyline points="6 2 3 5 6 8" />
-              </svg>
-            </FileToolbarButton>
-            <span style={{ fontSize: 11, color: "var(--text-dim)", minWidth: 28, textAlign: "center" }}>
-              {activeSlide + 1}/{slideCount}
-            </span>
-            <FileToolbarButton
-              onClick={() => setActiveSlide((s) => Math.min(s + 1, slideCount - 1))}
-              title="Next slide"
-              disabled={activeSlide >= slideCount - 1}
-              style={{ width: 24, height: 24, padding: 0, lineHeight: 1 }}
-            >
-              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
-                <polyline points="4 2 7 5 4 8" />
-              </svg>
-            </FileToolbarButton>
-          </div>
-        )
+        <>
+          {toolbarExtra}
+          {slideCount > 1 && (
+            <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+              <FileToolbarButton
+                onClick={() => setActiveSlide((s) => Math.max(s - 1, 0))}
+                title="Previous slide"
+                disabled={activeSlide <= 0}
+                style={{ width: 24, height: 24, padding: 0, lineHeight: 1 }}
+              >
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+                  <polyline points="6 2 3 5 6 8" />
+                </svg>
+              </FileToolbarButton>
+              <span style={{ fontSize: 11, color: "var(--text-dim)", minWidth: 28, textAlign: "center" }}>
+                {activeSlide + 1}/{slideCount}
+              </span>
+              <FileToolbarButton
+                onClick={() => setActiveSlide((s) => Math.min(s + 1, slideCount - 1))}
+                title="Next slide"
+                disabled={activeSlide >= slideCount - 1}
+                style={{ width: 24, height: 24, padding: 0, lineHeight: 1 }}
+              >
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+                  <polyline points="4 2 7 5 4 8" />
+                </svg>
+              </FileToolbarButton>
+            </div>
+          )}
+        </>
       }
     >
       {!loading && !error && currentSlide && (

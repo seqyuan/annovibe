@@ -10,6 +10,7 @@ import { DocumentSurface } from "./DocumentSurface";
 interface Props {
   arrayBuffer: ArrayBuffer;
   fileName?: string;
+  toolbarExtra?: React.ReactNode;
 }
 
 function sanitizeDocxHtml(html: string): string {
@@ -42,7 +43,7 @@ function buildDocxPreviewDoc(body: string): string {
 </html>`;
 }
 
-export function DocxViewer({ arrayBuffer, fileName }: Props) {
+export function DocxViewer({ arrayBuffer, fileName, toolbarExtra }: Props) {
   const renderRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -105,6 +106,7 @@ export function DocxViewer({ arrayBuffer, fileName }: Props) {
       fileName={fileName}
       loading={loading}
       loadingLabel="Loading document..."
+      extra={toolbarExtra}
       error={error}
       bodyStyle={{
         background: "#e8e8e8",

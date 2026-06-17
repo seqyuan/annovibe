@@ -13,9 +13,10 @@ let pdfjsLib: typeof import("pdfjs-dist") | null = null;
 interface Props {
   arrayBuffer: ArrayBuffer;
   fileName?: string;
+  toolbarExtra?: React.ReactNode;
 }
 
-export function PdfViewer({ arrayBuffer, fileName }: Props) {
+export function PdfViewer({ arrayBuffer, fileName, toolbarExtra }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -150,33 +151,36 @@ export function PdfViewer({ arrayBuffer, fileName }: Props) {
         padding: 16,
       }}
       extra={
-        pageCount > 1 && (
-          <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-            <FileToolbarButton
-              onClick={() => setCurrentPage((p) => Math.max(p - 1, 1))}
-              title="Previous page"
-              disabled={currentPage <= 1}
-              style={{ width: 24, height: 24, padding: 0, lineHeight: 1 }}
-            >
-              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
-                <polyline points="6 2 3 5 6 8" />
-              </svg>
-            </FileToolbarButton>
-            <span style={{ fontSize: 11, color: "var(--text-dim)", minWidth: 28, textAlign: "center" }}>
-              {currentPage}/{pageCount}
-            </span>
-            <FileToolbarButton
-              onClick={() => setCurrentPage((p) => Math.min(p + 1, pageCount))}
-              title="Next page"
-              disabled={currentPage >= pageCount}
-              style={{ width: 24, height: 24, padding: 0, lineHeight: 1 }}
-            >
-              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
-                <polyline points="4 2 7 5 4 8" />
-              </svg>
-            </FileToolbarButton>
-          </div>
-        )
+        <>
+          {toolbarExtra}
+          {pageCount > 1 && (
+            <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+              <FileToolbarButton
+                onClick={() => setCurrentPage((p) => Math.max(p - 1, 1))}
+                title="Previous page"
+                disabled={currentPage <= 1}
+                style={{ width: 24, height: 24, padding: 0, lineHeight: 1 }}
+              >
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+                  <polyline points="6 2 3 5 6 8" />
+                </svg>
+              </FileToolbarButton>
+              <span style={{ fontSize: 11, color: "var(--text-dim)", minWidth: 28, textAlign: "center" }}>
+                {currentPage}/{pageCount}
+              </span>
+              <FileToolbarButton
+                onClick={() => setCurrentPage((p) => Math.min(p + 1, pageCount))}
+                title="Next page"
+                disabled={currentPage >= pageCount}
+                style={{ width: 24, height: 24, padding: 0, lineHeight: 1 }}
+              >
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+                  <polyline points="4 2 7 5 4 8" />
+                </svg>
+              </FileToolbarButton>
+            </div>
+          )}
+        </>
       }
     >
       {!loading && !error && (
