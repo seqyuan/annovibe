@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentMessage, SessionInfo, SessionTreeNode, ToolResultMessage } from "@/lib/types";
 import { MessageView } from "./MessageView";
-import { ChatInput, type ChatInputHandle } from "./ChatInput";
+import { ChatInput, type ChatInputHandle, type AttachedImage, type AttachedDocument } from "./ChatInput";
 import { ChatMinimap, useMessageRefs } from "./ChatMinimap";
 import { SubagentPanel, extractSubagentRuns } from "./SubagentPanel";
 import { WorkbenchStatusBar } from "./WorkbenchStatusBar";
@@ -11,6 +11,8 @@ import { useAgentSession, type AgentPhase } from "@/hooks/useAgentSession";
 import { useAudio } from "@/hooks/useAudio";
 import { useDragDrop } from "@/hooks/useDragDrop";
 import { APP_NAME } from "@/lib/brand";
+import { ThreadGoalPanel } from "./ThreadGoalPanel";
+import { parseGoalSlashCommand, type ThreadGoal } from "@/lib/thread-goal";
 
 function projectNameFromCwd(cwd: string | null | undefined): string | null {
   if (!cwd) return null;
@@ -155,6 +157,11 @@ function VersionBadge({ status }: { status: VersionStatus | null }) {
 }
 
 export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked, modelsRefreshKey, chatInputRef, onBranchDataChange, onSystemPromptChange, onSessionStatsChange, onContextUsageChange, onToolPresetActive, generativeUI }: Props) {
+  // Goal state
+  const [threadGoal, setThreadGoal] = useState<ThreadGoal | null>(null);
+  const [goalSetting, setGoalSetting] = useState(false);
+  const [goalClearing, setGoalClearing] = useState(false);
+
   const {
     data, loading, error, messages, entryIds, streamState,
     agentRunning, modelNames, modelList, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, memoryTools, thinkingLevel,
@@ -306,7 +313,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
   const chatInputElement = (
     <ChatInput
       ref={chatInputRef}
-      onSend={handleSend}
+      onSend={handleSendWithGoal}
       onAbort={handleAbort}
       onSteer={agentRunning ? handleSteer : undefined}
       onFollowUp={agentRunning ? handleFollowUp : undefined}
@@ -334,6 +341,52 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       cornerBadge={isEmptyNew ? <VersionBadge status={versionStatus} /> : undefined}
     />
   );
+
+  // Wrap handleSend to intercept /goal commands
+  const sendOriginal = handleSend;
+  const handleSendWithGoal = useCallback(async (message: string, images?: AttachedImage[], documents?: AttachedDocument[]) => {
+    const parsed = parseGoalSlashCommand(message);
+    if (parsed) {
+      if (parsed.kind === "clear") {
+        setThreadGoal(null);
+        return;
+      }
+      if (parsed.kind === "set") {
+        setGoalSetting(true);
+        const now = Date.now();
+        setThreadGoal({
+          threadId: `goal-${now}`,
+          objective: parsed.objective,
+          status: "active",
+          tokenBudget: null,
+          tokensUsed: 0,
+          timeUsedSeconds: 0,
+          createdAt: now,
+          updatedAt: now,
+        });
+        setGoalSetting(false);
+        if (parsed.prompt) {
+          await sendOriginal(parsed.prompt, images, documents);
+        }
+        return;
+      }
+    }
+    await sendOriginal(message, images, documents);
+  }, [sendOriginal]);
+
+  const handleClearGoal = useCallback(async () => {
+    setGoalClearing(true);
+    try { setThreadGoal(null); } finally { setGoalClearing(false); }
+  }, []);
+
+  // Refresh goal timer every second
+  useEffect(() => {
+    if (!threadGoal || threadGoal.status !== "active") return;
+    const timer = setInterval(() => {
+      setThreadGoal((prev) => prev ? { ...prev, timeUsedSeconds: Math.floor((Date.now() - prev.createdAt) / 1000) } : null);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [threadGoal?.threadId, threadGoal?.status]);
 
   const handleWidgetSendMessage = useCallback((content: string) => {
     if (agentRunning) {
@@ -490,6 +543,20 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
             className="mx-auto max-w-[820px] px-4"
             style={isMobile ? { paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 128px)" } : undefined}
           >
+
+            {threadGoal && (
+              <ThreadGoalPanel
+                goal={threadGoal}
+                onClear={handleClearGoal}
+                clearing={goalClearing}
+              />
+            )}
+
+            {goalSetting && !threadGoal && (
+              <div style={{ marginBottom: 16, borderRadius: 8, border: "1px solid var(--border)", background: "var(--bg-panel)", padding: "8px 12px", fontSize: 12, color: "var(--text-muted)" }}>
+                正在设置 goal…
+              </div>
+            )}
 
             {(() => {
               let lastUserIdx = -1;
