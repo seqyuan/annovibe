@@ -2,6 +2,7 @@
 
 import React, { useRef, useState, useCallback, useEffect, useImperativeHandle, forwardRef, KeyboardEvent } from "react";
 import { MEMORY_TOOL_NAMES, type MemoryToolName, type ToolPreset } from "@/lib/tool-presets";
+import { browsePromptHistoryBackward, browsePromptHistoryForward, isBrowsingPromptHistory, resetPromptHistoryBrowse } from "@/lib/composer-input-history";
 
 export interface AttachedImage {
   data: string;   // base64, no prefix
@@ -53,6 +54,8 @@ interface Props {
   soundEnabled?: boolean;
   onSoundToggle?: () => void;
   cornerBadge?: React.ReactNode;
+  promptHistory?: string[];
+  sessionHistoryKey?: string | null;
 }
 
 export interface ChatInputHandle {
@@ -665,19 +668,56 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     if (textareaRef.current) textareaRef.current.style.height = "auto";
   }, [value, attachedImages, attachedDocs, currentModelSupportsImages, onSteer, onFollowUp, clearAttachments]);
 
+  const promptHistory = props.promptHistory ?? [];
+  const sessionHistoryKey = props.sessionHistoryKey ?? null;
+
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLTextAreaElement>) => {
+      // Arrow up: browse prompt history backward
+      if (e.key === "ArrowUp" && !e.shiftKey && !e.ctrlKey && !e.metaKey && promptHistory.length > 0) {
+        const ta = textareaRef.current;
+        if (!ta) return;
+        const cursorPos = ta.selectionStart ?? 0;
+        const textBeforeCursor = ta.value.slice(0, cursorPos);
+        if (textBeforeCursor.includes("\n")) return;
+        e.preventDefault();
+        const result = browsePromptHistoryBackward(sessionHistoryKey, ta.value, promptHistory);
+        if (result !== null) {
+          setValue(result);
+          requestAnimationFrame(() => {
+            ta.setSelectionRange(result.length, result.length);
+          });
+        }
+        return;
+      }
+
+      // Arrow down: browse prompt history forward
+      if (e.key === "ArrowDown" && !e.shiftKey && !e.ctrlKey && !e.metaKey && isBrowsingPromptHistory(sessionHistoryKey)) {
+        e.preventDefault();
+        const result = browsePromptHistoryForward(sessionHistoryKey, promptHistory);
+        if (result) {
+          setValue(result.text);
+          if (result.returnedToPresent) {
+            requestAnimationFrame(() => {
+              const ta = textareaRef.current;
+              if (ta) ta.setSelectionRange(result.text.length, result.text.length);
+            });
+          }
+        }
+        return;
+      }
+
       if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
         e.preventDefault();
+        resetPromptHistoryBrowse(sessionHistoryKey);
         if (isStreaming && (onSteer || onFollowUp)) {
-          // Default Enter sends as steer if available, else followup
           sendQueued(onSteer ? "steer" : "followup");
         } else {
           handleSend();
         }
       }
     },
-    [isStreaming, onSteer, onFollowUp, sendQueued, handleSend]
+    [isStreaming, onSteer, onFollowUp, sendQueued, handleSend, promptHistory, sessionHistoryKey]
   );
 
   const handleInput = useCallback(() => {

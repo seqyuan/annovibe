@@ -12,7 +12,9 @@ import { useAudio } from "@/hooks/useAudio";
 import { useDragDrop } from "@/hooks/useDragDrop";
 import { APP_NAME } from "@/lib/brand";
 import { ThreadGoalPanel } from "./ThreadGoalPanel";
+import { StreamingStatusBar } from "./StreamingStatusBar";
 import { parseGoalSlashCommand, type ThreadGoal } from "@/lib/thread-goal";
+import { derivePromptHistory } from "@/lib/composer-input-history";
 
 function projectNameFromCwd(cwd: string | null | undefined): string | null {
   if (!cwd) return null;
@@ -157,6 +159,10 @@ function VersionBadge({ status }: { status: VersionStatus | null }) {
 }
 
 export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked, modelsRefreshKey, chatInputRef, onBranchDataChange, onSystemPromptChange, onSessionStatsChange, onContextUsageChange, onToolPresetActive, generativeUI }: Props) {
+  // Streaming status tracking
+  const [runStartedAt, setRunStartedAt] = useState<number | null>(null);
+  const [reconnectCount, setReconnectCount] = useState(0);
+
   // Goal state
   const [threadGoal, setThreadGoal] = useState<ThreadGoal | null>(null);
   const [goalSetting, setGoalSetting] = useState(false);
@@ -185,10 +191,17 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
   const soundEnabledRef = useRef(soundEnabled);
   soundEnabledRef.current = soundEnabled;
 
-  // Wrap agent event handler to play sound on agent_end
+  // Wrap agent event handler to play sound on agent_end and track streaming timing
   const origHandler = handleAgentEventRef.current;
   useEffect(() => {
     handleAgentEventRef.current = (event) => {
+      if (event.type === "agent_start") {
+        setRunStartedAt(Date.now());
+        setReconnectCount(0);
+      }
+      if (event.type === "agent_end") {
+        setRunStartedAt(null);
+      }
       if (event.type === "agent_end" && soundEnabledRef.current) {
         playDoneSoundRef.current();
       }
@@ -310,6 +323,14 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
 
   const currentSessionKind = data?.sessionMeta?.sessionKind ?? null;
 
+  const sessionHistoryKey = session?.id ?? newSessionCwd ?? "new-chat";
+  const promptHistory = useMemo(
+    () => derivePromptHistory(
+      visibleMessages.map((m) => ({ role: m.role as string, text: typeof m.content === "string" ? m.content : "" })),
+    ),
+    [visibleMessages],
+  );
+
   const chatInputElement = (
     <ChatInput
       ref={chatInputRef}
@@ -339,6 +360,8 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       soundEnabled={soundEnabled}
       onSoundToggle={onSoundToggle}
       cornerBadge={isEmptyNew ? <VersionBadge status={versionStatus} /> : undefined}
+      promptHistory={promptHistory}
+      sessionHistoryKey={sessionHistoryKey}
     />
   );
 
@@ -614,6 +637,15 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
                 );
               });
             })()}
+
+            {agentRunning && (
+              <StreamingStatusBar
+                agentPhase={agentPhase}
+                startedAt={runStartedAt}
+                hasContent={!!(streamState.streamingMessage)}
+                reconnectCount={reconnectCount}
+              />
+            )}
 
             {streamState.isStreaming && streamState.streamingMessage && (
               <MessageView message={streamState.streamingMessage as AgentMessage} isStreaming toolResults={toolResultsMap} modelNames={modelNames} onSendMessage={handleWidgetSendMessage} renderVisualCodeBlocks={!!generativeUI} cwd={data?.info?.cwd ?? session?.cwd ?? newSessionCwd ?? undefined} />
