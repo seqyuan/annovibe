@@ -25,6 +25,10 @@ interface Props {
   onOpenFile?: (filePath: string, fileName: string) => void;
 }
 
+const LARGE_TEXT_LINE_LIMIT = 50000;
+const LARGE_TABLE_ROW_LIMIT = 5000;
+const LARGE_TABLE_COL_LIMIT = 100;
+
 interface FileData {
   content: string;
   language: string;
@@ -56,13 +60,18 @@ function buildHtmlPreview(content: string, filePath: string) {
   const baseHref = getHtmlPreviewBaseHref(filePath);
   const baseTag = `<base href="${baseHref}">`;
 
-  if (/<head(\s[^>]*)?>/i.test(content)) {
-    return content.replace(/<head(\s[^>]*)?>/i, (match) => `${match}${baseTag}`);
+  let next = content;
+  if (/<head(\s[^>]*)?>/i.test(next)) {
+    next = next.replace(/<head(\s[^>]*)?>/i, (match) => `${match}${baseTag}`);
+  } else if (/<html(\s[^>]*)?>/i.test(next)) {
+    next = next.replace(/<html(\s[^>]*)?>/i, (match) => `${match}<head>${baseTag}</head>`);
+  } else {
+    next = `<!doctype html><html><head>${baseTag}</head><body>${next}</body></html>`;
   }
-  if (/<html(\s[^>]*)?>/i.test(content)) {
-    return content.replace(/<html(\s[^>]*)?>/i, (match) => `${match}<head>${baseTag}</head>`);
-  }
-  return `<!doctype html><html><head>${baseTag}</head><body>${content}</body></html>`;
+
+  return next
+    .replace(/<script\b/gi, '<script data-annovibe-disabled="true" type="application/json"')
+    .replace(/\s(?:on[a-z]+)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
 }
 
 function diffLines(oldLines: string[], newLines: string[]): DiffLine[] {
@@ -332,6 +341,13 @@ export function TextFileViewer({ filePath, cwd, onOpenFile }: Props) {
   const lines = fileContent.split("\n");
   const hasDiff = data !== null && prevContent !== null && prevContent !== fileContent;
   const htmlPreviewDoc = useMemo(() => (isHtml ? buildHtmlPreview(fileContent, filePath) : ""), [fileContent, filePath, isHtml]);
+  const isLargeText = !isHtml && !isMarkdown && !isTable && lines.length > LARGE_TEXT_LINE_LIMIT;
+  const isLargeTable = isTable && (() => {
+    if (lines.length > LARGE_TABLE_ROW_LIMIT) return true;
+    const sampleCols = lines.slice(0, 25).reduce((max, line) => Math.max(max, line.split(tableDelimiter ?? ",").length), 0);
+    return sampleCols > LARGE_TABLE_COL_LIMIT;
+  })();
+
   const htmlPreviewUrl = useMemo(() => {
     if (!isHtml) return "";
     const separator = getHtmlPreviewBaseHref(filePath).includes("?") ? "&" : "?";
@@ -581,7 +597,7 @@ export function TextFileViewer({ filePath, cwd, onOpenFile }: Props) {
           <iframe
             key={htmlPreviewVersion}
             srcDoc={htmlPreviewDoc}
-            sandbox="allow-same-origin allow-scripts"
+            sandbox=""
             style={{ width: "100%", height: "100%", border: "none", background: "var(--bg)" }}
             title="HTML preview"
           />
@@ -596,11 +612,21 @@ export function TextFileViewer({ filePath, cwd, onOpenFile }: Props) {
             style={{ padding: "28px 36px", maxWidth: 920, margin: "0 auto" }}
           />
         ) : isTable && previewMode && tableDelimiter ? (
-          <DataTableViewer
-            content={data.content}
-            delimiter={tableDelimiter}
-            fileName={getFileName(filePath)}
-          />
+          isLargeTable ? (
+            <FileViewerEmptyState>
+              Table preview disabled for very large files. Switch to Raw mode or export the file.
+            </FileViewerEmptyState>
+          ) : (
+            <DataTableViewer
+              content={data.content}
+              delimiter={tableDelimiter}
+              fileName={getFileName(filePath)}
+            />
+          )
+        ) : isLargeText ? (
+          <FileViewerEmptyState>
+            Text preview is too large for the rich viewer. Use Edit/Raw workflows instead.
+          </FileViewerEmptyState>
         ) : (
           <FileCodeSurface
             code={data.content}

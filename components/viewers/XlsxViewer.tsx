@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { SegmentedToggle } from "@/components/FileViewerParts";
 import { DocumentSurface } from "./DocumentSurface";
 
@@ -14,13 +14,33 @@ interface SheetInfo {
   html: string;
 }
 
+const XSS_STRIP_RE = /<(script|style|iframe|object|embed|form|meta|link)([\s\S]*?)>([\s\S]*?)<\/\1>|<(script|style|iframe|object|embed|form|meta|link)([^>]*)\/?>/gi;
+const EVENT_ATTR_RE = /\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi;
+const JS_URL_ATTR_RE = /\s(href|src)\s*=\s*("\s*javascript:[^"]*"|'\s*javascript:[^']*'|javascript:[^\s>]+)/gi;
+
+function sanitizeSheetHtml(html: string): string {
+  return html
+    .replace(XSS_STRIP_RE, "")
+    .replace(EVENT_ATTR_RE, "")
+    .replace(JS_URL_ATTR_RE, "");
+}
+
+function buildSheetPreviewDoc(html: string): string {
+  return `<!doctype html><html><head><style>
+    body{margin:0;padding:16px;background:white;color:#111827;font:13px system-ui,sans-serif}
+    table{border-collapse:collapse;width:100%}
+    td,th{border:1px solid #d1d5db;padding:4px 6px;vertical-align:top}
+    th{background:#f3f4f6;font-weight:600}
+    img{max-width:100%;height:auto}
+  </style></head><body><div class="xlsx-preview">${html}</div></body></html>`;
+}
+
 export function XlsxViewer({ arrayBuffer, fileName }: Props) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [sheets, setSheets] = useState<SheetInfo[]>([]);
   const [activeSheet, setActiveSheet] = useState(0);
-  const tableRef = useRef<HTMLDivElement>(null);
-  const [frozen, setFrozen] = useState(false);
+  const activeSheetDoc = useMemo(() => buildSheetPreviewDoc(sheets[activeSheet]?.html ?? ""), [activeSheet, sheets]);
 
   useEffect(() => {
     let cancelled = false;
@@ -35,7 +55,7 @@ export function XlsxViewer({ arrayBuffer, fileName }: Props) {
 
         const sheetInfos: SheetInfo[] = workbook.SheetNames.map((name) => {
           const sheet = workbook.Sheets[name];
-          const html = XLSX.utils.sheet_to_html(sheet, { editable: false });
+          const html = sanitizeSheetHtml(XLSX.utils.sheet_to_html(sheet, { editable: false }));
           return { name, html };
         });
 
@@ -56,24 +76,6 @@ export function XlsxViewer({ arrayBuffer, fileName }: Props) {
     parse();
     return () => { cancelled = true; };
   }, [arrayBuffer]);
-
-  // Freeze detection for wide tables
-  useEffect(() => {
-    const el = tableRef.current;
-    if (!el) return;
-    const table = el.querySelector("table");
-    if (!table) return;
-
-    const check = () => {
-      const cols = table.querySelectorAll("colgroup col, thead tr:first-child th, tbody tr:first-child td").length;
-      setFrozen(cols > 8);
-    };
-
-    check();
-    const observer = new ResizeObserver(check);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [activeSheet, sheets]);
 
   return (
     <DocumentSurface
@@ -113,14 +115,11 @@ export function XlsxViewer({ arrayBuffer, fileName }: Props) {
       }
     >
       {!loading && !error && sheets.length > 0 && (
-        <div
-          ref={tableRef}
-          style={{
-            padding: "0 16px 16px",
-            overflow: frozen ? "auto" : "visible",
-          }}
-          dangerouslySetInnerHTML={{ __html: sheets[activeSheet]?.html ?? "" }}
-          className="xlsx-preview"
+        <iframe
+          title={fileName ? `${fileName} preview` : "Spreadsheet preview"}
+          sandbox=""
+          srcDoc={activeSheetDoc}
+          style={{ width: "100%", height: "100%", minHeight: 320, border: "none", background: "white" }}
         />
       )}
     </DocumentSurface>

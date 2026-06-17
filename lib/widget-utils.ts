@@ -354,14 +354,25 @@ ${styleBlock}
     }, 60);
   }
 
+  function notifyError(message) {
+    try {
+      parent.postMessage({ type: "widget:error", message: String(message || "Widget render failed.") }, "*");
+    } catch (_) {}
+  }
+
   function handleUpdate(html) {
-    root.innerHTML = html;
-    reportHeight();
+    try {
+      root.innerHTML = html;
+      reportHeight();
+    } catch (error) {
+      notifyError(error && error.message ? error.message : error);
+    }
   }
 
   function handleFinalize(html) {
-    var tmp = document.createElement("div");
-    tmp.innerHTML = html;
+    try {
+      var tmp = document.createElement("div");
+      tmp.innerHTML = html;
     var nodes = tmp.querySelectorAll("script");
     var scripts = [];
     for (var i = 0; i < nodes.length; i++) {

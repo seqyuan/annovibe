@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { FileViewer } from "./FileViewer";
+import { FileViewerErrorBoundary } from "./FileViewerErrorBoundary";
 
 interface Props {
   id: string;
@@ -265,7 +266,7 @@ export function FilePreviewWindow({
         </button>
       </div>
       <div style={{ flex: 1, minHeight: 0, overflow: "hidden", background: "var(--bg)" }}>
-        <FileViewer filePath={filePath} cwd={cwd} onOpenFile={onOpenFile} />
+        <FileViewerErrorBoundary filePath={filePath}><FileViewer filePath={filePath} cwd={cwd} onOpenFile={onOpenFile} /></FileViewerErrorBoundary>
       </div>
       {!bounds.maximized && (
         <div

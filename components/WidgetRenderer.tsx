@@ -54,6 +54,7 @@ export function WidgetRenderer({ code, isStreaming, title, showOverlay, onSendMe
   const [actionStatus, setActionStatus] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [finalized, setFinalized] = useState(false);
+  const [renderError, setRenderError] = useState<string | null>(null);
   const finalizedCodeRef = useRef("");
   const hasReceivedFirstHeight = useRef((heightCache.get(getHeightCacheKey(code)) ?? 0) > 0);
   const heightLockedRef = useRef(false);
@@ -61,6 +62,12 @@ export function WidgetRenderer({ code, isStreaming, title, showOverlay, onSendMe
   const [srcdoc, setSrcdoc] = useState(() =>
     buildReceiverSrcdoc(getWidgetIframeStyleBlock({}), initialIsDarkRef.current),
   );
+
+  const setTemporaryStatus = useCallback((message: string) => {
+    if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
+    setActionStatus(message);
+    statusTimerRef.current = setTimeout(() => setActionStatus(null), 1800);
+  }, []);
 
   const hasCDN = useMemo(() => CDN_PATTERN.test(code), [code]);
 
@@ -71,6 +78,10 @@ export function WidgetRenderer({ code, isStreaming, title, showOverlay, onSendMe
     ));
   }, []);
 
+  useEffect(() => {
+    setRenderError(null);
+  }, [code]);
+
   // postMessage handler
   useEffect(() => {
     function handleMessage(e: MessageEvent) {
@@ -80,7 +91,14 @@ export function WidgetRenderer({ code, isStreaming, title, showOverlay, onSendMe
       switch (e.data.type) {
         case "widget:ready":
           setIframeReady(true);
+          setRenderError(null);
           break;
+        case "widget:error": {
+          const message = String(e.data.message ?? "Widget render failed.");
+          setRenderError(message);
+          setTemporaryStatus("Widget failed");
+          break;
+        }
         case "widget:captured": {
           const requestId = String(e.data.requestId ?? "");
           const request = captureRequestsRef.current.get(requestId);
@@ -150,7 +168,7 @@ export function WidgetRenderer({ code, isStreaming, title, showOverlay, onSendMe
     }
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
-  }, [code, onSendMessage]);
+  }, [code, onSendMessage, setTemporaryStatus]);
 
   useEffect(() => {
     const pendingCaptures = captureRequestsRef.current;
@@ -244,11 +262,6 @@ export function WidgetRenderer({ code, isStreaming, title, showOverlay, onSendMe
     };
   }, [isFullscreen]);
 
-  const setTemporaryStatus = useCallback((message: string) => {
-    if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
-    setActionStatus(message);
-    statusTimerRef.current = setTimeout(() => setActionStatus(null), 1800);
-  }, []);
 
   const requestWidgetCapture = useCallback(() => {
     const targetWindow = iframeRef.current?.contentWindow;
@@ -485,7 +498,7 @@ export function WidgetRenderer({ code, isStreaming, title, showOverlay, onSendMe
         sandbox="allow-scripts"
         srcDoc={srcdoc}
         title={title || "Widget"}
-        onLoad={() => setIframeReady(true)}
+        onLoad={() => { setIframeReady(true); setRenderError(null); }}
         style={{
           width: "100%",
           height: isFullscreen ? "calc(100vh - 50px)" : iframeHeight,
@@ -500,7 +513,23 @@ export function WidgetRenderer({ code, isStreaming, title, showOverlay, onSendMe
         }}
       />
 
-      {showLoadingOverlay && !showCode && (
+      {renderError && !showCode && (
+        <div
+          style={{
+            border: "1px solid var(--border)",
+            borderTop: "none",
+            borderRadius: `0 0 ${isFullscreen ? 8 : 6}px ${isFullscreen ? 8 : 6}px`,
+            padding: "12px 14px",
+            color: "var(--text-muted)",
+            background: "var(--bg)",
+            fontSize: 12,
+          }}
+        >
+          Widget preview failed: {renderError}
+        </div>
+      )}
+
+      {showLoadingOverlay && !showCode && !renderError && (
         <div
           className="widget-shimmer"
           style={{

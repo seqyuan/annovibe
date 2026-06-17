@@ -23,6 +23,7 @@ type NewSessionKind = "agent" | "workbench";
 type FolderPickerMode = "project" | "agent" | "workbench";
 
 const SESSION_TRUNCATE_LIMIT = 10;
+const SIDEBAR_FETCH_TIMEOUT_MS = 30_000;
 const COLLAPSED_PROJECTS_KEY = "annovibe:sidebar:collapsed-projects";
 const LEGACY_COLLAPSED_PROJECTS_KEY = "pidex:sidebar:collapsed-projects";
 const COLLAPSED_PROJECTS_INITIALIZED_KEY = "annovibe:sidebar:collapsed-projects:init-v3";
@@ -59,6 +60,21 @@ async function getResponseError(label: string, res: Response): Promise<string> {
   } catch {
     return fallback;
   }
+}
+
+function abortTimeoutError(message: string): DOMException {
+  return new DOMException(message, "TimeoutError");
+}
+
+function sidebarFetchError(error: unknown, fallback: string): string {
+  if (error instanceof DOMException
+    && (error.name === "AbortError" || error.name === "TimeoutError")) {
+    return fallback;
+  }
+  if (error instanceof Error && /aborted without reason|AbortError/i.test(error.message)) {
+    return fallback;
+  }
+  return error instanceof Error ? error.message : String(error);
 }
 
 function formatRelativeTime(dateStr: string): string {
@@ -264,6 +280,9 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const [draggedProjectCwd, setDraggedProjectCwd] = useState<string | null>(null);
   const [dropTargetCwd, setDropTargetCwd] = useState<string | null>(null);
   const [projectActionBusy, setProjectActionBusy] = useState<string | null>(null);
+  const [projectDropdownOpen, setProjectDropdownOpen] = useState(false);
+  const projectDropdownRef = useRef<HTMLDivElement>(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const selectingSessionRef = useRef(false);
   const projectSelectSyncRef = useRef(false);
   const projectCollapseInitializedRef = useRef(false);
@@ -273,10 +292,16 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         setError(null);
         setLoading(true);
       }
+      const controller = new AbortController();
+      const timeoutId = setTimeout(
+        () => controller.abort(abortTimeoutError("Loading timed out")),
+        SIDEBAR_FETCH_TIMEOUT_MS,
+      );
       const [sessionsRes, projectsRes] = await Promise.all([
-        fetch("/api/sessions"),
-        fetch("/api/projects"),
+        fetch("/api/sessions", { signal: controller.signal }),
+        fetch("/api/projects", { signal: controller.signal }),
       ]);
+      clearTimeout(timeoutId);
       if (!sessionsRes.ok) throw new Error(await getResponseError("sessions", sessionsRes));
       if (!projectsRes.ok) throw new Error(await getResponseError("projects", projectsRes));
       const sessionsData = await sessionsRes.json() as { sessions: SessionInfo[] };
@@ -286,7 +311,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
       setError(null);
       // no-op — refresh signal handled by re-render
     } catch (e) {
-      setError(String(e));
+      const message = sidebarFetchError(e, "Loading timed out. Codex may still be starting; try the refresh button.");
+      setError(message);
     } finally {
       if (showLoading) setLoading(false);
     }
@@ -305,6 +331,13 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
       loadSessions(false);
     }, 15_000);
     return () => window.clearInterval(timer);
+  }, [loadSessions]);
+
+  // Listen for session-created events (dispatched by AppShell on new session)
+  useEffect(() => {
+    const handler = () => { loadSessions(false); };
+    window.addEventListener("session-created", handler);
+    return () => window.removeEventListener("session-created", handler);
   }, [loadSessions]);
 
   useEffect(() => {
@@ -612,6 +645,27 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     void persistProjectOrder(next);
   }, [persistProjectOrder, sortedProjects]);
 
+  const handleRefreshProject = useCallback(async () => {
+    setIsRefreshing(true);
+    try {
+      await loadSessions(false);
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [loadSessions]);
+
+  // Close dropdown on outside click
+  useEffect(() => {
+    if (!projectDropdownOpen) return;
+    const onDocClick = (event: MouseEvent) => {
+      if (projectDropdownRef.current && !projectDropdownRef.current.contains(event.target as Node)) {
+        setProjectDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, [projectDropdownOpen]);
+
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden" }}>
       {/* Header */}
@@ -707,18 +761,174 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         }}
       />
 
+      {/* Project switcher */}
+      <div ref={projectDropdownRef} style={{ position: "relative", marginTop: 8, padding: "0 10px", display: "flex", alignItems: "stretch", gap: 4 }}>
+        <button
+          type="button"
+          onClick={() => setProjectDropdownOpen((open: boolean) => !open)}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            padding: "6px 10px",
+            background: effectiveCwd ? "var(--bg-hover)" : "rgba(37,99,235,0.06)",
+            border: effectiveCwd ? "1px solid var(--border)" : "1px solid rgba(37,99,235,0.4)",
+            borderRadius: 7,
+            cursor: "pointer",
+            fontSize: 12,
+            color: "var(--text)",
+            textAlign: "left",
+          }}
+          title={effectiveCwd ?? "Select project"}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, color: "var(--accent)" }}>
+            <path d="M1.5 5A1.5 1.5 0 0 1 3 3.5h3l1.2 1.5H13A1.5 1.5 0 0 1 14.5 6.5L13.6 11A1.5 1.5 0 0 1 12.1 12.5H3A1.5 1.5 0 0 1 1.5 11V5Z" />
+          </svg>
+          <span
+            style={{
+              flex: 1,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+              fontFamily: "var(--font-mono)",
+              fontSize: 11,
+              color: effectiveCwd ? "var(--text)" : "var(--text-dim)",
+            }}
+          >
+            {effectiveCwd
+              ? ((sortedProjects.find((p) => p.cwd === effectiveCwd)?.displayName) ?? shortenCwd(effectiveCwd, homeDir))
+              : "Select project…"}
+          </span>
+          <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="var(--text-dim)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, transform: projectDropdownOpen ? "rotate(180deg)" : "none", transition: "transform 0.15s" }}>
+            <polyline points="2 3.5 5 6.5 8 3.5" />
+          </svg>
+        </button>
+        {effectiveCwd && (
+          <ProjectPinButton
+            pinned={sortedProjects.find((p) => p.cwd === effectiveCwd)?.pinned === true}
+            onToggle={() => void toggleProjectPinned(effectiveCwd, !(sortedProjects.find((p) => p.cwd === effectiveCwd)?.pinned === true))}
+          />
+        )}
+        {projectDropdownOpen && (
+          <div
+            style={{
+              position: "absolute",
+              top: "calc(100% + 4px)",
+              left: 10,
+              right: 10,
+              zIndex: 100,
+              background: "var(--bg)",
+              border: "1px solid var(--border)",
+              borderRadius: 8,
+              boxShadow: "0 6px 20px rgba(0,0,0,0.10)",
+              overflow: "hidden",
+              maxHeight: 280,
+              overflowY: "auto",
+            }}
+          >
+            {sortedProjects.length === 0 && (
+              <div style={{ padding: "10px 12px", color: "var(--text-dim)", fontSize: 11 }}>
+                No projects yet
+              </div>
+            )}
+            {sortedProjects.map((project) => {
+              const isCurrent = project.cwd === effectiveCwd;
+              return (
+                <ProjectSwitcherRow
+                  key={project.cwd}
+                  project={project}
+                  homeDir={homeDir}
+                  isCurrent={isCurrent}
+                  onSelect={() => {
+                    chooseProject(project.cwd);
+                    setProjectDropdownOpen(false);
+                  }}
+                  onTogglePinned={() => void toggleProjectPinned(project.cwd, !(project.pinned === true))}
+                />
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => {
+                setProjectDropdownOpen(false);
+                handleNewProject();
+              }}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 7,
+                width: "100%",
+                padding: "8px 10px",
+                background: "none",
+                border: "none",
+                borderTop: sortedProjects.length > 0 ? "1px solid var(--border)" : "none",
+                color: "var(--accent)",
+                cursor: "pointer",
+                textAlign: "left",
+                fontSize: 11,
+              }}
+            >
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <line x1="6" y1="1" x2="6" y2="11" />
+                <line x1="1" y1="6" x2="11" y2="6" />
+              </svg>
+              Add project…
+            </button>
+          </div>
+        )}
+      </div>
+
       <div
         style={{
           flexShrink: 0,
-          padding: "8px 10px 6px",
-          borderBottom: "1px solid var(--border)",
+          padding: "10px 10px 6px",
         }}
       >
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-          <span style={{ color: "var(--text-muted)", fontSize: 12, fontWeight: 700 }}>
+          <span style={{ color: "var(--text-dim)", fontSize: 10, fontWeight: 600, letterSpacing: "0.05em", textTransform: "uppercase" }}>
             Projects
           </span>
           <div style={{ display: "flex", alignItems: "center", gap: 4, marginLeft: "auto" }}>
+            <button
+              type="button"
+              onClick={handleRefreshProject}
+              disabled={isRefreshing}
+              title="Refresh projects and chats"
+              aria-label="Refresh projects and chats"
+              style={{
+                width: 22,
+                height: 22,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                padding: 0,
+                border: "1px solid var(--border)",
+                borderRadius: 5,
+                background: "var(--bg-panel)",
+                color: isRefreshing ? "var(--accent)" : "var(--text-dim)",
+                cursor: isRefreshing ? "default" : "pointer",
+                flexShrink: 0,
+              }}
+            >
+              <svg
+                width="12"
+                height="12"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                style={{ animation: isRefreshing ? "spin 0.9s linear infinite" : undefined }}
+              >
+                <path d="M21 12a9 9 0 0 1-15.5 6.2" />
+                <path d="M3 12A9 9 0 0 1 18.5 5.8" />
+                <path d="M7 18H5.5v1.5" />
+                <path d="M17 6h1.5V4.5" />
+              </svg>
+            </button>
             <button
             type="button"
             onClick={handleNewProject}
@@ -997,6 +1207,125 @@ function NewSessionKindChooser({
   );
 }
 
+function ProjectPinButton({ pinned, onToggle }: { pinned: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      title={pinned ? "Unpin project" : "Pin project to sidebar"}
+      style={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        width: 32,
+        height: "auto",
+        padding: 0,
+        border: "1px solid var(--border)",
+        borderRadius: 7,
+        background: pinned ? "rgba(234,179,8,0.12)" : "var(--bg-hover)",
+        color: pinned ? "#ca8a04" : "var(--text-muted)",
+        cursor: "pointer",
+        flexShrink: 0,
+      }}
+    >
+      <svg width="14" height="14" viewBox="0 0 24 24" fill={pinned ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M12 17v5" />
+        <path d="M5 3h14l-4 7v4l-6 3v-7L5 3Z" />
+      </svg>
+    </button>
+  );
+}
+
+function ProjectSwitcherRow({ project, homeDir, isCurrent, onSelect, onTogglePinned }: {
+  project: ProjectInfo;
+  homeDir: string;
+  isCurrent: boolean;
+  onSelect: () => void;
+  onTogglePinned: () => void;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const label = project.displayName || projectNameFromCwd(project.cwd, homeDir);
+
+  return (
+    <div
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: 4,
+        background: isCurrent ? "var(--bg-selected)" : hovered ? "var(--bg-hover)" : "none",
+        borderBottom: "1px solid var(--border)",
+      }}
+    >
+      <span style={{ width: 10, marginLeft: 6, flexShrink: 0 }} />
+      <button
+        type="button"
+        onClick={onSelect}
+        title={project.cwd}
+        style={{
+          flex: 1,
+          minWidth: 0,
+          display: "flex",
+          alignItems: "center",
+          gap: 7,
+          padding: "8px 10px 8px 0",
+          background: "none",
+          border: "none",
+          color: isCurrent ? "var(--text)" : "var(--text-muted)",
+          cursor: "pointer",
+          textAlign: "left",
+          fontSize: 11,
+          fontFamily: "var(--font-mono)",
+        }}
+      >
+        {isCurrent ? (
+          <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+            <polyline points="1.5 5 4 7.5 8.5 2.5" />
+          </svg>
+        ) : (
+          <span style={{ width: 10, flexShrink: 0 }} />
+        )}
+        <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          {label}
+        </span>
+        {!project.exists && <span style={{ flexShrink: 0, color: "#f87171", fontSize: 10 }}>missing</span>}
+      </button>
+      <button
+        type="button"
+        onClick={(event) => {
+          event.stopPropagation();
+          onTogglePinned();
+        }}
+        title="Pin to sidebar"
+        tabIndex={hovered ? 0 : -1}
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          width: 28,
+          height: 28,
+          marginRight: 4,
+          padding: 0,
+          border: "none",
+          borderRadius: 5,
+          background: "transparent",
+          color: "var(--text-muted)",
+          cursor: "pointer",
+          flexShrink: 0,
+          opacity: hovered ? 1 : 0,
+          pointerEvents: hovered ? "auto" : "none",
+        }}
+      >
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M12 17v5" />
+          <path d="M5 3h14l-4 7v4l-6 3v-7L5 3Z" />
+        </svg>
+      </button>
+    </div>
+  );
+}
+
 function ProjectGroupHeader({
   group,
   isCurrent,
@@ -1021,6 +1350,9 @@ function ProjectGroupHeader({
   onDragEnd: () => void;
 }) {
   const [hovered, setHovered] = useState(false);
+  const last = group.lastAccessed;
+  const chatCount = Math.max(0, group.project.chatCount ?? group.sessions.length ?? 0);
+  const isPinned = group.project.pinned === true;
 
   const handleClick = useCallback(() => {
     if (isCurrent) {
@@ -1047,111 +1379,57 @@ function ProjectGroupHeader({
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       title={group.cwd}
-        style={{
-          width: "100%",
-          minHeight: 30,
-          display: "flex",
-          alignItems: "center",
-          gap: 5,
-          padding: "4px 7px",
-          background: isCurrent && !isCollapsed ? "var(--bg-selected)" : hovered ? "var(--bg-hover)" : "transparent",
-          border: "none",
-          borderRadius: 6,
-          color: "var(--text)",
-          cursor: isDragging ? "grabbing" : "pointer",
-          textAlign: "left",
+      style={{
+        width: "100%",
+        height: 32,
+        display: "flex",
+        alignItems: "center",
+        gap: 5,
+        padding: "0 8px",
+        background: isCurrent ? "var(--bg-selected)" : hovered ? "var(--bg-hover)" : "transparent",
+        border: "none",
+        borderRadius: 6,
+        color: "var(--text)",
+        cursor: isDragging ? "grabbing" : "pointer",
+        textAlign: "left",
         overflow: "hidden",
-        transition: "background 0.12s",
+        transition: "background 0.12s, opacity 0.12s",
+        opacity: isDragging ? 0.55 : 1,
       }}
     >
-      <svg
-        width="10"
-        height="10"
-        viewBox="0 0 10 10"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        style={{
-          transform: isCollapsed ? "none" : "rotate(90deg)",
-          transition: "transform 0.15s",
-          flexShrink: 0,
-          color: "var(--text-dim)",
-        }}
-      >
+      <svg width="13" height="13" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" style={{ transform: isCollapsed ? "none" : "rotate(90deg)", transition: "transform 0.15s", flexShrink: 0, color: "var(--text-dim)" }}>
         <polyline points="3 2 7 5 3 8" />
       </svg>
-      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, color: isCurrent ? "var(--accent)" : "var(--text-dim)" }}>
-        {isCollapsed ? (
-          <path d="M1.5 4.5A1.5 1.5 0 0 1 3 3h3l1.2 1.5H13A1.5 1.5 0 0 1 14.5 6v5A1.5 1.5 0 0 1 13 12.5H3A1.5 1.5 0 0 1 1.5 11V4.5Z" />
-        ) : (
-          <path d="M1.5 5A1.5 1.5 0 0 1 3 3.5h3l1.2 1.5H13A1.5 1.5 0 0 1 14.5 6.5L13.6 11A1.5 1.5 0 0 1 12.1 12.5H3A1.5 1.5 0 0 1 1.5 11V5Z" />
-        )}
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, color: isCurrent ? "var(--accent)" : "var(--text-dim)" }}>
+        {isCollapsed ? <path d="M1.5 4.5A1.5 1.5 0 0 1 3 3h3l1.2 1.5H13A1.5 1.5 0 0 1 14.5 6v5A1.5 1.5 0 0 1 13 12.5H3A1.5 1.5 0 0 1 1.5 11V4.5Z" /> : <path d="M1.5 5A1.5 1.5 0 0 1 3 3.5h3l1.2 1.5H13A1.5 1.5 0 0 1 14.5 6.5L13.6 11A1.5 1.5 0 0 1 12.1 12.5H3A1.5 1.5 0 0 1 1.5 11V5Z" />}
       </svg>
-      <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 13, fontWeight: isCurrent ? 650 : 500, color: "var(--text)" }}>
+      <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 13, fontWeight: isCurrent ? 650 : 560, color: "var(--text)" }}>
         {group.displayName}
       </span>
-      {group.project.pinned && (
-        <span style={{ flexShrink: 0, fontSize: 10, color: "var(--accent)" }}>
-          pinned
+      {!group.project.exists && <span style={{ flexShrink: 0, color: "#f87171", fontSize: 10 }}>missing</span>}
+      {!hovered && chatCount > 0 && (
+        <span style={{ flexShrink: 0, color: "var(--text-dim)", fontSize: 10, whiteSpace: "nowrap" }}>
+          {chatCount} {chatCount === 1 ? "chat" : "chats"}
         </span>
       )}
-      {!group.project.exists && <span style={{ flexShrink: 0, color: "#f87171", fontSize: 10 }}>missing</span>}
-      <button
-        type="button"
-        onClick={(event) => {
-          event.stopPropagation();
-          onTogglePinned();
-        }}
-        disabled={pinBusy}
-        title={group.project.pinned ? "Unpin project" : "Pin project"}
-        tabIndex={hovered ? 0 : -1}
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          width: 22,
-          height: 22,
-          padding: 0,
-          border: "none",
-          borderRadius: 5,
-          background: "transparent",
-          color: group.project.pinned ? "var(--accent)" : "var(--text-muted)",
-          cursor: pinBusy ? "wait" : "pointer",
-          flexShrink: 0,
-          opacity: hovered || group.project.pinned ? 1 : 0,
-          pointerEvents: hovered || group.project.pinned ? "auto" : "none",
-          transition: "opacity 0.12s, background 0.12s, color 0.12s",
-        }}
-      >
-        <svg width="12" height="12" viewBox="0 0 16 16" fill={group.project.pinned ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M5 2.5h6l-1.8 4v3.2l1.3 2.3H5.5l1.3-2.3V6.5L5 2.5Z" />
-        </svg>
-      </button>
-      <span
-        title="Drag to reorder projects"
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          justifyContent: "center",
-          width: 18,
-          height: 22,
-          flexShrink: 0,
-          color: "var(--text-dim)",
-          opacity: hovered ? 1 : 0,
-          transition: "opacity 0.12s",
-          cursor: "grab",
-        }}
-      >
-        <svg width="10" height="12" viewBox="0 0 10 12" fill="currentColor" aria-hidden="true">
-          <circle cx="2" cy="2" r="1" />
-          <circle cx="8" cy="2" r="1" />
-          <circle cx="2" cy="6" r="1" />
-          <circle cx="8" cy="6" r="1" />
-          <circle cx="2" cy="10" r="1" />
-          <circle cx="8" cy="10" r="1" />
-        </svg>
+      {!hovered && last && (
+        <span style={{ flexShrink: 0, color: "var(--text-dim)", fontSize: 10, whiteSpace: "nowrap" }}>
+          {formatRelativeTime(last)}
+        </span>
+      )}
+      {isPinned ? (
+        <button type="button" onClick={(e) => { e.stopPropagation(); onTogglePinned(); }} title="Unpin project" tabIndex={hovered ? 0 : -1} style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 22, height: 22, padding: 0, border: "none", borderRadius: 5, background: "rgba(234,179,8,0.12)", color: "#ca8a04", cursor: "pointer", flexShrink: 0, opacity: hovered ? 1 : 0.85, transition: "opacity 0.12s" }}>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 17v5" /><path d="M5 3h14l-4 7v4l-6 3v-7L5 3Z" /></svg>
+        </button>
+      ) : (
+        <button type="button" onClick={(e) => { e.stopPropagation(); onTogglePinned(); }} disabled={pinBusy} title="Pin project to sidebar" tabIndex={hovered ? 0 : -1} style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 22, height: 22, padding: 0, border: "none", borderRadius: 5, background: "transparent", color: "var(--text-muted)", cursor: pinBusy ? "wait" : "pointer", flexShrink: 0, opacity: hovered ? 1 : 0, transition: "opacity 0.12s, background 0.12s, color 0.12s" }}
+          onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; e.currentTarget.style.color = "#ca8a04"; }}
+          onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = "var(--text-muted)"; }}>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 17v5" /><path d="M5 3h14l-4 7v4l-6 3v-7L5 3Z" /></svg>
+        </button>
+      )}
+      <span title="Drag to reorder" style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 18, height: 22, flexShrink: 0, color: "var(--text-dim)", opacity: hovered ? 1 : 0.35, transition: "opacity 0.12s", cursor: "grab" }}>
+        <svg width="10" height="12" viewBox="0 0 10 12" fill="currentColor"><circle cx="2" cy="2" r="1" /><circle cx="8" cy="2" r="1" /><circle cx="2" cy="6" r="1" /><circle cx="8" cy="6" r="1" /><circle cx="2" cy="10" r="1" /><circle cx="8" cy="10" r="1" /></svg>
       </span>
     </div>
   );
@@ -1268,9 +1546,7 @@ function SessionItem({
         body: JSON.stringify({ name }),
       });
       onRenamed?.();
-    } catch {
-      // ignore
-    }
+    } catch { /* ignore */ }
   }, [renameValue, session.id, session.name, onRenamed]);
 
   const handleDeleteClick = useCallback((e: React.MouseEvent) => {
@@ -1285,9 +1561,7 @@ function SessionItem({
     try {
       await fetch(`/api/sessions/${encodeURIComponent(session.id)}`, { method: "DELETE" });
       onDeleted?.(session.id);
-    } catch {
-      setDeleting(false);
-    }
+    } catch { setDeleting(false); }
   }, [session.id, onDeleted]);
 
   const handleDeleteCancel = useCallback((e: React.MouseEvent) => {
@@ -1295,7 +1569,6 @@ function SessionItem({
     setConfirmDelete(false);
   }, []);
 
-  const ITEM_HEIGHT = confirmDelete ? 42 : 34;
   const isWorkbenchSession = session.sessionKind === "workbench";
 
   return (
@@ -1304,230 +1577,78 @@ function SessionItem({
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => { setHovered(false); }}
       style={{
-        height: ITEM_HEIGHT,
         display: "flex",
         alignItems: "center",
-        paddingLeft: depth > 0 ? depth * 12 + 16 : 18,
-        paddingRight: 6,
+        padding: "7px 8px",
+        paddingLeft: depth > 0 ? depth * 12 + 14 : 14,
+        paddingRight: 8,
         cursor: confirmDelete || renaming ? "default" : "pointer",
-        background: confirmDelete
-          ? "rgba(239,68,68,0.06)"
-          : isSelected ? "var(--bg-selected)" : hovered ? "var(--bg-hover)" : "transparent",
-        borderLeft: "none",
-        borderRadius: 6,
+        background: confirmDelete ? "rgba(239,68,68,0.06)" : isSelected ? "var(--bg-selected)" : hovered ? "var(--bg-hover)" : "transparent",
+        borderLeft: confirmDelete ? "2px solid #ef4444" : isSelected ? "2px solid var(--accent)" : "2px solid transparent",
         transition: "background 0.1s",
         opacity: deleting ? 0.5 : 1,
-        gap: 5,
+        gap: 6,
         overflow: "hidden",
       }}
     >
       {confirmDelete ? (
-        /* ── Delete confirmation: same height, two flat buttons ── */
         <>
           <div style={{ flex: 1, minWidth: 0, fontSize: 12, color: "var(--text)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            Delete <span style={{ fontWeight: 600 }}>&ldquo;{title.slice(0, 22)}{title.length > 22 ? "…" : ""}&rdquo;</span>?
+            Delete <span style={{ fontWeight: 600 }}>“{title.slice(0, 22)}{title.length > 22 ? "…" : ""}”</span>?
           </div>
           <div style={{ display: "flex", gap: 5, flexShrink: 0 }}>
-            <button
-              onClick={handleDeleteConfirm}
-              style={{
-                display: "flex", alignItems: "center", justifyContent: "center", gap: 4,
-                height: 28, padding: "0 9px",
-                background: "#ef4444", border: "none",
-                borderRadius: 6, color: "#fff",
-                cursor: "pointer", fontSize: 11, fontWeight: 600,
-                whiteSpace: "nowrap",
-              }}
-            >
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <polyline points="3 6 5 6 21 6" />
-                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-                <path d="M10 11v6M14 11v6" />
-                <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
-              </svg>
+            <button onClick={handleDeleteConfirm} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 4, height: 30, padding: "0 11px", background: "#ef4444", border: "none", borderRadius: 6, color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600, whiteSpace: "nowrap" }}>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" /></svg>
               Delete
             </button>
-            <button
-              onClick={handleDeleteCancel}
-              style={{
-                display: "flex", alignItems: "center", justifyContent: "center",
-                height: 28, padding: "0 9px",
-                background: "var(--bg)", border: "1px solid var(--border)",
-                borderRadius: 6, color: "var(--text-muted)",
-                cursor: "pointer", fontSize: 11, fontWeight: 500,
-                whiteSpace: "nowrap",
-              }}
-            >
+            <button onClick={handleDeleteCancel} style={{ display: "flex", alignItems: "center", justifyContent: "center", height: 30, padding: "0 11px", background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text-muted)", cursor: "pointer", fontSize: 12, fontWeight: 500, whiteSpace: "nowrap" }}>
               Cancel
             </button>
           </div>
         </>
       ) : renaming ? (
-        /* ── Rename: input fills the same row ── */
-        <input
-          ref={inputRef}
-          value={renameValue}
-          onChange={(e) => setRenameValue(e.target.value)}
-          onBlur={commitRename}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") commitRename();
-            if (e.key === "Escape") setRenaming(false);
-          }}
-          autoFocus
-          style={{
-            flex: 1,
-            fontSize: 12,
-            padding: "5px 8px",
-            border: "1px solid var(--accent)",
-            borderRadius: 5,
-            outline: "none",
-            background: "var(--bg)",
-            color: "var(--text)",
-            height: 28,
-          }}
-        />
+        <input ref={inputRef} value={renameValue} onChange={(e) => setRenameValue(e.target.value)} onBlur={commitRename} onKeyDown={(e) => { if (e.key === "Enter") commitRename(); if (e.key === "Escape") setRenaming(false); }} autoFocus style={{ flex: 1, fontSize: 12, padding: "5px 8px", border: "1px solid var(--accent)", borderRadius: 5, outline: "none", background: "var(--bg)", color: "var(--text)", height: 28 }} />
       ) : (
-        /* ── Normal view ── */
         <>
-          {/* Fork indicator for child sessions */}
           {depth > 0 && (
             <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="var(--text-dim)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-              <line x1="6" y1="3" x2="6" y2="15" />
-              <circle cx="18" cy="6" r="3" />
-              <circle cx="6" cy="18" r="3" />
-              <path d="M18 9a9 9 0 0 1-9 9" />
+              <line x1="6" y1="3" x2="6" y2="15" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M18 9a9 9 0 0 1-9 9" />
             </svg>
           )}
           {depth === 0 && (
-            <span
-              aria-hidden="true"
-              style={{
-                width: 5,
-                height: 5,
-                borderRadius: "50%",
-                background: isSelected ? "var(--accent)" : "var(--text-dim)",
-                opacity: isSelected ? 1 : 0.35,
-                flexShrink: 0,
-              }}
-            />
+            <span aria-hidden="true" style={{ width: 5, height: 5, borderRadius: "50%", background: isSelected ? "var(--accent)" : "var(--text-dim)", opacity: isSelected ? 1 : 0.35, flexShrink: 0 }} />
           )}
           {isWorkbenchSession && (
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-              <path d="M4 19V5" />
-              <path d="M4 19h16" />
-              <path d="m7 16 3-5 4 3 4-7" />
-            </svg>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><path d="M4 19V5" /><path d="M4 19h16" /><path d="m7 16 3-5 4 3 4-7" /></svg>
           )}
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div
-              style={{
-                fontSize: 13,
-                fontWeight: isSelected ? 600 : 500,
-                lineHeight: "18px",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-                color: isWorkbenchSession ? "var(--accent)" : "var(--text)",
-                wordBreak: "break-all",
-              }}
-              title={title}
-            >
-              {title}
+
+          {/* Two-line layout */}
+          <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 1 }}>
+            <div style={{ fontSize: 13, fontWeight: isSelected ? 600 : 500, lineHeight: "18px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: isWorkbenchSession ? "var(--accent)" : "var(--text)" }} title={title}>{title}</div>
+            <div style={{ display: "flex", gap: 8, color: "var(--text-dim)", fontSize: 11 }}>
+              <span title={session.modified}>{formatRelativeTime(session.modified)}</span>
+              <span>{session.messageCount} msgs</span>
+              {session.cwdExists === false && <span title={`Project path missing: ${session.cwd}`} style={{ color: "#f87171" }}>missing path</span>}
             </div>
           </div>
 
-          {/* Collapse toggle — always visible when has children */}
           {hasChildren && (
-            <button
-              onClick={(e) => { e.stopPropagation(); onToggleCollapse?.(); }}
-              title={collapsed ? "Expand forks" : "Collapse forks"}
-              style={{
-                display: "flex", alignItems: "center", justifyContent: "center",
-                width: 20, height: 20, padding: 0, flexShrink: 0,
-                background: "none", border: "none",
-                color: "var(--text-dim)", cursor: "pointer",
-                transform: collapsed ? "rotate(-90deg)" : "none",
-                transition: "transform 0.15s",
-              }}
-            >
-              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                <polyline points="2 3.5 5 6.5 8 3.5" />
-              </svg>
+            <button onClick={(e) => { e.stopPropagation(); onToggleCollapse?.(); }} title={collapsed ? "Expand forks" : "Collapse forks"} style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 20, height: 20, padding: 0, flexShrink: 0, background: "none", border: "none", color: "var(--text-dim)", cursor: "pointer", transform: collapsed ? "rotate(-90deg)" : "none", transition: "transform 0.15s" }}>
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><polyline points="2 3.5 5 6.5 8 3.5" /></svg>
             </button>
           )}
 
-          <span
-            title={`${formatRelativeTime(session.modified)} · ${session.messageCount} msgs`}
-            style={{
-              width: 42,
-              flexShrink: 0,
-              color: "var(--text-dim)",
-              fontSize: 11,
-              textAlign: "right",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-              opacity: hovered ? 0 : 1,
-              transition: "opacity 0.12s",
-            }}
-          >
-            {formatRelativeTime(session.modified)}
-          </span>
-
-          {/* Action buttons — shown on hover */}
           {hovered && (
-            <div style={{ display: "flex", gap: 2, flexShrink: 0, marginLeft: -42 }}>
-              <button
-                onClick={startRename}
-                title="Rename"
-                style={{
-                  display: "flex", alignItems: "center", justifyContent: "center",
-                  width: 22, height: 22, padding: 0,
-                  background: "transparent", border: "none",
-                  borderRadius: 5, color: "var(--text-muted)",
-                  cursor: "pointer", flexShrink: 0,
-                  transition: "background 0.12s, color 0.12s, border-color 0.12s",
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.background = "var(--bg-hover)";
-                  e.currentTarget.style.color = "var(--accent)";
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background = "transparent";
-                  e.currentTarget.style.color = "var(--text-muted)";
-                }}
-              >
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
-                </svg>
+            <div style={{ display: "flex", gap: 4, flexShrink: 0 }}>
+              <button onClick={startRename} title="Rename" style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 32, height: 32, padding: 0, background: "var(--bg-hover)", border: "1px solid var(--border)", borderRadius: 7, color: "var(--text-muted)", cursor: "pointer", transition: "background 0.12s, color 0.12s, border-color 0.12s" }}
+                onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-selected)"; e.currentTarget.style.color = "var(--accent)"; e.currentTarget.style.borderColor = "rgba(37,99,235,0.35)"; }}
+                onMouseLeave={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; e.currentTarget.style.color = "var(--text-muted)"; e.currentTarget.style.borderColor = "var(--border)"; }}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" /></svg>
               </button>
-              <button
-                onClick={handleDeleteClick}
-                title="Delete"
-                style={{
-                  display: "flex", alignItems: "center", justifyContent: "center",
-                  width: 22, height: 22, padding: 0,
-                  background: "transparent", border: "none",
-                  borderRadius: 5, color: "var(--text-muted)",
-                  cursor: "pointer", flexShrink: 0,
-                  transition: "background 0.12s, color 0.12s, border-color 0.12s",
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.background = "rgba(239,68,68,0.08)";
-                  e.currentTarget.style.color = "#ef4444";
-                  e.currentTarget.style.borderColor = "rgba(239,68,68,0.35)";
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background = "transparent";
-                  e.currentTarget.style.color = "var(--text-muted)";
-                }}
-              >
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="3 6 5 6 21 6" />
-                  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-                  <path d="M10 11v6M14 11v6" />
-                  <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
-                </svg>
+              <button onClick={handleDeleteClick} title="Delete" style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 32, height: 32, padding: 0, background: "var(--bg-hover)", border: "1px solid var(--border)", borderRadius: 7, color: "var(--text-muted)", cursor: "pointer", transition: "background 0.12s, color 0.12s, border-color 0.12s" }}
+                onMouseEnter={(e) => { e.currentTarget.style.background = "rgba(239,68,68,0.08)"; e.currentTarget.style.color = "#ef4444"; e.currentTarget.style.borderColor = "rgba(239,68,68,0.35)"; }}
+                onMouseLeave={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; e.currentTarget.style.color = "var(--text-muted)"; e.currentTarget.style.borderColor = "var(--border)"; }}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" /></svg>
               </button>
             </div>
           )}

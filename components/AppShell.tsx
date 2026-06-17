@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { SessionSidebar } from "./SessionSidebar";
 import { ChatWindow } from "./ChatWindow";
 import { FileViewer } from "./FileViewer";
+import { FileViewerErrorBoundary } from "./FileViewerErrorBoundary";
 import { FilePreviewWindow } from "./FilePreviewWindow";
 import { FileTreePanel } from "./FileTreePanel";
 import { GlobalFileEditor } from "./GlobalFileEditor";
@@ -420,6 +421,7 @@ export function AppShell() {
     setWorkbenchLauncherCwd(null);
     setRefreshKey((k) => k + 1);
     router.replace(`?session=${encodeURIComponent(session.id)}`, { scroll: false });
+    window.dispatchEvent(new CustomEvent("session-created"));
   }, [router]);
 
   const handleAgentEnd = useCallback(() => {
@@ -1386,7 +1388,7 @@ export function AppShell() {
             activeFileTab.filePath.startsWith("__") ? (
               <GlobalFileEditor filePath={activeFileTab.filePath} />
             ) : (
-              <FileViewer filePath={activeFileTab.filePath} cwd={activeCwd ?? undefined} onOpenFile={handleOpenFile} />
+              <FileViewerErrorBoundary filePath={activeFileTab.filePath}><FileViewer filePath={activeFileTab.filePath} cwd={activeCwd ?? undefined} onOpenFile={handleOpenFile} /></FileViewerErrorBoundary>
             )
           ) : (
             <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-dim)", fontSize: 12 }}>
