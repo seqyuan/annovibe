@@ -6,6 +6,17 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 export type SessionKind = "workbench" | "chat";
 export type SessionCreatedBy = "launcher" | "fork" | "manual";
 
+export interface SessionGoalState {
+  id: string;
+  objective: string;
+  status: "active" | "paused" | "budget-limited" | "complete" | "dropped";
+  tokenBudget?: number;
+  tokensUsed: number;
+  timeUsedSeconds: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface SessionMeta {
   sessionKind: SessionKind;
   lastToolNames: string[];
@@ -13,6 +24,7 @@ export interface SessionMeta {
   createdAt: string;
   initialSourcePath?: string;
   initialKernel?: "r" | "python";
+  goal?: SessionGoalState;
 }
 
 const META_PATH = join(getAgentDir(), "annovibe-session-meta.json");
@@ -52,7 +64,23 @@ function normalizeMeta(value: unknown): SessionMeta | null {
   const createdAt = typeof record.createdAt === "string" ? record.createdAt : new Date().toISOString();
   const initialSourcePath = typeof record.initialSourcePath === "string" && record.initialSourcePath ? record.initialSourcePath : undefined;
   const initialKernel = record.initialKernel === "r" || record.initialKernel === "python" ? record.initialKernel : undefined;
-  return { sessionKind, lastToolNames, createdBy, createdAt, initialSourcePath, initialKernel };
+  let goal: SessionGoalState | undefined;
+  if (record.goal && typeof record.goal === "object") {
+    const g = record.goal as Record<string, unknown>;
+    if (typeof g.id === "string" && typeof g.objective === "string" && typeof g.status === "string") {
+      goal = {
+        id: g.id,
+        objective: g.objective,
+        status: g.status as SessionGoalState["status"],
+        tokenBudget: typeof g.tokenBudget === "number" ? g.tokenBudget : undefined,
+        tokensUsed: typeof g.tokensUsed === "number" ? g.tokensUsed : 0,
+        timeUsedSeconds: typeof g.timeUsedSeconds === "number" ? g.timeUsedSeconds : 0,
+        createdAt: typeof g.createdAt === "number" ? g.createdAt : Date.now(),
+        updatedAt: typeof g.updatedAt === "number" ? g.updatedAt : Date.now(),
+      };
+    }
+  }
+  return { sessionKind, lastToolNames, createdBy, createdAt, initialSourcePath, initialKernel, goal };
 }
 
 export function loadAllSessionMeta(): Record<string, SessionMeta> {
@@ -97,6 +125,20 @@ export async function removeSessionMeta(sessionId: string): Promise<void> {
     const data = loadAllSessionMeta();
     if (!(sessionId in data)) return;
     delete data[sessionId];
+    atomicWrite(data);
+  });
+}
+
+export async function setSessionGoal(sessionId: string, goal: SessionGoalState | undefined): Promise<void> {
+  await withWriteLock(() => {
+    const data = loadAllSessionMeta();
+    const existing = data[sessionId];
+    if (!existing) {
+      if (!goal) return;
+      data[sessionId] = { sessionKind: "chat", lastToolNames: [], createdBy: "manual", createdAt: new Date().toISOString(), goal };
+    } else {
+      data[sessionId] = { ...existing, goal };
+    }
     atomicWrite(data);
   });
 }

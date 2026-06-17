@@ -191,6 +191,16 @@ export interface SessionInfo {
     sessionKind: "workbench" | "chat";
     lastToolNames: string[];
     createdBy: "launcher" | "fork" | "manual";
+    goal?: {
+      id: string;
+      objective: string;
+      status: string;
+      tokenBudget?: number;
+      tokensUsed: number;
+      timeUsedSeconds: number;
+      createdAt: number;
+      updatedAt: number;
+    };
     createdAt: string;
     initialSourcePath?: string;
     initialKernel?: "r" | "python";

@@ -11,11 +11,9 @@ import { useAgentSession, type AgentPhase } from "@/hooks/useAgentSession";
 import { useAudio } from "@/hooks/useAudio";
 import { useDragDrop } from "@/hooks/useDragDrop";
 import { APP_NAME } from "@/lib/brand";
-import { ThreadGoalPanel } from "./ThreadGoalPanel";
 import { StreamingStatusBar } from "./StreamingStatusBar";
-import { parseGoalSlashCommand, type ThreadGoal } from "@/lib/thread-goal";
 import { derivePromptHistory } from "@/lib/composer-input-history";
-import { PlanPanel, type TaskItem } from "./PlanPanel";
+import { SessionMetaPanel, type TaskItem } from "./SessionMetaPanel";
 
 function projectNameFromCwd(cwd: string | null | undefined): string | null {
   if (!cwd) return null;
@@ -163,11 +161,6 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
   // Streaming status tracking
   const [runStartedAt, setRunStartedAt] = useState<number | null>(null);
   const [reconnectCount, setReconnectCount] = useState(0);
-
-  // Goal state
-  const [threadGoal, setThreadGoal] = useState<ThreadGoal | null>(null);
-  const [goalSetting, setGoalSetting] = useState(false);
-  const [goalClearing, setGoalClearing] = useState(false);
 
   // Plan mode state
   const [planMode, setPlanMode] = useState(false);
@@ -391,57 +384,15 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     setPlanTasks(items);
   }, [messages, planMode]);
 
-  // Wrap handleSend to intercept /goal and /plan commands
+  // Wrap handleSend to intercept /plan commands
   const sendOriginal = handleSend;
   const handleSendWithGoal = useCallback(async (message: string, images?: AttachedImage[], documents?: AttachedDocument[]) => {
-    // Handle /plan toggle
     if (message.trim() === "/plan" || message.trim().startsWith("/plan ")) {
       setPlanMode((v) => !v);
       return;
     }
-
-    const parsed = parseGoalSlashCommand(message);
-    if (parsed) {
-      if (parsed.kind === "clear") {
-        setThreadGoal(null);
-        return;
-      }
-      if (parsed.kind === "set") {
-        setGoalSetting(true);
-        const now = Date.now();
-        setThreadGoal({
-          threadId: `goal-${now}`,
-          objective: parsed.objective,
-          status: "active",
-          tokenBudget: null,
-          tokensUsed: 0,
-          timeUsedSeconds: 0,
-          createdAt: now,
-          updatedAt: now,
-        });
-        setGoalSetting(false);
-        if (parsed.prompt) {
-          await sendOriginal(parsed.prompt, images, documents);
-        }
-        return;
-      }
-    }
     await sendOriginal(message, images, documents);
   }, [sendOriginal]);
-
-  const handleClearGoal = useCallback(async () => {
-    setGoalClearing(true);
-    try { setThreadGoal(null); } finally { setGoalClearing(false); }
-  }, []);
-
-  // Refresh goal timer every second
-  useEffect(() => {
-    if (!threadGoal || threadGoal.status !== "active") return;
-    const timer = setInterval(() => {
-      setThreadGoal((prev) => prev ? { ...prev, timeUsedSeconds: Math.floor((Date.now() - prev.createdAt) / 1000) } : null);
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [threadGoal?.threadId, threadGoal?.status]);
 
   const handleWidgetSendMessage = useCallback((content: string) => {
     if (agentRunning) {
@@ -599,26 +550,11 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
             style={isMobile ? { paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 128px)" } : undefined}
           >
 
-            {threadGoal && (
-              <ThreadGoalPanel
-                goal={threadGoal}
-                onClear={handleClearGoal}
-                clearing={goalClearing}
-              />
-            )}
-
-            {planTasks.length > 0 && (
-              <PlanPanel
-                tasks={planTasks}
-                isRunning={agentRunning}
-              />
-            )}
-
-            {goalSetting && !threadGoal && (
-              <div style={{ marginBottom: 16, borderRadius: 8, border: "1px solid var(--border)", background: "var(--bg-panel)", padding: "8px 12px", fontSize: 12, color: "var(--text-muted)" }}>
-                正在设置 goal…
-              </div>
-            )}
+            <SessionMetaPanel
+              goal={data?.sessionMeta?.goal ?? null}
+              planTasks={planTasks}
+              isRunning={agentRunning}
+            />
 
             {(() => {
               let lastUserIdx = -1;

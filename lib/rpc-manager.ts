@@ -5,6 +5,7 @@ import { readAnnoVibeSettings } from "./annovibe-settings";
 import { registerAnnoVibePlotKernelExtension } from "./plot-kernel-extension";
 import { registerAnnoVibeMemoryExtension } from "./memory-extension";
 import { registerAnnoVibePlanModeExtension } from "./plan-mode-extension";
+import { registerAnnoVibeGoalModeExtension } from "./goal-mode-extension";
 import {
   isVisualizationHarness,
   stripWidgetPromptBlocks,
@@ -214,6 +215,7 @@ export class AgentSessionWrapper {
         const contextUsage = this.inner.getContextUsage();
         const systemPrompt = this.inner.agent.state?.systemPrompt ?? "";
         const settings = readAnnoVibeSettings();
+        const sessionMeta = getSessionMeta(this.inner.sessionId);
         return {
           sessionId: this.inner.sessionId,
           sessionFile: this.inner.sessionFile ?? "",
@@ -224,6 +226,7 @@ export class AgentSessionWrapper {
           model: model ? { id: model.id, provider: model.provider } : undefined,
           messageCount: 0,
           pendingMessageCount: 0,
+          goal: sessionMeta?.goal ?? null,
           contextUsage: contextUsage
             ? { percent: contextUsage.percent, contextWindow: contextUsage.contextWindow, tokens: contextUsage.tokens }
             : null,
@@ -721,7 +724,7 @@ export async function startRpcSession(
       agentDir,
       settingsManager,
       additionalSkillPaths: plotPackageRoot ? [join(plotPackageRoot, "skills")] : [],
-      extensionFactories: [registerAnnoVibePlotKernelExtension, registerAnnoVibeMemoryExtension, registerAnnoVibePlanModeExtension],
+      extensionFactories: [registerAnnoVibePlotKernelExtension, registerAnnoVibeMemoryExtension, registerAnnoVibePlanModeExtension, registerAnnoVibeGoalModeExtension],
     });
     await resourceLoader.reload();
 

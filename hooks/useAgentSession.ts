@@ -19,6 +19,7 @@ export interface SessionData {
   filePath: string;
   info?: SessionInfo | null;
   sessionMeta?: SessionInfo["sessionMeta"];
+  goal?: { id: string; objective: string; status: string; tokenBudget?: number; tokensUsed: number; timeUsedSeconds: number } | null;
   tree: SessionTreeNode[];
   leafId: string | null;
   context: {
