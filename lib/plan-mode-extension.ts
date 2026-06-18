@@ -216,7 +216,7 @@ Do NOT make changes — just describe what you would do.`,
     if (executionMode && todoItems.length > 0) {
       const allComplete = todoItems.every((t) => t.completed);
       if (allComplete) {
-        ctx.sendMessage(
+        pi.sendMessage(
           {
             customType: "plan-complete",
             content: `**Plan Complete!** ✓\n\n${renderTodoList(todoItems)}`,
@@ -253,7 +253,7 @@ Do NOT make changes — just describe what you would do.`,
 
     // Show todo list in chat
     if (hasTodos) {
-      ctx.sendMessage(
+      pi.sendMessage(
         {
           customType: "plan-todo-list",
           content: `**Plan Steps (${todoItems.length}):**\n\n${todoItems.map((t) => `☐ ${t.text}`).join("\n")}`,
@@ -279,7 +279,7 @@ Do NOT make changes — just describe what you would do.`,
       const execMsg = hasTodos
         ? `Execute the plan. Start with: ${todoItems[0].text}`
         : "Execute the plan you just created.";
-      ctx.sendMessage(
+      pi.sendMessage(
         { customType: "plan-mode-execute", content: execMsg, display: true },
         { triggerTurn: true },
       );

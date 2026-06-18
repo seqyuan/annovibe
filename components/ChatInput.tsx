@@ -327,6 +327,8 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   retryInfo,
   soundEnabled, onSoundToggle,
   cornerBadge,
+  promptHistory,
+  sessionHistoryKey,
 }: Props, ref) {
   const [value, setValue] = useState("");
   const [modelDropdownOpen, setModelDropdownOpen] = useState(false);
@@ -668,20 +670,20 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     if (textareaRef.current) textareaRef.current.style.height = "auto";
   }, [value, attachedImages, attachedDocs, currentModelSupportsImages, onSteer, onFollowUp, clearAttachments]);
 
-  const promptHistory = props.promptHistory ?? [];
-  const sessionHistoryKey = props.sessionHistoryKey ?? null;
+  const resolvedPromptHistory = promptHistory ?? [];
+  const resolvedSessionHistoryKey = sessionHistoryKey ?? null;
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLTextAreaElement>) => {
       // Arrow up: browse prompt history backward
-      if (e.key === "ArrowUp" && !e.shiftKey && !e.ctrlKey && !e.metaKey && promptHistory.length > 0) {
+      if (e.key === "ArrowUp" && !e.shiftKey && !e.ctrlKey && !e.metaKey && resolvedPromptHistory.length > 0) {
         const ta = textareaRef.current;
         if (!ta) return;
         const cursorPos = ta.selectionStart ?? 0;
         const textBeforeCursor = ta.value.slice(0, cursorPos);
         if (textBeforeCursor.includes("\n")) return;
         e.preventDefault();
-        const result = browsePromptHistoryBackward(sessionHistoryKey, ta.value, promptHistory);
+        const result = browsePromptHistoryBackward(resolvedSessionHistoryKey, ta.value, resolvedPromptHistory);
         if (result !== null) {
           setValue(result);
           requestAnimationFrame(() => {
@@ -692,9 +694,9 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       }
 
       // Arrow down: browse prompt history forward
-      if (e.key === "ArrowDown" && !e.shiftKey && !e.ctrlKey && !e.metaKey && isBrowsingPromptHistory(sessionHistoryKey)) {
+      if (e.key === "ArrowDown" && !e.shiftKey && !e.ctrlKey && !e.metaKey && isBrowsingPromptHistory(resolvedSessionHistoryKey)) {
         e.preventDefault();
-        const result = browsePromptHistoryForward(sessionHistoryKey, promptHistory);
+        const result = browsePromptHistoryForward(resolvedSessionHistoryKey, resolvedPromptHistory);
         if (result) {
           setValue(result.text);
           if (result.returnedToPresent) {
@@ -709,7 +711,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
 
       if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
         e.preventDefault();
-        resetPromptHistoryBrowse(sessionHistoryKey);
+        resetPromptHistoryBrowse(resolvedSessionHistoryKey);
         if (isStreaming && (onSteer || onFollowUp)) {
           sendQueued(onSteer ? "steer" : "followup");
         } else {
@@ -717,7 +719,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         }
       }
     },
-    [isStreaming, onSteer, onFollowUp, sendQueued, handleSend, promptHistory, sessionHistoryKey]
+    [isStreaming, onSteer, onFollowUp, sendQueued, handleSend, resolvedPromptHistory, resolvedSessionHistoryKey]
   );
 
   const handleInput = useCallback(() => {

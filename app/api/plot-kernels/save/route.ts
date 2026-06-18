@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createKernelLiteCore } from "@seqyuan/kernel-lite-core";
+import { createKernelLiteCore, type KernelLiteCoreService } from "@seqyuan/kernel-lite-core";
 import { resolveReplayToken } from "@/lib/replay-token-store";
 
 export const dynamic = "force-dynamic";
@@ -20,10 +20,12 @@ export async function POST(req: Request) {
     const entry = resolveReplayToken(replayToken);
     if (!entry) return NextResponse.json({ error: "Save session expired. Re-render the plot." }, { status: 410 });
 
-    const core = await createKernelLiteCore();
-    if (!core.save) return NextResponse.json({ error: "kernel-lite-core does not support save" }, { status: 501 });
+    const core: KernelLiteCoreService = await createKernelLiteCore();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    if (!(core as any).save) return NextResponse.json({ error: "kernel-lite-core does not support save" }, { status: 501 });
 
-    const result = await core.save({
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const result = await (core as any).save({
       scriptPath: entry.scriptPath,
       outputDir: entry.outputDir,
       language: entry.language,

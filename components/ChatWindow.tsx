@@ -329,6 +329,16 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     [visibleMessages],
   );
 
+  // Wrap handleSend to intercept /plan commands
+  const sendOriginal = handleSend;
+  const handleSendWithGoal = useCallback(async (message: string, images?: AttachedImage[], documents?: AttachedDocument[]) => {
+    if (message.trim() === "/plan" || message.trim().startsWith("/plan ")) {
+      setPlanMode((v) => !v);
+      return;
+    }
+    await sendOriginal(message, images, documents);
+  }, [sendOriginal]);
+
   const chatInputElement = (
     <ChatInput
       ref={chatInputRef}
@@ -383,16 +393,6 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     }
     setPlanTasks(items);
   }, [messages, planMode]);
-
-  // Wrap handleSend to intercept /plan commands
-  const sendOriginal = handleSend;
-  const handleSendWithGoal = useCallback(async (message: string, images?: AttachedImage[], documents?: AttachedDocument[]) => {
-    if (message.trim() === "/plan" || message.trim().startsWith("/plan ")) {
-      setPlanMode((v) => !v);
-      return;
-    }
-    await sendOriginal(message, images, documents);
-  }, [sendOriginal]);
 
   const handleWidgetSendMessage = useCallback((content: string) => {
     if (agentRunning) {

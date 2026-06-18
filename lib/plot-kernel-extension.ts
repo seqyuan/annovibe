@@ -1,6 +1,6 @@
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { createKernelLiteCore, type ExecuteKernelRunResult, type KernelArtifact, type KernelLanguage, type KernelLiteCore } from "@seqyuan/kernel-lite-core";
+import { createKernelLiteCore, type ExecuteKernelRunResult, type KernelArtifact, type KernelLanguage, type KernelLiteCoreService } from "@seqyuan/kernel-lite-core";
 import { readFile, stat } from "fs/promises";
 import { readAnnoVibeSettings } from "./annovibe-settings";
 import { issueReplayToken } from "./replay-token-store";
@@ -50,10 +50,10 @@ const kernelPlotRenderGuidelines = [
   "After a failed render, inspect stderr and rerun only the minimal corrected code.",
 ];
 
-let corePromise: Promise<KernelLiteCore> | null = null;
+let corePromise: Promise<KernelLiteCoreService> | null = null;
 let coreIdleTimeoutMs: number | null = null;
 
-function getCore(): Promise<KernelLiteCore> {
+function getCore(): Promise<KernelLiteCoreService> {
   const idleTimeoutMs = readAnnoVibeSettings().plotIdleTimeoutMs;
   if (corePromise && coreIdleTimeoutMs === idleTimeoutMs) return corePromise;
   const previous = corePromise;
@@ -205,9 +205,12 @@ export function registerAnnoVibePlotKernelExtension(pi: ExtensionAPI): void {
     }),
     async execute(_toolCallId: string, params: { language: KernelLanguage; code: string; title?: string; timeoutMs?: number }, signal: AbortSignal | undefined, _onUpdate: unknown, ctx: ExtensionContext) {
       const core = await getCore();
-      if (!core.render) throw new Error("kernel-lite-core does not support render() — update @seqyuan/kernel-lite-core");
+      // render/save are optional methods in KernelLiteCore interface; cast to access them
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const renderFn = (core as any).render as ((input: Record<string, unknown>) => Promise<Record<string, any>>) | undefined;
+      if (!renderFn) throw new Error("kernel-lite-core does not support render() — update @seqyuan/kernel-lite-core");
 
-      const result = await core.render({
+      const result = await renderFn({
         cwd: ctx.cwd,
         ownerId: ownerIdFromContext(ctx),
         language: params.language,

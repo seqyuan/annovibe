@@ -8,7 +8,6 @@
  */
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { setSessionGoal } from "./session-meta-store";
 
 // ── Types ──────────────────────────────────────────────────────────
 
@@ -144,11 +143,6 @@ export function registerAnnoVibeGoalModeExtension(pi: ExtensionAPI): void {
 
   function persist(): void {
     pi.appendEntry("goal-mode", goal ? { ...goal } : null);
-    // Also write to session-meta-store for frontend access
-    const sessionId = pi.getState?.()?.sessionId as string;
-    if (sessionId) {
-      setSessionGoal(sessionId, goal ? { ...goal } : undefined).catch(() => {});
-    }
   }
 
   // Register the goal tool
@@ -167,22 +161,22 @@ export function registerAnnoVibeGoalModeExtension(pi: ExtensionAPI): void {
       objective: Type.Optional(Type.String({ description: "goal objective (required for create)" })),
       token_budget: Type.Optional(Type.Number({ description: "token budget limit (optional)" })),
     }),
-    execute: async (_toolCallId, params, _signal) => {
+    execute: async (_toolCallId, params, _signal, _onUpdate) => {
       const op = params.op as string;
       const objective = (params.objective as string)?.trim();
       const tokenBudget = params.token_budget as number | undefined;
 
       switch (op) {
         case "create": {
-          if (!objective) return { content: [{ type: "text", text: "Error: objective is required for goal create." }] };
+          if (!objective) return { content: [{ type: "text" as const, text: "Error: objective is required for goal create." }], details: null };
           if (goal && goal.status !== "dropped" && goal.status !== "complete") {
-            return { content: [{ type: "text", text: "Error: a goal is already active. Complete or drop it first." }] };
+            return { content: [{ type: "text" as const, text: "Error: a goal is already active. Complete or drop it first." }], details: null };
           }
           const n = now();
           goal = {
             id: `goal-${n}`,
             objective,
-            status: "active",
+            status: "active" as const,
             tokenBudget: tokenBudget && tokenBudget > 0 ? tokenBudget : undefined,
             tokensUsed: 0,
             timeUsedSeconds: 0,
@@ -193,53 +187,53 @@ export function registerAnnoVibeGoalModeExtension(pi: ExtensionAPI): void {
           turnBaseline = getCurrentUsage();
           persist();
           const budgetInfo = goal.tokenBudget ? ` | budget: ${formatTokens(goal.tokenBudget)} tokens` : "";
-          return { content: [{ type: "text", text: `Goal set: "${objective}"${budgetInfo}` }] };
+          return { content: [{ type: "text" as const, text: `Goal set: "${objective}"${budgetInfo}` }], details: { ...goal } };
         }
 
         case "get": {
-          if (!goal) return { content: [{ type: "text", text: "No active goal." }] };
+          if (!goal) return { content: [{ type: "text" as const, text: "No active goal." }], details: null };
           flushUsage();
           const elapsed = Math.floor((now() - goal.createdAt) / 1000);
           goal.timeUsedSeconds = Math.max(goal.timeUsedSeconds, elapsed);
           const budgetInfo = goal.tokenBudget
             ? ` | ${formatTokens(goal.tokensUsed)} / ${formatTokens(goal.tokenBudget)} tokens`
             : ` | ${formatTokens(goal.tokensUsed)} tokens`;
-          return { content: [{ type: "text", text: `Goal: "${goal.objective}"\nStatus: ${goal.status}${budgetInfo}\nTime: ${formatDuration(goal.timeUsedSeconds)}` }] };
+          return { content: [{ type: "text" as const, text: `Goal: "${goal.objective}"\nStatus: ${goal.status}${budgetInfo}\nTime: ${formatDuration(goal.timeUsedSeconds)}` }], details: { ...goal } };
         }
 
         case "complete": {
-          if (!goal) return { content: [{ type: "text", text: "No active goal to complete." }] };
+          if (!goal) return { content: [{ type: "text" as const, text: "No active goal to complete." }], details: null };
           flushUsage();
-          goal.status = "complete";
+          goal.status = "complete" as const;
           goal.updatedAt = now();
           accountingActive = false;
           const report = completionReport(goal);
           persist();
-          return { content: [{ type: "text", text: `Goal completed: "${goal.objective}"${report ? `\n${report}` : ""}` }] };
+          return { content: [{ type: "text" as const, text: `Goal completed: "${goal.objective}"${report ? `\n${report}` : ""}` }], details: { ...goal } };
         }
 
         case "drop": {
-          if (!goal) return { content: [{ type: "text", text: "No active goal to drop." }] };
-          goal.status = "dropped";
+          if (!goal) return { content: [{ type: "text" as const, text: "No active goal to drop." }], details: null };
+          goal.status = "dropped" as const;
           goal.updatedAt = now();
           accountingActive = false;
           persist();
-          return { content: [{ type: "text", text: `Goal dropped: "${goal.objective}"` }] };
+          return { content: [{ type: "text" as const, text: `Goal dropped: "${goal.objective}"` }], details: { ...goal } };
         }
 
         case "resume": {
-          if (!goal) return { content: [{ type: "text", text: "No goal to resume." }] };
-          if (goal.status === "complete") return { content: [{ type: "text", text: "Cannot resume a completed goal." }] };
-          goal.status = "active";
+          if (!goal) return { content: [{ type: "text" as const, text: "No goal to resume." }], details: null };
+          if (goal.status === "complete") return { content: [{ type: "text" as const, text: "Cannot resume a completed goal." }], details: null };
+          goal.status = "active" as const;
           goal.updatedAt = now();
           accountingActive = true;
           turnBaseline = getCurrentUsage();
           persist();
-          return { content: [{ type: "text", text: `Goal resumed: "${goal.objective}"` }] };
+          return { content: [{ type: "text" as const, text: `Goal resumed: "${goal.objective}"` }], details: { ...goal } };
         }
 
         default:
-          return { content: [{ type: "text", text: `Unknown goal operation: ${op}` }] };
+          return { content: [{ type: "text" as const, text: `Unknown goal operation: ${op}` }], details: null };
       }
     },
   }));

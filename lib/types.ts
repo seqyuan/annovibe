@@ -194,7 +194,7 @@ export interface SessionInfo {
     goal?: {
       id: string;
       objective: string;
-      status: string;
+      status: "active" | "paused" | "budget-limited" | "complete" | "dropped";
       tokenBudget?: number;
       tokensUsed: number;
       timeUsedSeconds: number;
