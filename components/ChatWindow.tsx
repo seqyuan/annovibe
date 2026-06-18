@@ -160,7 +160,6 @@ function VersionBadge({ status }: { status: VersionStatus | null }) {
 export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked, modelsRefreshKey, chatInputRef, onBranchDataChange, onSystemPromptChange, onSessionStatsChange, onContextUsageChange, onToolPresetActive, generativeUI }: Props) {
   // Streaming status tracking
   const [runStartedAt, setRunStartedAt] = useState<number | null>(null);
-  const [reconnectCount, setReconnectCount] = useState(0);
 
   // Plan mode state
   const [planMode, setPlanMode] = useState(false);
@@ -195,7 +194,6 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     handleAgentEventRef.current = (event) => {
       if (event.type === "agent_start") {
         setRunStartedAt(Date.now());
-        setReconnectCount(0);
       }
       if (event.type === "agent_end") {
         setRunStartedAt(null);
@@ -617,8 +615,6 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
               <StreamingStatusBar
                 agentPhase={agentPhase}
                 startedAt={runStartedAt}
-                hasContent={!!(streamState.streamingMessage)}
-                reconnectCount={reconnectCount}
               />
             )}
 
