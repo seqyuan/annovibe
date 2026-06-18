@@ -78,6 +78,10 @@ function generatePairingCode(): string {
   return code;
 }
 
+export function regeneratePairingCode(): string {
+  return generatePairingCode();
+}
+
 export function readProjectImConfig(cwd: string): ProjectImConfig | null {
   const configPath = getProjectImConfigPath(cwd);
   try {
@@ -143,6 +147,14 @@ export function readGatewayState(): ImGatewayState | null {
 
 export function writeGatewayState(state: ImGatewayState): void {
   writeFileSync(getGatewayStatePath(), JSON.stringify(state, null, 2));
+}
+
+export function ensureImGatewayToken(): string {
+  const state = readGatewayState();
+  if (state?.token?.trim()) return state.token.trim();
+  const token = createHash("sha256").update(Date.now().toString() + Math.random().toString()).digest("hex").slice(0, 32);
+  writeGatewayState({ ...(state ?? {}), token, startedAt: state?.startedAt, pid: state?.pid });
+  return token;
 }
 
 export function listProjectImConfigs(): ProjectImPublicConfig[] {

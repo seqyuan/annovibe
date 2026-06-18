@@ -37,6 +37,7 @@ const stateFile = path.join(agentDir, "annovibe.json");
 const legacyStateFile = path.join(agentDir, "pidex.json");
 const logFile = path.join(agentDir, "annovibe.log");
 const legacyLogFile = path.join(agentDir, "pidex.log");
+const imGatewayLogFile = path.join(agentDir, "annovibe-im-gateway.log");
 const STOP_TERM_TIMEOUT_MS = 6000;
 const STOP_KILL_TIMEOUT_MS = 2000;
 const PROCESS_TITLE = "annovibe";
@@ -487,6 +488,8 @@ function renderState(state, json = false) {
     restartStartedAt: state?.restartStartedAt ?? null,
     logFile,
     stateFile,
+    imGatewayPid: state?.imGatewayPid && isPidAlive(state.imGatewayPid) ? state.imGatewayPid : null,
+    imGatewayLogFile: state?.imGatewayLogFile ?? imGatewayLogFile,
   };
   if (json) return JSON.stringify(payload, null, 2);
   if (payload.status === "stopped") {
@@ -508,6 +511,7 @@ function renderState(state, json = false) {
       `restart: pending${payload.installedVersion ? ` for v${payload.installedVersion}` : ""}`,
     ] : []),
     `log: ${payload.logFile}`,
+    ...(payload.imGatewayPid ? [`im-gateway pid: ${payload.imGatewayPid}`, `im-gateway log: ${payload.imGatewayLogFile}`] : ["im-gateway: not started"]),
   ].join("\n");
 }
 
@@ -563,6 +567,21 @@ async function stopManagedServer(quiet = false) {
     stopped = portStop.stopped && stopped;
   }
 
+  // Stop orphaned IM gateway (in case supervisor died but gateway lived on)
+  let imGatewayStopped = true;
+  try {
+    const imStatePath = path.join(agentDir, "im", "gateway.json");
+    if (fs.existsSync(imStatePath)) {
+      const imState = JSON.parse(fs.readFileSync(imStatePath, "utf8"));
+      if (imState?.pid && isPidAlive(imState.pid)) {
+        imGatewayStopped = await terminatePid(imState.pid);
+        if (!quiet) console.log(`annovibe stop: stopped im-gateway pid ${imState.pid}`);
+      }
+    }
+  } catch {
+    // ignore errors reading IM gateway state
+  }
+
   if (stopped) {
     removeState();
     if (!quiet) {
@@ -572,6 +591,7 @@ async function stopManagedServer(quiet = false) {
         console.log("annovibe stop: state was stale; cleaned up");
       }
     }
+    if (!imGatewayStopped) return 1;
     return 0;
   }
   if (!quiet) console.error(`annovibe stop: failed to stop annovibe process${verifiedCount === 1 ? "" : "es"}`);
@@ -671,9 +691,10 @@ Usage:
   annovibe [options]
   annovibe start          Start annovibe in background
   annovibe restart        Stop then start annovibe in background
-  annovibe stop           Stop background annovibe
+  annovibe stop           Stop background annovibe and im-gateway (and orphaned processes)
   annovibe status [--json] Show background server status
   annovibe logs [-f]      Show background server logs
+  annovibe im-gateway     Run WeCom IM sidecar standalone (auto-started by annovibe start)
   annovibe passwd          Change password (or set if none)
   annovibe passwd --reset   Remove password (disable auth)
   annovibe update          Update to the latest version
@@ -740,6 +761,20 @@ if (firstPos === "restart") {
   }).catch((error) => {
     console.error(`annovibe restart: ${error instanceof Error ? error.message : String(error)}`);
     process.exit(1);
+  });
+  return;
+}
+
+if (firstPos === "im-gateway") {
+  console.error("Note: im-gateway is auto-started by annovibe start. Use this command only for standalone debugging.");
+  const gatewayScript = path.join(__dirname, "annovibe-im-gateway.js");
+  const child = spawn(process.execPath, [gatewayScript, ...positionals.slice(1)], {
+    stdio: "inherit",
+    env: process.env,
+  });
+  child.on("exit", (code, signal) => {
+    if (signal) process.exit(1);
+    process.exit(code ?? 0);
   });
   return;
 }
@@ -1055,6 +1090,27 @@ async function runServerProcess() {
   });
   let restarting = false;
 
+  // Spawn IM gateway as a child of the supervisor
+  const gatewayScript = path.join(__dirname, "annovibe-im-gateway.js");
+  let imGatewayChild = null;
+  if (fs.existsSync(gatewayScript)) {
+    const gwFd = fs.openSync(imGatewayLogFile, "a");
+    imGatewayChild = spawn(process.execPath, [gatewayScript], {
+      cwd: pkgDir,
+      stdio: ["ignore", gwFd, gwFd],
+      env: {
+        ...process.env,
+        ANNOVIBE_SUPERVISOR_PID: String(process.pid),
+        ANNOVIBE_IM_GATEWAY_MANAGED: "1",
+      },
+    });
+    fs.closeSync(gwFd);
+    imGatewayChild.on("exit", (code, signal) => {
+      const reason = signal ? `signal ${signal}` : `code ${code ?? "null"}`;
+      console.error(`annovibe: im-gateway exited with ${reason}`);
+    });
+  }
+
   const writeCurrentState = (patch = {}) => {
     const current = readState() ?? {};
     writeState({
@@ -1063,6 +1119,8 @@ async function runServerProcess() {
       command: getServerCommand(),
       supervisorPid: process.pid,
       nextPid: child.pid ?? null,
+      imGatewayPid: imGatewayChild?.pid ?? null,
+      imGatewayLogFile,
       port: String(port),
       hostname,
       url,
@@ -1097,6 +1155,7 @@ async function runServerProcess() {
   const shutdown = async () => {
     stopAutoRestartWatcher();
     await terminatePid(child.pid);
+    if (imGatewayChild?.pid) await terminatePid(imGatewayChild.pid);
     if (!restarting) removeState();
     process.exit(0);
   };

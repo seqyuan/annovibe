@@ -21,18 +21,18 @@ export async function POST(request: NextRequest) {
 
   const sessionInfo = readProjectImSession(cwd);
   if (!sessionInfo?.sessionId) {
-    return NextResponse.json({ ok: false, reply: "No active session" });
+    return NextResponse.json({ ok: false, cancelled: false, reply: "No active session" });
   }
 
   const session = getRpcSession(sessionInfo.sessionId);
   if (!session?.isAlive() || !session.isBusy()) {
-    return NextResponse.json({ ok: false, reply: "No running turn to cancel" });
+    return NextResponse.json({ ok: false, cancelled: false, reply: "No running turn to cancel" });
   }
 
   try {
     await session.send({ type: "abort" });
-    return NextResponse.json({ ok: true, reply: "Cancelled" });
+    return NextResponse.json({ ok: true, cancelled: true, reply: "已取消当前任务。" });
   } catch (error) {
-    return NextResponse.json({ ok: false, reply: error instanceof Error ? error.message : String(error) });
+    return NextResponse.json({ ok: false, cancelled: false, reply: error instanceof Error ? error.message : String(error) });
   }
 }

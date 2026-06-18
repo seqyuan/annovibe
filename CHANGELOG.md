@@ -1,6 +1,20 @@
 # Changelog
 
-## 0.8.44 - 2026-06-11
+## 0.8.54 - 2026-06-18
+
+### Added
+
+- **IM Gateway lifecycle**: `annovibe` 启动时自动附带启动 `annovibe-im-gateway`，`annovibe stop` 一并停止。gateway 从状态文件读取端口，不再硬编码。
+- **ProjectImPanel 升级**: 新增 Gateway 运行状态指示灯（绿/黄/红）、启动命令与 token 显示、重新生成配对码、绑定群聊 ID。
+- **IM 流式推送**: Gateway 消费 SSE delta/status 事件，WeCom 用户看到实时打字效果而非静态等待。
+- **IM Cancel 命令**: 网关优先拦截"取消/停止/cancel"等命令，直接调用 `/api/im/cancel` 秒级终止任务。
+- **IM 回复文本清理**: 剥离 `show-widget` 代码块和多余空行，避免 WeCom 显示混乱。
+- `CopyButton` 组件、`lib/im/cancel-commands.ts`、`lib/im/reply-clean.ts`、`lib/im/gateway-status.ts`。
+
+### Fixed
+
+- 修复 Group 消息过滤逻辑：之前无论 `requireMentionInGroup` 配置如何都会静默忽略未 @bot 的群消息。
+- TypeScript 类型错误（ChatInput/ChatWindow/goal-mode-extension/plan-mode-extension 等 9 处），阻塞了 v0.8.42 ~ v0.8.52 的 npm 发布。
 
 ### Fixed
 

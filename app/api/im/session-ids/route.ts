@@ -1,8 +1,9 @@
 /**
- * GET /api/im/session-ids — Get session IDs for all IM-enabled projects.
+ * GET/DELETE /api/im/session-ids — Get or reset session IDs for IM-enabled projects.
  */
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { listProjectImConfigs, readProjectImSession } from "@/lib/im/config";
+import { resetProjectImSession } from "@/lib/im/session";
 
 export const dynamic = "force-dynamic";
 
@@ -17,4 +18,18 @@ export async function GET() {
     };
   });
   return NextResponse.json({ sessions });
+}
+
+export async function DELETE(req: NextRequest) {
+  const cwd = req.nextUrl.searchParams.get("cwd")?.trim();
+  if (!cwd) {
+    return NextResponse.json({ error: "Missing cwd" }, { status: 400 });
+  }
+
+  const result = await resetProjectImSession(cwd);
+  return NextResponse.json({
+    ok: true,
+    cleared: result.cleared,
+    previousSessionId: result.previousSessionId,
+  });
 }
