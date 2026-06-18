@@ -1,6 +1,13 @@
 # Changelog
 
-## 0.8.54 - 2026-06-18
+## 0.8.55 - 2026-06-18
+
+### Changed
+
+- **Projects 面板重构**: 移除 Archive 功能，简化项目管理。
+- **WeCom IM 配置内嵌**: 删除独立的 Settings "WeCom IM" Tab，改为每个项目行内展开（Projects 面板中 "WeCom IM ▸" 按钮），与 annodex 对齐。
+- **侧边栏项目列表对齐 annodex**: 仅显示已 pin 的项目 + 当前活跃项目，未 pin 项目通过顶部切换器访问。
+- 新增 Remove 按钮（永久删除项目条目和 IM 配置，chat sessions 保留在磁盘）。
 
 ### Added
 

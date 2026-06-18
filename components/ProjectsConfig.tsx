@@ -2,8 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ProjectInfo } from "@/lib/types";
-import { ProjectFolderPicker } from "./ProjectFolderPicker";
-
+import { ProjectImPanel } from "./ProjectImPanel";
 interface ProjectsConfigProps {
   activeCwd: string | null;
   onSelectProject?: (cwd: string, options?: { closeDialog?: boolean }) => void;
@@ -46,9 +45,9 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
   const [busy, setBusy] = useState<string | null>(null);
   const [editingCwd, setEditingCwd] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
-  const [archivedOpen, setArchivedOpen] = useState(true);
   const [draggedProjectCwd, setDraggedProjectCwd] = useState<string | null>(null);
   const [dropTargetCwd, setDropTargetCwd] = useState<string | null>(null);
+  const [expandedImCwds, setExpandedImCwds] = useState<Set<string>>(new Set());
   const inputRef = useRef<HTMLInputElement>(null);
 
   const loadProjects = useCallback(async () => {
@@ -71,23 +70,17 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
   }, [loadProjects]);
 
   const totals = useMemo(() => ({
-    projects: projects.filter((project) => !project.hidden).length,
-    archived: projects.filter((project) => project.hidden).length,
+    projects: projects.length,
     chats: projects.reduce((sum, project) => sum + project.chatCount, 0),
   }), [projects]);
 
   const orderStatus = useMemo(() => ({
-    pinnedCount: projects.filter((project) => !project.hidden && project.pinned === true).length,
-    hasManualOrder: projects.some((project) => !project.hidden && typeof project.sortOrder === "number"),
+    pinnedCount: projects.filter((project) => project.pinned === true).length,
+    hasManualOrder: projects.some((project) => typeof project.sortOrder === "number"),
   }), [projects]);
 
   const visibleProjects = useMemo(
-    () => projects.filter((project) => !project.hidden),
-    [projects],
-  );
-
-  const archivedProjects = useMemo(
-    () => projects.filter((project) => project.hidden),
+    () => projects,
     [projects],
   );
 
@@ -114,117 +107,6 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
       setBusy(null);
     }
   }, [loadProjects, onProjectsChanged, onSelectProject, pathValue]);
-
-  const addSelectedProject = useCallback(async (cwd: string) => {
-    setBusy("add");
-    setError(null);
-    try {
-      const res = await fetch("/api/projects", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cwd }),
-      });
-      const data = await res.json() as { error?: string };
-      if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
-      setPathValue("");
-      setFolderPickerOpen(false);
-      onProjectsChanged?.();
-      onSelectProject?.(cwd);
-      void loadProjects();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(null);
-    }
-  }, [loadProjects, onProjectsChanged, onSelectProject]);
-
-  const saveRename = useCallback(async (cwd: string) => {
-    setBusy(`rename:${cwd}`);
-    setError(null);
-    try {
-      const res = await fetch("/api/projects", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cwd, name: renameValue }),
-      });
-      const data = await res.json() as { error?: string };
-      if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
-      setEditingCwd(null);
-      setRenameValue("");
-      onProjectsChanged?.();
-      await loadProjects();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-      void loadProjects();
-    } finally {
-      setBusy(null);
-    }
-  }, [loadProjects, onProjectsChanged, renameValue]);
-
-  const archiveProject = useCallback(async (project: ProjectInfo) => {
-    const cwd = project.cwd;
-    const isCurrentProject = cwd === activeCwd;
-    const fallbackProject = isCurrentProject
-      ? visibleProjects.find((candidate) => candidate.cwd !== cwd) ?? null
-      : null;
-
-    setError(null);
-    if (isCurrentProject && !fallbackProject) {
-      setError("Restore or add another active project before archiving the current project.");
-      return;
-    }
-
-    if (isCurrentProject && fallbackProject && typeof window !== "undefined") {
-      const confirmed = window.confirm(
-        `Archive the current project "${project.displayName}" and switch to "${fallbackProject.displayName}"?`,
-      );
-      if (!confirmed) return;
-    }
-
-    setBusy(`archive:${cwd}`);
-    setError(null);
-    try {
-      const res = await fetch("/api/projects", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cwd, hidden: true }),
-      });
-      const data = await res.json() as { error?: string };
-      if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
-      if (isCurrentProject && fallbackProject && onSelectProject) {
-        onSelectProject(fallbackProject.cwd, { closeDialog: false });
-      } else {
-        onProjectsChanged?.();
-      }
-      await loadProjects();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-      void loadProjects();
-    } finally {
-      setBusy(null);
-    }
-  }, [activeCwd, loadProjects, onProjectsChanged, onSelectProject, visibleProjects]);
-
-  const restoreProject = useCallback(async (cwd: string) => {
-    setBusy(`restore:${cwd}`);
-    setError(null);
-    try {
-      const res = await fetch("/api/projects", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cwd, hidden: false }),
-      });
-      const data = await res.json() as { error?: string };
-      if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
-      onProjectsChanged?.();
-      await loadProjects();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-      void loadProjects();
-    } finally {
-      setBusy(null);
-    }
-  }, [loadProjects, onProjectsChanged]);
 
   const togglePinned = useCallback(async (cwd: string, pinned: boolean) => {
     setBusy(`pin:${cwd}`);
@@ -287,6 +169,87 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
     window.setTimeout(() => inputRef.current?.select(), 0);
   }, []);
 
+  const addSelectedProject = useCallback(async (cwd: string) => {
+    setBusy("add");
+    setError(null);
+    try {
+      const res = await fetch("/api/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cwd }),
+      });
+      const data = await res.json() as { error?: string };
+      if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
+      setPathValue("");
+      setFolderPickerOpen(false);
+      onProjectsChanged?.();
+      onSelectProject?.(cwd);
+      void loadProjects();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
+    }
+  }, [loadProjects, onProjectsChanged, onSelectProject]);
+
+  const saveRename = useCallback(async (cwd: string) => {
+    setBusy(`rename:${cwd}`);
+    setError(null);
+    try {
+      const res = await fetch("/api/projects", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cwd, name: renameValue }),
+      });
+      const data = await res.json() as { error?: string };
+      if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
+      setEditingCwd(null);
+      setRenameValue("");
+      onProjectsChanged?.();
+      await loadProjects();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      void loadProjects();
+    } finally {
+      setBusy(null);
+    }
+  }, [loadProjects, onProjectsChanged, renameValue]);
+
+  const removeProject = useCallback(async (cwd: string) => {
+    const project = projects.find((p) => p.cwd === cwd);
+    const label = project?.displayName ?? shortenPath(cwd);
+    if (typeof window !== "undefined" && !window.confirm(`Permanently remove project "${label}"?\n\nThis deletes the project entry and IM config. Chat sessions are preserved on disk.`)) {
+      return;
+    }
+    setBusy(`remove:${cwd}`);
+    setError(null);
+    try {
+      const res = await fetch("/api/projects", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cwd }),
+      });
+      const data = await res.json() as { error?: string };
+      if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
+      onProjectsChanged?.();
+      await loadProjects();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      void loadProjects();
+    } finally {
+      setBusy(null);
+    }
+  }, [loadProjects, onProjectsChanged, projects]);
+
+  const toggleImExpanded = useCallback((cwd: string) => {
+    setExpandedImCwds((prev) => {
+      const next = new Set(prev);
+      if (next.has(cwd)) next.delete(cwd);
+      else next.add(cwd);
+      return next;
+    });
+  }, []);
+
   return (
     <div style={{ height: "100%", overflowY: "auto", padding: 20 }}>
       <div style={{ maxWidth: 900, display: "flex", flexDirection: "column", gap: 14 }}>
@@ -294,7 +257,7 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
           <div>
             <div style={{ fontSize: 15, fontWeight: 750, color: "var(--text)" }}>Projects</div>
             <div style={{ marginTop: 4, fontSize: 12, color: "var(--text-muted)" }}>
-              {totals.projects} active / {totals.archived} archived / {totals.chats} chats
+              {totals.projects} projects / {totals.chats} chats
             </div>
           </div>
           <button
@@ -307,37 +270,14 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
         </div>
 
         <div style={{ border: "1px solid var(--border)", borderRadius: 8, background: "var(--bg-panel)", padding: 12 }}>
-          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-            <input
-              value={pathValue}
-              onChange={(event) => setPathValue(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") void addProject();
-              }}
-              placeholder="/path/to/project"
-              style={{ flex: 1, minWidth: 0, height: 32, padding: "0 10px", border: "1px solid var(--border)", borderRadius: 6, background: "var(--bg)", color: "var(--text)", fontFamily: "var(--font-mono)", fontSize: 12, outline: "none" }}
-            />
-            <button
-              type="button"
-              onClick={() => setFolderPickerOpen(true)}
-              style={{ height: 32, padding: "0 12px", border: "1px solid var(--border)", borderRadius: 6, background: "var(--bg)", color: "var(--text-muted)", cursor: "pointer", fontSize: 12 }}
-            >
-              Browse
-            </button>
-            <button
-              type="button"
-              disabled={!pathValue.trim() || busy === "add"}
-              onClick={() => void addProject()}
-              style={{ height: 32, padding: "0 12px", border: "none", borderRadius: 6, background: pathValue.trim() ? "var(--accent)" : "var(--bg-hover)", color: pathValue.trim() ? "#fff" : "var(--text-dim)", cursor: pathValue.trim() ? "pointer" : "default", fontSize: 12, fontWeight: 650 }}
-            >
-              Add
-            </button>
+          <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+            项目由 worker 节点配置文件定义，此处只读展示。
           </div>
         </div>
 
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "10px 12px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--bg-panel)" }}>
           <div style={{ minWidth: 0, fontSize: 12, color: "var(--text-muted)", lineHeight: 1.5 }}>
-            Active projects sort by pinned, manual drag order, then project name. Archived projects stay out of the sidebar until restored.
+            Pinned projects appear in the sidebar. Drag to reorder. Unpinned projects are accessible from the project switcher at the top.
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
             <span style={{ padding: "2px 7px", borderRadius: 999, background: "var(--bg)", color: "var(--text-dim)", fontSize: 11 }}>
@@ -366,25 +306,24 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
             visibleProjects.map((project) => {
               const active = project.cwd === activeCwd;
               const editing = editingCwd === project.cwd;
+              const imExpanded = expandedImCwds.has(project.cwd);
               const last = projectLastAccessed(project);
               return (
-                <div
-                  key={project.cwd}
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "minmax(0, 1fr) auto",
-                    gap: 12,
-                    alignItems: "center",
-                    padding: "12px 14px",
-                    borderBottom: "1px solid var(--border)",
-                    borderTop: dropTargetCwd === project.cwd ? "2px solid var(--accent)" : "2px solid transparent",
-                    background: active ? "var(--bg-selected)" : "var(--bg)",
-                    opacity: draggedProjectCwd === project.cwd ? 0.55 : 1,
-                  }}
-                  onDragOver={(event) => {
-                    if (!draggedProjectCwd || draggedProjectCwd === project.cwd || busy === "reorder") return;
-                    event.preventDefault();
-                    event.dataTransfer.dropEffect = "move";
+                <div key={project.cwd} style={{ borderBottom: "1px solid var(--border)", background: active ? "var(--bg-selected)" : "var(--bg)" }}>
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "minmax(0, 1fr) auto",
+                      gap: 12,
+                      alignItems: "center",
+                      padding: "12px 14px",
+                      borderTop: dropTargetCwd === project.cwd ? "2px solid var(--accent)" : "2px solid transparent",
+                      opacity: draggedProjectCwd === project.cwd ? 0.55 : 1,
+                    }}
+                    onDragOver={(event) => {
+                      if (!draggedProjectCwd || draggedProjectCwd === project.cwd || busy === "reorder") return;
+                      event.preventDefault();
+                      event.dataTransfer.dropEffect = "move";
                     setDropTargetCwd(project.cwd);
                   }}
                   onDragLeave={() => {
@@ -470,15 +409,48 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
                             <path d="M5 2.5h6l-1.8 4v3.2l1.3 2.3H5.5l1.3-2.3V6.5L5 2.5Z" />
                           </svg>
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleImExpanded(project.cwd)}
+                          aria-expanded={imExpanded}
+                          style={{
+                            height: 28,
+                            padding: "0 9px",
+                            border: "1px solid var(--border)",
+                            borderRadius: 6,
+                            background: imExpanded ? "var(--bg-selected)" : "var(--bg-panel)",
+                            color: imExpanded ? "var(--accent)" : "var(--text-muted)",
+                            cursor: "pointer",
+                            fontSize: 12,
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 4,
+                          }}
+                        >
+                          <svg
+                            width="10"
+                            height="10"
+                            viewBox="0 0 10 10"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.8"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            style={{ transform: imExpanded ? "rotate(90deg)" : "none", transition: "transform 0.15s", flexShrink: 0 }}
+                          >
+                            <polyline points="3 2 7 5 3 8" />
+                          </svg>
+                          WeCom IM
+                        </button>
                         <button type="button" onClick={() => beginRename(project)} style={{ height: 28, padding: "0 9px", border: "1px solid var(--border)", borderRadius: 6, background: "var(--bg-panel)", color: "var(--text-muted)", cursor: "pointer", fontSize: 12 }}>Rename</button>
                         <button
                           type="button"
-                          disabled={busy === `archive:${project.cwd}`}
-                          onClick={() => void archiveProject(project)}
-                          title={active && visibleProjects.length <= 1 ? "Add or restore another project before archiving the current project" : undefined}
+                          disabled={busy === `remove:${project.cwd}`}
+                          onClick={() => void removeProject(project.cwd)}
+                          title="Permanently remove this project entry and IM config (chat sessions are preserved on disk)"
                           style={{ height: 28, padding: "0 9px", border: "1px solid rgba(248,113,113,0.35)", borderRadius: 6, background: "transparent", color: "#f87171", cursor: "pointer", fontSize: 12 }}
                         >
-                          {active ? "Archive Current" : "Archive"}
+                          Remove
                         </button>
                         <div
                           role="button"
@@ -523,91 +495,17 @@ export function ProjectsConfig({ activeCwd, onSelectProject, onProjectsChanged }
                     )}
                   </div>
                 </div>
+                  {imExpanded && (
+                    <div style={{ padding: "0 14px 14px", borderTop: "1px solid var(--border)", background: "var(--bg-panel)" }}>
+                      <ProjectImPanel cwd={project.cwd} embedded />
+                    </div>
+                  )}
+                </div>
               );
             })
           )}
         </div>
-
-        {archivedProjects.length > 0 && (
-          <div style={{ border: "1px solid var(--border)", borderRadius: 8, overflow: "hidden", background: "var(--bg-panel)" }}>
-            <button
-              type="button"
-              onClick={() => setArchivedOpen((open) => !open)}
-              aria-expanded={archivedOpen}
-              style={{
-                width: "100%",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 12,
-                padding: "10px 12px",
-                border: "none",
-                borderBottom: archivedOpen ? "1px solid var(--border)" : "none",
-                background: "transparent",
-                color: "var(--text)",
-                cursor: "pointer",
-                fontSize: 12,
-                fontWeight: 650,
-              }}
-            >
-              <span style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                <svg
-                  width="10"
-                  height="10"
-                  viewBox="0 0 10 10"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  style={{ flexShrink: 0, transform: archivedOpen ? "rotate(90deg)" : "rotate(0deg)", transition: "transform 0.15s ease" }}
-                  aria-hidden="true"
-                >
-                  <path d="M3 2l3 3-3 3" />
-                </svg>
-                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>Archived Projects</span>
-              </span>
-              <span style={{ flexShrink: 0, padding: "2px 7px", borderRadius: 999, background: "var(--bg)", color: "var(--text-dim)", fontSize: 11 }}>
-                {archivedProjects.length}
-              </span>
-            </button>
-            {archivedOpen && archivedProjects.map((project) => {
-              const last = projectLastAccessed(project);
-              return (
-                <div key={project.cwd} style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 12, alignItems: "center", padding: "12px 14px", borderBottom: "1px solid var(--border)" }}>
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ color: "var(--text)", fontSize: 13, fontWeight: 650, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {project.displayName}
-                    </div>
-                    <div style={{ marginTop: 4, color: "var(--text-dim)", fontSize: 11, fontFamily: "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={project.cwd}>
-                      {shortenPath(project.cwd)}
-                    </div>
-                    <div style={{ marginTop: 5, color: "var(--text-muted)", fontSize: 11 }}>
-                      {project.chatCount} chats / last {formatRelativeTime(last)}
-                    </div>
-                  </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                    <button
-                      type="button"
-                      disabled={busy === `restore:${project.cwd}`}
-                      onClick={() => void restoreProject(project.cwd)}
-                      style={{ height: 28, padding: "0 9px", border: "1px solid var(--border)", borderRadius: 6, background: "var(--bg)", color: "var(--text-muted)", cursor: "pointer", fontSize: 12 }}
-                    >
-                      Restore
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
       </div>
-      <ProjectFolderPicker
-        open={folderPickerOpen}
-        initialPath={activeCwd}
-        onClose={() => setFolderPickerOpen(false)}
-        onSelect={(path) => void addSelectedProject(path)}
-      />
     </div>
   );
 }

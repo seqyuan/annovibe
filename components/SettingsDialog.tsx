@@ -5,9 +5,8 @@ import { ModelsConfig } from "./ModelsConfig";
 import { SkillsConfig } from "./SkillsConfig";
 import { PlotKernelsConfig } from "./PlotKernelsConfig";
 import { ProjectsConfig } from "./ProjectsConfig";
-import { ProjectImPanel } from "./ProjectImPanel";
 
-export type SettingsTab = "projects" | "models" | "skills" | "generative-ui" | "workbench-runtime" | "wecom-im";
+export type SettingsTab = "projects" | "models" | "skills" | "generative-ui" | "workbench-runtime";
 
 interface SettingsDialogProps {
   cwd: string | null;
@@ -119,15 +118,6 @@ function tabIcon(id: SettingsTab) {
       </svg>
     );
   }
-  if (id === "wecom-im") {
-    return (
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-        <line x1="12" y1="9" x2="12" y2="13" />
-        <line x1="10" y1="11" x2="14" y2="11" />
-      </svg>
-    );
-  }
   return (
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <path d="M3 3v18h18" />
@@ -167,7 +157,6 @@ export function SettingsDialog({
     { id: "skills", label: "Skills", description: cwd ? "Project and global skills" : "Select a project first", disabled: !cwd, icon: tabIcon("skills") },
     { id: "generative-ui", label: "Generative UI", description: generativeUI ? "Enabled" : "Disabled", icon: tabIcon("generative-ui") },
     { id: "workbench-runtime", label: "Workbench Runtime", description: cwd ? "Python / R runtime lifecycle" : "Global runtime lifecycle", icon: tabIcon("workbench-runtime") },
-    { id: "wecom-im", label: "WeCom IM", description: cwd ? "Enterprise WeChat bot" : "Select a project first", disabled: !cwd, icon: tabIcon("wecom-im") },
   ];
 
   const activeItem = tabs.find((tab) => tab.id === activeTab) ?? tabs[0];
@@ -293,7 +282,6 @@ export function SettingsDialog({
               </div>
             )}
             {activeTab === "workbench-runtime" && <PlotKernelsConfig cwd={cwd} />}
-            {activeTab === "wecom-im" && cwd && <ProjectImPanel cwd={cwd} />}
           </div>
         </div>
       </div>

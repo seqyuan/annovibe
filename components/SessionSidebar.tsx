@@ -524,17 +524,19 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
       sessionsByCwd.get(cwd)!.push(session);
     }
 
-    return sortedProjects.map((project) => {
-      const sessions = [...(sessionsByCwd.get(project.cwd) ?? [])]
-        .sort((a, b) => b.modified.localeCompare(a.modified));
-      return {
-        project,
-        cwd: project.cwd,
-        displayName: project.displayName || projectNameFromCwd(project.cwd, homeDir),
-        sessions,
-        lastAccessed: projectLastAccessed(project) || sessions[0]?.modified || "",
-      };
-    });
+    return sortedProjects
+      .filter((project) => project.pinned === true || project.cwd === effectiveCwd)
+      .map((project) => {
+        const sessions = [...(sessionsByCwd.get(project.cwd) ?? [])]
+          .sort((a, b) => b.modified.localeCompare(a.modified));
+        return {
+          project,
+          cwd: project.cwd,
+          displayName: project.displayName || projectNameFromCwd(project.cwd, homeDir),
+          sessions,
+          lastAccessed: projectLastAccessed(project) || sessions[0]?.modified || "",
+        };
+      });
   }, [allSessions, homeDir, sortedProjects]);
 
   useEffect(() => {
