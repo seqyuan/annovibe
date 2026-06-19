@@ -140,6 +140,21 @@ export function registerAnnoVibePlanModeExtension(pi: ExtensionAPI): void {
   let executionMode = false;
   let todoItems: TodoItem[] = [];
 
+  function syncPlanModeState() {
+    const activeTools = pi.getActiveTools();
+    const isPlanTools = activeTools.length > 0
+      && activeTools.every((t) => PLAN_MODE_TOOLS.includes(t))
+      && !activeTools.includes("edit")
+      && !activeTools.includes("write");
+    if (isPlanTools !== planModeEnabled) {
+      planModeEnabled = isPlanTools;
+      if (!isPlanTools) {
+        executionMode = false;
+        todoItems = [];
+      }
+    }
+  }
+
   async function togglePlanMode(ctx: ExtensionContext) {
     planModeEnabled = !planModeEnabled;
     executionMode = false;
@@ -171,6 +186,7 @@ export function registerAnnoVibePlanModeExtension(pi: ExtensionAPI): void {
 
   // Block destructive bash in plan mode
   pi.on("tool_call", async (event) => {
+    syncPlanModeState();
     if (!planModeEnabled) return;
     if (event.toolName !== "bash") return;
 
@@ -212,6 +228,7 @@ export function registerAnnoVibePlanModeExtension(pi: ExtensionAPI): void {
 
   // Inject plan mode context
   pi.on("before_agent_start", async () => {
+    syncPlanModeState();
     if (!planModeEnabled && !executionMode) return;
 
     if (planModeEnabled) {
@@ -252,6 +269,7 @@ Do NOT make changes — just describe what you would do.`,
 
   // After agent finishes
   pi.on("agent_end", async (event, ctx) => {
+    syncPlanModeState();
     // In execution mode, check if all steps complete
     if (executionMode && todoItems.length > 0) {
       const allComplete = todoItems.every((t) => t.completed);
