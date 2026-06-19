@@ -50,6 +50,18 @@ function advancePlanTasks(tasks: TaskItem[]): TaskItem[] {
   });
 }
 
+function messageTextForHistory(message: AgentMessage): string {
+  const content = (message as { content?: unknown }).content;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter((block): block is { type: "text"; text: string } =>
+      !!block && typeof block === "object" && (block as { type?: unknown }).type === "text" && typeof (block as { text?: unknown }).text === "string",
+    )
+    .map((block) => block.text)
+    .join("\n");
+}
+
 function phaseLabel(phase: AgentPhase): string {
   if (phase?.kind === "running_tools") {
     const names = phase.tools.map((t) => t.name);
@@ -353,7 +365,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
   const sessionHistoryKey = session?.id ?? newSessionCwd ?? "new-chat";
   const promptHistory = useMemo(
     () => derivePromptHistory(
-      visibleMessages.map((m) => ({ role: m.role as string, text: typeof m.content === "string" ? m.content : "" })),
+      visibleMessages.map((m) => ({ role: m.role as string, text: messageTextForHistory(m) })),
     ),
     [visibleMessages],
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { getFileName, getRelativeFilePath } from "@/lib/file-paths";
 import type { SerializedExternalApp } from "@/lib/external-app-types";
 
@@ -60,6 +60,7 @@ interface Props {
   onOpenApp: (app: SerializedExternalApp) => void;
   onAppChanged?: (app: SerializedExternalApp) => void;
   onAppsChanged?: (apps: SerializedExternalApp[]) => void;
+  agentRuntimeExtra?: ReactNode;
 }
 
 function statusColor(status: SerializedExternalApp["status"]): string {
@@ -108,7 +109,7 @@ function relativePath(app: SerializedExternalApp, cwd?: string | null): string {
   return getRelativeFilePath(app.filePath, base);
 }
 
-export function ToolsPanel({ refreshKey = 0, visibleAppId, cwd, onOpenApp, onAppChanged, onAppsChanged }: Props) {
+export function ToolsPanel({ refreshKey = 0, visibleAppId, cwd, onOpenApp, onAppChanged, onAppsChanged, agentRuntimeExtra }: Props) {
   const [apps, setApps] = useState<SerializedExternalApp[]>([]);
   const [runtime, setRuntime] = useState<RuntimeStatus | null>(null);
   const [memory, setMemory] = useState<MemoryStatusSummary | null>(null);
@@ -280,6 +281,7 @@ export function ToolsPanel({ refreshKey = 0, visibleAppId, cwd, onOpenApp, onApp
               title="Agent Runtime"
               subtitle={waitingSessions.length > 0 ? `${waitingSessions.length} waiting for model first token` : `${busySessions.length} active chat${busySessions.length === 1 ? "" : "s"}`}
             />
+            {agentRuntimeExtra}
             {runtimeSessions.length === 0 ? (
               <EmptyState label="No agent runtime is active." />
             ) : (

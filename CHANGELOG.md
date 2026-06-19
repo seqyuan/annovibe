@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.65 - 2026-06-20
+
+### Changed
+
+- **顶部布局精简**: 移除顶部 `Branches` / `System` 按钮；`System` 改为右侧固定 tab，`Branches` 嵌入右侧 `Status` 的 Agent Runtime 卡片。
+- **更新提示前置**: 顶部新增 npm 更新提示 pill，发现新版本时显示 `Update <version>`，点击复制更新命令。
+- **移动端顶部顺序**: 手机端顶部最左侧优先保留侧栏折叠按钮，Update / Workbench 等快捷按钮排到标题后方。
+
+### Fixed
+
+- **输入历史回顾**: 上下方向键回顾历史时支持结构化 user content 的 text block，带附件/图片消息也能进入输入历史。
+
 ## 0.8.64 - 2026-06-20
 
 ### Added

@@ -543,6 +543,10 @@ span.linenumber {
     width: 30px !important;
     height: 28px !important;
   }
+  .topbar-update-button,
+  .topbar-plot-button {
+    order: 3;
+  }
   .topbar-right-panel-toggle {
     display: flex !important;
   }

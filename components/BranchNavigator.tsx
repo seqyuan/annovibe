@@ -17,6 +17,8 @@ interface Props {
   onToggle?: () => void;
   /** Whether a session is currently active (used to show appropriate empty reason) */
   hasSession?: boolean;
+  /** Render branch content inline inside a panel/card rather than as a dropdown */
+  embedded?: boolean;
 }
 
 // Find the set of entry IDs on the path from root to activeLeafId
@@ -211,7 +213,7 @@ function TreeNodeView({ node, activePathIds, depth, isLast, parentLines, onSelec
   );
 }
 
-export function BranchNavigator({ tree, activeLeafId, onLeafChange, inline, containerRef, open: openProp, onToggle, hasSession }: Props) {
+export function BranchNavigator({ tree, activeLeafId, onLeafChange, inline, containerRef, open: openProp, onToggle, hasSession, embedded }: Props) {
   const [openInternal, setOpenInternal] = useState(false);
   const open = openProp !== undefined ? openProp : openInternal;
   const btnRef = useRef<HTMLButtonElement>(null);
@@ -266,6 +268,35 @@ export function BranchNavigator({ tree, activeLeafId, onLeafChange, inline, cont
     </svg>
   );
 
+  if (embedded) {
+    return (
+      <div style={{ border: "1px solid var(--border)", borderRadius: 8, background: "var(--bg-panel)", overflow: "hidden" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 10px", borderBottom: hasContent ? "1px solid var(--border)" : "none" }}>
+          {branchIcon}
+          <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text)" }}>Branches</span>
+        </div>
+        {hasContent && firstNode ? (
+          <div style={{ padding: "4px 10px 8px", maxHeight: 260, overflowY: "auto" }}>
+            {firstNode.children.map((child, idx) => (
+              <TreeNodeView
+                key={child.entry.id}
+                node={child}
+                activePathIds={activePathIds}
+                depth={0}
+                isLast={idx === firstNode.children.length - 1}
+                parentLines={[]}
+                onSelect={handleSelect}
+              />
+            ))}
+          </div>
+        ) : (
+          <div style={{ padding: "0 10px 10px", fontSize: 12, color: "var(--text-muted)", fontStyle: "italic" }}>
+            {noBranchReason ?? "This session has no branches"}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   if (inline) {
     return (

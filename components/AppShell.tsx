@@ -28,6 +28,13 @@ interface AppSettings {
   plotIdleTimeoutMs: number;
 }
 
+interface VersionStatus {
+  current: string;
+  latest: string | null;
+  updateAvailable: boolean;
+  updateCommand: string;
+}
+
 type PlotKernelLanguage = "python" | "r";
 
 interface PlotKernelProcess {
@@ -197,7 +204,6 @@ export function AppShell() {
   }, []);
 
   const [systemPrompt, setSystemPrompt] = useState<string | null>(null);
-  const systemBtnRef = useRef<HTMLButtonElement>(null);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
   const titleInputRef = useRef<HTMLInputElement>(null);
@@ -309,31 +315,30 @@ export function AppShell() {
     setContextUsage(usage);
   }, []);
 
-  // Single active panel — only one dropdown open at a time
-  const [activeTopPanel, setActiveTopPanel] = useState<"branches" | "system" | null>(null);
-  const [topPanelPos, setTopPanelPos] = useState<{ top: number; left: number; width: number } | null>(null);
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
   const [workbenchLauncherCwd, setWorkbenchLauncherCwd] = useState<string | null>(null);
   const [workbenchBusy, setWorkbenchBusy] = useState(false);
   const [toolPresetIsWorkbench, setToolPresetIsWorkbench] = useState(false);
-
-  const toggleTopPanel = useCallback((panel: "branches" | "system") => {
-    setActiveTopPanel((cur) => cur === panel ? null : panel);
-  }, []);
+  const [versionStatus, setVersionStatus] = useState<VersionStatus | null>(null);
 
   useEffect(() => {
-    if (!activeTopPanel || !topBarRef.current) return;
-    const update = () => {
-      const rect = topBarRef.current!.getBoundingClientRect();
-      setTopPanelPos({ top: rect.bottom, left: rect.left, width: rect.width });
-    };
-    update();
-    const ro = new ResizeObserver(update);
-    ro.observe(topBarRef.current);
-    return () => ro.disconnect();
-  }, [activeTopPanel]);
+    let cancelled = false;
+    fetch("/api/version")
+      .then((res) => res.ok ? res.json() : null)
+      .then((data: VersionStatus | null) => {
+        if (!cancelled && data?.updateAvailable) setVersionStatus(data);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
 
-  // Single active panel — only one dropdown open at a time
+  const updateStatus = versionStatus?.updateAvailable && versionStatus.latest
+    ? {
+        label: `Update ${versionStatus.latest}`,
+        title: `Current: v${versionStatus.current}\nLatest: v${versionStatus.latest}\nRun: ${versionStatus.updateCommand}`,
+      }
+    : null;
+
   // Right panel — files + tools + open file tabs
   const [fileTabs, setFileTabs] = useState<Tab[]>([]);
   const [activeRightTabId, setActiveRightTabId] = useState<string>("files");
@@ -375,7 +380,6 @@ export function AppShell() {
     setBranchTree([]);
     setBranchActiveLeafId(null);
     setSystemPrompt(null);
-    setActiveTopPanel(null);
     router.replace("/", { scroll: false });
   }, [router]);
 
@@ -419,7 +423,6 @@ export function AppShell() {
     setBranchTree([]);
     setBranchActiveLeafId(null);
     setSystemPrompt(null);
-    setActiveTopPanel(null);
     router.replace("/", { scroll: false });
   }, [router]);
 
@@ -467,7 +470,6 @@ export function AppShell() {
       setBranchTree([]);
       setBranchActiveLeafId(null);
       setSystemPrompt(null);
-      setActiveTopPanel(null);
       router.replace("/", { scroll: false });
     }
   }, [selectedSession, router]);
@@ -508,7 +510,6 @@ export function AppShell() {
 
   const handleOpenWorkbenchLauncher = useCallback((cwd: string) => {
     setWorkbenchLauncherCwd(cwd);
-    setActiveTopPanel(null);
     setWorkbenchOpen(true);
   }, []);
 
@@ -578,6 +579,7 @@ export function AppShell() {
   const rightTabs: Tab[] = [
     { id: "files", label: "Files", closable: false, icon: "files" },
     { id: "tools", label: "Status", closable: false, icon: "tools" },
+    { id: "system", label: "System", closable: false, icon: "tools" },
     ...fileTabs,
   ];
   const activeFileTab = fileTabs.find((t) => t.id === activeRightTabId) ?? null;
@@ -709,7 +711,6 @@ export function AppShell() {
       setBranchTree([]);
       setBranchActiveLeafId(null);
       setSystemPrompt(null);
-      setActiveTopPanel(null);
       setSessionKey((k) => k + 1);
       setRefreshKey((k) => k + 1);
       router.replace(`?session=${encodeURIComponent(data.sessionId)}`, { scroll: false });
@@ -955,53 +956,10 @@ export function AppShell() {
 
           {showChat && !isMobile && (
             <div className="topbar-chat-tools" style={{ display: "flex", alignItems: "center", gap: 6, height: 28, flexShrink: 0 }}>
-              <div className="topbar-branches-control" style={{ height: "100%", display: "flex", alignItems: "stretch" }}>
-                <BranchNavigator
-                  tree={branchTree}
-                  activeLeafId={branchActiveLeafId}
-                  onLeafChange={handleBranchLeafChange}
-                  inline
-                  containerRef={topBarRef}
-                  open={activeTopPanel === "branches"}
-                  onToggle={() => toggleTopPanel("branches")}
-                  hasSession={!!selectedSession}
-                />
-              </div>
-              <button
-                ref={systemBtnRef}
-                className="topbar-system-button"
-                onClick={() => toggleTopPanel("system")}
-                title="System prompt"
-                aria-label="System prompt"
-                style={{
-                  display: "flex", alignItems: "center", gap: 6,
-                  height: 28, padding: "0 9px",
-                  background: activeTopPanel === "system" ? "var(--bg-selected)" : "var(--bg-panel)",
-                  border: `1px solid ${activeTopPanel === "system" ? "rgba(37,99,235,0.45)" : "var(--border)"}`,
-                  borderRadius: 7,
-                  cursor: "pointer",
-                  color: activeTopPanel === "system" ? "var(--text)" : "var(--text-muted)",
-                  fontSize: 11, whiteSpace: "nowrap", transition: "color 0.1s, background 0.1s",
-                }}
-                onMouseEnter={(e) => { e.currentTarget.style.color = "var(--text)"; e.currentTarget.style.background = "var(--bg-hover)"; }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.color = activeTopPanel === "system" ? "var(--text)" : "var(--text-muted)";
-                  e.currentTarget.style.background = activeTopPanel === "system" ? "var(--bg-selected)" : "var(--bg-panel)";
-                }}
-              >
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: systemPrompt ? "var(--accent)" : "var(--text-dim)", flexShrink: 0 }}>
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                  <polyline points="14 2 14 8 20 8" />
-                  <line x1="8" y1="13" x2="16" y2="13" />
-                  <line x1="8" y1="17" x2="13" y2="17" />
-                </svg>
-                <span className="topbar-system-label">System</span>
-              </button>
               <button
                 type="button"
                 className="topbar-plot-button"
                 onClick={() => {
-                  setActiveTopPanel(null);
                   openToolsTab();
                 }}
                 title={plotTotalBytes > 0 ? `Open Workbench runtime · ${formatPlotBytes(plotTotalBytes)}` : "Open Workbench runtime status"}
@@ -1034,6 +992,29 @@ export function AppShell() {
                 {plotTotalBytes > 0 && <span className="topbar-plot-memory">{formatPlotBytes(plotTotalBytes)}</span>}
               </button>
             </div>
+          )}
+          {updateStatus && (
+            <button
+              type="button"
+              className="topbar-update-button"
+              title={updateStatus.title}
+              onClick={() => navigator.clipboard?.writeText(versionStatus?.updateCommand ?? "").catch(() => {})}
+              style={{
+                height: 28,
+                padding: "0 9px",
+                borderRadius: 7,
+                border: "1px solid rgba(34,197,94,0.35)",
+                background: "rgba(34,197,94,0.10)",
+                color: "rgba(34,197,94,0.95)",
+                cursor: "pointer",
+                fontSize: 11,
+                fontWeight: 650,
+                whiteSpace: "nowrap",
+                flexShrink: 0,
+              }}
+            >
+              {updateStatus.label}
+            </button>
           )}
           {/* Mobile: show Workbench button separately since topbar chat tools are hidden */}
           {showChat && isMobile && (
@@ -1242,47 +1223,6 @@ export function AppShell() {
               <rect x="3" y="3" width="18" height="18" rx="2" /><line x1="15" y1="3" x2="15" y2="21" />
             </svg>
           </button>
-          {/* Top panel dropdown — shared, only one active at a time */}
-          {activeTopPanel && topPanelPos && (
-            <div style={{
-              position: "fixed",
-              top: topPanelPos.top,
-              left: topPanelPos.left,
-              width: topPanelPos.width,
-              zIndex: 500,
-            }}>
-              {activeTopPanel === "system" && (
-                <div style={{
-                  background: "var(--bg-panel)",
-                  borderBottom: "1px solid var(--border)",
-                }}>
-                  {systemPrompt ? (
-                    <div style={{
-                      maxHeight: "min(600px, 75vh)",
-                      overflowY: "auto",
-                      padding: "12px 16px",
-                      color: "var(--text-muted)",
-                      fontSize: 12,
-                      lineHeight: 1.6,
-                      whiteSpace: "pre-wrap",
-                      fontFamily: "var(--font-mono)",
-                    }}>
-                      {systemPrompt}
-                    </div>
-                  ) : systemPrompt === "" ? (
-                    <div style={{ padding: "10px 16px", fontSize: 12, color: "var(--text-muted)", fontStyle: "italic" }}>
-                      System prompt is empty (tools are disabled)
-                    </div>
-                  ) : (
-                    <div style={{ padding: "10px 16px", fontSize: 12, color: "var(--text-muted)", fontStyle: "italic" }}>
-                      Send a message to load the system prompt
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
         </div>
 
         {/* Chat content */}
@@ -1408,7 +1348,39 @@ export function AppShell() {
               cwd={activeCwd ?? selectedSession?.cwd ?? newSessionCwd ?? null}
               onOpenApp={handleOpenInteractiveApp}
               onAppChanged={handleInteractiveAppChanged}
+              agentRuntimeExtra={(
+                <BranchNavigator
+                  tree={branchTree}
+                  activeLeafId={branchActiveLeafId}
+                  onLeafChange={handleBranchLeafChange}
+                  hasSession={!!selectedSession}
+                  embedded
+                />
+              )}
             />
+          ) : activeRightTabId === "system" ? (
+            <div style={{ height: "100%", overflow: "auto", background: "var(--bg)", padding: 12 }}>
+              <div style={{ border: "1px solid var(--border)", borderRadius: 8, background: "var(--bg-panel)", overflow: "hidden" }}>
+                <div style={{ padding: "10px 12px", borderBottom: "1px solid var(--border)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                  <div>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: "var(--text)" }}>System Prompt</div>
+                    <div style={{ marginTop: 3, fontSize: 11, color: "var(--text-dim)" }}>Read-only prompt currently loaded for this session.</div>
+                  </div>
+                  {systemPrompt && (
+                    <button type="button" onClick={() => navigator.clipboard?.writeText(systemPrompt).catch(() => {})} style={{ height: 28, padding: "0 9px", border: "1px solid var(--border)", borderRadius: 6, background: "var(--bg)", color: "var(--text-muted)", cursor: "pointer", fontSize: 11 }}>
+                      Copy
+                    </button>
+                  )}
+                </div>
+                {systemPrompt ? (
+                  <pre style={{ margin: 0, padding: 12, color: "var(--text-muted)", fontSize: 12, lineHeight: 1.6, whiteSpace: "pre-wrap", fontFamily: "var(--font-mono)" }}>{systemPrompt}</pre>
+                ) : systemPrompt === "" ? (
+                  <div style={{ padding: 12, fontSize: 12, color: "var(--text-muted)", fontStyle: "italic" }}>System prompt is empty (tools are disabled).</div>
+                ) : (
+                  <div style={{ padding: 12, fontSize: 12, color: "var(--text-muted)", fontStyle: "italic" }}>Send a message to load the system prompt.</div>
+                )}
+              </div>
+            </div>
           ) : activeFileTab?.filePath ? (
             activeFileTab.filePath.startsWith("__") ? (
               <GlobalFileEditor filePath={activeFileTab.filePath} />
