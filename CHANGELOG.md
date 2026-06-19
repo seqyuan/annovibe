@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.61 - 2026-06-19
+
+### Fixed
+
+- **New Project 按钮**: 修复点击无反应（缺少 `ProjectFolderPicker` 渲染）
+- **Plan 按钮**: 修复聊天区域不显示（漏了第二个 `chatInputElement` 前的 `planToggleElement`）
+
 ## 0.8.60 - 2026-06-19
 
 ### Added
