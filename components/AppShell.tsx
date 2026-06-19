@@ -104,6 +104,8 @@ function isPreviewFile(filePath: string): boolean {
 
 function buildWorkbenchLaunchPrompt(input: {
   kernel: PlotKernelLanguage;
+  kernelId?: string | null;
+  kernelDisplayName?: string | null;
   sourcePath: string;
   notes: string;
 }): string {
@@ -112,6 +114,10 @@ function buildWorkbenchLaunchPrompt(input: {
     "",
     `Kernel: ${input.kernel === "r" ? "R" : "Python"}`,
   ];
+
+  if (input.kernelId) {
+    lines.push(`Kernel ID: ${input.kernelId}${input.kernelDisplayName ? ` (${input.kernelDisplayName})` : ""}`);
+  }
 
   if (input.sourcePath) {
     lines.push(`Primary source: ${input.sourcePath}`);
@@ -124,8 +130,13 @@ function buildWorkbenchLaunchPrompt(input: {
     lines.push(input.notes);
   }
 
+  const kernelInstruction = input.kernelId
+    ? `When calling \`kernel_plot_run\` or \`kernel_plot_render\`, pass kernelId: ${JSON.stringify(input.kernelId)}.`
+    : "Use the current project/default Workbench kernel for tool calls.";
+
   lines.push(
     "",
+    kernelInstruction,
     input.sourcePath
       ? "Initialize this workbench for analysis. Prefer the warm runtime tools (`kernel_plot_run`, `kernel_plot_render`, `kernel_plot_artifacts`, `kernel_plot_stop`) for loading data, inspecting object structure, and generating figures or tables. Use `kernel_plot_render` for quick iterative plots that appear inline. Use `kernel_plot_run` when working with data already in warm memory or when saving final artifacts. First, verify the provided input path, load or inspect only that explicit source plus any files mentioned in Notes, and prepare the session for iterative analysis. Keep the first response concise and operational."
       : "Quick-start this workbench without loading data. Prefer the warm runtime tools (`kernel_plot_run`, `kernel_plot_render`, `kernel_plot_artifacts`, `kernel_plot_stop`) when the user later asks for analysis, plots, or saved artifacts. Do not search the project for `.rds`, `.qs`, `.h5ad`, or other dataset files unless the user explicitly asks. For now, only confirm the selected kernel/runtime is ready and ask what data or task to use next. Keep the first response concise and operational.",
@@ -639,6 +650,8 @@ export function AppShell() {
 
   const handleLaunchWorkbench = useCallback(async (input: {
     kernel: PlotKernelLanguage;
+    kernelId: string | null;
+    kernelDisplayName: string | null;
     sourcePath: string;
     notes: string;
   }) => {
@@ -651,6 +664,18 @@ export function AppShell() {
     const message = buildWorkbenchLaunchPrompt(input);
 
     try {
+      if (input.kernelId) {
+        const selectRes = await fetch("/api/plot-kernels", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "select", cwd: workbenchCwd, language: input.kernel, kernelId: input.kernelId }),
+        });
+        const selectData = await selectRes.json().catch(() => ({})) as { error?: string };
+        if (!selectRes.ok || selectData.error) {
+          throw new Error(selectData.error ?? `HTTP ${selectRes.status}`);
+        }
+      }
+
       const res = await fetch("/api/agent/new", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -660,7 +685,7 @@ export function AppShell() {
           message,
           toolNames: getToolNamesForPreset("workbench"),
           sessionName,
-          workbenchMeta: { sourcePath: input.sourcePath, kernel: input.kernel },
+          workbenchMeta: { sourcePath: input.sourcePath, kernel: input.kernel, kernelId: input.kernelId, kernelDisplayName: input.kernelDisplayName },
         }),
       });
       const data = await res.json().catch(() => ({})) as { sessionId?: string; error?: string };

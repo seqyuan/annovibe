@@ -24,6 +24,8 @@ export interface SessionMeta {
   createdAt: string;
   initialSourcePath?: string;
   initialKernel?: "r" | "python";
+  initialKernelId?: string;
+  initialKernelDisplayName?: string;
   goal?: SessionGoalState;
 }
 
@@ -64,6 +66,8 @@ function normalizeMeta(value: unknown): SessionMeta | null {
   const createdAt = typeof record.createdAt === "string" ? record.createdAt : new Date().toISOString();
   const initialSourcePath = typeof record.initialSourcePath === "string" && record.initialSourcePath ? record.initialSourcePath : undefined;
   const initialKernel = record.initialKernel === "r" || record.initialKernel === "python" ? record.initialKernel : undefined;
+  const initialKernelId = typeof record.initialKernelId === "string" && record.initialKernelId ? record.initialKernelId : undefined;
+  const initialKernelDisplayName = typeof record.initialKernelDisplayName === "string" && record.initialKernelDisplayName ? record.initialKernelDisplayName : undefined;
   let goal: SessionGoalState | undefined;
   if (record.goal && typeof record.goal === "object") {
     const g = record.goal as Record<string, unknown>;
@@ -80,7 +84,7 @@ function normalizeMeta(value: unknown): SessionMeta | null {
       };
     }
   }
-  return { sessionKind, lastToolNames, createdBy, createdAt, initialSourcePath, initialKernel, goal };
+  return { sessionKind, lastToolNames, createdBy, createdAt, initialSourcePath, initialKernel, initialKernelId, initialKernelDisplayName, goal };
 }
 
 export function loadAllSessionMeta(): Record<string, SessionMeta> {

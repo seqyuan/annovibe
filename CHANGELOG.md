@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.8.64 - 2026-06-20
+
+### Added
+
+- **Workbench Kernel 选择**: Workbench 启动弹窗支持选择项目 R/Python kernel，并在启动前设置项目 kernel；启动 prompt 和 session meta 记录 kernel id/display name。
+- **Projects Kernels 设置**: Projects 设置页重构为项目详情视图，新增项目默认 R/Python kernel 下拉配置，并保留 WeCom IM 项目设置。
+- **Kernel 工具参数**: `kernel_plot_run` 和 `kernel_plot_render` 新增 `kernelId` 参数，便于 agent 使用指定 Workbench kernel。
+- **Safe JSON fallback**: session API 在深层 session tree 导致 `JSON.stringify` 爆栈时回退到迭代式序列化。
+
+### Changed
+
+- **Models 列表过滤**: `/api/models` 只返回 `models.json` 中显式配置 provider 的可用模型。
+- **GPT-5 thinking 默认值**: 对名称已编码 thinking level 的 GPT-5 模型，不再额外注入 reasoning/thinkingLevelMap 默认值。
+- **Settings 命名**: Workbench Runtime 设置页重命名为 Kernels。
+
 ## 0.8.63 - 2026-06-20
 
 ### Added

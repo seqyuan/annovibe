@@ -11,6 +11,7 @@ interface RunParams {
   language: KernelLanguage;
   code: string;
   runtime?: KernelRuntime;
+  kernelId?: string;
   title?: string;
   timeoutMs?: number;
 }
@@ -29,6 +30,7 @@ const MAX_INLINE_IMAGE_BYTES = 2 * 1024 * 1024;
 const kernelPlotRunPromptSnippet = "Run short R/Python Workbench code in a warm kernel and save artifacts to disk.";
 const kernelPlotPromptGuidelines = [
   "Use kernel_plot_run for iterative R/Python Workbench analysis when data should stay in memory across turns.",
+  "When a project default R/Python kernel is configured, use it for bioinformatics analysis unless the user requests a different runtime.",
   "Use kernel_plot_run with runtime: \"worker\" for one-shot reproducible scripts.",
   "In kernel_plot_run code, save every output under WARMPLOT_OUTPUT_DIR.",
   "Do not rely on notebook display; explicitly save PNG/JPEG/WebP previews plus any SVG, PDF, HTML, CSV, TSV, or JSON files.",
@@ -164,6 +166,7 @@ export function registerAnnoVibePlotKernelExtension(pi: ExtensionAPI): void {
       runtime: Type.Optional(Type.Union([Type.Literal("kernel-lite"), Type.Literal("worker")], {
         description: "kernel-lite keeps language state warm; worker runs a one-shot script.",
       })),
+      kernelId: Type.Optional(Type.String({ description: "Optional configured Workbench kernel id to use for this run." })),
       title: Type.Optional(Type.String({ description: "Short title for the run." })),
       timeoutMs: Type.Optional(Type.Number({ description: "Execution timeout in milliseconds." })),
     }),
@@ -174,11 +177,12 @@ export function registerAnnoVibePlotKernelExtension(pi: ExtensionAPI): void {
         ownerId: ownerIdFromContext(ctx),
         language: params.language,
         runtime: params.runtime,
+        sessionKernelId: params.kernelId,
         code: params.code,
         title: params.title,
         timeoutMs: params.timeoutMs,
         signal,
-      });
+      } as Parameters<typeof core.run>[0] & { sessionKernelId?: string });
       const content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }> = [{ type: "text", text: resultToText(result) }];
       const image = await maybeReadFirstImage(result.artifacts);
       if (image) content.push(image);
@@ -200,10 +204,11 @@ export function registerAnnoVibePlotKernelExtension(pi: ExtensionAPI): void {
       code: Type.String({
         description: "R or Python code. Call render_plot() to mark the preview target. ggplot2 and plt.show() are auto-captured as convenience.",
       }),
+      kernelId: Type.Optional(Type.String({ description: "Optional configured Workbench kernel id to use for this render." })),
       title: Type.Optional(Type.String({ description: "Short title for the run." })),
       timeoutMs: Type.Optional(Type.Number({ description: "Execution timeout in milliseconds." })),
     }),
-    async execute(_toolCallId: string, params: { language: KernelLanguage; code: string; title?: string; timeoutMs?: number }, signal: AbortSignal | undefined, _onUpdate: unknown, ctx: ExtensionContext) {
+    async execute(_toolCallId: string, params: { language: KernelLanguage; code: string; kernelId?: string; title?: string; timeoutMs?: number }, signal: AbortSignal | undefined, _onUpdate: unknown, ctx: ExtensionContext) {
       const core = await getCore();
       // render/save are optional methods in KernelLiteCore interface; cast to access them
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -214,6 +219,7 @@ export function registerAnnoVibePlotKernelExtension(pi: ExtensionAPI): void {
         cwd: ctx.cwd,
         ownerId: ownerIdFromContext(ctx),
         language: params.language,
+        sessionKernelId: params.kernelId,
         code: params.code,
         title: params.title,
         timeoutMs: params.timeoutMs,

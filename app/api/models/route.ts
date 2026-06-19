@@ -1,3 +1,5 @@
+import { readFileSync, existsSync } from "fs";
+import { join } from "path";
 import { AuthStorage, ModelRegistry, SettingsManager, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 
@@ -19,9 +21,21 @@ export async function GET() {
 
   try {
     const agentDir = getAgentDir();
+
+    // Read models.json to get which providers are explicitly configured
+    const modelsJsonPath = join(agentDir, "models.json");
+    let configuredProviders: string[] = [];
+    try {
+      if (existsSync(modelsJsonPath)) {
+        const raw = JSON.parse(readFileSync(modelsJsonPath, "utf-8"));
+        configuredProviders = Object.keys(raw.providers ?? {});
+      }
+    } catch { /* fall through to empty */ }
+    const configuredSet = new Set(configuredProviders);
+
     const authStorage = AuthStorage.create();
     const registry = ModelRegistry.create(authStorage);
-    const available = registry.getAvailable();
+    const available = registry.getAvailable().filter((m) => configuredSet.has(m.provider));
     modelList = available.map((m) => ({
       id: m.id,
       name: m.name,

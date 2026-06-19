@@ -134,21 +134,38 @@ const API_OPTIONS = ["openai-completions", "openai-responses", "anthropic-messag
 const DEFAULT_PROVIDER_API = "openai-completions";
 const GPT5_RESPONSES_THINKING_MAP = { off: "none", xhigh: "xhigh" };
 
+function normalizeModelToken(value?: string): string {
+  return value?.toLowerCase().replace(/\s+/g, "-") ?? "";
+}
+
 function looksLikeGpt5Series(value?: string): boolean {
-  const normalized = value?.toLowerCase().replace(/\s+/g, "-") ?? "";
-  return /(^|[^a-z0-9])gpt-5($|[.-])/.test(normalized);
+  return /(^|[^a-z0-9])gpt-5($|[.-])/.test(normalizeModelToken(value));
+}
+
+function hasEncodedThinkingLevel(value?: string): boolean {
+  return /[.-](minimal|low|medium|high|xhigh)$/.test(normalizeModelToken(value));
 }
 
 function modelPrefersOpenAIResponses(model: Pick<ModelEntry, "id" | "name">): boolean {
   return looksLikeGpt5Series(model.id) || looksLikeGpt5Series(model.name);
 }
 
+function modelUsesNameEncodedThinking(model: Pick<ModelEntry, "id" | "name">): boolean {
+  return modelPrefersOpenAIResponses(model) && (hasEncodedThinkingLevel(model.id) || hasEncodedThinkingLevel(model.name));
+}
+
 function withGpt5ResponsesDefaults(model: ModelEntry, providerApi = DEFAULT_PROVIDER_API): ModelEntry {
   if (!modelPrefersOpenAIResponses(model)) return model;
 
+  const api = model.api ?? (providerApi === "openai-responses" ? undefined : "openai-responses");
+  if (modelUsesNameEncodedThinking(model)) {
+    const { reasoning: _reasoning, thinkingLevelMap: _thinkingLevelMap, ...rest } = model;
+    return { ...rest, api };
+  }
+
   return {
     ...model,
-    api: model.api ?? (providerApi === "openai-responses" ? undefined : "openai-responses"),
+    api,
     reasoning: model.reasoning ?? true,
     thinkingLevelMap: model.thinkingLevelMap ?? GPT5_RESPONSES_THINKING_MAP,
   };

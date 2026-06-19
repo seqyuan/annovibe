@@ -29,7 +29,7 @@ export async function POST(req: Request) {
       thinkingLevel?: string;
       parentSessionId?: string;
       sessionName?: string;
-      workbenchMeta?: { sourcePath?: string; kernel?: "r" | "python" };
+      workbenchMeta?: { sourcePath?: string; kernel?: "r" | "python"; kernelId?: string; kernelDisplayName?: string };
       [key: string]: unknown;
     };
 
@@ -75,6 +75,8 @@ export async function POST(req: Request) {
         createdAt: new Date().toISOString(),
         initialSourcePath: typeof workbenchMeta?.sourcePath === "string" && workbenchMeta.sourcePath ? workbenchMeta.sourcePath : undefined,
         initialKernel: workbenchMeta?.kernel === "python" ? "python" : "r",
+        initialKernelId: typeof workbenchMeta?.kernelId === "string" && workbenchMeta.kernelId ? workbenchMeta.kernelId : undefined,
+        initialKernelDisplayName: typeof workbenchMeta?.kernelDisplayName === "string" && workbenchMeta.kernelDisplayName ? workbenchMeta.kernelDisplayName : undefined,
       });
     }
 

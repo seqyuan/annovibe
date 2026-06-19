@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 interface FileEntry {
   name: string;
@@ -10,6 +10,15 @@ interface FileEntry {
 }
 
 type WorkbenchKernel = "r" | "python";
+
+interface KernelEntry {
+  id: string;
+  language: WorkbenchKernel;
+  displayName: string;
+  command: string;
+  args?: string[];
+  isEffective?: boolean;
+}
 
 interface RuntimeSummary {
   totalBytes: number;
@@ -25,6 +34,8 @@ interface Props {
   onClose: () => void;
   onLaunch: (input: {
     kernel: WorkbenchKernel;
+    kernelId: string | null;
+    kernelDisplayName: string | null;
     sourcePath: string;
     notes: string;
   }) => Promise<void> | void;
@@ -64,6 +75,10 @@ export function WorkbenchLauncherModal({
   onOpenSettings,
 }: Props) {
   const [kernel, setKernel] = useState<WorkbenchKernel>("r");
+  const [kernelId, setKernelId] = useState<string | null>(null);
+  const [kernels, setKernels] = useState<KernelEntry[]>([]);
+  const [kernelsLoading, setKernelsLoading] = useState(false);
+  const [kernelsError, setKernelsError] = useState<string | null>(null);
   const [sourcePath, setSourcePath] = useState("");
   const [notes, setNotes] = useState("");
   const [showFilePicker, setShowFilePicker] = useState(false);
@@ -76,8 +91,52 @@ export function WorkbenchLauncherModal({
     setSourcePath("");
     setNotes("");
     setKernel("r");
+    setKernelId(null);
     setShowFilePicker(false);
   }, [cwd]);
+
+  useEffect(() => {
+    if (!cwd) {
+      setKernels([]);
+      setKernelId(null);
+      return;
+    }
+    let cancelled = false;
+    setKernelsLoading(true);
+    setKernelsError(null);
+    fetch(`/api/plot-kernels?cwd=${encodeURIComponent(cwd)}`)
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({})) as { kernels?: KernelEntry[]; error?: string };
+        if (!res.ok || data.error || !Array.isArray(data.kernels)) throw new Error(data.error ?? `HTTP ${res.status}`);
+        if (!cancelled) setKernels(data.kernels);
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setKernels([]);
+          setKernelsError(error instanceof Error ? error.message : String(error));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setKernelsLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [cwd]);
+
+  const languageKernels = useMemo(
+    () => kernels.filter((item) => item.language === kernel),
+    [kernel, kernels],
+  );
+  const selectedKernel = useMemo(
+    () => languageKernels.find((item) => item.id === kernelId) ?? languageKernels.find((item) => item.isEffective) ?? languageKernels[0] ?? null,
+    [kernelId, languageKernels],
+  );
+
+  useEffect(() => {
+    setKernelId((current) => {
+      if (current && languageKernels.some((item) => item.id === current)) return current;
+      return selectedKernel?.id ?? null;
+    });
+  }, [kernel, kernels, languageKernels, selectedKernel?.id]);
 
   const loadPickerDir = useCallback(async (dir: string) => {
     if (!dir) return;
@@ -213,6 +272,39 @@ export function WorkbenchLauncherModal({
                 );
               })}
             </div>
+          </section>
+
+          <section style={{ display: "grid", gap: 10 }}>
+            <div style={{ fontSize: 13, fontWeight: 700, color: "var(--text)" }}>Kernel runtime</div>
+            <label style={{ display: "grid", gap: 6 }}>
+              <span style={{ fontSize: 11, color: "var(--text-muted)" }}>Specific {kernel === "r" ? "R" : "Python"} kernel</span>
+              <select
+                value={selectedKernel?.id ?? ""}
+                onChange={(event) => setKernelId(event.target.value || null)}
+                disabled={busy || kernelsLoading || languageKernels.length === 0}
+                style={{
+                  height: 34,
+                  padding: "0 10px",
+                  borderRadius: 7,
+                  border: "1px solid var(--border)",
+                  background: "var(--bg-panel)",
+                  color: "var(--text)",
+                  fontSize: 12,
+                }}
+              >
+                {languageKernels.length === 0 ? (
+                  <option value="">{kernelsLoading ? "Loading kernels..." : "No configured kernel"}</option>
+                ) : languageKernels.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.displayName}{item.isEffective ? " · current" : ""} — {item.command} {(item.args ?? []).join(" ")}
+                  </option>
+                ))}
+              </select>
+              {kernelsError && <span style={{ fontSize: 11, color: "#f87171" }}>{kernelsError}</span>}
+              <span style={{ fontSize: 10, color: "var(--text-dim)", lineHeight: 1.45 }}>
+                Launching will select this kernel for the current project before starting the Workbench session.
+              </span>
+            </label>
           </section>
 
           <section style={{ display: "grid", gap: 10 }}>
@@ -487,8 +579,8 @@ export function WorkbenchLauncherModal({
           </button>
           <button
             type="button"
-            onClick={() => void onLaunch({ kernel, sourcePath: sourcePath.trim(), notes: notes.trim() })}
-            disabled={busy || !cwd}
+            onClick={() => void onLaunch({ kernel, kernelId: selectedKernel?.id ?? null, kernelDisplayName: selectedKernel?.displayName ?? null, sourcePath: sourcePath.trim(), notes: notes.trim() })}
+            disabled={busy || !cwd || languageKernels.length === 0}
             style={{
               ...buttonStyle,
               border: "1px solid rgba(37,99,235,0.45)",

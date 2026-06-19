@@ -156,7 +156,7 @@ export function SettingsDialog({
     { id: "models", label: "Models", description: "~/.pi/agent/models.json", icon: tabIcon("models") },
     { id: "skills", label: "Skills", description: cwd ? "Project and global skills" : "Select a project first", disabled: !cwd, icon: tabIcon("skills") },
     { id: "generative-ui", label: "Generative UI", description: generativeUI ? "Enabled" : "Disabled", icon: tabIcon("generative-ui") },
-    { id: "workbench-runtime", label: "Workbench Runtime", description: cwd ? "Python / R runtime lifecycle" : "Global runtime lifecycle", icon: tabIcon("workbench-runtime") },
+    { id: "workbench-runtime", label: "Kernels", description: cwd ? "Project R / Python kernels" : "Global R / Python kernels", icon: tabIcon("workbench-runtime") },
   ];
 
   const activeItem = tabs.find((tab) => tab.id === activeTab) ?? tabs[0];

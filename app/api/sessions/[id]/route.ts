@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { tryStringify } from "@/lib/safe-json";
 import { readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "fs";
 import { join } from "path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -81,7 +82,8 @@ export async function GET(
       }
     }
 
-    return NextResponse.json({
+    // Use safe JSON serialization to handle deeply nested trees (>2000 levels)
+    const body = {
       sessionId: id,
       filePath,
       info,
@@ -90,7 +92,17 @@ export async function GET(
       context,
       sessionMeta,
       ...(agentState !== undefined ? { agentState } : {}),
-    });
+    };
+    try {
+      return NextResponse.json(body);
+    } catch (_jsonErr) {
+      // Fall back to iterative serializer for very deep trees that overflow JSON.stringify
+      const json = tryStringify(body);
+      return new Response(json, {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
   } catch (error) {
     return NextResponse.json({ error: String(error) }, { status: 500 });
   }
