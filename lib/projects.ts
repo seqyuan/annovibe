@@ -278,7 +278,11 @@ export function renameProject(cwdInput: string, nameInput: string): void {
 }
 
 export function removeProject(cwdInput: string): void {
-  setProjectHidden(cwdInput, true);
+  const cwd = normalizeCwd(cwdInput);
+  if (!cwd) throw new Error("cwd is required");
+  const registry = readRegistry();
+  delete registry.projects[cwd];
+  writeRegistry(registry);
 }
 
 export function setProjectHidden(cwdInput: string, hidden: boolean): void {

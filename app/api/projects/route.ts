@@ -1,32 +1,100 @@
 import { NextResponse } from "next/server";
+import { mkdirSync, statSync } from "fs";
+import {
+  listProjects,
+  upsertProject,
+  renameProject,
+  removeProject,
+  touchProject,
+  setProjectPinned,
+  reorderProjects,
+} from "@/lib/projects";
 
-// Proxy to v2 server which has worker connection
-const V2_URL = process.env.V2_API_URL || "http://127.0.0.1:30143";
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
 
 export async function GET() {
   try {
-    const res = await fetch(`${V2_URL}/api/projects`, {
-      headers: { "X-Internal-Token": "openvibe-v2-secret-2026" },
-    });
-    const data = await res.json();
-    if (data.ok && data.data?.projects) {
-      // Map worker projects to annovibe ProjectInfo format
-      // cwd maps to the worker's absolute path; name is the display name
-      const projects = (data.data.projects || []).map((p: { id: string; name: string; path: string; description?: string; displayRoot?: string }) => ({
-        cwd: p.path,
-        name: p.name,
-        description: p.description || "",
-        displayRoot: p.displayRoot || data.data.displayRoot || "workdir://",
-        hidden: false,
-        lastAccessed: null,
-        created: null,
-        chatCount: 0,
-        pinned: false,
-      }));
-      return NextResponse.json({ projects, displayRoot: data.data.displayRoot || "workdir://" });
+    const projects = await listProjects();
+    return NextResponse.json({ projects });
+  } catch (error) {
+    return NextResponse.json({ error: String(error) }, { status: 500 });
+  }
+}
+
+export async function POST(req: Request) {
+  try {
+    const body = await req.json() as { cwd?: unknown; create?: unknown };
+    if (typeof body.cwd !== "string" || !body.cwd.trim()) {
+      return NextResponse.json({ error: "cwd is required" }, { status: 400 });
     }
-    return NextResponse.json({ projects: [], displayRoot: "workdir://" });
-  } catch {
-    return NextResponse.json({ projects: [], error: "v2 server unreachable", displayRoot: "workdir://" });
+    const cwd = body.cwd.trim();
+    if (body.create === true) {
+      mkdirSync(cwd, { recursive: true });
+    }
+    if (!isDirectory(cwd)) {
+      return NextResponse.json({ error: "Project path must be an existing directory" }, { status: 400 });
+    }
+    const project = upsertProject(cwd, {});
+    const projects = await listProjects();
+    return NextResponse.json({ ok: true, project, projects });
+  } catch (error) {
+    return NextResponse.json({ error: String(error) }, { status: 500 });
+  }
+}
+
+export async function PATCH(req: Request) {
+  try {
+    const body = await req.json() as {
+      cwd?: unknown;
+      name?: unknown;
+      touch?: unknown;
+      pinned?: unknown;
+      order?: unknown;
+    };
+
+    if (Array.isArray(body.order)) {
+      const order = body.order.filter((value): value is string => typeof value === "string" && value.trim().length > 0);
+      reorderProjects(order);
+      const projects = await listProjects();
+      return NextResponse.json({ ok: true, projects });
+    }
+
+    if (typeof body.cwd !== "string" || !body.cwd.trim()) {
+      return NextResponse.json({ error: "cwd is required" }, { status: 400 });
+    }
+
+    if (body.touch === true) {
+      touchProject(body.cwd);
+    } else if (typeof body.name === "string") {
+      renameProject(body.cwd, body.name);
+    } else if (typeof body.pinned === "boolean") {
+      setProjectPinned(body.cwd, body.pinned);
+    } else {
+      return NextResponse.json({ error: "No valid update fields provided" }, { status: 400 });
+    }
+    const projects = await listProjects();
+    return NextResponse.json({ ok: true, projects });
+  } catch (error) {
+    return NextResponse.json({ error: String(error) }, { status: 500 });
+  }
+}
+
+export async function DELETE(req: Request) {
+  try {
+    const body = await req.json() as { cwd?: unknown };
+    if (typeof body.cwd !== "string" || !body.cwd.trim()) {
+      return NextResponse.json({ error: "cwd is required" }, { status: 400 });
+    }
+    removeProject(body.cwd);
+    const projects = await listProjects();
+    return NextResponse.json({ ok: true, projects });
+  } catch (error) {
+    return NextResponse.json({ error: String(error) }, { status: 500 });
   }
 }

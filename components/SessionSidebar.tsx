@@ -524,7 +524,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
       sessionsByCwd.get(cwd)!.push(session);
     }
 
-    return sortedProjects.map((project) => {
+    const buildGroup = (project: ProjectInfo): ProjectGroup => {
       const sessions = [...(sessionsByCwd.get(project.cwd) ?? [])]
         .sort((a, b) => (b.modified || "").localeCompare(a.modified || ""));
       return {
@@ -534,8 +534,22 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         sessions,
         lastAccessed: projectLastAccessed(project) || sessions[0]?.modified || "",
       };
-    });
-  }, [allSessions, homeDir, sortedProjects]);
+    };
+
+    // Only pinned projects in sidebar, plus current project if not pinned
+    const groups: ProjectGroup[] = sortedProjects
+      .filter((project) => project.pinned === true)
+      .map(buildGroup);
+
+    if (effectiveCwd) {
+      const current = sortedProjects.find((project) => project.cwd === effectiveCwd);
+      if (current && current.pinned !== true) {
+        groups.push(buildGroup(current));
+      }
+    }
+
+    return groups;
+  }, [allSessions, effectiveCwd, homeDir, sortedProjects]);
 
   useEffect(() => {
     if (projectGroups.length === 0 || projectCollapseInitializedRef.current) return;

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.59 - 2026-06-19
+
+### Fixed
+
+- **API route 完整重写**: `app/api/projects/route.ts` 不再代理不存在的 V2 服务器，改为直接使用本地 `lib/projects.ts`。新增 POST/PATCH/DELETE 处理器，修复 v0.8.57 中所有项目管理操作（添加/重命名/移除/Pin切换/排序）均返回 405 的问题。
+- **removeProject 真正删除**: 不再调用 `setProjectHidden(cwd, true)` 做软删除（Archive），改为直接从 `annovibe-projects.json` 注册表中删除条目。
+- **侧边栏 pinned-only**: `projectGroups` 过滤为仅显示 `pinned === true` 的项目 + 当前激活项目（若未 pin），与 annodex 完全对齐。
+
+### Changed
+
+- `lib/projects.ts`: `removeProject()` 从软删除改为真删除。
+- `app/api/projects/route.ts`: 完全重写，移除 V2 代理，使用本地 project 注册表。
+- `components/SessionSidebar.tsx`: `projectGroups` memo 按 pinned 过滤。
+
 ## 0.8.56 - 2026-06-18
 ## 0.8.57 - 2026-06-19
 
