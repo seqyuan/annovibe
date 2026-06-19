@@ -119,9 +119,12 @@ export type AgentPhase =
   | { kind: "running_tools"; tools: { id: string; name: string; args?: string }[] }
   | null;
 
+const PLAN_MODE_TOOL_NAMES = ["read", "bash", "grep", "find", "ls"];
+
 export interface UseAgentSessionOptions {
   session: SessionInfo | null;
   newSessionCwd: string | null;
+  planMode?: boolean;
   onAgentEnd?: () => void;
   onSessionCreated?: (session: SessionInfo) => void;
   onSessionForked?: (newSessionId: string) => void;
@@ -161,7 +164,7 @@ export interface AttachedDocument {
 
 export function useAgentSession(opts: UseAgentSessionOptions) {
   const {
-    session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked,
+    session, newSessionCwd, planMode = false, onAgentEnd, onSessionCreated, onSessionForked,
     modelsRefreshKey, onBranchDataChange, onSystemPromptChange,
   } = opts;
 
@@ -212,6 +215,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   const currentModel = currentModelOverride ?? data?.context.model ?? pendingModel ?? null;
   const displayModel = isNew ? newSessionModel : currentModel;
+
+  const getPromptToolNames = useCallback(() => (
+    planMode ? PLAN_MODE_TOOL_NAMES : mergePresetAndMemoryTools(toolPreset, memoryTools)
+  ), [memoryTools, planMode, toolPreset]);
 
   const buildDocumentAppendix = useCallback((documents?: AttachedDocument[]) => {
     if (!documents?.length) return "";
@@ -475,7 +482,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, [consumeOptimisticUserMessage, loadSession, onAgentEnd]);
   handleAgentEventRef.current = handleAgentEvent;
 
-  const handleSend = useCallback(async (message: string, images?: AttachedImage[], documents?: AttachedDocument[]) => {
+  const handleSend = useCallback(async (message: string, images?: AttachedImage[], documents?: AttachedDocument[], overrideToolNames?: string[]) => {
     if (!message.trim() && !images?.length && !documents?.length) return;
     if (agentRunning) return;
 
@@ -506,7 +513,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (isNew && newSessionCwd) {
         const selectedModel = newSessionModel;
         if (selectedModel) setPendingModel(selectedModel);
-        const toolNames = mergePresetAndMemoryTools(toolPreset, memoryTools);
+        const toolNames = overrideToolNames ?? getPromptToolNames();
         const res = await fetch("/api/agent/new", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -538,7 +545,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           firstMessage: message,
         });
       } else if (session) {
-        const toolNames = mergePresetAndMemoryTools(toolPreset, memoryTools);
+        const toolNames = overrideToolNames ?? getPromptToolNames();
         connectEvents(session.id);
         await sendAgentCommand(session.id, {
           type: "prompt",
@@ -555,7 +562,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setAgentPhase(null);
       dispatch({ type: "end" });
     }
-  }, [isNew, newSessionCwd, newSessionModel, toolPreset, memoryTools, thinkingLevel, session, agentRunning, connectEvents, onSessionCreated, buildDocumentAppendix, consumeOptimisticUserMessage, markOptimisticUserMessage]);
+  }, [isNew, newSessionCwd, newSessionModel, getPromptToolNames, thinkingLevel, session, agentRunning, connectEvents, onSessionCreated, buildDocumentAppendix, consumeOptimisticUserMessage, markOptimisticUserMessage]);
 
   const handleAbort = useCallback(async () => {
     const sid = sessionIdRef.current;

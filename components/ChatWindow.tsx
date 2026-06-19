@@ -15,6 +15,7 @@ import { StreamingStatusBar } from "./StreamingStatusBar";
 import { derivePromptHistory } from "@/lib/composer-input-history";
 import { SessionMetaPanel, type TaskItem } from "./SessionMetaPanel";
 import { sendAgentCommand } from "@/lib/agent-client";
+import { mergePresetAndMemoryTools } from "@/lib/tool-presets";
 
 function projectNameFromCwd(cwd: string | null | undefined): string | null {
   if (!cwd) return null;
@@ -37,6 +38,16 @@ interface Props {
   onContextUsageChange?: (usage: { percent: number | null; contextWindow: number; tokens: number | null } | null) => void;
   onToolPresetActive?: (isWorkbench: boolean) => void;
   generativeUI?: boolean;
+}
+
+function advancePlanTasks(tasks: TaskItem[]): TaskItem[] {
+  const nextIndex = tasks.findIndex((task) => task.status !== "completed");
+  if (nextIndex < 0) return tasks;
+  return tasks.map((task, index) => {
+    if (index === nextIndex) return { ...task, status: "completed" };
+    if (index === nextIndex + 1 && task.status === "pending") return { ...task, status: "inProgress" };
+    return task;
+  });
 }
 
 function phaseLabel(phase: AgentPhase): string {
@@ -165,6 +176,9 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
   // Plan mode state
   const [planMode, setPlanMode] = useState(false);
   const [planTasks, setPlanTasks] = useState<TaskItem[]>([]);
+  const [planText, setPlanText] = useState("");
+  const [planExecuting, setPlanExecuting] = useState(false);
+  const planTurnHadToolRef = useRef(false);
 
   const {
     data, loading, error, messages, entryIds, streamState,
@@ -179,7 +193,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     handleCompact, handleSteer, handleFollowUp, handleAbortCompaction,
     handleToolPresetChange, handleMemoryToolsChange, handleThinkingLevelChange, handleAgentEventRef,
   } = useAgentSession({
-    session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked,
+    session, newSessionCwd, planMode, onAgentEnd, onSessionCreated, onSessionForked,
     modelsRefreshKey, onBranchDataChange, onSystemPromptChange,
   });
 
@@ -203,16 +217,24 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     handleAgentEventRef.current = (event) => {
       if (event.type === "agent_start") {
         setRunStartedAt(Date.now());
+        planTurnHadToolRef.current = false;
+      }
+      if (event.type === "tool_execution_end" && planExecuting) {
+        planTurnHadToolRef.current = true;
+        setPlanTasks(advancePlanTasks);
       }
       if (event.type === "agent_end") {
         setRunStartedAt(null);
+        if (planExecuting && !planTurnHadToolRef.current) {
+          setPlanTasks(advancePlanTasks);
+        }
       }
       if (event.type === "agent_end" && soundEnabledRef.current) {
         playDoneSoundRef.current();
       }
       origHandler?.(event);
     };
-  }, [origHandler, handleAgentEventRef]);
+  }, [origHandler, handleAgentEventRef, planExecuting]);
 
   // Push session stats up to AppShell for the top bar.
   // Compare scalar fields to avoid loops from new object identity each render.
@@ -336,6 +358,19 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     [visibleMessages],
   );
 
+  const handlePlanModeClick = useCallback(() => {
+    const next = !planMode;
+    setPlanMode(next);
+    const sid = session?.id;
+    if (sid) {
+      const toolNames = next
+        ? ["read", "bash", "grep", "find", "ls"]
+        : mergePresetAndMemoryTools(toolPreset, memoryTools);
+      sendAgentCommand(sid, { type: "set_tools", toolNames }).catch(() => {});
+    }
+    if (next) setPlanExecuting(false);
+  }, [memoryTools, planMode, session?.id, toolPreset]);
+
   // Wrap handleSend to intercept /plan commands
   const sendOriginal = handleSend;
   const handleSendWithGoal = useCallback(async (message: string, images?: AttachedImage[], documents?: AttachedDocument[]) => {
@@ -344,19 +379,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       return;
     }
     await sendOriginal(message, images, documents);
-  }, [sendOriginal]);
-
-  const handlePlanModeClick = useCallback(() => {
-    const next = !planMode;
-    setPlanMode(next);
-    const sid = session?.id;
-    if (sid) {
-      const toolNames = next
-        ? ["read", "bash", "grep", "find", "ls"]
-        : ["read", "bash", "edit", "write", "grep", "find", "ls"];
-      sendAgentCommand(sid, { type: "set_tools", toolNames }).catch(() => {});
-    }
-  }, [planMode, session?.id]);
+  }, [handlePlanModeClick, sendOriginal]);
 
 
 
@@ -392,20 +415,20 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       promptHistory={promptHistory}
       sessionHistoryKey={sessionHistoryKey}
       planMode={planMode}
-      onPlanModeChange={handlePlanModeClick}
+      onPlanModeChange={() => handlePlanModeClick()}
     />
   );
 
   // Plan task extraction from messages
   useEffect(() => {
-    if (!planMode) { setPlanTasks([]); return; }
+    if (!planMode) { if (!planExecuting) setPlanTasks([]); return; }
     const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
-    if (!lastAssistant || !Array.isArray(lastAssistant.content)) { setPlanTasks([]); return; }
+    if (!lastAssistant || !Array.isArray(lastAssistant.content)) { setPlanTasks([]); setPlanText(""); return; }
     const text = lastAssistant.content
       .filter((b): b is { type: "text"; text: string } => (b as { type?: string }).type === "text")
       .map((b) => (b as { text: string }).text)
       .join("\n");
-    if (!text) { setPlanTasks([]); return; }
+    if (!text) { setPlanTasks([]); setPlanText(""); return; }
     const items: TaskItem[] = [];
     const pattern = /^\s*(\d+)[.)]\s+\*{0,2}([^*\n]+)/gm;
     for (const m of text.matchAll(pattern)) {
@@ -414,8 +437,45 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
         items.push({ id: `task-${items.length}`, step: cleaned.slice(0, 80), status: "pending" as const });
       }
     }
+    setPlanText(text);
     setPlanTasks(items);
-  }, [messages, planMode]);
+  }, [messages, planExecuting, planMode]);
+
+  const handleContinuePlanning = useCallback(() => {
+    if (agentRunning || planTasks.length === 0) return;
+    void handleSend("请继续完善这个计划，补充遗漏的风险、步骤和验证方式。保持编号列表格式。");
+  }, [agentRunning, handleSend, planTasks.length]);
+
+  const handleEditPlan = useCallback(() => {
+    if (agentRunning || planTasks.length === 0) return;
+    const editablePlan = planText || planTasks.map((task, index) => `${index + 1}. ${task.step}`).join("\n");
+    chatInputRef?.current?.insertText(`请按以下修改后的计划继续规划：\n\n${editablePlan}`);
+  }, [agentRunning, chatInputRef, planTasks, planText]);
+
+  const handleExecutePlan = useCallback(() => {
+    const sid = session?.id;
+    if (!sid || agentRunning || planTasks.length === 0) return;
+    void (async () => {
+      const saveRes = await fetch(`/api/sessions/${encodeURIComponent(sid)}/plan`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ planText, tasks: planTasks }),
+      });
+      if (!saveRes.ok) throw new Error(`Failed to save plan: HTTP ${saveRes.status}`);
+      const toolNames = mergePresetAndMemoryTools(toolPreset, memoryTools);
+      await sendAgentCommand(sid, { type: "set_tools", toolNames });
+      setPlanMode(false);
+      setPlanExecuting(true);
+      setPlanTasks((prev) => prev.map((task, index) => ({ ...task, status: index === 0 ? "inProgress" : "pending" })));
+      await handleSend(`Execute the approved plan from .annovibe-plan.md. Start with: ${planTasks[0].step}`, undefined, undefined, toolNames);
+    })().catch(() => {});
+  }, [agentRunning, handleSend, memoryTools, planTasks, planText, session?.id, toolPreset]);
+
+  useEffect(() => {
+    if (planExecuting && planTasks.length > 0 && planTasks.every((task) => task.status === "completed")) {
+      setPlanExecuting(false);
+    }
+  }, [planExecuting, planTasks]);
 
   const handleWidgetSendMessage = useCallback((content: string) => {
     if (agentRunning) {
@@ -577,6 +637,9 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
               goal={data?.sessionMeta?.goal ?? null}
               planTasks={planTasks}
               isRunning={agentRunning}
+              onExecutePlan={planMode && planTasks.length > 0 ? handleExecutePlan : undefined}
+              onContinuePlanning={planMode && planTasks.length > 0 ? handleContinuePlanning : undefined}
+              onEditPlan={planMode && planTasks.length > 0 ? handleEditPlan : undefined}
             />
 
             {(() => {

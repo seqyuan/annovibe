@@ -26,6 +26,8 @@ interface SessionMetaPanelProps {
   planTasks?: TaskItem[];
   isRunning?: boolean;
   onExecutePlan?: () => void;
+  onContinuePlanning?: () => void;
+  onEditPlan?: () => void;
 }
 
 // ── Helpers ────────────────────────────────────────────────────────
@@ -103,7 +105,7 @@ function planStepStyle(status: TaskItem["status"]): React.CSSProperties {
 
 // ── Component ──────────────────────────────────────────────────────
 
-export function SessionMetaPanel({ goal, planTasks, isRunning, onExecutePlan }: SessionMetaPanelProps) {
+export function SessionMetaPanel({ goal, planTasks, isRunning, onExecutePlan, onContinuePlanning, onEditPlan }: SessionMetaPanelProps) {
   const [planCollapsed, setPlanCollapsed] = useState(false);
   const togglePlan = useCallback(() => setPlanCollapsed((v) => !v), []);
 
@@ -179,12 +181,30 @@ export function SessionMetaPanel({ goal, planTasks, isRunning, onExecutePlan }: 
               {planAllDone && <span style={{ borderRadius: 4, padding: "0 6px", fontSize: 10, fontWeight: 600, background: "rgba(34,197,94,0.12)", color: "rgba(34,197,94,0.85)" }}>已完成 {planCompleted}/{planTasks!.length}</span>}
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-              {onExecutePlan && planAllDone && (
-                <button type="button" onClick={(e) => { e.stopPropagation(); onExecutePlan(); }} disabled={isRunning}
-                  style={{ borderRadius: 5, padding: "3px 10px", fontSize: 11, fontWeight: 500, color: "#fff",
-                    background: isRunning ? "rgba(59,130,246,0.3)" : "#3b82f6", border: "none", cursor: isRunning ? "not-allowed" : "pointer" }}>
-                  执行计划
-                </button>
+              {(onEditPlan || onContinuePlanning || onExecutePlan) && (
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  {onEditPlan && (
+                    <button type="button" onClick={(e) => { e.stopPropagation(); onEditPlan(); }} disabled={isRunning}
+                      style={{ borderRadius: 5, padding: "3px 8px", fontSize: 11, fontWeight: 500, color: "var(--text-muted)",
+                        background: "transparent", border: "1px solid var(--border)", cursor: isRunning ? "not-allowed" : "pointer", opacity: isRunning ? 0.55 : 1 }}>
+                      修改计划
+                    </button>
+                  )}
+                  {onContinuePlanning && (
+                    <button type="button" onClick={(e) => { e.stopPropagation(); onContinuePlanning(); }} disabled={isRunning}
+                      style={{ borderRadius: 5, padding: "3px 8px", fontSize: 11, fontWeight: 500, color: "var(--text-muted)",
+                        background: "transparent", border: "1px solid var(--border)", cursor: isRunning ? "not-allowed" : "pointer", opacity: isRunning ? 0.55 : 1 }}>
+                      继续规划
+                    </button>
+                  )}
+                  {onExecutePlan && (
+                    <button type="button" onClick={(e) => { e.stopPropagation(); onExecutePlan(); }} disabled={isRunning}
+                      style={{ borderRadius: 5, padding: "3px 10px", fontSize: 11, fontWeight: 500, color: "#fff",
+                        background: isRunning ? "rgba(59,130,246,0.3)" : "#3b82f6", border: "none", cursor: isRunning ? "not-allowed" : "pointer" }}>
+                      执行计划
+                    </button>
+                  )}
+                </div>
               )}
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
                 style={{ transform: planCollapsed ? "rotate(-90deg)" : "rotate(0deg)", transition: "transform 0.15s" }}>
