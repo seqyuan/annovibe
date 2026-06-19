@@ -1,6 +1,19 @@
 # Changelog
 
 ## 0.8.56 - 2026-06-18
+## 0.8.57 - 2026-06-19
+
+### Changed
+
+- **Projects & IM UX 与 annodex 完全对齐**:
+  - Projects 面板移除 Archive 功能区，简化为 Remove 按钮（永久移除项目条目和 IM 配置，chat sessions 保留在磁盘）
+  - 每行项目内联 WeCom IM 配置（"WeCom IM ▸" 展开按钮），替代独立的 Settings "WeCom IM" Tab
+  - SettingsDialog 移除 `wecom-im` 独立 Tab
+  - `PATCH /api/projects` 移除 `hidden` 字段处理，Archive/Restore 不再支持
+  - `DELETE /api/projects` 已存在，Remove 按钮直接调用
+- **侧边栏**：仅显示 pinned + 当前激活项目；刷新按钮仅刷新 pinned 项目 sessions
+- Stream 刷新已完成同步
+
 
 ### Changed
 
