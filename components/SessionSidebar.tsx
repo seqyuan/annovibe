@@ -960,6 +960,45 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
                 <path d="M17 6h1.5V4.5" />
               </svg>
             </button>
+            <button
+              type="button"
+              onClick={handleNewProject}
+              title="New project"
+              aria-label="New project"
+              style={{
+                height: 26,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 5,
+                padding: "0 8px",
+                border: "1px solid var(--border)",
+                borderRadius: 6,
+                background: "var(--bg-hover)",
+                color: "var(--text-muted)",
+                cursor: "pointer",
+                fontSize: 11,
+                fontWeight: 600,
+                transition: "background 0.12s, color 0.12s, border-color 0.12s",
+                flexShrink: 0,
+              }}
+              onMouseEnter={(event) => {
+                event.currentTarget.style.background = "var(--bg-selected)";
+                event.currentTarget.style.color = "var(--accent)";
+                event.currentTarget.style.borderColor = "rgba(37,99,235,0.35)";
+              }}
+              onMouseLeave={(event) => {
+                event.currentTarget.style.background = "var(--bg-hover)";
+                event.currentTarget.style.color = "var(--text-muted)";
+                event.currentTarget.style.borderColor = "var(--border)";
+              }}
+            >
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+                <path d="M1.5 4.5A1.5 1.5 0 0 1 3 3h3l1.2 1.5H13A1.5 1.5 0 0 1 14.5 6v4.5A1.5 1.5 0 0 1 13 12H3a1.5 1.5 0 0 1-1.5-1.5v-6Z" />
+                <path d="M11 7v3M9.5 8.5h3" />
+              </svg>
+              New Project
+            </button>
 
           </div>
         </div>
