@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.60 - 2026-06-19
+
+### Added
+
+- **Plan mode 完善**: 新增 Plan 切换按钮（ChatInput 上方），一键切换只读/完整工具。修复 `/plan` 在 web UI 中不生效的 bug（之前只切本地状态，未通过 RPC 限制工具）。Extension 通过 `syncPlanModeState()` 从 active tools 检测状态。
+- **Plan 文件持久化**: Plan 保存到 `.annovibe-plan.md`，执行完成自动删除。会话重启时检测残留 plan 文件并提示恢复。
+- 侧边栏 Projects 头部恢复 **New Project** 按钮。
+
 ## 0.8.59 - 2026-06-19
 
 ### Fixed
