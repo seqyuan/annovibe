@@ -54,6 +54,8 @@ interface Props {
   soundEnabled?: boolean;
   onSoundToggle?: () => void;
   cornerBadge?: React.ReactNode;
+  planMode?: boolean;
+  onPlanModeChange?: (mode: boolean) => void;
   promptHistory?: string[];
   sessionHistoryKey?: string | null;
 }
@@ -326,6 +328,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   thinkingLevel, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
   retryInfo,
   soundEnabled, onSoundToggle,
+  planMode, onPlanModeChange,
   cornerBadge,
   promptHistory,
   sessionHistoryKey,
@@ -1942,6 +1945,46 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   <rect x="1.5" y="1.5" width="7" height="7" rx="1.5" fill="currentColor" />
                 </svg>
                 Stop
+              </button>
+            )}
+
+            {/* Plan Mode Toggle */}
+            {!showMobileSecondaryMenu && onPlanModeChange !== undefined && (
+              <button
+                onClick={() => {
+                  if (isStreaming) return;
+                  onPlanModeChange(!planMode);
+                }}
+                disabled={isStreaming}
+                title={planMode ? "切换到 Code 模式（可执行代码）" : "切换到 Plan 模式（只读规划）"}
+                style={{
+                  display: "flex", alignItems: "center", gap: 6,
+                  padding: mobileCompactButtonPadding,
+                  height: mobileCompactButtonSize,
+                  background: planMode ? "rgba(59,130,246,0.08)" : "none",
+                  border: planMode ? "1px solid rgba(59,130,246,0.24)" : "none",
+                  borderRadius: isMobile ? 8 : 9,
+                  color: planMode ? "#3b82f6" : "var(--text-muted)",
+                  cursor: isStreaming ? "not-allowed" : "pointer",
+                  fontSize: isMobile ? 11 : 12,
+                  opacity: isStreaming ? 0.5 : 1,
+                  transition: "background 0.12s, color 0.12s, border-color 0.12s",
+                }}
+                onMouseEnter={(e) => {
+                  if (isStreaming) return;
+                  e.currentTarget.style.background = planMode ? "rgba(59,130,246,0.14)" : "var(--bg-hover)";
+                  e.currentTarget.style.color = planMode ? "#3b82f6" : "var(--text)";
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.background = planMode ? "rgba(59,130,246,0.08)" : "none";
+                  e.currentTarget.style.color = planMode ? "#3b82f6" : "var(--text-muted)";
+                }}
+              >
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M9 11l3 3L22 4" />
+                  <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+                </svg>
+                <span style={mobileSecondaryLabelStyle}>{planMode ? "Plan" : "Code"}</span>
               </button>
             )}
 

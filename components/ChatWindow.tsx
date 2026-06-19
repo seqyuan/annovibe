@@ -358,30 +358,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     }
   }, [planMode, session?.id]);
 
-  const planToggleElement = (
-    <div style={{ display: "flex", justifyContent: "center", paddingBottom: 4 }}>
-      <button
-        onClick={handlePlanModeClick}
-        disabled={!session?.id && !newSessionCwd}
-        title={planMode ? "退出 Plan 模式（恢复完整工具）" : "进入 Plan 模式（只读规划）"}
-        style={{
-          display: "inline-flex", alignItems: "center", gap: 5,
-          padding: "3px 10px", height: 24,
-          background: planMode ? "rgba(59,130,246,0.08)" : "none",
-          border: planMode ? "1px solid rgba(59,130,246,0.24)" : "1px solid var(--border)",
-          borderRadius: 6,
-          color: planMode ? "#3b82f6" : "var(--text-muted)",
-          cursor: "pointer", fontSize: 11,
-          transition: "background 0.12s, color 0.12s, border-color 0.12s",
-        }}
-      >
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
-        </svg>
-        {planMode ? "Plan: ON" : "Plan"}
-      </button>
-    </div>
-  );
+
 
   const chatInputElement = (
     <ChatInput
@@ -414,6 +391,8 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       cornerBadge={isEmptyNew ? <VersionBadge status={versionStatus} /> : undefined}
       promptHistory={promptHistory}
       sessionHistoryKey={sessionHistoryKey}
+      planMode={planMode}
+      onPlanModeChange={handlePlanModeClick}
     />
   );
 
@@ -582,7 +561,6 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
                 </span>
               </div>
             </div>
-            {planToggleElement}
             {chatInputElement}
           </div>
         </div>
@@ -777,7 +755,6 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       </div>
 
       <div className="relative">
-        {planToggleElement}
         {chatInputElement}
       </div>
       </>
