@@ -769,6 +769,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       </div>
 
       <div className="relative">
+        {planToggleElement}
         {chatInputElement}
       </div>
       </>

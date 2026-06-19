@@ -1147,7 +1147,12 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
           onClose={closeNewSessionChooser}
         />
       )}
-
+      <ProjectFolderPicker
+        open={folderPickerOpen}
+        initialPath={effectiveCwd}
+        onClose={() => setFolderPickerOpen(false)}
+        onSelect={(path) => handleFolderPickerSelect(path)}
+      />
     </div>
   );
 }
