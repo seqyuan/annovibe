@@ -1,6 +1,11 @@
 # Changelog
 
-## 0.8.55 - 2026-06-18
+## 0.8.56 - 2026-06-18
+
+### Changed
+
+- **StreamingStatusBar 简化**: 移除 badge、安慰文字、慢工具警告、重连调试信息，回到旧版一行 pulsing 文字 + 计时风格（"Running bash… 12s"）。
+- **侧边栏刷新按需**: 刷新按钮只请求 pinned 项目的 session 数据，未 pin 项目不受影响。`GET /api/sessions` 新增 `?cwd=` 过滤参数。
 
 ### Changed
 
