@@ -116,7 +116,7 @@ interface AgentEvent {
 
 export type AgentPhase =
   | { kind: "waiting_model" }
-  | { kind: "running_tools"; tools: { id: string; name: string }[] }
+  | { kind: "running_tools"; tools: { id: string; name: string; args?: string }[] }
   | null;
 
 export interface UseAgentSessionOptions {
@@ -283,8 +283,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setActiveLeafId(d.leafId);
       setMessages(d.context.messages);
       setEntryIds(d.context.entryIds ?? []);
-      pendingOptimisticUserMessagesRef.current.clear();
-      completedMessageKeysRef.current = new Set(d.context.messages.map(getMessageKey).filter((key): key is string => !!key));
+      // Merge dynamically-tracked state with file state.
+      // Preserve optimistic user messages that haven't been persisted yet.
+      const fileKeys = new Set(d.context.messages.map(getMessageKey).filter((key): key is string => !!key));
+      const pendingKeys = new Set(pendingOptimisticUserMessagesRef.current.keys());
+      for (const key of pendingKeys) {
+        if (fileKeys.has(key)) {
+          pendingOptimisticUserMessagesRef.current.delete(key);
+        }
+      }
+      completedMessageKeysRef.current = fileKeys;
       setCurrentModelOverride(null);
       setError(null);
       // If no live agent state, fall back to thinking level from session file
@@ -422,9 +430,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       case "tool_execution_start": {
         const id = event.toolCallId as string;
         const name = event.toolName as string;
+        const args = event.args as Record<string, unknown> | undefined;
+        const argsStr = name === "bash" && typeof args?.command === "string"
+          ? args.command
+          : undefined;
         setAgentPhase((prev) => {
           const tools = prev?.kind === "running_tools" ? [...prev.tools] : [];
-          if (!tools.some((t) => t.id === id)) tools.push({ id, name });
+          if (!tools.some((t) => t.id === id)) tools.push({ id, name, args: argsStr });
           return { kind: "running_tools", tools };
         });
         break;

@@ -189,7 +189,15 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
   const soundEnabledRef = useRef(soundEnabled);
   soundEnabledRef.current = soundEnabled;
 
-  // Wrap agent event handler to play sound on agent_end and track streaming timing
+  // Set startedAt when agent starts or reconnects to running agent
+  useEffect(() => {
+    if (agentRunning && !runStartedAt) {
+      setRunStartedAt(Date.now());
+    }
+    if (!agentRunning) {
+      setRunStartedAt(null);
+    }
+  }, [agentRunning, runStartedAt]);
   const origHandler = handleAgentEventRef.current;
   useEffect(() => {
     handleAgentEventRef.current = (event) => {

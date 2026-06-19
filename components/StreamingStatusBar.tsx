@@ -12,7 +12,7 @@ function formatElapsed(seconds: number): string {
 
 function phaseLabel(phase: AgentPhase | null): string {
   if (phase?.kind === "running_tools") {
-    const names = phase.tools.map((t) => t.name);
+    const names = phase.tools.map((t) => t.args ?? t.name);
     if (names.length === 0) return "Running tool…";
     if (names.length === 1) return `Running ${names[0]}…`;
     return `Running ${names.slice(0, 2).join(", ")}${names.length > 2 ? ` (+${names.length - 2})` : ""}…`;
