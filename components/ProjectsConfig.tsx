@@ -155,7 +155,7 @@ function ProjectKernelSettings({ cwd }: { cwd: string }) {
           Used as the default R/Python kernels for Workbench sessions. Normal chats also use these when they call Workbench kernel tools for analysis.
         </div>
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 10 }}>
         {renderSelect("r")}
         {renderSelect("python")}
       </div>

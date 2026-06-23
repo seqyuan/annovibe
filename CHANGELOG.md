@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.8.66 - 2026-06-23
+
+### Fixed
+
+- **企业微信 IM 不能回复**: 修复 gateway 枚举项目时未返回 `botSecret`，导致无法完成 WeCom WebSocket 认证握手。
+- **SSE 早返回场景**: `/api/im/turn` 在配对/未授权/busy/失败等早返回场景统一改为 SSE `done` 事件，避免 gateway 解析不到回复。
+
+### Added
+
+- **IM 会话模型覆盖**: IM 会话支持按项目配置的 `modelProvider`/`modelId` 自动选择模型，而非始终用默认模型。
+- **IM 会话恢复**: 已存 IM 会话在 wrapper 不在内存时自动从文件恢复，保留历史上下文。
+- **Gateway 推送节流**: gateway 流式 delta 改为 300ms debounce，避免 WeCom 更新过频。
+- **Gateway token 同步**: gateway 启动时从服务器同步 token，`/api/im/gateway-token` 限制为 localhost-only。
+
+### Changed
+
+- **Cancel 接口**: `/api/im/cancel` 对齐 `cwd + userId` 参数，目录校验，及 session 恢复重试。
+
 ## 0.8.65 - 2026-06-20
 
 ### Changed

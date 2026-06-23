@@ -8,7 +8,7 @@ import { resetProjectImSession } from "@/lib/im/session";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const configs = listProjectImConfigs();
+  const configs = await listProjectImConfigs();
   const sessions = configs.map((config) => {
     const session = readProjectImSession(config.cwd);
     return {

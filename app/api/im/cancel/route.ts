@@ -2,9 +2,11 @@
  * POST /api/im/cancel — Cancel a running IM turn.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { getRpcSession } from "@/lib/rpc-manager";
+import { existsSync } from "fs";
+import { getRpcSession, startRpcSession } from "@/lib/rpc-manager";
 import { readProjectImSession } from "@/lib/im/config";
 import { verifyGatewayToken } from "@/lib/im/gateway-auth";
+import { resolveSessionPath } from "@/lib/session-reader";
 
 export const dynamic = "force-dynamic";
 
@@ -13,10 +15,14 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const body = await request.json() as { cwd?: string };
+  const body = await request.json() as { cwd?: string; userId?: string };
   const cwd = (body.cwd ?? "").trim();
-  if (!cwd) {
-    return NextResponse.json({ error: "Missing cwd" }, { status: 400 });
+  const userId = (body.userId ?? "").trim();
+  if (!cwd || !userId) {
+    return NextResponse.json({ error: "Missing cwd or userId" }, { status: 400 });
+  }
+  if (!existsSync(cwd)) {
+    return NextResponse.json({ error: `Directory does not exist: ${cwd}` }, { status: 400 });
   }
 
   const sessionInfo = readProjectImSession(cwd);
@@ -24,14 +30,21 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false, cancelled: false, reply: "No active session" });
   }
 
-  const session = getRpcSession(sessionInfo.sessionId);
+  let session = getRpcSession(sessionInfo.sessionId);
+  if (!session?.isAlive()) {
+    const sessionFile = await resolveSessionPath(sessionInfo.sessionId);
+    if (sessionFile) {
+      session = (await startRpcSession(sessionInfo.sessionId, sessionFile, cwd, undefined, "im")).session;
+    }
+  }
+
   if (!session?.isAlive() || !session.isBusy()) {
-    return NextResponse.json({ ok: false, cancelled: false, reply: "No running turn to cancel" });
+    return NextResponse.json({ ok: false, cancelled: false, reply: "当前没有可取消的任务。", sessionId: sessionInfo.sessionId });
   }
 
   try {
     await session.send({ type: "abort" });
-    return NextResponse.json({ ok: true, cancelled: true, reply: "已取消当前任务。" });
+    return NextResponse.json({ ok: true, cancelled: true, reply: "已取消当前任务。", sessionId: session.sessionId });
   } catch (error) {
     return NextResponse.json({ ok: false, cancelled: false, reply: error instanceof Error ? error.message : String(error) });
   }

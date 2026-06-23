@@ -6,12 +6,14 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync,
 import { join, relative } from "path";
 import { createHash } from "crypto";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { listProjects } from "../projects";
 
 export type ImChannel = "wecom";
 
 export interface ProjectImConfig {
   enabled: boolean;
   channel: ImChannel;
+  cwd?: string;
   botId: string;
   botSecret?: string;
   requireMentionInGroup: boolean;
@@ -89,6 +91,7 @@ export function readProjectImConfig(cwd: string): ProjectImConfig | null {
     return {
       enabled: raw.enabled === true,
       channel: raw.channel === "wecom" ? "wecom" : "wecom",
+      cwd: typeof raw.cwd === "string" ? raw.cwd.trim() : undefined,
       botId: typeof raw.botId === "string" ? raw.botId.trim() : "",
       botSecret: typeof raw.botSecret === "string" ? raw.botSecret.trim() : undefined,
       requireMentionInGroup: raw.requireMentionInGroup === true,
@@ -106,9 +109,10 @@ export function readProjectImConfig(cwd: string): ProjectImConfig | null {
 
 export function writeProjectImConfig(cwd: string, config: ProjectImConfig): void {
   const configPath = getProjectImConfigPath(cwd);
-  if (!config.pairingCode) config.pairingCode = generatePairingCode();
-  config.updatedAt = new Date().toISOString();
-  writeFileSync(configPath, JSON.stringify(config, null, 2));
+  const updated = { ...config, cwd: cwd.trim() };
+  if (!updated.pairingCode) updated.pairingCode = generatePairingCode();
+  updated.updatedAt = new Date().toISOString();
+  writeFileSync(configPath, JSON.stringify(updated, null, 2));
 }
 
 export function deleteProjectImConfig(cwd: string): void {
@@ -157,9 +161,11 @@ export function ensureImGatewayToken(): string {
   return token;
 }
 
-export function listProjectImConfigs(): ProjectImPublicConfig[] {
+export async function listProjectImConfigs(): Promise<ProjectImPublicConfig[]> {
   const dir = getImConfigDir();
   const results: ProjectImPublicConfig[] = [];
+  const projects = await listProjects({ includeHidden: true });
+  const cwdByProjectKey = new Map(projects.map((project) => [encodeProjectKey(project.cwd), project.cwd]));
   try {
     for (const name of readdirSync(dir)) {
       if (!name.endsWith(".json") || name.endsWith("-session.json") || name === "gateway.json") continue;
@@ -167,20 +173,24 @@ export function listProjectImConfigs(): ProjectImPublicConfig[] {
       try {
         const raw = JSON.parse(readFileSync(configPath, "utf-8")) as Partial<ProjectImPublicConfig>;
         if (raw.enabled !== true) continue;
-        const cwd = raw.cwd ?? "";
+        const cwd = typeof raw.cwd === "string" && raw.cwd.trim()
+          ? raw.cwd.trim()
+          : cwdByProjectKey.get(name.replace(/\.json$/, "")) ?? "";
         const hasSecret = typeof raw.botSecret === "string" && raw.botSecret.trim().length > 0;
+        const botSecret = hasSecret ? raw.botSecret!.trim() : undefined;
         const session = readProjectImSession(cwd);
         results.push({
           enabled: true,
           channel: "wecom",
+          cwd,
           botId: typeof raw.botId === "string" ? raw.botId.trim() : "",
+          botSecret,
           requireMentionInGroup: raw.requireMentionInGroup === true,
           allowedUsers: Array.isArray(raw.allowedUsers) ? raw.allowedUsers : [],
           pairingCode: typeof raw.pairingCode === "string" ? raw.pairingCode : "",
           boundChatId: raw.boundChatId ?? null,
           modelProvider: raw.modelProvider ?? null,
           modelId: raw.modelId ?? null,
-          cwd,
           projectKey: name.replace(/\.json$/, ""),
           hasSecret,
           sessionId: session?.sessionId ?? null,

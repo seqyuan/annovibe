@@ -12,6 +12,6 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const configs = listProjectImConfigs();
+  const configs = await listProjectImConfigs();
   return NextResponse.json({ projects: configs });
 }

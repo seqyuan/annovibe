@@ -5,9 +5,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getRpcSession } from "@/lib/rpc-manager";
 import { readProjectImConfig, isUserAllowed, pairUserIfCodeMatches, pairingInstructions } from "@/lib/im/config";
-import { resolveImSessionForProject } from "@/lib/im/session";
+import { applyProjectImModel, resolveImSessionForProject } from "@/lib/im/session";
 import { runImTurn, IM_TURN_TIMEOUT_MS, type ImTurnEvent } from "@/lib/im/turn";
-import { injectImChannelPrompt } from "@/lib/im/system-prompt";
 import { verifyGatewayToken } from "@/lib/im/gateway-auth";
 
 export const dynamic = "force-dynamic";
@@ -18,6 +17,23 @@ interface TurnRequest {
   userId: string;
   message: string;
   chatId?: string | null;
+}
+
+function createDoneStream(event: Extract<ImTurnEvent, { type: "done" }>): Response {
+  const encoder = new TextEncoder();
+  return new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+      controller.close();
+    },
+  }), {
+    headers: {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    },
+  });
 }
 
 export async function POST(request: NextRequest) {
@@ -37,34 +53,36 @@ export async function POST(request: NextRequest) {
   const message = (body.message ?? "").trim();
 
   if (!cwd || !userId || !message) {
-    return NextResponse.json({ error: "Missing cwd, userId, or message" }, { status: 400 });
+    return createDoneStream({ type: "done", ok: false, reply: "Missing cwd, userId, or message" });
   }
 
   const config = readProjectImConfig(cwd);
   if (!config?.enabled) {
-    return NextResponse.json({ error: "IM not enabled for this project" }, { status: 400 });
+    return createDoneStream({ type: "done", ok: false, reply: "IM not enabled for this project" });
   }
 
   // Check pairing
   const pairingAttempt = pairUserIfCodeMatches(config, cwd, userId, message);
   if (pairingAttempt.paired) {
-    return NextResponse.json({ ok: true, reply: pairingAttempt.reply, paired: true });
+    return createDoneStream({ type: "done", ok: true, reply: pairingAttempt.reply, paired: true });
   }
 
   if (!isUserAllowed(pairingAttempt.config, userId)) {
-    return NextResponse.json({ ok: true, reply: pairingInstructions(pairingAttempt.config, cwd) });
+    return createDoneStream({ type: "done", ok: true, reply: pairingInstructions(pairingAttempt.config, cwd) });
   }
 
   // Resolve or create session
   const { sessionId } = await resolveImSessionForProject(cwd);
   const session = getRpcSession(sessionId);
   if (!session?.isAlive()) {
-    return NextResponse.json({ error: "Failed to start session" }, { status: 500 });
+    return createDoneStream({ type: "done", ok: false, reply: "Failed to start session", sessionId });
   }
 
   if (session.isBusy()) {
-    return NextResponse.json({ error: "Project bot is busy" }, { status: 409 });
+    return createDoneStream({ type: "done", ok: false, reply: "Project bot is busy", sessionId });
   }
+
+  await applyProjectImModel(cwd, session).catch(() => undefined);
 
   // Stream response
   const encoder = new TextEncoder();
