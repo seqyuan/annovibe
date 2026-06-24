@@ -12,6 +12,7 @@ const PDF_EXT_RE = /\.pdf$/i;
 const MAX_LOCAL_PREVIEW_PATHS = 24;
 
 export function imageContentSrc(image: ImageContent): string | null {
+  if (image.path) return fileReadUrl(image.path);
   if (image.source?.type === "base64" && image.source.data) {
     return `data:${image.source.media_type ?? "image/png"};base64,${image.source.data}`;
   }

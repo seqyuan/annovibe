@@ -23,6 +23,9 @@ export interface TextContent {
 
 export interface ImageContent {
   type: "image";
+  /** Absolute path under project cwd (e.g. .annovibe-uploads/...) */
+  path?: string;
+  name?: string;
   source?: {
     type: "base64" | "url";
     media_type?: string;

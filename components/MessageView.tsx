@@ -50,6 +50,7 @@ interface Props {
   onNavigate?: (entryId: string) => void;
   prevAssistantEntryId?: string;
   onEditContent?: (content: string) => void;
+  onOpenImage?: (src: string, title?: string, gallery?: Array<{ src: string; title?: string }>) => void;
   onSendMessage?: (content: string) => void;
   showTimestamp?: boolean;
   prevTimestamp?: number;
@@ -97,6 +98,7 @@ export function MessageView({
   prevTimestamp,
   renderVisualCodeBlocks,
   cwd,
+  onOpenImage,
 }: Props) {
   if (message.role === "user") {
     return (
@@ -108,6 +110,7 @@ export function MessageView({
         onNavigate={onNavigate}
         prevAssistantEntryId={prevAssistantEntryId}
         onEditContent={onEditContent}
+        onOpenImage={onOpenImage}
       />
     );
   }
@@ -147,6 +150,7 @@ function UserMessageView({
   onNavigate,
   prevAssistantEntryId,
   onEditContent,
+  onOpenImage,
 }: {
   message: UserMessage;
   entryId?: string;
@@ -155,6 +159,7 @@ function UserMessageView({
   onNavigate?: (entryId: string) => void;
   prevAssistantEntryId?: string;
   onEditContent?: (content: string) => void;
+  onOpenImage?: (src: string, title?: string, gallery?: Array<{ src: string; title?: string }>) => void;
 }) {
   const [hovered, setHovered] = useState(false);
 
@@ -169,6 +174,12 @@ function UserMessageView({
     ? []
     : message.content.filter((block): block is ImageContent => block.type === "image");
 
+  const imageGallery = imageBlocks.flatMap((img) => {
+    const src = imageContentSrc(img);
+    if (!src) return [];
+    return [{ src }];
+  });
+
   const time = formatTime(message.timestamp);
   const canFork = !!entryId && !!onFork;
   const canNavigate = !!prevAssistantEntryId && !!onNavigate;
@@ -181,16 +192,22 @@ function UserMessageView({
             {imageBlocks.map((img, index) => {
               const src = imageContentSrc(img);
               if (!src) return null;
+              const isFileUrl = img.path && src.startsWith("/api/files/");
               return (
                 <a
                   key={index}
                   href={src}
-                  target="_blank"
-                  rel="noreferrer"
+                  target={isFileUrl || !onOpenImage ? "_blank" : undefined}
+                  rel={isFileUrl || !onOpenImage ? "noreferrer" : undefined}
                   title="Open image"
                   style={{
                     display: "block",
                     cursor: "zoom-in",
+                  }}
+                  onClick={(event) => {
+                    if (!onOpenImage) return;
+                    event.preventDefault();
+                    onOpenImage(src, undefined, imageGallery);
                   }}
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}

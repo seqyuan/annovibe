@@ -281,8 +281,14 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     chatInputRef?.current?.addFiles(files);
   }, [chatInputRef]);
 
+  const handleOpenImage = useCallback((src: string, _title?: string, gallery?: Array<{ src: string; title?: string }>) => {
+    const idx = gallery?.findIndex((g) => g.src === src) ?? -1;
+    setLightbox({ src, gallery, index: idx >= 0 ? idx : 0 });
+  }, []);
+
   const { isDragOver, handleDragEnter, handleDragOver, handleDragLeave, handleDrop } = useDragDrop(onDrop);
   const [versionStatus, setVersionStatus] = useState<VersionStatus | null>(null);
+  const [lightbox, setLightbox] = useState<{ src: string; gallery?: Array<{ src: string; title?: string }>; index?: number } | null>(null);
 
   useEffect(() => {
     if (!isNew) return;
@@ -697,6 +703,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
                     prevTimestamp={idx > 0 ? (messages[idx - 1] as AgentMessage & { timestamp?: number }).timestamp : undefined}
                     renderVisualCodeBlocks={!!generativeUI}
                     cwd={data?.info?.cwd ?? session?.cwd ?? newSessionCwd ?? undefined}
+                    onOpenImage={handleOpenImage}
                   />
                 );
                 if (!isVisible) return view;
@@ -833,6 +840,106 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
         {chatInputElement}
       </div>
       </>
+      )}
+
+      {lightbox && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 100,
+            background: "rgba(0,0,0,0.85)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            cursor: "zoom-out",
+          }}
+          onClick={() => setLightbox(null)}
+        >
+          {lightbox.gallery && lightbox.gallery.length > 1 && (
+            <>
+              <button
+                style={{
+                  position: "absolute",
+                  left: 16,
+                  top: "50%",
+                  transform: "translateY(-50%)",
+                  background: "rgba(255,255,255,0.15)",
+                  border: "none",
+                  borderRadius: 8,
+                  color: "#fff",
+                  fontSize: 28,
+                  width: 44,
+                  height: 44,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  cursor: "pointer",
+                  zIndex: 101,
+                }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const newIdx = ((lightbox.index ?? 0) - 1 + lightbox.gallery!.length) % lightbox.gallery!.length;
+                  setLightbox({ ...lightbox, src: lightbox.gallery![newIdx].src, index: newIdx });
+                }}
+              >←</button>
+              <button
+                style={{
+                  position: "absolute",
+                  right: 16,
+                  top: "50%",
+                  transform: "translateY(-50%)",
+                  background: "rgba(255,255,255,0.15)",
+                  border: "none",
+                  borderRadius: 8,
+                  color: "#fff",
+                  fontSize: 28,
+                  width: 44,
+                  height: 44,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  cursor: "pointer",
+                  zIndex: 101,
+                }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const newIdx = ((lightbox.index ?? 0) + 1) % lightbox.gallery!.length;
+                  setLightbox({ ...lightbox, src: lightbox.gallery![newIdx].src, index: newIdx });
+                }}
+              >→</button>
+            </>
+          )}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={lightbox.src}
+            alt=""
+            style={{
+              maxWidth: "95vw",
+              maxHeight: "95vh",
+              objectFit: "contain",
+              borderRadius: 8,
+              boxShadow: "0 8px 40px rgba(0,0,0,0.5)",
+            }}
+          />
+          <div
+            style={{
+              position: "absolute",
+              bottom: 16,
+              left: "50%",
+              transform: "translateX(-50%)",
+              background: "rgba(0,0,0,0.5)",
+              color: "rgba(255,255,255,0.7)",
+              borderRadius: 6,
+              padding: "4px 12px",
+              fontSize: 12,
+            }}
+          >
+            {lightbox.gallery && lightbox.gallery.length > 1
+              ? `${(lightbox.index ?? 0) + 1} / ${lightbox.gallery.length}`
+              : "Click anywhere to close"}
+          </div>
+        </div>
       )}
     </div>
   );

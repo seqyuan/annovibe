@@ -4,6 +4,7 @@ import { useState, useCallback, useRef, useEffect, useReducer } from "react";
 import type { AgentMessage, SessionInfo, SessionTreeNode } from "@/lib/types";
 import { normalizeToolCalls } from "@/lib/normalize";
 import { sendAgentCommand } from "@/lib/agent-client";
+import { uploadChatImages, imageContentFromUpload } from "@/lib/image-upload-client";
 import type { ToolEntry } from "@/components/ToolPanel";
 import {
   getMemoryToolSelectionFromEntries,
@@ -491,11 +492,26 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       ? (docRefs ? `${message}\n\nAttached document text:\n\n${docRefs}` : message)
       : (docRefs ? `Attached document text:\n\n${docRefs}` : "");
 
-    const imageBlocks = images?.map((img) => ({ type: "image" as const, source: { type: "base64" as const, media_type: img.mimeType, data: img.data } }));
+    // Upload images to project .annovibe-uploads/ so they can be served
+    // via /api/files/ for full-resolution viewing in messages.
+    let uploadedImages: Awaited<ReturnType<typeof uploadChatImages>> = [];
+    const projectCwd = isNew ? newSessionCwd : (session?.cwd ?? data?.info?.cwd);
+    if (images?.length && projectCwd) {
+      try {
+        uploadedImages = await uploadChatImages(projectCwd, images);
+      } catch (e) {
+        setAgentError(e instanceof Error ? e.message : String(e));
+        return;
+      }
+    }
+
+    const imageBlocks = uploadedImages.length
+      ? uploadedImages.map((up) => imageContentFromUpload(up))
+      : images?.map((img) => ({ type: "image" as const, source: { type: "base64" as const, media_type: img.mimeType, data: img.data } }));
     const userMsg: AgentMessage = {
       role: "user",
       content: imageBlocks?.length
-        ? [...(fullMessage.trim() ? [{ type: "text" as const, text: fullMessage }] : []), ...imageBlocks]
+        ? [...(fullMessage.trim() ? [{ type: "text" as const, text: fullMessage }] : []), ...(imageBlocks as NonNullable<typeof imageBlocks>)]
         : fullMessage,
       timestamp: Date.now(),
     };
