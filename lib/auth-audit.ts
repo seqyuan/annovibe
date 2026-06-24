@@ -17,7 +17,17 @@ function getAuditPath(): string {
   return join(getAgentDir(), "auth-audit.jsonl");
 }
 
-export type AuditAction = "login_success" | "login_fail" | "login_rate_limited" | "password_changed" | "auth_disabled";
+export type AuditAction =
+  | "login_success"
+  | "login_fail"
+  | "login_rate_limited"
+  | "password_changed"
+  | "auth_disabled"
+  | "totp_setup_started"
+  | "totp_enabled"
+  | "totp_disabled"
+  | "totp_verify_fail"
+  | "recovery_code_used";
 
 export function logAuthEvent(action: AuditAction, ip?: string): void {
   try {

@@ -5,8 +5,9 @@ import { ModelsConfig } from "./ModelsConfig";
 import { SkillsConfig } from "./SkillsConfig";
 import { PlotKernelsConfig } from "./PlotKernelsConfig";
 import { ProjectsConfig } from "./ProjectsConfig";
+import { TOTPConfig } from "./TOTPConfig";
 
-export type SettingsTab = "projects" | "models" | "skills" | "generative-ui" | "workbench-runtime";
+export type SettingsTab = "projects" | "models" | "skills" | "authenticator" | "generative-ui" | "workbench-runtime";
 
 interface SettingsDialogProps {
   cwd: string | null;
@@ -107,6 +108,15 @@ function tabIcon(id: SettingsTab) {
       </svg>
     );
   }
+  if (id === "authenticator") {
+    return (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+        <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+        <circle cx="12" cy="16" r="1" />
+      </svg>
+    );
+  }
   if (id === "generative-ui") {
     return (
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -154,6 +164,7 @@ export function SettingsDialog({
   const tabs: TabItem[] = [
     { id: "projects", label: "Project", description: cwd ? "Overview and paths" : "Add or select a project", icon: tabIcon("projects") },
     { id: "models", label: "Models", description: "~/.pi/agent/models.json", icon: tabIcon("models") },
+    { id: "authenticator", label: "Authenticator", description: "Two-factor authentication", icon: tabIcon("authenticator") },
     { id: "skills", label: "Skills", description: cwd ? "Project and global skills" : "Select a project first", disabled: !cwd, icon: tabIcon("skills") },
     { id: "generative-ui", label: "Generative UI", description: generativeUI ? "Enabled" : "Disabled", icon: tabIcon("generative-ui") },
     { id: "workbench-runtime", label: "Kernels", description: cwd ? "Project R / Python kernels" : "Global R / Python kernels", icon: tabIcon("workbench-runtime") },
@@ -251,6 +262,7 @@ export function SettingsDialog({
                 }}
               />
             )}
+            {activeTab === "authenticator" && <TOTPConfig />}
             {activeTab === "skills" && cwd && <SkillsConfig cwd={cwd} embedded onClose={onClose} />}
             {activeTab === "generative-ui" && (
               <div style={{ height: "100%", overflowY: "auto", padding: 20 }}>

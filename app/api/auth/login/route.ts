@@ -1,14 +1,17 @@
 import { NextResponse } from "next/server";
-import { verifyPassword, createAuthTokenFromConfig, getAuthCookieHeader } from "@/lib/auth";
+import { verifyPassword, shouldRequireTOTP, getTOTPSecret, getTOTPConfig, createAuthTokenFromConfig, createTempToken, verifyTempToken, consumeRecoveryCode, getAuthCookieHeader } from "@/lib/auth";
+import { verifyTOTP, verifyRecoveryCode } from "@/lib/auth-totp";
 import { checkLoginAllowed, getLoginClientInfo, recordLoginFailure, recordLoginSuccess } from "@/lib/auth-rate-limit";
 import { logAuthEvent } from "@/lib/auth-audit";
 
 export async function POST(req: Request) {
   try {
-    const { password } = await req.json() as { password?: string };
-    if (!password || typeof password !== "string") {
-      return NextResponse.json({ error: "Password required" }, { status: 400 });
-    }
+    const body = await req.json() as {
+      password?: string;
+      tempToken?: string;
+      totpCode?: string;
+      recoveryCode?: string;
+    };
 
     const { rateLimitKey, auditIp } = getLoginClientInfo(req);
 
@@ -17,19 +20,80 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Too many login attempts. Try again later." }, { status: 429 });
     }
 
-    if (!verifyPassword(password)) {
-      recordLoginFailure(rateLimitKey);
-      logAuthEvent("login_fail", auditIp);
-      return NextResponse.json({ error: "Invalid password" }, { status: 401 });
+    // --- Step 1: Password verification ---
+    if (body.password) {
+      if (!verifyPassword(body.password)) {
+        recordLoginFailure(rateLimitKey);
+        logAuthEvent("login_fail", auditIp);
+        return NextResponse.json({ error: "Invalid password" }, { status: 401 });
+      }
+
+      recordLoginSuccess(rateLimitKey);
+
+      // If TOTP should be required for this request, return temp token for step 2
+      if (shouldRequireTOTP(req)) {
+        const tempToken = await createTempToken();
+        return NextResponse.json({ step: "totp", tempToken });
+      }
+
+      // Otherwise, issue full auth token directly
+      logAuthEvent("login_success", auditIp);
+      const token = await createAuthTokenFromConfig();
+      const response = NextResponse.json({ success: true });
+      response.headers.set("Set-Cookie", getAuthCookieHeader(token));
+      return response;
     }
 
-    recordLoginSuccess(rateLimitKey);
-    logAuthEvent("login_success", auditIp);
+    // --- Step 2: TOTP / Recovery Code verification ---
+    if (body.tempToken) {
+      if (!await verifyTempToken(body.tempToken)) {
+        return NextResponse.json({ error: "Session expired. Please sign in again." }, { status: 401 });
+      }
 
-    const token = await createAuthTokenFromConfig();
-    const response = NextResponse.json({ success: true });
-    response.headers.set("Set-Cookie", getAuthCookieHeader(token));
-    return response;
+      const secret = getTOTPSecret();
+      if (!secret) {
+        return NextResponse.json({ error: "TOTP is not configured" }, { status: 400 });
+      }
+
+      // Try TOTP code
+      if (body.totpCode && /^\d{6}$/.test(body.totpCode)) {
+        const valid = await verifyTOTP(secret, body.totpCode);
+        if (!valid) {
+          logAuthEvent("totp_verify_fail", auditIp);
+          return NextResponse.json({ error: "Invalid verification code" }, { status: 401 });
+        }
+
+        logAuthEvent("login_success", auditIp);
+        const token = await createAuthTokenFromConfig();
+        const response = NextResponse.json({ success: true });
+        response.headers.set("Set-Cookie", getAuthCookieHeader(token));
+        return response;
+      }
+
+      // Try recovery code
+      if (body.recoveryCode) {
+        const config = getTOTPConfig();
+        if (!config?.recoveryCodes?.length) {
+          return NextResponse.json({ error: "No recovery codes available" }, { status: 400 });
+        }
+        const matchedHash = verifyRecoveryCode(body.recoveryCode, config.recoveryCodes);
+        if (!matchedHash) {
+          logAuthEvent("totp_verify_fail", auditIp);
+          return NextResponse.json({ error: "Invalid recovery code" }, { status: 401 });
+        }
+        consumeRecoveryCode(matchedHash);
+
+        logAuthEvent("login_success", auditIp);
+        const token = await createAuthTokenFromConfig();
+        const response = NextResponse.json({ success: true, recoveryCodeUsed: true });
+        response.headers.set("Set-Cookie", getAuthCookieHeader(token));
+        return response;
+      }
+
+      return NextResponse.json({ error: "Verification code or recovery code required" }, { status: 400 });
+    }
+
+    return NextResponse.json({ error: "Password required" }, { status: 400 });
   } catch (error) {
     return NextResponse.json({ error: String(error) }, { status: 500 });
   }

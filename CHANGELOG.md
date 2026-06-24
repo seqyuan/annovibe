@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.8.71 - 2026-06-24
+
+### Added
+
+- **TOTP 双因素认证**: 支持 Authenticator App (Google Authenticator / Authy / 1Password 等) 作为第二因素。登录流程改为两步：密码 → TOTP 验证码。
+- **恢复码**: 启用 TOTP 时生成 8 个一次性恢复码 (`XXXX-XXXX-XXXX`)，防止手机丢失锁死，用完即删。
+- **受信网络跳过 TOTP**: "Scope" 设置可选择 "Skip on trusted networks"，本机 / LAN CIDR 块内的请求自动跳过 TOTP 验证码。支持自定义 CIDR 增删。
+- **Settings → Authenticator 面板**: QR 码扫描、验证码确认、受信网络 CIDR 编辑器、恢复码展示。
+- **审计日志扩展**: `totp_setup_started` / `totp_enabled` / `totp_disabled` / `totp_verify_fail` / `recovery_code_used`。
+
+### Changed
+
+- **登录 API (`POST /api/auth/login`)**: 当 TOTP 启用且请求来自非受信 IP 时，返回 `{ step: "totp", tempToken }` 而非直接签发 cookie。TOTP 码或恢复码验证通过后才签发正式 30 天 auth cookie。
+- **依赖新增**: `otplib` (TOTP 生成/校验)、`qrcode` (QR 码生成)。
+
 ## 0.8.70 - 2026-06-24
 
 ### Added
