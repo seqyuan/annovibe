@@ -538,6 +538,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             type: "prompt",
             message: fullMessage,
             toolNames,
+            planMode,
             ...(piImages?.length ? { images: piImages } : {}),
             ...(selectedModel ? { provider: selectedModel.provider, modelId: selectedModel.modelId } : {}),
             ...(thinkingLevel !== "auto" ? { thinkingLevel } : {}),
@@ -567,6 +568,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           type: "prompt",
           message: fullMessage,
           toolNames,
+          planMode,
           ...(piImages?.length ? { images: piImages } : {}),
         });
       }
@@ -578,7 +580,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setAgentPhase(null);
       dispatch({ type: "end" });
     }
-  }, [isNew, newSessionCwd, newSessionModel, getPromptToolNames, thinkingLevel, session, agentRunning, connectEvents, onSessionCreated, buildDocumentAppendix, consumeOptimisticUserMessage, markOptimisticUserMessage]);
+  }, [isNew, newSessionCwd, newSessionModel, getPromptToolNames, thinkingLevel, session, agentRunning, connectEvents, onSessionCreated, buildDocumentAppendix, consumeOptimisticUserMessage, markOptimisticUserMessage, planMode]);
 
   const handleAbort = useCallback(async () => {
     const sid = sessionIdRef.current;

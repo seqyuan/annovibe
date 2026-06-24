@@ -31,6 +31,7 @@ import { getPiSubagentsStatus } from "./subagents";
 import { PRESET_FULL, SUBAGENT_TOOL_NAME } from "./tool-presets";
 import { getSessionMeta, setSessionMeta, updateSessionMeta } from "./session-meta-store";
 import { injectImChannelPrompt } from "./im/system-prompt";
+import { clearExplicitPlanMode, setExplicitPlanMode } from "./plan-mode-state";
 
 const localRequire = createRequire(import.meta.url);
 
@@ -195,6 +196,9 @@ export class AgentSessionWrapper {
 
     switch (type) {
       case "prompt": {
+        if (typeof command.planMode === "boolean") {
+          this.setPlanModeState(command.planMode);
+        }
         if (Array.isArray(command.toolNames)) {
           const toolNames = this.filterAvailableToolNames(command.toolNames);
           this.inner.setActiveToolsByName(toolNames);
@@ -352,6 +356,9 @@ export class AgentSessionWrapper {
       }
 
       case "set_tools": {
+        if (typeof command.planMode === "boolean") {
+          this.setPlanModeState(command.planMode, true);
+        }
         const toolNames = this.filterAvailableToolNames(command.toolNames);
         this.inner.setActiveToolsByName(toolNames);
         this.applyRuntimePrompts();
@@ -379,12 +386,24 @@ export class AgentSessionWrapper {
     if (!this._alive) return;
     this._alive = false;
     if (this.idleTimer) clearTimeout(this.idleTimer);
+    clearExplicitPlanMode(this.sessionId);
     this.unsubscribe?.();
     this.onDestroyCallback?.();
   }
 
   private preparePromptContext(message: string): void {
     this.applyRuntimePrompts(message);
+  }
+
+  private setPlanModeState(enabled: boolean, persist = false): void {
+    setExplicitPlanMode(this.sessionId, enabled);
+    if (persist) {
+      this.inner.sessionManager.appendCustomEntry("plan-mode", {
+        enabled,
+        todos: [],
+        executing: false,
+      });
+    }
   }
 
   private async trackBusy<T>(operation: BusyOperation, promise: Promise<T>): Promise<T> {

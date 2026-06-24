@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.69 - 2026-06-24
+
+### Fixed
+
+- **Plan/Code 模式切换**: 改为前端、RPC 与 plan-mode extension 共享显式 plan mode 状态，修复新会话开篇使用 Plan 后无法干净退出 Plan 模式的问题。
+- **Plan 上下文清理**: 退出 Plan 模式时同步过滤历史 `[PLAN MODE ACTIVE]` 上下文，避免模型继续按只读模式响应。
+
 ## 0.8.68 - 2026-06-24
 
 ### Added

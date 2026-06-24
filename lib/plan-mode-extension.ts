@@ -9,6 +9,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { writeFileSync, readFileSync, existsSync, unlinkSync } from "fs";
 import { join } from "path";
+import { getExplicitPlanMode, setExplicitPlanMode } from "./plan-mode-state";
 
 // Read-only tools for plan mode (Annnovibe's pi tool set)
 const PLAN_MODE_TOOLS = ["read", "bash", "grep", "find", "ls"];
@@ -140,23 +141,35 @@ export function registerAnnoVibePlanModeExtension(pi: ExtensionAPI): void {
   let executionMode = false;
   let todoItems: TodoItem[] = [];
 
-  function syncPlanModeState() {
-    const activeTools = pi.getActiveTools();
-    const isPlanTools = activeTools.length > 0
-      && activeTools.every((t) => PLAN_MODE_TOOLS.includes(t))
-      && !activeTools.includes("edit")
-      && !activeTools.includes("write");
-    if (isPlanTools !== planModeEnabled) {
-      planModeEnabled = isPlanTools;
-      if (!isPlanTools) {
+  function applyPlanModeState(enabled: boolean) {
+    if (enabled !== planModeEnabled) {
+      planModeEnabled = enabled;
+      if (!enabled) {
         executionMode = false;
         todoItems = [];
       }
     }
   }
 
+  function syncPlanModeState(sessionId?: string) {
+    const explicit = sessionId ? getExplicitPlanMode(sessionId) : undefined;
+    if (explicit) {
+      applyPlanModeState(explicit.enabled);
+      return;
+    }
+
+    const activeTools = pi.getActiveTools();
+    const isPlanTools = activeTools.length > 0
+      && activeTools.every((t) => PLAN_MODE_TOOLS.includes(t))
+      && !activeTools.includes("edit")
+      && !activeTools.includes("write");
+    applyPlanModeState(isPlanTools);
+  }
+
   async function togglePlanMode(ctx: ExtensionContext) {
+    const sessionId = ctx.sessionManager.getSessionId();
     planModeEnabled = !planModeEnabled;
+    setExplicitPlanMode(sessionId, planModeEnabled);
     executionMode = false;
     todoItems = [];
 
@@ -185,8 +198,8 @@ export function registerAnnoVibePlanModeExtension(pi: ExtensionAPI): void {
   });
 
   // Block destructive bash in plan mode
-  pi.on("tool_call", async (event) => {
-    syncPlanModeState();
+  pi.on("tool_call", async (event, ctx) => {
+    syncPlanModeState(ctx.sessionManager.getSessionId());
     if (!planModeEnabled) return;
     if (event.toolName !== "bash") return;
 
@@ -211,7 +224,8 @@ export function registerAnnoVibePlanModeExtension(pi: ExtensionAPI): void {
   });
 
   // Filter out stale plan context when not in plan mode
-  pi.on("context", async (event) => {
+  pi.on("context", async (event, ctx) => {
+    syncPlanModeState(ctx.sessionManager.getSessionId());
     if (planModeEnabled) return;
     const filtered = event.messages.filter((m) => {
       if (m.role === "user" && Array.isArray(m.content)) {
@@ -227,8 +241,8 @@ export function registerAnnoVibePlanModeExtension(pi: ExtensionAPI): void {
   });
 
   // Inject plan mode context
-  pi.on("before_agent_start", async () => {
-    syncPlanModeState();
+  pi.on("before_agent_start", async (_event, ctx) => {
+    syncPlanModeState(ctx.sessionManager.getSessionId());
     if (!planModeEnabled && !executionMode) return;
 
     if (planModeEnabled) {
@@ -269,7 +283,7 @@ Do NOT make changes — just describe what you would do.`,
 
   // After agent finishes
   pi.on("agent_end", async (event, ctx) => {
-    syncPlanModeState();
+    syncPlanModeState(ctx.sessionManager.getSessionId());
     // In execution mode, check if all steps complete
     if (executionMode && todoItems.length > 0) {
       const allComplete = todoItems.every((t) => t.completed);
@@ -345,6 +359,7 @@ Do NOT make changes — just describe what you would do.`,
       }
 
       planModeEnabled = false;
+      setExplicitPlanMode(ctx.sessionManager.getSessionId(), false);
       executionMode = hasTodos;
       await pi.setActiveTools(NORMAL_MODE_TOOLS);
 
@@ -393,6 +408,8 @@ Do NOT make changes — just describe what you would do.`,
       if (planEntry.data.executing) executionMode = planEntry.data.executing;
     }
 
+    setExplicitPlanMode(ctx.sessionManager.getSessionId(), planModeEnabled);
+
     if (planModeEnabled) {
       await pi.setActiveTools(PLAN_MODE_TOOLS);
     }
@@ -424,7 +441,8 @@ Do NOT make changes — just describe what you would do.`,
   });
 
   // Persist plan state at turn start, reset tool tracking
-  pi.on("turn_start", async () => {
+  pi.on("turn_start", async (_event, ctx) => {
+    syncPlanModeState(ctx.sessionManager.getSessionId());
     toolsCalledThisTurn = false;
     pi.appendEntry("plan-mode", {
       enabled: planModeEnabled,

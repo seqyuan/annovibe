@@ -384,7 +384,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       const toolNames = next
         ? ["read", "bash", "grep", "find", "ls"]
         : mergePresetAndMemoryTools(toolPreset, memoryTools);
-      sendAgentCommand(sid, { type: "set_tools", toolNames }).catch(() => {});
+      sendAgentCommand(sid, { type: "set_tools", toolNames, planMode: next }).catch(() => {});
     }
     if (next) setPlanExecuting(false);
   }, [memoryTools, planMode, session?.id, toolPreset]);
@@ -481,7 +481,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       });
       if (!saveRes.ok) throw new Error(`Failed to save plan: HTTP ${saveRes.status}`);
       const toolNames = mergePresetAndMemoryTools(toolPreset, memoryTools);
-      await sendAgentCommand(sid, { type: "set_tools", toolNames });
+      await sendAgentCommand(sid, { type: "set_tools", toolNames, planMode: false });
       setPlanMode(false);
       setPlanExecuting(true);
       setPlanTasks((prev) => prev.map((task, index) => ({ ...task, status: index === 0 ? "inProgress" : "pending" })));
