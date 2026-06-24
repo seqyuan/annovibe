@@ -1,6 +1,28 @@
 # Changelog
 
+## 0.8.70 - 2026-06-24
+
+### Added
+
+- **SPARK 忽略按钮**: 右侧 Status 面板的 Promotion Candidates 新增 "Ignore" 按钮，可将 SPARK 候选标记为已忽略并移出候选列表（数据保留在 Recent Memory 中）。
+- **`POST /api/memory/dismiss`**: 新增 memory dismiss API 端点。
+
+### Changed
+
+- **移除 CONTEXT.md**: 删除 `CONTEXT.md` 相关代码（context-files、rpc-manager、memory-runtime、ProjectContext、ToolsPanel、promote API），保留 `MEMORY.md` 作为唯一的项目级持久化记忆文件。理由：两者功能高度重叠。
+
+### Fixed
+
+- **PDF 下载按钮**: 改为直接使用 API URL (`<a href=...>`) 触发的浏览器原生下载，不再用 `fetch + Blob` 中转，修复大 PDF 下载无响应的问题。
+- **Plan/Code 模式切换**: 改为前端、RPC 与 plan-mode extension 共享显式 plan mode 状态，修复新会话开篇使用 Plan 后无法干净退出 Plan 模式的问题。
+- **Plan 上下文清理**: 退出 Plan 模式时同步过滤历史 `[PLAN MODE ACTIVE]` 上下文，避免模型继续按只读模式响应。
+
 ## 0.8.69 - 2026-06-24
+
+### Fixed
+
+- **Plan/Code 模式切换**: 改为前端、RPC 与 plan-mode extension 共享显式 plan mode 状态，修复新会话开篇使用 Plan 后无法干净退出 Plan 模式的问题。
+- **Plan 上下文清理**: 退出 Plan 模式时同步过滤历史 `[PLAN MODE ACTIVE]` 上下文，避免模型继续按只读模式响应。
 
 ### Fixed
 

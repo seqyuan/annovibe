@@ -50,7 +50,7 @@ interface MemoryStatusItem {
   importance: number;
   memoryType: "fact" | "context" | "preference" | "decision" | "note";
   candidate: "none" | "spark" | "project_memory";
-  promotedTo: Array<"memory" | "context">;
+  promotedTo: Array<"memory">;
 }
 
 interface Props {
@@ -211,7 +211,7 @@ export function ToolsPanel({ refreshKey = 0, visibleAppId, cwd, onOpenApp, onApp
     }
   }, [loadRuntime]);
 
-  const promoteMemory = useCallback(async (memoryId: string, target: "memory" | "context") => {
+  const promoteMemory = useCallback(async (memoryId: string, target: "memory") => {
     if (!cwd) return;
     const actionId = `${memoryId}:${target}`;
     setBusyMemoryAction(actionId);
@@ -221,6 +221,27 @@ export function ToolsPanel({ refreshKey = 0, visibleAppId, cwd, onOpenApp, onApp
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ cwd, memoryId, target }),
+      });
+      const data = await res.json().catch(() => ({})) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+      await loadRuntime();
+    } catch (err) {
+      setMemoryActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyMemoryAction(null);
+    }
+  }, [cwd, loadRuntime]);
+
+  const dismissCandidate = useCallback(async (memoryId: string) => {
+    if (!cwd) return;
+    const actionId = `dismiss:${memoryId}`;
+    setBusyMemoryAction(actionId);
+    setMemoryActionError(null);
+    try {
+      const res = await fetch("/api/memory/dismiss", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cwd, memoryId }),
       });
       const data = await res.json().catch(() => ({})) as { error?: string };
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
@@ -391,6 +412,7 @@ export function ToolsPanel({ refreshKey = 0, visibleAppId, cwd, onOpenApp, onApp
                   emptyLabel="No promotion candidates yet."
                   items={memory.topCandidates}
                   onPromote={promoteMemory}
+                  onDismiss={dismissCandidate}
                   busyAction={busyMemoryAction}
                 />
                 <MemoryList title="Recent Memory" emptyLabel="No memory stored for this project." items={memory.recent} />
@@ -518,12 +540,14 @@ function MemoryList({
   emptyLabel,
   items,
   onPromote,
+  onDismiss,
   busyAction,
 }: {
   title: string;
   emptyLabel: string;
   items: MemoryStatusItem[];
-  onPromote?: (memoryId: string, target: "memory" | "context") => void;
+  onPromote?: (memoryId: string, target: "memory") => void;
+  onDismiss?: (memoryId: string) => void;
   busyAction?: string | null;
 }) {
   return (
@@ -584,34 +608,40 @@ function MemoryList({
               >
                 {item.content}
               </div>
-              {onPromote && (
+              {(onPromote || onDismiss) && (
                 <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                  <button
-                    type="button"
-                    disabled={item.promotedTo.includes("memory") || busyAction === `${item.id}:context` || busyAction === `${item.id}:memory`}
-                    onClick={() => void onPromote(item.id, "memory")}
-                    style={{
-                      ...buttonStyle,
-                      height: 24,
-                      padding: "0 8px",
-                      opacity: item.promotedTo.includes("memory") || busyAction === `${item.id}:context` || busyAction === `${item.id}:memory` ? 0.55 : 1,
-                    }}
-                  >
-                    {item.promotedTo.includes("memory") ? "In MEMORY.md" : busyAction === `${item.id}:memory` ? "Saving..." : "To MEMORY.md"}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={item.promotedTo.includes("context") || busyAction === `${item.id}:context` || busyAction === `${item.id}:memory`}
-                    onClick={() => void onPromote(item.id, "context")}
-                    style={{
-                      ...buttonStyle,
-                      height: 24,
-                      padding: "0 8px",
-                      opacity: item.promotedTo.includes("context") || busyAction === `${item.id}:context` || busyAction === `${item.id}:memory` ? 0.55 : 1,
-                    }}
-                  >
-                    {item.promotedTo.includes("context") ? "In CONTEXT.md" : busyAction === `${item.id}:context` ? "Saving..." : "To CONTEXT.md"}
-                  </button>
+                  {onPromote && (
+                    <button
+                      type="button"
+                      disabled={item.promotedTo.includes("memory") || busyAction === `${item.id}:memory`}
+                      onClick={() => void onPromote(item.id, "memory")}
+                      style={{
+                        ...buttonStyle,
+                        height: 24,
+                        padding: "0 8px",
+                        opacity: item.promotedTo.includes("memory") || busyAction === `${item.id}:memory` ? 0.55 : 1,
+                      }}
+                    >
+                      {item.promotedTo.includes("memory") ? "In MEMORY.md" : busyAction === `${item.id}:memory` ? "Saving..." : "To MEMORY.md"}
+                    </button>
+                  )}
+                  {onDismiss && (
+                    <button
+                      type="button"
+                      disabled={busyAction === `dismiss:${item.id}` || busyAction === `${item.id}:memory`}
+                      onClick={() => void onDismiss(item.id)}
+                      style={{
+                        ...buttonStyle,
+                        height: 24,
+                        padding: "0 8px",
+                        opacity: busyAction === `dismiss:${item.id}` || busyAction === `${item.id}:memory` ? 0.55 : 1,
+                        borderColor: "var(--text-dim)",
+                        color: "var(--text-dim)",
+                      }}
+                    >
+                      {busyAction === `dismiss:${item.id}` ? "Dismissing…" : "Ignore"}
+                    </button>
+                  )}
                 </div>
               )}
             </div>

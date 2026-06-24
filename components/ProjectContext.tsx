@@ -70,7 +70,6 @@ export function ProjectContext({ cwd, onOpenFile }: Props) {
         const projectFiles = [
           { name: "AGENTS.md", description: "Project instructions (auto-loaded by pi)" },
           { name: "MEMORY.md", description: "Self-updating project memory & analysis log" },
-          { name: "CONTEXT.md", description: "Stable project facts, conventions, and working assumptions" },
         ];
 
         for (const pf of projectFiles) {

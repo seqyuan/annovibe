@@ -3,9 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { getAgentDir, withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import {
-  getCanonicalProjectContextPath,
   getCanonicalProjectMemoryPath,
-  getProjectContextPath,
   getProjectMemoryPath,
 } from "./context-files";
 
@@ -74,7 +72,7 @@ interface ReflectResult {
 
 export interface PromotionResult {
   memoryId: string;
-  target: "memory" | "context";
+  target: "memory";
   filePath: string;
   created: boolean;
   promotedAt: string;
@@ -312,18 +310,7 @@ function appendProjectMemoryEntry(filePath: string, record: MemoryRecord): Promi
   return appendMarkdownEntry(filePath, "# Project Memory", lines.join("\n"));
 }
 
-function appendProjectContextEntry(filePath: string, record: MemoryRecord): Promise<{ created: boolean }> {
-  const lines = [
-    `- ${record.content.trim()}`,
-    `  - Memory ID: \`${record.id}\``,
-    `  - Type: ${record.memoryType}`,
-    `  - Importance: ${record.importance.toFixed(2)}`,
-    `  - Captured: ${record.timestamp}`,
-  ];
-  return appendMarkdownEntry(filePath, "# Project Context", lines.join("\n"));
-}
-
-async function markPromoted(cwd: string, memoryId: string, target: "memory" | "context", promotedAt: string): Promise<void> {
+async function markPromoted(cwd: string, memoryId: string, target: "memory", promotedAt: string): Promise<void> {
   const records = readRecords(cwd);
   const nextRecords = records.map((record) => {
     if (record.id !== memoryId) return record;
@@ -344,16 +331,33 @@ async function markPromoted(cwd: string, memoryId: string, target: "memory" | "c
   await replaceRecords(cwd, nextRecords);
 }
 
-export async function promoteMemoryRecord(cwd: string, memoryId: string, target: "memory" | "context"): Promise<PromotionResult> {
+export async function dismissCandidate(cwd: string, memoryId: string): Promise<void> {
+  const records = readRecords(cwd);
+  const target = findRecordOrThrow(records, memoryId);
+  if (target.governance.candidate === "none") return;
+
+  const nextRecords = records.map((record) => {
+    if (record.id !== memoryId) return record;
+    return {
+      ...record,
+      governance: {
+        ...record.governance,
+        candidate: "none" as const,
+        reason: "user dismissed",
+      },
+    };
+  });
+  await replaceRecords(cwd, nextRecords);
+}
+
+export async function promoteMemoryRecord(cwd: string, memoryId: string, target: "memory"): Promise<PromotionResult> {
   const records = readRecords(cwd);
   const record = findRecordOrThrow(records, memoryId);
-  const filePath = target === "memory" ? getProjectMemoryPath(cwd) : getProjectContextPath(cwd);
-  const canonicalPath = target === "memory" ? getCanonicalProjectMemoryPath(cwd) : getCanonicalProjectContextPath(cwd);
+  const filePath = getProjectMemoryPath(cwd);
+  const canonicalPath = getCanonicalProjectMemoryPath(cwd);
   const existingPath = existsSync(filePath) ? filePath : canonicalPath;
 
-  const { created } = target === "memory"
-    ? await appendProjectMemoryEntry(existingPath, record)
-    : await appendProjectContextEntry(existingPath, record);
+  const { created } = await appendProjectMemoryEntry(existingPath, record);
 
   const promotedAt = new Date().toISOString();
   await markPromoted(cwd, memoryId, target, promotedAt);
@@ -473,7 +477,7 @@ export function getMemoryStatus(cwd: string): MemoryStatusSummary {
     promotedTo: record.governance.promotedTo ?? [],
   });
   const candidateRecords = sorted
-    .filter((record) => record.governance.candidate !== "none" && (record.governance.promotedTo?.length ?? 0) < 2)
+    .filter((record) => record.governance.candidate !== "none" && (record.governance.promotedTo?.length ?? 0) < 1)
     .sort((a, b) => {
       if (b.importance !== a.importance) return b.importance - a.importance;
       return Date.parse(b.timestamp) - Date.parse(a.timestamp);

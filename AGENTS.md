@@ -10,6 +10,16 @@ Typecheck: `node_modules/.bin/tsc --noEmit`
 Lint: `npm run lint`
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
+## Release Rules
+
+- Bump the patch version in `package.json` and `package-lock.json` (e.g. `0.8.68` → `0.8.69`).
+- Add a top entry to `CHANGELOG.md` with the new version, date, and concise change summary.
+- Run `node_modules/.bin/tsc --noEmit` before committing.
+- Commit the release changes with a clear message.
+- Create an annotated git tag named `v<version>` and include the release notes in the tag message.
+- Push both `main` and the tag to GitHub: `git push origin main && git push origin v<version>`.
+- Do **not** use `npm run release` for this repo flow; it attempts `next build` and `npm publish`.
+
 ---
 
 ## Architecture

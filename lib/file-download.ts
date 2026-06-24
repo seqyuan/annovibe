@@ -1,6 +1,5 @@
 "use client";
 
-import { downloadBlob } from "@/lib/widget-export";
 import { encodeFilePathForApi, getFileName } from "@/lib/file-paths";
 
 function fileDownloadUrl(filePath: string): string {
@@ -8,11 +7,24 @@ function fileDownloadUrl(filePath: string): string {
 }
 
 export async function downloadProjectFile(filePath: string): Promise<void> {
-  const response = await fetch(fileDownloadUrl(filePath));
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({ error: `HTTP ${response.status}` })) as { error?: string };
-    throw new Error(body.error ?? `HTTP ${response.status}`);
+  // Verify the file exists before attempting download
+  const check = await fetch(fileDownloadUrl(filePath), { method: "HEAD" });
+  if (!check.ok) {
+    let msg = `HTTP ${check.status}`;
+    try {
+      // HEAD may not return a body; if it does, parse JSON error.
+      const body = (await check.json().catch(() => null)) as { error?: string } | null;
+      if (body?.error) msg = body.error;
+    } catch { /* ignore */ }
+    throw new Error(msg);
   }
-  const blob = await response.blob();
-  downloadBlob(blob, getFileName(filePath));
+
+  // Trigger direct browser download — avoids buffering the entire file as a Blob.
+  const anchor = document.createElement("a");
+  anchor.href = fileDownloadUrl(filePath);
+  anchor.download = getFileName(filePath);
+  anchor.style.display = "none";
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
 }

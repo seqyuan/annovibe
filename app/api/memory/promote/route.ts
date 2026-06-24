@@ -4,7 +4,7 @@ import { promoteMemoryRecord } from "@/lib/memory-runtime";
 interface PromoteBody {
   cwd?: string;
   memoryId?: string;
-  target?: "memory" | "context";
+  target?: "memory";
 }
 
 export async function POST(req: Request) {
@@ -16,7 +16,7 @@ export async function POST(req: Request) {
     if (typeof body.memoryId !== "string" || !body.memoryId.trim()) {
       return NextResponse.json({ error: "Missing 'memoryId' field" }, { status: 400 });
     }
-    if (body.target !== "memory" && body.target !== "context") {
+    if (body.target !== "memory") {
       return NextResponse.json({ error: "Invalid 'target' field" }, { status: 400 });
     }
 
