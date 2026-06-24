@@ -19,13 +19,16 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Missing cwd" }, { status: 400 });
   }
 
-  const config = readProjectImConfig(decodeURIComponent(cwd));
+  const cwdDecoded = decodeURIComponent(cwd);
+  const config = readProjectImConfig(cwdDecoded);
   const gatewayToken = ensureImGatewayToken();
+  const session = readProjectImSession(cwdDecoded);
+
   if (!config) {
-    return NextResponse.json({ enabled: false, channel: "wecom", botId: "", requireMentionInGroup: false, allowedUsers: [], pairingCode: "", gatewayToken });
+    return NextResponse.json({ enabled: false, channel: "wecom", botId: "", requireMentionInGroup: false, allowedUsers: [], pairingCode: "", sessionId: null, gatewayToken });
   }
 
-  return NextResponse.json({ ...config, botSecret: undefined, hasSecret: !!config.botSecret, gatewayToken });
+  return NextResponse.json({ ...config, botSecret: undefined, hasSecret: !!config.botSecret, sessionId: session?.sessionId ?? null, gatewayToken });
 }
 
 export async function PATCH(request: NextRequest) {

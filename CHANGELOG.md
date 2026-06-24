@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.72 - 2026-06-24
+
+### Fixed
+
+- **IM session 面板始终显示"尚未启动"**: `GET /api/im/project` 缺失 `sessionId` 字段，导致 UI 加载不到已创建的 IM session（对比 annodex 的差异）。
+- **IM session 快速路径跳过模型配置**: `resolveImSessionForProject()` 中发现已存活的 session 时，跳过 `applyProjectImModel()`，导致用户更改模型配置后不生效。
+- **IM session 文件丢失后静默新建 session**: `resolveSessionPath()` 找不到 session 文件时不再静默落到新建分支，而是先清理过期记录再重建。
+
 ## 0.8.71 - 2026-06-24
 
 ### Added

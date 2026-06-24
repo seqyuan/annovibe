@@ -45,12 +45,16 @@ export async function applyProjectImModel(cwd: string, session: AgentSessionWrap
 
 export async function resolveImSessionForProject(cwd: string): Promise<{ sessionId: string }> {
   const stored = readProjectImSession(cwd);
+
   if (stored?.sessionId) {
+    // Quick path: live session in registry — reuse it (still apply model in case it drifted)
     const liveSession = getRpcSession(stored.sessionId);
     if (liveSession?.isAlive()) {
+      await applyProjectImModel(cwd, liveSession).catch(() => undefined);
       return { sessionId: liveSession.sessionId };
     }
 
+    // Dead session: try to resume from file
     const sessionFile = await resolveSessionPath(stored.sessionId);
     if (sessionFile) {
       const { session, realSessionId } = await startRpcSession(stored.sessionId, sessionFile, cwd, undefined, "im");
@@ -60,6 +64,9 @@ export async function resolveImSessionForProject(cwd: string): Promise<{ session
       writeProjectImSession(cwd, realSessionId);
       return { sessionId: realSessionId };
     }
+
+    // Session file no longer exists — clear stale record so next start is clean
+    clearProjectImSession(cwd);
   }
 
   const { session, realSessionId } = await startRpcSession(
