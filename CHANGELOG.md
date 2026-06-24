@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.67 - 2026-06-23
+
+### Changed
+
+- **Pi runtime 升级**: 将 `@earendil-works/pi-ai` 和 `@earendil-works/pi-coding-agent` 升级到 `0.80.2`。
+- **Pi AI compat 入口**: 模型配置测试接口改用 `@earendil-works/pi-ai/compat` 调用 `completeSimple`，兼容 pi-ai 0.80 的 entrypoint 迁移。
+
 ## 0.8.66 - 2026-06-23
 
 ### Fixed
