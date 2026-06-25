@@ -671,7 +671,7 @@ function ModelDetail({
       <div style={{ display: "flex", gap: 20, flexWrap: "wrap" }}>
         <Check label="Reasoning / thinking" checked={model.reasoning ?? false} onChange={(v) => set("reasoning", v || undefined)} />
         <Check label="Image input" checked={model.input?.includes("image") ?? false}
-          onChange={(v) => set("input", v ? ["text", "image"] : undefined)} />
+          onChange={(v) => set("input", v ? ["text", "image"] : ["text"])} />
       </div>
 
       {model.reasoning && (

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.73 - 2026-06-25
+
+### Fixed
+
+- **文本模型发送图片导致 400 错误**: DeepSeek 等文本模型 API 不支持 `image_url` 消息块，但此前未显式声明模型输入能力时 UI 会默认允许图片。修复包括：
+  - `models.json` 中当前 DeepSeek 模型显式声明 `"input": ["text"]`，阻止 UI 端新图片上传
+  - Models 设置页取消 `Image input` 时保存为 `"input": ["text"]`，勾选时保存为 `"input": ["text", "image"]`，模型能力由配置通用控制
+  - `useAgentSession.ts` 中 `handleSend`/`handleSteer`/`handleFollowUp` 根据模型 `input` 声明过滤图片，仅当模型支持时才附带图片
+  - `rpc-manager.ts` 中 `prompt`/`steer`/`follow_up` 服务端增加相同安全过滤
+
 ## 0.8.72 - 2026-06-24
 
 ### Fixed

@@ -204,7 +204,11 @@ export class AgentSessionWrapper {
         this.preparePromptContext(command.message as string);
         // Fire and forget — events come via subscribe
         const promptImages = command.images as Array<{ type: "image"; data: string; mimeType: string }> | undefined;
-        this.trackBusy("prompt", this.inner.prompt(command.message as string, promptImages?.length ? { images: promptImages } : undefined)).catch(() => {});
+        // Filter images for models that explicitly declare text-only input (e.g. DeepSeek).
+        const modelInput = (this.inner.model as { input?: string[] } | null)?.input;
+        const modelSupportsImages = !modelInput || modelInput.length === 0 || modelInput.includes("image");
+        const safeImages = modelSupportsImages ? promptImages : undefined;
+        this.trackBusy("prompt", this.inner.prompt(command.message as string, safeImages?.length ? { images: safeImages } : undefined)).catch(() => {});
         return null;
       }
 
@@ -332,14 +336,20 @@ export class AgentSessionWrapper {
       case "steer": {
         this.preparePromptContext(command.message as string);
         const steerImages = command.images as Array<{ type: "image"; data: string; mimeType: string }> | undefined;
-        await this.trackBusy("steer", this.inner.steer(command.message as string, steerImages?.length ? steerImages : undefined));
+        const steerModelInput = (this.inner.model as { input?: string[] } | null)?.input;
+        const steerModelSupportsImages = !steerModelInput || steerModelInput.length === 0 || steerModelInput.includes("image");
+        const safeSteerImages = steerModelSupportsImages ? steerImages : undefined;
+        await this.trackBusy("steer", this.inner.steer(command.message as string, safeSteerImages?.length ? safeSteerImages : undefined));
         return null;
       }
 
       case "follow_up": {
         this.preparePromptContext(command.message as string);
         const followImages = command.images as Array<{ type: "image"; data: string; mimeType: string }> | undefined;
-        await this.trackBusy("follow_up", this.inner.followUp(command.message as string, followImages?.length ? followImages : undefined));
+        const followModelInput = (this.inner.model as { input?: string[] } | null)?.input;
+        const followModelSupportsImages = !followModelInput || followModelInput.length === 0 || followModelInput.includes("image");
+        const safeFollowImages = followModelSupportsImages ? followImages : undefined;
+        await this.trackBusy("follow_up", this.inner.followUp(command.message as string, safeFollowImages?.length ? safeFollowImages : undefined));
         return null;
       }
 

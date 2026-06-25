@@ -523,7 +523,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     dispatch({ type: "start" });
     pendingScrollToUserRef.current = true;
 
-    const piImages = images?.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }));
+    const currentModelInput = modelList.find(
+      (m) => m.provider === currentModel?.provider && m.id === currentModel?.modelId,
+    )?.input;
+    // Only send images when the model's input array is empty/undefined or explicitly includes "image".
+    // An explicit ["text"] declaration (e.g. DeepSeek) means the model does NOT support images.
+    const modelSupportsImages = !currentModelInput || currentModelInput.length === 0 || currentModelInput.includes("image");
+    const piImages = modelSupportsImages
+      ? images?.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }))
+      : undefined;
 
     try {
       if (isNew && newSessionCwd) {
@@ -580,7 +588,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setAgentPhase(null);
       dispatch({ type: "end" });
     }
-  }, [isNew, newSessionCwd, newSessionModel, getPromptToolNames, thinkingLevel, session, agentRunning, connectEvents, onSessionCreated, buildDocumentAppendix, consumeOptimisticUserMessage, markOptimisticUserMessage, planMode]);
+  }, [isNew, newSessionCwd, newSessionModel, getPromptToolNames, thinkingLevel, session, agentRunning, connectEvents, onSessionCreated, buildDocumentAppendix, consumeOptimisticUserMessage, markOptimisticUserMessage, planMode, modelList, currentModel]);
 
   const handleAbort = useCallback(async () => {
     const sid = sessionIdRef.current;
@@ -679,7 +687,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const userMsg = { role: "user", content: `[steer] ${fullMessage}`, timestamp: Date.now() } as AgentMessage;
     markOptimisticUserMessage(userMsg);
     setMessages((prev) => [...prev, userMsg]);
-    const piImages = images?.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }));
+    const currentModelInput = modelList.find(
+      (m) => m.provider === currentModel?.provider && m.id === currentModel?.modelId,
+    )?.input;
+    const modelSupportsImages = !currentModelInput || currentModelInput.length === 0 || currentModelInput.includes("image");
+    const piImages = modelSupportsImages
+      ? images?.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }))
+      : undefined;
     try {
       await sendAgentCommand(sid, {
         type: "steer",
@@ -690,7 +704,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       consumeOptimisticUserMessage(userMsg);
       console.error("Failed to steer:", e);
     }
-  }, [buildDocumentAppendix, consumeOptimisticUserMessage, markOptimisticUserMessage]);
+  }, [buildDocumentAppendix, consumeOptimisticUserMessage, markOptimisticUserMessage, modelList, currentModel]);
 
   const handleFollowUp = useCallback(async (message: string, images?: AttachedImage[], documents?: AttachedDocument[]) => {
     const sid = sessionIdRef.current;
@@ -702,7 +716,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const userMsg = { role: "user", content: fullMessage, timestamp: Date.now() } as AgentMessage;
     markOptimisticUserMessage(userMsg);
     setMessages((prev) => [...prev, userMsg]);
-    const piImages = images?.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }));
+    const currentModelInput = modelList.find(
+      (m) => m.provider === currentModel?.provider && m.id === currentModel?.modelId,
+    )?.input;
+    const modelSupportsImages = !currentModelInput || currentModelInput.length === 0 || currentModelInput.includes("image");
+    const piImages = modelSupportsImages
+      ? images?.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }))
+      : undefined;
     try {
       await sendAgentCommand(sid, {
         type: "follow_up",
@@ -713,7 +733,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       consumeOptimisticUserMessage(userMsg);
       console.error("Failed to follow up:", e);
     }
-  }, [buildDocumentAppendix, consumeOptimisticUserMessage, markOptimisticUserMessage]);
+  }, [buildDocumentAppendix, consumeOptimisticUserMessage, markOptimisticUserMessage, modelList, currentModel]);
 
   const handleAbortCompaction = useCallback(async () => {
     const sid = sessionIdRef.current;
