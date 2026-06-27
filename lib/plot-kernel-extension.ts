@@ -3,6 +3,7 @@ import { defineTool, type ExtensionAPI, type ExtensionContext } from "@earendil-
 import { createKernelLiteCore, type ExecuteKernelRunResult, type KernelArtifact, type KernelLanguage, type KernelLiteCoreService } from "@seqyuan/kernel-lite-core";
 import { readFile, stat } from "fs/promises";
 import { readAnnoVibeSettings } from "./annovibe-settings";
+import { getSessionMeta } from "./session-meta-store";
 import { issueReplayToken } from "./replay-token-store";
 
 type KernelRuntime = "kernel-lite" | "worker";
@@ -69,6 +70,21 @@ function getCore(): Promise<KernelLiteCoreService> {
 
 function ownerIdFromContext(ctx: ExtensionContext): string {
   return ctx.sessionManager.getSessionId();
+}
+
+/**
+ * Resolve the kernel ID to use for a run/render call.
+ * Prefers the explicit kernelId from the tool call params.
+ * Falls back to the session's initialKernelId from sidecar metadata
+ * (set when the workbench was launched via the launcher modal).
+ * Returns undefined if neither is available — kernel-lite-core will
+ * fall back to its own project/global config resolution.
+ */
+function resolveKernelId(params: { kernelId?: string }, ctx: ExtensionContext): string | undefined {
+  if (params.kernelId) return params.kernelId;
+  const sessionId = ownerIdFromContext(ctx);
+  const meta = getSessionMeta(sessionId);
+  return meta?.initialKernelId;
 }
 
 function preview(text: string | undefined, maxChars = MAX_PREVIEW_CHARS): string {
@@ -177,7 +193,7 @@ export function registerAnnoVibePlotKernelExtension(pi: ExtensionAPI): void {
         ownerId: ownerIdFromContext(ctx),
         language: params.language,
         runtime: params.runtime,
-        sessionKernelId: params.kernelId,
+        sessionKernelId: resolveKernelId(params, ctx),
         code: params.code,
         title: params.title,
         timeoutMs: params.timeoutMs,
@@ -219,7 +235,7 @@ export function registerAnnoVibePlotKernelExtension(pi: ExtensionAPI): void {
         cwd: ctx.cwd,
         ownerId: ownerIdFromContext(ctx),
         language: params.language,
-        sessionKernelId: params.kernelId,
+        sessionKernelId: resolveKernelId(params, ctx),
         code: params.code,
         title: params.title,
         timeoutMs: params.timeoutMs,

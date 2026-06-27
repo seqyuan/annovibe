@@ -141,12 +141,24 @@ function buildWorkbenchLaunchPrompt(input: {
     ? `When calling \`kernel_plot_run\` or \`kernel_plot_render\`, pass kernelId: ${JSON.stringify(input.kernelId)}.`
     : "Use the current project/default Workbench kernel for tool calls.";
 
+  const runtimeInstructions = [
+    "CRITICAL — runtime mode:",
+    "- ALWAYS pass `runtime: \"kernel-lite\"` to every `kernel_plot_run` call. This keeps loaded data, imported packages (library/import), and variables in warm memory across turns. If you use `runtime: \"worker\"` (one-shot), all loaded state is lost between calls and the analysis restarts from scratch on the next turn.",
+    "- Only use `runtime: \"worker\"` for quick one-shot scripts where memory persistence is not needed.",
+    "- `kernel_plot_render` is always one-shot and does not share memory — use `kernel_plot_run` with `kernel-lite` for iterative work.",
+  ];
+
+  const sourceInstruction = input.sourcePath
+    ? `Initialize this workbench for analysis. Prefer the warm runtime tools (\`kernel_plot_run\`, \`kernel_plot_render\`, \`kernel_plot_artifacts\`, \`kernel_plot_stop\`) for loading data, inspecting object structure, and generating figures or tables. Use \`kernel_plot_render\` for quick iterative plots that appear inline. Use \`kernel_plot_run\` + \`runtime: "kernel-lite"\` when working with data already in warm memory or when saving final artifacts — this keeps loaded data persistent. First, verify the provided input path, load or inspect only that explicit source plus any files mentioned in Notes, and prepare the session for iterative analysis. Keep the first response concise and operational.`
+    : `Quick-start this workbench without loading data. Prefer the warm runtime tools (\`kernel_plot_run\`, \`kernel_plot_render\`, \`kernel_plot_artifacts\`, \`kernel_plot_stop\`) when the user later asks for analysis, plots, or saved artifacts. Do not search the project for \`.rds\`, \`.qs\`, \`.h5ad\`, or other dataset files unless the user explicitly asks. For now, only confirm the selected kernel/runtime is ready and ask what data or task to use next. Keep the first response concise and operational.`;
+
   lines.push(
     "",
     kernelInstruction,
-    input.sourcePath
-      ? "Initialize this workbench for analysis. Prefer the warm runtime tools (`kernel_plot_run`, `kernel_plot_render`, `kernel_plot_artifacts`, `kernel_plot_stop`) for loading data, inspecting object structure, and generating figures or tables. Use `kernel_plot_render` for quick iterative plots that appear inline. Use `kernel_plot_run` when working with data already in warm memory or when saving final artifacts. First, verify the provided input path, load or inspect only that explicit source plus any files mentioned in Notes, and prepare the session for iterative analysis. Keep the first response concise and operational."
-      : "Quick-start this workbench without loading data. Prefer the warm runtime tools (`kernel_plot_run`, `kernel_plot_render`, `kernel_plot_artifacts`, `kernel_plot_stop`) when the user later asks for analysis, plots, or saved artifacts. Do not search the project for `.rds`, `.qs`, `.h5ad`, or other dataset files unless the user explicitly asks. For now, only confirm the selected kernel/runtime is ready and ask what data or task to use next. Keep the first response concise and operational.",
+    "",
+    ...runtimeInstructions,
+    "",
+    sourceInstruction,
   );
 
   return lines.join("\n");

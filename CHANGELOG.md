@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.74 - 2026-06-27
+
+### Fixed
+
+- **Workbench kernel 选择与 warm 模式强化**: 两个修复解决 workbench 模式下「每次都要从头 import 包和 reload data」的问题：
+  - launch prompt 新增 `CRITICAL — runtime mode:` 段落，强制要求 model 每次 `kernel_plot_run` 使用 `runtime: "kernel-lite"` 保持数据跨 turn 持久化，并解释 `worker` 会导致状态丢失
+  - `kernel_plot_run` / `kernel_plot_render` 执行时自动从 session meta 读取 `initialKernelId` 作为 fallback，即使用户通过 launcher 选中的 kernel，model 忘记传 `kernelId` 也能生效
+
 ## 0.8.73 - 2026-06-25
 
 ### Fixed
