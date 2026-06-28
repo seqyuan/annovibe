@@ -24,6 +24,7 @@ export function useAudio() {
     if (!enabledRef.current) return;
     try {
       const ctx = new AudioContext();
+      if (ctx.state === "suspended") ctx.resume().catch(() => {});
       const now = ctx.currentTime;
       const freqs = [523.25, 659.25];
       freqs.forEach((freq, i) => {

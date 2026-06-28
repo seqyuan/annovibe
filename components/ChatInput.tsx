@@ -1618,14 +1618,168 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   })())}
                 </div>
             )}
+
+            {/* Mobile: three dots + sound after model selector */}
+            {isMobile && !isStreaming && (
+              <>
+                <div ref={mobileOverflowRef} style={{ position: "relative", flexShrink: 0 }}>
+                  <button
+                    onClick={() => {
+                      setSlashDropdownOpen(false);
+                      setMemoryDropdownOpen(false);
+                      setModelDropdownOpen(false);
+                      setToolDropdownOpen(false);
+                      setThinkingDropdownOpen(false);
+                      setMobileOverflowOpen((v) => !v);
+                    }}
+                    title="更多设置"
+                    style={{
+                      display: "flex", alignItems: "center", justifyContent: "center",
+                      width: 28, height: 28, padding: 0,
+                      background: mobileOverflowOpen ? "var(--bg-hover)" : "none",
+                      border: "none",
+                      borderRadius: 8,
+                      color: mobileOverflowIconColor,
+                      cursor: "pointer",
+                      transition: "background 0.12s, color 0.12s",
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.background = "var(--bg-hover)";
+                      e.currentTarget.style.color = "var(--text)";
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.background = mobileOverflowOpen ? "var(--bg-hover)" : "none";
+                      e.currentTarget.style.color = mobileOverflowOpen ? "var(--text)" : "var(--text-muted)";
+                    }}
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                      <circle cx="5" cy="12" r="1.5" />
+                      <circle cx="12" cy="12" r="1.5" />
+                      <circle cx="19" cy="12" r="1.5" />
+                    </svg>
+                  </button>
+                  {mobileOverflowOpen && (
+                    <div
+                      style={{
+                        ...mobileSheetStyle,
+                        zIndex: 510,
+                        padding: "6px",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 4,
+                      }}
+                    >
+                      <div style={{ padding: "4px 6px 2px", fontSize: 10, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.07em" }}>More</div>
+                      <div style={{ fontSize: 11, color: "var(--text-dim)", padding: "0 6px 4px" }}>模型、推理、工具等设置已收进这里。</div>
+                      <div style={{ display: "grid", gap: 4 }}>
+                        {canSelectModel && (
+                          <button
+                            onClick={() => { setMobileOverflowOpen(false); setThinkingDropdownOpen(false); setToolDropdownOpen(false); setMemoryDropdownOpen(false); setModelDropdownOpen(true); }}
+                            style={mobileCardButtonStyle}
+                          >
+                            <div style={{ fontSize: "10px", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Model</div>
+                            <div style={{ fontSize: 12, color: "var(--text)", marginTop: 2, wordBreak: "break-word", lineHeight: 1.35 }}>{mobileModelSummary}</div>
+                          </button>
+                        )}
+                        {(canAdjustThinking || canAdjustTools) && (
+                          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4 }}>
+                            {canAdjustThinking && (
+                              <button
+                                onClick={() => { setMobileOverflowOpen(false); setModelDropdownOpen(false); setToolDropdownOpen(false); setMemoryDropdownOpen(false); setThinkingDropdownOpen(true); }}
+                                style={mobileCardButtonStyle}
+                              >
+                                <div style={{ fontSize: "10px", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Thinking</div>
+                                <div style={{ fontSize: 12, color: "var(--text)", marginTop: 2 }}>{mobileThinkingSummary}</div>
+                              </button>
+                            )}
+                            {canAdjustTools && (
+                              <button
+                                onClick={() => { setMobileOverflowOpen(false); setModelDropdownOpen(false); setThinkingDropdownOpen(false); setMemoryDropdownOpen(false); setToolDropdownOpen(true); }}
+                                style={mobileCardButtonStyle}
+                              >
+                                <div style={{ fontSize: "10px", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Tools</div>
+                                <div style={{ fontSize: 12, color: "var(--text)", marginTop: 2 }}>{mobileToolSummary}</div>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        {canAdjustMemory && (
+                          <button
+                            onClick={() => { setMobileOverflowOpen(false); setModelDropdownOpen(false); setThinkingDropdownOpen(false); setToolDropdownOpen(false); setMemoryDropdownOpen(true); }}
+                            style={mobileCardButtonStyle}
+                          >
+                            <div style={{ fontSize: "10px", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Memory</div>
+                            <div style={{ fontSize: 12, color: activeMemoryTools.length > 0 ? "var(--accent)" : "var(--text)", marginTop: 2 }}>{displayMemoryLabel}</div>
+                          </button>
+                        )}
+                        {onPlanModeChange !== undefined && (
+                          <button
+                            onClick={() => { setMobileOverflowOpen(false); onPlanModeChange(!planMode); }}
+                            style={{
+                              ...mobileCardButtonStyle,
+                              border: planMode ? "1px solid rgba(59,130,246,0.24)" : "none",
+                              background: planMode ? "rgba(59,130,246,0.06)" : "none",
+                            }}
+                          >
+                            <div style={{ fontSize: "10px", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Mode</div>
+                            <div style={{ fontSize: 12, color: planMode ? "#3b82f6" : "var(--text)", marginTop: 2 }}>{planMode ? "Plan（只读规划）" : "Code（可执行）"}</div>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  onClick={onSoundToggle}
+                  title={soundEnabled ? "关闭完成提示音" : "开启完成提示音"}
+                  style={{
+                    display: "flex", alignItems: "center", justifyContent: "center",
+                    width: 28, height: 28, padding: 0,
+                    background: "none",
+                    border: "none",
+                    borderRadius: 8,
+                    color: soundEnabled ? "var(--text-muted)" : "var(--text-dim)",
+                    cursor: "pointer",
+                    opacity: soundEnabled ? 1 : 0.55,
+                    transition: "background 0.12s, color 0.12s, opacity 0.12s",
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.background = "var(--bg-hover)";
+                    e.currentTarget.style.color = "var(--text)";
+                    e.currentTarget.style.opacity = "1";
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.background = "none";
+                    e.currentTarget.style.color = soundEnabled ? "var(--text-muted)" : "var(--text-dim)";
+                    e.currentTarget.style.opacity = soundEnabled ? "1" : "0.55";
+                  }}
+                >
+                  {soundEnabled ? (
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                      <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                      <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+                    </svg>
+                  ) : (
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                      <line x1="23" y1="9" x2="17" y2="15" />
+                      <line x1="17" y1="9" x2="23" y2="15" />
+                    </svg>
+                  )}
+                </button>
+              </>
+            )}
           </div>
 
           {/* spacer */}
           <div className="chat-input-toolbar-spacer" style={{ display: showMobileSecondaryMenu ? "none" : undefined, flex: isMobile ? "0 0 auto" : 1, width: isMobile ? 0 : undefined, height: isMobile ? 0 : undefined }} />
 
           {/* RIGHT: thinking + tools preset + sound (idle) | Stop + sound (streaming) */}
-          <div className="chat-input-toolbar-right" style={{ flex: isMobile ? "1 1 100%" : "0 0 auto", width: isMobile ? "100%" : undefined, display: "flex", alignItems: "center", justifyContent: isMobile ? "space-between" : undefined, gap: isMobile ? 4 : 2, marginLeft: isMobile ? 0 : "auto", marginTop: isMobile ? 2 : 0 }}>
-            {showMobileSecondaryMenu && (
+          <div className="chat-input-toolbar-right" style={{ flex: isMobile ? "0 0 auto" : "0 0 auto", width: isMobile ? "auto" : undefined, display: "flex", alignItems: "center", gap: isMobile ? 4 : 2, marginLeft: isMobile ? 0 : "auto", marginTop: 0 }}>
+            {/* Three dots — hidden on mobile (moved up to first row) */}
+            {showMobileSecondaryMenu && !isMobile && (
               <div ref={mobileOverflowRef} style={{ position: "relative" }}>
                 <button
                   onClick={() => {
@@ -1988,7 +2142,8 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
               </button>
             )}
 
-            {onSoundToggle !== undefined && (
+            {/* Sound toggle — hidden on mobile (moved up to first row) */}
+            {!isMobile && onSoundToggle !== undefined && (
               <button
                 onClick={onSoundToggle}
                 title={soundEnabled ? "关闭完成提示音" : "开启完成提示音"}
