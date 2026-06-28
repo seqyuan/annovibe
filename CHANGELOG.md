@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.75 - 2026-06-28
+
+### Added
+
+- **Workbench kernel state auto-injection**: New `lib/workbench-kernel-state.ts` parses session JSONL to extract imported packages, loaded objects, and recent run history. The summary is automatically injected into the model prompt before each turn, so the model knows what's in warm kernel memory and stops re-importing/reloading data.
+- **Workbench Tab (right channel)**: New `components/WorkbenchTab.tsx` displays kernel_plot_run code cell history with expand/collapse, stdout/stderr preview, and artifact paths — a notebook-like view in the right panel for workbench sessions.
+- **Backend runtime default**: `kernel_plot_run` now defaults to `runtime: "kernel-lite"` for workbench sessions when the model omits the runtime parameter.
+- **`GET /api/sessions/[id]/kernel-state`**: New endpoint returns parsed kernel state for the frontend WorkbenchTab.
+
+### Fixed
+
+- **Strengthened workbench guidelines**: `plot-prompt.ts` and `plot-kernel-extension.ts` now include explicit rules against re-importing packages in kernel-lite mode, requiring `if 'adata' not in globals()` guards before reloading data, and prohibiting bash-based Python/R execution.
+- **Kernel state summary in prompt**: `rpc-manager.ts` injects `<workbench-kernel-state>` block into every workbench session prompt, listing available packages, in-memory objects, and recent runs.
+
 ## 0.8.74 - 2026-06-27
 
 ### Fixed

@@ -13,6 +13,7 @@ import { ResizeHandle } from "./ResizeHandle";
 import { InteractiveAppModal } from "./InteractiveAppModal";
 import { ToolsPanel } from "./ToolsPanel";
 import { TabBar, type Tab } from "./TabBar";
+import { WorkbenchTab } from "./WorkbenchTab";
 import { BranchNavigator } from "./BranchNavigator";
 import { SettingsDialog, type SettingsTab } from "./SettingsDialog";
 import { WorkbenchLauncherModal } from "./WorkbenchLauncherModal";
@@ -592,6 +593,9 @@ export function AppShell() {
     { id: "files", label: "Files", closable: false, icon: "files" },
     { id: "tools", label: "Status", closable: false, icon: "tools" },
     { id: "system", label: "System", closable: false, icon: "tools" },
+    ...(selectedSession?.sessionKind === "workbench"
+      ? [{ id: "workbench", label: "Workbench", closable: false, icon: "report" as const }]
+      : []),
     ...fileTabs,
   ];
   const activeFileTab = fileTabs.find((t) => t.id === activeRightTabId) ?? null;
@@ -1370,6 +1374,8 @@ export function AppShell() {
                 />
               )}
             />
+          ) : activeRightTabId === "workbench" && selectedSession ? (
+            <WorkbenchTab sessionId={selectedSession.id} />
           ) : activeRightTabId === "system" ? (
             <div style={{ height: "100%", overflow: "auto", background: "var(--bg)", padding: 12 }}>
               <div style={{ border: "1px solid var(--border)", borderRadius: 8, background: "var(--bg-panel)", overflow: "hidden" }}>

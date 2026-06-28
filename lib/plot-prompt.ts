@@ -7,12 +7,23 @@ Tool routing:
 - Use \`runtime: "kernel-lite"\` in \`kernel_plot_run\` when variables or loaded data should persist across turns.
 - Use \`runtime: "worker"\` for one-shot scripts that should be isolated.
 - Do not run Rscript/python plotting through \`bash\` unless the workbench tools are unavailable.
+- Do not use bash with \`conda run python\`, \`Rscript\`, or direct interpreter calls for analysis code — always prefer \`kernel_plot_run\`.
+
+kernel-lite memory rules — CRITICAL:
+- Packages imported (import scanpy, library(Seurat), etc.) and variables assigned in one kernel_plot_run call persist in all subsequent kernel-lite calls. Do NOT repeat imports in every call. Import each package only once, in the first call that needs it.
+- Large data objects loaded via sc.read(), readRDS(), qread(), pd.read_csv(), etc. stay in memory across turns forever. Before calling any load function, check whether the object already exists:
+  Python: \`if 'adata' not in globals(): adata = sc.read(path)\`
+  R: \`if (!exists('seurat_obj')) seurat_obj <- readRDS(path)\`
+  Print a brief note when reusing in-memory data vs loading fresh.
+- Do NOT put sc.read() / readRDS() / qread() at the top of every call. This reloads multi-GB files needlessly and is the #1 performance mistake in workbench sessions.
+- After model changes or compaction, the kernel memory state is preserved. Assume previously loaded data is still available unless the user says otherwise.
 
 Workbench artifact rules:
 - Save every output under \`WARMPLOT_OUTPUT_DIR\` or \`PI_KERNEL_PLOT_OUTPUT_DIR\`.
 - Create a primary PNG/JPEG/WebP preview for chat display whenever a figure is produced, not PDF-only output. Keep the preview reasonably sized so it can be embedded inline.
 - If a publication-quality PDF/SVG is needed, save it in addition to the preview image.
 - Name the primary preview clearly, for example \`00_preview.png\`, so it is easy to identify.
+- When the user asks to save final outputs to a specific project directory, use that directory (not WARMPLOT_OUTPUT_DIR) for the final artifacts.
 
 Chat display rules:
 - The web chat renders returned image artifacts inline. Do not say that images cannot be displayed.

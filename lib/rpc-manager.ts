@@ -30,6 +30,7 @@ import { PRESET_FULL, SUBAGENT_TOOL_NAME } from "./tool-presets";
 import { getSessionMeta, setSessionMeta, updateSessionMeta } from "./session-meta-store";
 import { injectImChannelPrompt } from "./im/system-prompt";
 import { clearExplicitPlanMode, setExplicitPlanMode } from "./plan-mode-state";
+import { parseWorkbenchKernelState, buildKernelStateSummary } from "./workbench-kernel-state";
 
 const localRequire = createRequire(import.meta.url);
 
@@ -496,13 +497,17 @@ export class AgentSessionWrapper {
     const currentPrompt = getSessionSystemPrompt(this.inner);
 
     // Build the desired prompt and compare — skip rewrite if identical
+    const kernelState = plotMode ? parseWorkbenchKernelState(this.sessionFile) : null;
+    const kernelCacheKey = kernelState ? `|runs=${kernelState.totalRuns}` : "";
     const msgKey = message ?? "";
-    const promptKey = `${plotMode}|${settings.generativeUI}|${msgKey.length > 0 ? "msg" : "no-msg"}`;
+    const promptKey = `${plotMode}|${settings.generativeUI}|${msgKey.length > 0 ? "msg" : "no-msg"}${kernelCacheKey}`;
     if (this._lastAppliedPromptKey === promptKey && currentPrompt.length > 0) return;
 
     if (!settings.generativeUI) {
       const basePrompt = stripPlotModePrompt(stripWidgetPromptBlocks(currentPrompt));
-      setSessionSystemPrompt(this.inner, applyPlotModePrompt(basePrompt, plotMode));
+      const withPlot = applyPlotModePrompt(basePrompt, plotMode);
+      const withKernelState = kernelState ? `${withPlot}\n\n${buildKernelStateSummary(kernelState)}` : withPlot;
+      setSessionSystemPrompt(this.inner, withKernelState);
       this._lastAppliedPromptKey = promptKey;
       return;
     }
@@ -510,11 +515,14 @@ export class AgentSessionWrapper {
     const basePrompt = stripPlotModePrompt(stripWidgetPromptBlocks(currentPrompt));
     const withCapability = withWidgetCapabilityPrompt(basePrompt);
     const withPlot = applyPlotModePrompt(withCapability, plotMode);
-    const nextPrompt = message ? withWidgetGuidelinesForMessage(
+    let nextPrompt = message ? withWidgetGuidelinesForMessage(
       withPlot,
       message,
       { force: branchHasWidgetOutput(this.inner.sessionManager) },
     ) : withPlot;
+    if (kernelState) {
+      nextPrompt = `${nextPrompt}\n\n${buildKernelStateSummary(kernelState)}`;
+    }
     setSessionSystemPrompt(this.inner, nextPrompt);
     this._lastAppliedPromptKey = promptKey;
   }

@@ -33,12 +33,16 @@ const kernelPlotPromptGuidelines = [
   "Use kernel_plot_run for iterative R/Python Workbench analysis when data should stay in memory across turns.",
   "When a project default R/Python kernel is configured, use it for bioinformatics analysis unless the user requests a different runtime.",
   "Use kernel_plot_run with runtime: \"worker\" for one-shot reproducible scripts.",
+  "kernel-lite memory persistence: packages imported and variables assigned in one kernel_plot_run call remain available in all subsequent kernel-lite calls. Do NOT re-import the same packages (import scanpy, library(Seurat), etc.) in every call — import each package only once, in the first run that needs it.",
+  "kernel-lite data persistence: large objects loaded (sc.read, readRDS, qread, pd.read_csv, etc.) stay in memory across turns. Before reloading data, check if the object still exists: Python: if 'adata' not in globals(): adata = sc.read(...). R: if (!exists('seurat_obj')) seurat_obj <- readRDS(...). Print a message when reusing in-memory data vs reloading.",
+  "Do NOT blindly reload h5ad/rds/qs files at the top of every call — this wastes time and memory. Only reload when the object is genuinely missing or the user explicitly asks for a fresh load.",
   "In kernel_plot_run code, save every output under WARMPLOT_OUTPUT_DIR.",
   "Do not rely on notebook display; explicitly save PNG/JPEG/WebP previews plus any SVG, PDF, HTML, CSV, TSV, or JSON files.",
   "When an image artifact is produced, the web chat renders the returned image inline; do not claim images cannot be displayed.",
   "Do not use open, xdg-open, or other desktop viewers to show plots; return or reference the saved preview image path instead.",
   "If a plot also has a PDF/SVG version, include the PNG/JPEG/WebP preview path in the final answer, not only the PDF/SVG path.",
   "After a failed kernel_plot_run, inspect stderr and rerun only the minimal corrected code.",
+  "Do not use bash to run Python or R scripts (conda run python, Rscript, etc.) when kernel_plot_run is available. Always prefer kernel_plot_run for analysis code.",
   "Use kernel_plot_stop when the user is done with a large object or asks to free memory.",
 ];
 
@@ -85,6 +89,19 @@ function resolveKernelId(params: { kernelId?: string }, ctx: ExtensionContext): 
   const sessionId = ownerIdFromContext(ctx);
   const meta = getSessionMeta(sessionId);
   return meta?.initialKernelId;
+}
+
+/**
+ * Resolve the runtime mode for a kernel_plot_run call.
+ * If the model didn't specify a runtime and the session is a workbench session,
+ * default to kernel-lite so data and packages persist across turns.
+ */
+function resolveRuntime(params: { runtime?: string }, ctx: ExtensionContext): string | undefined {
+  if (params.runtime) return params.runtime;
+  const sessionId = ownerIdFromContext(ctx);
+  const meta = getSessionMeta(sessionId);
+  if (meta?.sessionKind === "workbench") return "kernel-lite";
+  return undefined;
 }
 
 function preview(text: string | undefined, maxChars = MAX_PREVIEW_CHARS): string {
@@ -192,7 +209,7 @@ export function registerAnnoVibePlotKernelExtension(pi: ExtensionAPI): void {
         cwd: ctx.cwd,
         ownerId: ownerIdFromContext(ctx),
         language: params.language,
-        runtime: params.runtime,
+        runtime: resolveRuntime(params, ctx),
         sessionKernelId: resolveKernelId(params, ctx),
         code: params.code,
         title: params.title,
