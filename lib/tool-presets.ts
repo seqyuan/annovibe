@@ -12,7 +12,7 @@ export type MemoryToolName = typeof MEMORY_TOOL_NAMES[number];
 export const PRESET_NONE: string[] = [];
 export const PRESET_DEFAULT: string[] = ["read", "bash", "edit", "write"];
 export const PRESET_FULL: string[] = ["bash", "read", "edit", "write", "grep", "find", "ls"];
-export const PRESET_WORKBENCH: string[] = [...PRESET_FULL, "kernel_plot_run", "kernel_plot_render", "kernel_plot_stop", "kernel_plot_artifacts"];
+export const PRESET_WORKBENCH: string[] = [...PRESET_FULL, "kernel_plot_run", "kernel_plot_render", "kernel_plot_inspect", "kernel_plot_stop", "kernel_plot_artifacts"];
 export const PRESET_AGENT: string[] = [...PRESET_FULL, SUBAGENT_TOOL_NAME];
 
 function sortedKey(names: string[]): string {

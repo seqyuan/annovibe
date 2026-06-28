@@ -120,12 +120,12 @@ export function WorkbenchTab({ sessionId }: Props) {
             Workbench
           </div>
           <div style={{ marginTop: 3, fontSize: 11, color: "var(--text-dim)" }}>
-            {summary.subtitle}
+            {summary.subtitle} · {state.freshness === "live" ? "live inspected" : "inferred from executed cells"}
           </div>
           {state.imports.length > 0 && (
             <div style={{ marginTop: 8 }}>
               <div style={{ fontSize: 10, color: "var(--text-dim)", marginBottom: 3 }}>
-                Packages in memory:
+                Historically imported:
               </div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 3 }}>
                 {state.imports.slice(0, 12).map((imp) => (
@@ -151,13 +151,13 @@ export function WorkbenchTab({ sessionId }: Props) {
               </div>
             </div>
           )}
-          {state.loadedObjects.length > 0 && (
+          {(state.freshness === "live" ? state.liveObjects.length > 0 : state.loadedObjects.length > 0) && (
             <div style={{ marginTop: 6 }}>
               <div style={{ fontSize: 10, color: "var(--text-dim)", marginBottom: 3 }}>
-                Objects in memory:
+                {state.freshness === "live" ? "Live objects:" : "Historically loaded:"}
               </div>
               <div>
-                {state.loadedObjects.slice(0, 6).map((obj) => (
+                {(state.freshness === "live" ? state.liveObjects : state.loadedObjects).slice(0, 6).map((obj) => (
                   <span
                     key={obj.name}
                     style={{
@@ -169,6 +169,7 @@ export function WorkbenchTab({ sessionId }: Props) {
                       color: "var(--accent)",
                       fontFamily: "var(--font-mono)",
                     }}
+                    title={state.freshness === "live" && "type" in obj ? `${obj.type}${obj.shape ? ` (${obj.shape})` : ""}` : undefined}
                   >
                     {obj.name}
                   </span>

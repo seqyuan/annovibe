@@ -27,13 +27,22 @@ export interface WorkbenchArtifact {
 }
 
 export interface WorkbenchKernelState {
+  freshness: "live" | "inferred";
   language: "python" | "r" | null;
   kernelId: string | null;
   totalRuns: number;
   imports: string[];
+  liveObjects: WorkbenchLiveObject[];
   loadedObjects: LoadedObject[];
   recentRuns: { index: number; title: string; status: string }[];
   cells: WorkbenchCell[];
+}
+
+export interface WorkbenchLiveObject {
+  name: string;
+  type: string;
+  shape?: string | null;
+  attrs?: string | null;
 }
 
 interface LoadedObject {
@@ -165,8 +174,10 @@ export function parseWorkbenchKernelState(sessionJsonlPath: string): WorkbenchKe
   const lines = raw.split("\n").filter((l) => l.trim());
   const cells: WorkbenchCell[] = [];
   const toolResults = new Map<string, Record<string, unknown>>();
+  const inspectCallIds = new Set<string>();
   const allImports = new Set<string>();
   const loadedObjectsMap = new Map<string, LoadedObject>();
+  let liveObjects: WorkbenchLiveObject[] = [];
 
   let language: "python" | "r" | null = null;
   let kernelId: string | null = null;
@@ -189,11 +200,20 @@ export function parseWorkbenchKernelState(sessionJsonlPath: string): WorkbenchKe
         if (blockType !== "toolCall" && blockType !== "tool_call") continue;
 
         const name = (block["name"] ?? block["toolName"]) as string | undefined;
-        if (name !== "kernel_plot_run" && name !== "kernel_plot_render") continue;
+        if (name !== "kernel_plot_run" && name !== "kernel_plot_render" && name !== "kernel_plot_inspect") continue;
 
         const toolCallId = (block["toolCallId"] ?? block["id"]) as string | undefined;
         const input = getToolInput(block);
         if (!input || !toolCallId) continue;
+
+        if (name === "kernel_plot_inspect") {
+          inspectCallIds.add(toolCallId);
+          const inspectLang = typeof input["language"] === "string" ? input["language"] as "python" | "r" : null;
+          const inspectKernelId = typeof input["kernelId"] === "string" ? input["kernelId"] : undefined;
+          if (inspectLang) language = inspectLang;
+          if (inspectKernelId) kernelId = inspectKernelId;
+          continue;
+        }
 
         const code = typeof input["code"] === "string" ? input["code"] : "";
         const cellLang = (typeof input["language"] === "string" ? input["language"] : null) as "python" | "r" | null;
@@ -245,6 +265,27 @@ export function parseWorkbenchKernelState(sessionJsonlPath: string): WorkbenchKe
         }
       }
 
+      if (inspectCallIds.has(toolCallId)) {
+        const details = decodeDetails(msg["details"]);
+        if (details?.["objects"] && Array.isArray(details["objects"])) {
+          liveObjects = details["objects"].reduce<WorkbenchLiveObject[]>((items, obj) => {
+            if (!obj || typeof obj !== "object") return items;
+            const record = obj as Record<string, unknown>;
+            const name = typeof record["name"] === "string" ? record["name"] : "";
+            const type = typeof record["type"] === "string" ? record["type"] : "";
+            if (!name) return items;
+            items.push({
+              name,
+              type,
+              shape: typeof record["shape"] === "string" ? record["shape"] : null,
+              attrs: typeof record["attrs"] === "string" ? record["attrs"] : null,
+            });
+            return items;
+          }, []);
+        }
+        continue;
+      }
+
       const pending = toolResults.get(toolCallId);
       if (pending) {
         const cell = pending["cell"] as WorkbenchCell | undefined;
@@ -291,10 +332,12 @@ export function parseWorkbenchKernelState(sessionJsonlPath: string): WorkbenchKe
   }
 
   return {
+    freshness: liveObjects.length > 0 ? "live" : "inferred",
     language,
     kernelId,
     totalRuns: cells.length,
     imports: [...allImports],
+    liveObjects,
     loadedObjects: [...loadedObjectsMap.values()].filter((o) => o.loadedInRun >= 0),
     recentRuns: cells.slice(-5).map((c) => ({ index: c.index, title: c.title, status: c.status })),
     cells,
@@ -306,28 +349,38 @@ export function parseWorkbenchKernelState(sessionJsonlPath: string): WorkbenchKe
 // ============================================================================
 
 export function buildKernelStateSummary(state: WorkbenchKernelState): string {
-  const parts: string[] = ["<workbench-kernel-state>"];
+  const parts: string[] = [`<workbench-kernel-state freshness=\"${state.freshness}\">`];
 
   // Header
   const lang = state.language ?? "?";
   const kernelStr = state.kernelId ? ` · kernel: ${state.kernelId}` : "";
   parts.push(`${lang === "python" ? "Python" : "R"} kernel-lite has executed ${state.totalRuns} runs${kernelStr}.`);
+  if (state.freshness === "live") {
+    parts.push("This state comes from the latest kernel_plot_inspect live runtime inspection.");
+  } else {
+    parts.push("This state is inferred from prior code cells, not live-inspected. If the workbench session/kernel may have restarted, verify required objects before using or reloading them.");
+  }
 
   // Imports
   if (state.imports.length > 0) {
     const deduped = state.imports
       .map((i) => i.replace(/\s*#.*$/, "").trim())
       .filter((i, idx, arr) => arr.indexOf(i) === idx);
-    parts.push(`\nPackages available in memory (already imported — do NOT re-import):`);
+    parts.push(`\nHistorically imported packages (inferred):`);
     for (const imp of deduped.slice(0, 15)) {
       parts.push(`  ${imp}`);
     }
     if (deduped.length > 15) parts.push(`  ... and ${deduped.length - 15} more`);
   }
 
-  // Loaded objects
-  if (state.loadedObjects.length > 0) {
-    parts.push(`\nObjects in memory (do NOT reload — check existence before loading):`);
+  // Live or inferred objects
+  if (state.freshness === "live" && state.liveObjects.length > 0) {
+    parts.push(`\nLive objects currently in memory:`);
+    for (const obj of state.liveObjects.slice(0, 12)) {
+      parts.push(`  ${obj.name}: ${obj.type}${obj.shape ? ` (${obj.shape})` : ""}${obj.attrs ? ` — ${obj.attrs}` : ""}`);
+    }
+  } else if (state.loadedObjects.length > 0) {
+    parts.push(`\nHistorically loaded objects (may still be in memory — verify before reloading):`);
     for (const obj of state.loadedObjects.slice(0, 8)) {
       parts.push(`  ${obj.name} (loaded in run #${obj.loadedInRun})`);
     }
@@ -345,10 +398,12 @@ export function buildKernelStateSummary(state: WorkbenchKernelState): string {
   // Rules
   parts.push(`
 Rules:
-- Packages listed above are already imported — do NOT repeat import statements.
-- Objects listed above are already in memory — check existence before loading: Python: if 'name' not in globals() — R: if (!exists('name')).
+- If freshness is live and a required object is listed, reuse it and do not reload.
+- If freshness is inferred or a required object is not listed, first inspect/check existence before loading.
+- Cheap package imports are acceptable after a resume if needed, but avoid repeating boilerplate in every call.
+- For large objects, first check existence: Python: if 'name' not in globals() — R: if (!exists('name')).
 - Do NOT call sc.read() / readRDS() / qread() blindly at the top of every call.
-- Only reload when an object is genuinely missing or user explicitly asks for fresh data.`);
+- If a required object is missing after a resumed session, reload only that missing object from its known source path, then continue using it.`);
 
   parts.push("</workbench-kernel-state>");
   return parts.join("\n");

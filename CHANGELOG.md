@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.76 - 2026-06-28
+
+### Added
+
+- **`kernel_plot_inspect` tool**: Inspects live variable state in warm kernel (Python globals / R .GlobalEnv) without side effects. Returns object name, type, shape, and key attributes. Added to workbench tool preset.
+- **Freshness model for kernel state**: `WorkbenchKernelState` now distinguishes `"live"` (from latest inspect) vs `"inferred"` (from historical code analysis). Prompt summary and WorkbenchTab UI both display freshness.
+
+### Fixed
+
+- **Inferred state no longer misleads model**: Prompt summary changed from "Objects in memory" to "Historically loaded objects (may still be in memory — verify before reloading)" for inferred state. Added resume rules: after restart/reconnect, inspect first, then reload only missing objects. Removed over-strong claim that kernel memory survives model switches unconditionally.
+- **`buildWorkbenchLaunchPrompt`**: Kernel state injection now uses pre-rendered summary string with mtime caching. Prompt cache key changed from `runs=N` to `mtime=timestamp` for better accuracy.
+
 ## 0.8.75 - 2026-06-28
 
 ### Added

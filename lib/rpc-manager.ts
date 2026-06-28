@@ -22,7 +22,7 @@ import {
   getGlobalSoulPath,
   getProjectMemoryPath,
 } from "./context-files";
-import { readFileSync, existsSync } from "fs";
+import { readFileSync, existsSync, statSync } from "fs";
 import { dirname, join } from "path";
 import { createRequire } from "module";
 import { getPiSubagentsStatus } from "./subagents";
@@ -488,6 +488,7 @@ export class AgentSessionWrapper {
   }
 
   private _lastAppliedPromptKey = "";
+  private _kernelStateCache: { mtime: number; summary: string } | null = null;
 
   private applyRuntimePrompts(message?: string): void {
     if (!this.inner.agent.state || this.options.systemPromptDisabled) return;
@@ -497,8 +498,30 @@ export class AgentSessionWrapper {
     const currentPrompt = getSessionSystemPrompt(this.inner);
 
     // Build the desired prompt and compare — skip rewrite if identical
-    const kernelState = plotMode ? parseWorkbenchKernelState(this.sessionFile) : null;
-    const kernelCacheKey = kernelState ? `|runs=${kernelState.totalRuns}` : "";
+    let cacheMtime = 0;
+    if (this.sessionFile) {
+      try { cacheMtime = statSync(this.sessionFile).mtimeMs; } catch { cacheMtime = 0; }
+    }
+
+    let kernelState = null;
+    if (plotMode && this.sessionFile) {
+      // Reuse cached kernel state if mtime hasn't changed
+      if (this._kernelStateCache && this._kernelStateCache.mtime === cacheMtime) {
+        kernelState = this._kernelStateCache.summary;
+      } else {
+        const parsed = parseWorkbenchKernelState(this.sessionFile);
+        if (parsed) {
+          kernelState = buildKernelStateSummary(parsed);
+          this._kernelStateCache = { mtime: cacheMtime, summary: kernelState };
+        } else {
+          this._kernelStateCache = null;
+        }
+      }
+    } else {
+      this._kernelStateCache = null;
+    }
+
+    const kernelCacheKey = kernelState ? `|mtime=${cacheMtime}` : "";
     const msgKey = message ?? "";
     const promptKey = `${plotMode}|${settings.generativeUI}|${msgKey.length > 0 ? "msg" : "no-msg"}${kernelCacheKey}`;
     if (this._lastAppliedPromptKey === promptKey && currentPrompt.length > 0) return;
@@ -506,7 +529,7 @@ export class AgentSessionWrapper {
     if (!settings.generativeUI) {
       const basePrompt = stripPlotModePrompt(stripWidgetPromptBlocks(currentPrompt));
       const withPlot = applyPlotModePrompt(basePrompt, plotMode);
-      const withKernelState = kernelState ? `${withPlot}\n\n${buildKernelStateSummary(kernelState)}` : withPlot;
+      const withKernelState = kernelState ? `${withPlot}\n\n${kernelState}` : withPlot;
       setSessionSystemPrompt(this.inner, withKernelState);
       this._lastAppliedPromptKey = promptKey;
       return;
@@ -521,7 +544,7 @@ export class AgentSessionWrapper {
       { force: branchHasWidgetOutput(this.inner.sessionManager) },
     ) : withPlot;
     if (kernelState) {
-      nextPrompt = `${nextPrompt}\n\n${buildKernelStateSummary(kernelState)}`;
+      nextPrompt = `${nextPrompt}\n\n${kernelState}`;
     }
     setSessionSystemPrompt(this.inner, nextPrompt);
     this._lastAppliedPromptKey = promptKey;

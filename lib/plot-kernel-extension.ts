@@ -17,6 +17,12 @@ interface RunParams {
   timeoutMs?: number;
 }
 
+interface InspectParams {
+  language: KernelLanguage;
+  kernelId?: string;
+  timeoutMs?: number;
+}
+
 interface StopParams {
   language?: KernelLanguage;
 }
@@ -55,6 +61,12 @@ const kernelPlotRenderGuidelines = [
   "For non-ggplot2 R plots (base, ComplexHeatmap), you MUST call render_plot() explicitly.",
   "For Python plots without plt.show(), you MUST call render_plot() explicitly.",
   "After a failed render, inspect stderr and rerun only the minimal corrected code.",
+];
+
+const kernelPlotInspectGuidelines = [
+  "Use kernel_plot_inspect after resuming a workbench session, after a suspected kernel restart, or when unsure whether objects like adata/seurat_obj are still in memory.",
+  "If inspect shows a required large object is present, reuse it and do not reload the source file.",
+  "If inspect shows the required object is missing, reload only that missing object from the known source path, then continue.",
 ];
 
 let corePromise: Promise<KernelLiteCoreService> | null = null;
@@ -181,6 +193,80 @@ function artifactsText(artifacts: KernelArtifact[]): string {
   return ["kernel_plot_artifacts", ...formatArtifactPaths(artifacts)].join("\n");
 }
 
+function inspectCode(language: KernelLanguage): string {
+  if (language === "python") {
+    return `import inspect as _av_inspect
+print("WORKBENCH_INSPECT_BEGIN")
+for _name, _val in sorted(globals().items()):
+    if _name.startswith("_"):
+        continue
+    if _av_inspect.ismodule(_val) or _av_inspect.isfunction(_val) or _av_inspect.isclass(_val):
+        continue
+    try:
+        _typ = type(_val).__name__
+        _shape = getattr(_val, "shape", None)
+        _shape_s = "x".join(map(str, _shape)) if _shape is not None else ""
+        _attrs = []
+        if hasattr(_val, "obs"):
+            _attrs.append("obs=" + ",".join(map(str, list(_val.obs.columns)[:20])))
+        if hasattr(_val, "columns"):
+            _attrs.append("columns=" + ",".join(map(str, list(_val.columns)[:20])))
+        if isinstance(_val, dict):
+            _attrs.append("keys=" + ",".join(map(str, list(_val.keys())[:20])))
+        if isinstance(_val, (list, tuple, set)):
+            _attrs.append("len=" + str(len(_val)))
+        print(f"{_name}\t{_typ}\t{_shape_s}\t{' ; '.join(_attrs)}")
+    except Exception as _e:
+        print(f"{_name}\t<inspect-error>\t\t{type(_e).__name__}: {_e}")
+print("WORKBENCH_INSPECT_END")`;
+  }
+
+  return `cat("WORKBENCH_INSPECT_BEGIN\\n")
+for (.name in sort(ls(envir=.GlobalEnv))) {
+  if (startsWith(.name, ".")) next
+  .val <- get(.name, envir=.GlobalEnv)
+  .class <- paste(class(.val), collapse=",")
+  .dim <- tryCatch(dim(.val), error=function(e) NULL)
+  .shape <- if (!is.null(.dim)) paste(.dim, collapse="x") else ""
+  .attrs <- character()
+  .cols <- tryCatch(colnames(.val), error=function(e) NULL)
+  if (!is.null(.cols)) .attrs <- c(.attrs, paste0("columns=", paste(head(.cols, 20), collapse=",")))
+  .names <- tryCatch(names(.val), error=function(e) NULL)
+  if (!is.null(.names) && length(.names) > 0) .attrs <- c(.attrs, paste0("names=", paste(head(.names, 20), collapse=",")))
+  cat(.name, "\\t", .class, "\\t", .shape, "\\t", paste(.attrs, collapse=" ; "), "\\n", sep="")
+}
+cat("WORKBENCH_INSPECT_END\\n")`;
+}
+
+function parseInspectObjects(stdout: string) {
+  const start = stdout.indexOf("WORKBENCH_INSPECT_BEGIN");
+  const end = stdout.indexOf("WORKBENCH_INSPECT_END");
+  if (start < 0 || end < 0 || end <= start) return [];
+  const body = stdout.slice(start + "WORKBENCH_INSPECT_BEGIN".length, end).trim();
+  if (!body) return [];
+  return body.split(/\r?\n/).map((line) => {
+    const [name = "", type = "", shape = "", attrs = ""] = line.split("\t");
+    return { name, type, shape: shape || null, attrs: attrs || null };
+  }).filter((item) => item.name);
+}
+
+function inspectText(result: ExecuteKernelRunResult): string {
+  const objects = parseInspectObjects(result.stdout);
+  const lines = [
+    `kernel_plot_inspect ${result.status}`,
+    `run_id: ${result.runId}`,
+    `runtime: ${result.runtime}`,
+    `objects: ${objects.length}`,
+  ];
+  for (const obj of objects.slice(0, 80)) {
+    lines.push(`- ${obj.name}: ${obj.type}${obj.shape ? ` (${obj.shape})` : ""}${obj.attrs ? ` — ${obj.attrs}` : ""}`);
+  }
+  const stderr = preview(result.stderr, 1200).trim();
+  if (stderr) lines.push("stderr:", stderr);
+  if (result.error) lines.push(`error: ${result.error}`);
+  return lines.join("\n");
+}
+
 export function registerAnnoVibePlotKernelExtension(pi: ExtensionAPI): void {
   pi.registerTool(defineTool({
     name: "kernel_plot_run",
@@ -283,6 +369,53 @@ export function registerAnnoVibePlotKernelExtension(pi: ExtensionAPI): void {
           imageCount: result.images.length,
           replayToken,
           saveTargetKind: result.images[0]?.saveTargetKind ?? null,
+        },
+      };
+    },
+  }));
+
+  pi.registerTool(defineTool({
+    name: "kernel_plot_inspect",
+    label: "Workbench Inspect",
+    description: "Inspect live variables in the current warm Workbench kernel without reloading data.",
+    promptSnippet: "Inspect live warm-kernel variables before reloading large data.",
+    promptGuidelines: kernelPlotInspectGuidelines,
+    executionMode: "sequential",
+    parameters: Type.Object({
+      language: Type.Union([Type.Literal("python"), Type.Literal("r")], {
+        description: "Runtime language to inspect.",
+      }),
+      kernelId: Type.Optional(Type.String({ description: "Optional configured Workbench kernel id to inspect." })),
+      timeoutMs: Type.Optional(Type.Number({ description: "Execution timeout in milliseconds." })),
+    }),
+    async execute(_toolCallId: string, params: InspectParams, signal: AbortSignal | undefined, _onUpdate: unknown, ctx: ExtensionContext) {
+      const core = await getCore();
+      const result = await core.run({
+        cwd: ctx.cwd,
+        ownerId: ownerIdFromContext(ctx),
+        language: params.language,
+        runtime: "kernel-lite",
+        sessionKernelId: resolveKernelId(params, ctx),
+        code: inspectCode(params.language),
+        title: "Inspect live workbench kernel state",
+        timeoutMs: params.timeoutMs ?? 15000,
+        signal,
+      } as Parameters<typeof core.run>[0] & { sessionKernelId?: string });
+      return {
+        content: [{ type: "text" as const, text: inspectText(result) }],
+        details: {
+          schema: "kernel-plot.inspect.v1",
+          kind: "inspect",
+          run: {
+            runId: result.runId,
+            status: result.status,
+            language: result.language,
+            runtime: result.runtime,
+            title: result.title,
+          },
+          objects: parseInspectObjects(result.stdout),
+          stderrPreview: preview(result.stderr),
+          error: result.error,
         },
       };
     },

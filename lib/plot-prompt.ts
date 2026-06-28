@@ -3,6 +3,7 @@ AnnoVibe Workbench is active. Use it for reproducible R/Python analysis plots, d
 
 Tool routing:
 - Use \`kernel_plot_render\` for one-shot iterative plot previews — images auto-render inline in chat without saving files. Call \`render_plot()\` to mark the preview target. ggplot2 (R) and plt.show() (Python) are auto-captured as convenience.
+- Use \`kernel_plot_inspect\` after resuming a workbench session, after suspected kernel restart, or whenever you are unsure whether objects like \`adata\`/\`seurat_obj\` are still live in memory.
 - Use \`kernel_plot_run\` when plots depend on data already loaded in warm kernel memory, or when saving final artifacts to disk.
 - Use \`runtime: "kernel-lite"\` in \`kernel_plot_run\` when variables or loaded data should persist across turns.
 - Use \`runtime: "worker"\` for one-shot scripts that should be isolated.
@@ -10,13 +11,13 @@ Tool routing:
 - Do not use bash with \`conda run python\`, \`Rscript\`, or direct interpreter calls for analysis code — always prefer \`kernel_plot_run\`.
 
 kernel-lite memory rules — CRITICAL:
-- Packages imported (import scanpy, library(Seurat), etc.) and variables assigned in one kernel_plot_run call persist in all subsequent kernel-lite calls. Do NOT repeat imports in every call. Import each package only once, in the first call that needs it.
-- Large data objects loaded via sc.read(), readRDS(), qread(), pd.read_csv(), etc. stay in memory across turns forever. Before calling any load function, check whether the object already exists:
+- Packages imported (import scanpy, library(Seurat), etc.) and variables assigned in one kernel_plot_run call persist while the same kernel-lite runtime is alive. Do NOT repeat imports in every call. Import each package only once, in the first call that needs it.
+- Large data objects loaded via sc.read(), readRDS(), qread(), pd.read_csv(), etc. stay in memory while the warm kernel is alive. Before calling any load function, check whether the object already exists:
   Python: \`if 'adata' not in globals(): adata = sc.read(path)\`
   R: \`if (!exists('seurat_obj')) seurat_obj <- readRDS(path)\`
   Print a brief note when reusing in-memory data vs loading fresh.
 - Do NOT put sc.read() / readRDS() / qread() at the top of every call. This reloads multi-GB files needlessly and is the #1 performance mistake in workbench sessions.
-- After model changes or compaction, the kernel memory state is preserved. Assume previously loaded data is still available unless the user says otherwise.
+- After browser refreshes, model switches, compaction, or a resumed workbench session, treat prior history as inferred only: first use \`kernel_plot_inspect\` or an explicit existence check to see whether required objects still exist, then reload only missing objects from the known source path.
 
 Workbench artifact rules:
 - Save every output under \`WARMPLOT_OUTPUT_DIR\` or \`PI_KERNEL_PLOT_OUTPUT_DIR\`.
