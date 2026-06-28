@@ -202,6 +202,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const sessionIdRef = useRef<string | null>(session?.id ?? null);
   const agentRunningRef = useRef(false);
   const handleAgentEventRef = useRef<((event: AgentEvent) => void) | null>(null);
+  const reconcileAgentStateRef = useRef<((sid: string, reason?: string) => void) | null>(null);
   const initialScrollDoneRef = useRef(false);
   const lastUserMsgRef = useRef<HTMLDivElement | null>(null);
   const pendingScrollToUserRef = useRef(false);
@@ -360,15 +361,59 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
     };
     es.onerror = () => {
-      if (eventSourceRef.current === es && agentRunningRef.current) {
+      if (eventSourceRef.current === es) {
         es.close();
         eventSourceRef.current = null;
         setTimeout(() => {
-          if (agentRunningRef.current) connectEvents(sid);
+          reconcileAgentStateRef.current?.(sid, "sse-error");
         }, 1000);
       }
     };
   }, []);
+
+  const reconcileAgentState = useCallback(async (sid: string, _reason = "manual") => {
+    if (!sid || sessionIdRef.current !== sid) return;
+    try {
+      const res = await fetch(`/api/agent/${encodeURIComponent(sid)}`);
+      const d = await res.json().catch(() => ({})) as {
+        running?: boolean;
+        state?: {
+          contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null;
+          systemPrompt?: string;
+          isCompacting?: boolean;
+          thinkingLevel?: string;
+        };
+      };
+      if (sessionIdRef.current !== sid) return;
+
+      if (d.running) {
+        agentRunningRef.current = true;
+        setAgentRunning(true);
+        setAgentPhase((prev) => prev ?? { kind: "waiting_model" });
+        if (!eventSourceRef.current) connectEvents(sid, { replay: true });
+      } else {
+        agentRunningRef.current = false;
+        eventSourceRef.current?.close();
+        eventSourceRef.current = null;
+        setAgentRunning(false);
+        setAgentPhase(null);
+        setRetryInfo(null);
+        dispatch({ type: "end" });
+        await loadSession(sid);
+      }
+
+      if (d.state?.contextUsage !== undefined) setContextUsage(d.state.contextUsage ?? null);
+      if (d.state?.systemPrompt !== undefined) setSystemPrompt(d.state.systemPrompt ?? null);
+      if (d.state?.isCompacting !== undefined) setIsCompacting(d.state.isCompacting);
+      if (d.state?.thinkingLevel !== undefined) setThinkingLevel((d.state.thinkingLevel as ThinkingLevelOption) ?? "auto");
+    } catch {
+      // Keep local state; a later focus/interval/event reconnect will retry.
+    }
+  }, [connectEvents, loadSession]);
+
+  useEffect(() => {
+    reconcileAgentStateRef.current = reconcileAgentState;
+  }, [reconcileAgentState]);
 
   useEffect(() => {
     agentRunningRef.current = agentRunning;
@@ -823,6 +868,25 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       eventSourceRef.current = null;
     };
   }, [connectEvents, loadSession, loadTools, onBranchDataChange, onSystemPromptChange, session]);
+
+  // Mobile browsers can suspend EventSource while backgrounded. When returning
+  // to the foreground, reconcile against server truth so missed agent_end events
+  // do not leave agentRunningRef stuck true forever.
+  useEffect(() => {
+    const check = () => {
+      const sid = sessionIdRef.current;
+      if (sid) void reconcileAgentState(sid, "foreground");
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") check();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", check);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", check);
+    };
+  }, [reconcileAgentState]);
 
   // Auto-refresh session messages every 15 seconds when agent is idle.
   // This keeps the current device in sync when another browser tab or device

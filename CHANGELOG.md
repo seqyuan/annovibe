@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.77 - 2026-06-28
+
+### Fixed
+
+- **移动端 SSE 断线后 agentRunningRef 卡死问题**: 新增 `reconcileAgentState()` 统一函数，SSE onerror 后不再仅依赖本地 running flag，改为向服务器确认真实 agent 运行状态。新增 `visibilitychange` + `focus` 事件监听，手机锁屏/切 app 切回后自动向服务器对齐状态并拉取最新 session 消息，不再需要点击左侧 chat session 手动刷新。
+
 ## 0.8.76 - 2026-06-28
 
 ### Added

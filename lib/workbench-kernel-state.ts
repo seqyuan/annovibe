@@ -358,7 +358,9 @@ export function buildKernelStateSummary(state: WorkbenchKernelState): string {
   if (state.freshness === "live") {
     parts.push("This state comes from the latest kernel_plot_inspect live runtime inspection.");
   } else {
+    const langLabel = lang === "python" ? "python" : "r";
     parts.push("This state is inferred from prior code cells, not live-inspected. If the workbench session/kernel may have restarted, verify required objects before using or reloading them.");
+    parts.push(`Suggestion: if this session has just been resumed or the kernel may have restarted, run kernel_plot_inspect(language="${langLabel}") to check which objects are still live.`);
   }
 
   // Imports
