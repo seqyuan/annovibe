@@ -1,21 +1,31 @@
 /**
  * Project IM configuration management.
- * Reads/writes per-project WeCom bot settings under ~/.pi/agent/im/.
+ *
+ * Config:        <cwd>/.annovibe/im.json          (per-project, safe to commit)
+ * Secrets:       ~/.pi/agent/im-secrets/<sha1>.json
+ * Sessions:      ~/.pi/agent/im-sessions/<sha1>.json
+ * Gateway state: ~/.pi/agent/im/gateway.json
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "fs";
-import { join, relative } from "path";
-import { createHash } from "crypto";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "fs";
+import { dirname, join } from "path";
+import { randomBytes } from "crypto";
 import { listProjects } from "../projects";
+import {
+  encodeProjectKey,
+  getProjectImConfigPath,
+  getImSecretsPath,
+  getImSessionPath,
+  getImGatewayStatePath,
+  getLegacyImConfigPath,
+  getLegacyImSessionPath,
+} from "./paths";
 
 export type ImChannel = "wecom";
 
 export interface ProjectImConfig {
   enabled: boolean;
   channel: ImChannel;
-  cwd?: string;
   botId: string;
-  botSecret?: string;
   requireMentionInGroup: boolean;
   allowedUsers: string[];
   pairingCode: string;
@@ -23,6 +33,10 @@ export interface ProjectImConfig {
   modelProvider?: string | null;
   modelId?: string | null;
   updatedAt?: string;
+}
+
+export interface ProjectImSecrets {
+  botSecret: string;
 }
 
 export interface ProjectImSession {
@@ -43,32 +57,26 @@ export interface ProjectImPublicConfig extends ProjectImConfig {
   sessionId: string | null;
 }
 
-function getImConfigDir(): string {
-  const dir = join(getAgentDir(), "im");
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
-  return dir;
+/** Full config + secrets for gateway consumption. */
+export interface ImGatewayProjectConfig extends Omit<ProjectImPublicConfig, "hasSecret"> {
+  botSecret: string;
+  hasSecret: true;
 }
 
-export function encodeProjectKey(cwd: string): string {
-  return createHash("sha256").update(cwd).digest("hex").slice(0, 16);
+// ── Helpers ──────────────────────────────────────────────────────────
+
+function readJsonFile<T>(path: string): T | null {
+  if (!existsSync(path)) return null;
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) as T;
+  } catch {
+    return null;
+  }
 }
 
-export function projectNameFromCwd(cwd: string): string {
-  const trimmed = cwd.replace(/[\\/]+$/, "");
-  const parts = trimmed.split(/[\\/]/).filter(Boolean);
-  return parts[parts.length - 1] || cwd;
-}
-
-function getProjectImConfigPath(cwd: string): string {
-  return join(getImConfigDir(), `${encodeProjectKey(cwd)}.json`);
-}
-
-function getImSessionPath(cwd: string): string {
-  return join(getImConfigDir(), `${encodeProjectKey(cwd)}-session.json`);
-}
-
-export function getGatewayStatePath(): string {
-  return join(getImConfigDir(), "gateway.json");
+function writeJsonFile(path: string, value: unknown): void {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  writeFileSync(path, JSON.stringify(value, null, 2), "utf8");
 }
 
 function generatePairingCode(): string {
@@ -80,130 +88,375 @@ function generatePairingCode(): string {
   return code;
 }
 
-export function regeneratePairingCode(): string {
-  return generatePairingCode();
+function normalizeOptionalString(value: unknown, fallback?: string | null): string | null | undefined {
+  if (value === null) return null;
+  if (typeof value !== "string") return fallback;
+  const trimmed = value.trim();
+  return trimmed || null;
 }
+
+// ── Migration ───────────────────────────────────────────────────────
+
+/**
+ * Try to migrate config from legacy path (~/.pi/agent/im/<sha256_slice>.json)
+ * to new project-directory path (<cwd>/.annovibe/im.json).
+ * Also migrates botSecret to the separate secrets file.
+ */
+function tryMigrateFromLegacy(cwd: string): { config: ProjectImConfig | null; secret: string | null } {
+  const legacyConfigPath = getLegacyImConfigPath(cwd);
+  if (!existsSync(legacyConfigPath)) return { config: null, secret: null };
+
+  const raw = readJsonFile<Record<string, unknown>>(legacyConfigPath);
+  if (!raw) return { config: null, secret: null };
+
+  const secret = typeof raw.botSecret === "string" ? raw.botSecret.trim() : null;
+
+  const config: ProjectImConfig = {
+    enabled: raw.enabled === true,
+    channel: raw.channel === "wecom" ? "wecom" : "wecom",
+    botId: typeof raw.botId === "string" ? raw.botId.trim() : "",
+    requireMentionInGroup: raw.requireMentionInGroup === true,
+    allowedUsers: Array.isArray(raw.allowedUsers)
+      ? raw.allowedUsers.filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+      : [],
+    pairingCode: typeof raw.pairingCode === "string" && raw.pairingCode.trim()
+      ? raw.pairingCode.trim()
+      : generatePairingCode(),
+    boundChatId: normalizeOptionalString(raw.boundChatId, null),
+    modelProvider: normalizeOptionalString(raw.modelProvider, null),
+    modelId: normalizeOptionalString(raw.modelId, null),
+    updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : new Date().toISOString(),
+  };
+
+  try {
+    // Write config to new location (without secret)
+    writeJsonFile(getProjectImConfigPath(cwd), config);
+    // Write secret to separate file
+    if (secret) {
+      writeJsonFile(getImSecretsPath(cwd), { botSecret: secret });
+    }
+    // Remove legacy config file
+    unlinkSync(legacyConfigPath);
+    // Migrate session if exists
+    const legacySessionPath = getLegacyImSessionPath(cwd);
+    if (existsSync(legacySessionPath)) {
+      const sessionData = readJsonFile<ProjectImSession>(legacySessionPath);
+      if (sessionData?.sessionId) {
+        writeJsonFile(getImSessionPath(cwd), sessionData);
+      }
+      unlinkSync(legacySessionPath);
+    }
+  } catch {
+    // Migration failed — return what we read, caller will write to new path next time
+  }
+
+  return { config, secret };
+}
+
+// ── Config CRUD ─────────────────────────────────────────────────────
 
 export function readProjectImConfig(cwd: string): ProjectImConfig | null {
-  const configPath = getProjectImConfigPath(cwd);
-  try {
-    const raw = JSON.parse(readFileSync(configPath, "utf-8")) as Partial<ProjectImConfig>;
-    return {
-      enabled: raw.enabled === true,
-      channel: raw.channel === "wecom" ? "wecom" : "wecom",
-      cwd: typeof raw.cwd === "string" ? raw.cwd.trim() : undefined,
-      botId: typeof raw.botId === "string" ? raw.botId.trim() : "",
-      botSecret: typeof raw.botSecret === "string" ? raw.botSecret.trim() : undefined,
-      requireMentionInGroup: raw.requireMentionInGroup === true,
-      allowedUsers: Array.isArray(raw.allowedUsers) ? raw.allowedUsers : [],
-      pairingCode: typeof raw.pairingCode === "string" ? raw.pairingCode : "",
-      boundChatId: raw.boundChatId ?? null,
-      modelProvider: raw.modelProvider ?? null,
-      modelId: raw.modelId ?? null,
-      updatedAt: raw.updatedAt ?? new Date().toISOString(),
-    };
-  } catch {
-    return null;
+  const trimmed = cwd.trim();
+  if (!trimmed) return null;
+
+  // Try new path first
+  const configPath = getProjectImConfigPath(trimmed);
+  if (existsSync(configPath)) {
+    const raw = readJsonFile<Partial<ProjectImConfig>>(configPath);
+    if (raw) {
+      return {
+        enabled: raw.enabled === true,
+        channel: raw.channel === "wecom" ? "wecom" : "wecom",
+        botId: typeof raw.botId === "string" ? raw.botId.trim() : "",
+        requireMentionInGroup: raw.requireMentionInGroup === true,
+        allowedUsers: Array.isArray(raw.allowedUsers)
+          ? raw.allowedUsers.filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+          : [],
+        pairingCode: typeof raw.pairingCode === "string" && raw.pairingCode.trim()
+          ? raw.pairingCode.trim()
+          : generatePairingCode(),
+        boundChatId: normalizeOptionalString(raw.boundChatId, null),
+        modelProvider: normalizeOptionalString(raw.modelProvider, null),
+        modelId: normalizeOptionalString(raw.modelId, null),
+        updatedAt: raw.updatedAt ?? new Date().toISOString(),
+      };
+    }
   }
+
+  // Try migration from legacy
+  const migrated = tryMigrateFromLegacy(trimmed);
+  return migrated.config;
 }
 
-export function writeProjectImConfig(cwd: string, config: ProjectImConfig): void {
-  const configPath = getProjectImConfigPath(cwd);
-  const updated = { ...config, cwd: cwd.trim() };
-  if (!updated.pairingCode) updated.pairingCode = generatePairingCode();
-  updated.updatedAt = new Date().toISOString();
-  writeFileSync(configPath, JSON.stringify(updated, null, 2));
+export function readProjectImSecrets(cwd: string): ProjectImSecrets | null {
+  const trimmed = cwd.trim();
+  if (!trimmed) return null;
+
+  // Try new secrets path
+  const secretsPath = getImSecretsPath(trimmed);
+  const secrets = readJsonFile<ProjectImSecrets>(secretsPath);
+  if (secrets?.botSecret?.trim()) return secrets;
+
+  // Try migration
+  const migrated = tryMigrateFromLegacy(trimmed);
+  if (migrated.secret) return { botSecret: migrated.secret };
+
+  return null;
+}
+
+export function writeProjectImConfig(cwd: string, patch: Partial<ProjectImConfig>): ProjectImConfig {
+  const trimmed = cwd.trim();
+  const existing = readProjectImConfig(trimmed);
+  const base = existing ?? {
+    enabled: false,
+    channel: "wecom" as const,
+    botId: "",
+    requireMentionInGroup: true,
+    allowedUsers: [],
+    pairingCode: generatePairingCode(),
+  };
+
+  const next: ProjectImConfig = {
+    enabled: typeof patch.enabled === "boolean" ? patch.enabled : base.enabled,
+    channel: patch.channel === "wecom" ? "wecom" : base.channel,
+    botId: typeof patch.botId === "string" ? patch.botId.trim() : base.botId,
+    requireMentionInGroup: typeof patch.requireMentionInGroup === "boolean"
+      ? patch.requireMentionInGroup
+      : base.requireMentionInGroup,
+    allowedUsers: Array.isArray(patch.allowedUsers)
+      ? patch.allowedUsers.filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+      : base.allowedUsers,
+    pairingCode: typeof patch.pairingCode === "string" && patch.pairingCode.trim()
+      ? patch.pairingCode.trim().toUpperCase()
+      : base.pairingCode,
+    boundChatId: patch.boundChatId === null || typeof patch.boundChatId === "string"
+      ? (patch.boundChatId === null ? null : (patch.boundChatId as string).trim() || null)
+      : base.boundChatId,
+    modelProvider: normalizeOptionalString(patch.modelProvider, base.modelProvider),
+    modelId: normalizeOptionalString(patch.modelId, base.modelId),
+    updatedAt: new Date().toISOString(),
+  };
+
+  writeJsonFile(getProjectImConfigPath(trimmed), next);
+
+  // Clean up legacy if it still exists
+  const legacyPath = getLegacyImConfigPath(trimmed);
+  if (existsSync(legacyPath)) {
+    try { unlinkSync(legacyPath); } catch { /* ignore */ }
+    const legacySessionPath = getLegacyImSessionPath(trimmed);
+    try { if (existsSync(legacySessionPath)) unlinkSync(legacySessionPath); } catch { /* ignore */ }
+  }
+
+  return next;
+}
+
+export function writeProjectImSecrets(cwd: string, botSecret: string): ProjectImSecrets {
+  const secrets = { botSecret: botSecret.trim() };
+  writeJsonFile(getImSecretsPath(cwd.trim()), secrets);
+
+  // Clean up legacy
+  const legacyPath = getLegacyImConfigPath(cwd.trim());
+  if (existsSync(legacyPath)) {
+    try { unlinkSync(legacyPath); } catch { /* ignore */ }
+  }
+
+  return secrets;
 }
 
 export function deleteProjectImConfig(cwd: string): void {
-  const configPath = getProjectImConfigPath(cwd);
-  try { unlinkSync(configPath); } catch { /* ignore */ }
-}
-
-export function readProjectImSession(cwd: string): ProjectImSession | null {
-  const sessionPath = getImSessionPath(cwd);
-  try {
-    return JSON.parse(readFileSync(sessionPath, "utf-8")) as ProjectImSession;
-  } catch {
-    return null;
+  const trimmed = cwd.trim();
+  const files = [
+    getProjectImConfigPath(trimmed),
+    getImSecretsPath(trimmed),
+    getImSessionPath(trimmed),
+    getLegacyImConfigPath(trimmed),
+    getLegacyImSessionPath(trimmed),
+  ];
+  for (const file of files) {
+    try { if (existsSync(file)) unlinkSync(file); } catch { /* ignore */ }
   }
 }
 
-export function writeProjectImSession(cwd: string, sessionId: string): void {
-  writeFileSync(
-    getImSessionPath(cwd),
-    JSON.stringify({ sessionId, updatedAt: new Date().toISOString() }, null, 2),
-  );
+export function clearProjectImSecrets(cwd: string): void {
+  const path = getImSecretsPath(cwd.trim());
+  if (existsSync(path)) writeFileSync(path, "{}", "utf8");
+}
+
+// ── Session ─────────────────────────────────────────────────────────
+
+export function readProjectImSession(cwd: string): ProjectImSession | null {
+  return readJsonFile<ProjectImSession>(getImSessionPath(cwd.trim()));
+}
+
+export function writeProjectImSession(cwd: string, sessionId: string): ProjectImSession {
+  const session = { sessionId, updatedAt: new Date().toISOString() };
+  writeJsonFile(getImSessionPath(cwd.trim()), session);
+  return session;
 }
 
 export function clearProjectImSession(cwd: string): boolean {
-  const sessionPath = getImSessionPath(cwd);
-  try { unlinkSync(sessionPath); return true; } catch { return false; }
+  const path = getImSessionPath(cwd.trim());
+  if (!existsSync(path)) return false;
+  unlinkSync(path);
+  return true;
 }
 
+// ── Gateway state ───────────────────────────────────────────────────
+
 export function readGatewayState(): ImGatewayState | null {
-  try {
-    return JSON.parse(readFileSync(getGatewayStatePath(), "utf-8")) as ImGatewayState;
-  } catch {
-    return null;
-  }
+  return readJsonFile<ImGatewayState>(getImGatewayStatePath());
 }
 
 export function writeGatewayState(state: ImGatewayState): void {
-  writeFileSync(getGatewayStatePath(), JSON.stringify(state, null, 2));
+  writeJsonFile(getImGatewayStatePath(), state);
 }
 
 export function ensureImGatewayToken(): string {
-  const state = readGatewayState();
-  if (state?.token?.trim()) return state.token.trim();
-  const token = createHash("sha256").update(Date.now().toString() + Math.random().toString()).digest("hex").slice(0, 32);
-  writeGatewayState({ ...(state ?? {}), token, startedAt: state?.startedAt, pid: state?.pid });
+  const state = readGatewayState() ?? {};
+  if (state.token?.trim()) return state.token.trim();
+  const token = randomBytes(24).toString("hex");
+  writeGatewayState({ ...state, token });
   return token;
 }
 
+// ── Listing ─────────────────────────────────────────────────────────
+
+export function toPublicImConfig(cwd: string, config: ProjectImConfig): ProjectImPublicConfig {
+  const secrets = readProjectImSecrets(cwd);
+  const session = readProjectImSession(cwd);
+  return {
+    ...config,
+    cwd,
+    projectKey: encodeProjectKey(cwd),
+    hasSecret: Boolean(secrets?.botSecret?.trim()),
+    sessionId: session?.sessionId ?? null,
+  };
+}
+
+export function toGatewayImProject(cwd: string, config: ProjectImConfig): ImGatewayProjectConfig | null {
+  const botSecret = readProjectImSecrets(cwd)?.botSecret?.trim() ?? "";
+  if (!botSecret) return null;
+  const session = readProjectImSession(cwd);
+  return {
+    ...config,
+    cwd,
+    projectKey: encodeProjectKey(cwd),
+    hasSecret: true,
+    sessionId: session?.sessionId ?? null,
+    botSecret,
+  };
+}
+
 export async function listProjectImConfigs(): Promise<ProjectImPublicConfig[]> {
-  const dir = getImConfigDir();
   const results: ProjectImPublicConfig[] = [];
+  const seen = new Set<string>();
+
+  // 1. Scan project directories for .annovibe/im.json
   const projects = await listProjects({ includeHidden: true });
-  const cwdByProjectKey = new Map(projects.map((project) => [encodeProjectKey(project.cwd), project.cwd]));
-  try {
-    for (const name of readdirSync(dir)) {
-      if (!name.endsWith(".json") || name.endsWith("-session.json") || name === "gateway.json") continue;
-      const configPath = join(dir, name);
-      try {
-        const raw = JSON.parse(readFileSync(configPath, "utf-8")) as Partial<ProjectImPublicConfig>;
-        if (raw.enabled !== true) continue;
-        const cwd = typeof raw.cwd === "string" && raw.cwd.trim()
-          ? raw.cwd.trim()
-          : cwdByProjectKey.get(name.replace(/\.json$/, "")) ?? "";
-        const hasSecret = typeof raw.botSecret === "string" && raw.botSecret.trim().length > 0;
-        const botSecret = hasSecret ? raw.botSecret!.trim() : undefined;
-        const session = readProjectImSession(cwd);
-        results.push({
-          enabled: true,
-          channel: "wecom",
-          cwd,
-          botId: typeof raw.botId === "string" ? raw.botId.trim() : "",
-          botSecret,
-          requireMentionInGroup: raw.requireMentionInGroup === true,
-          allowedUsers: Array.isArray(raw.allowedUsers) ? raw.allowedUsers : [],
-          pairingCode: typeof raw.pairingCode === "string" ? raw.pairingCode : "",
-          boundChatId: raw.boundChatId ?? null,
-          modelProvider: raw.modelProvider ?? null,
-          modelId: raw.modelId ?? null,
-          projectKey: name.replace(/\.json$/, ""),
-          hasSecret,
-          sessionId: session?.sessionId ?? null,
-          updatedAt: raw.updatedAt ?? new Date().toISOString(),
-        });
-      } catch { /* ignore corrupt files */ }
+  for (const project of projects) {
+    const cwd = project.cwd.trim().replace(/[\\/]+$/, "");
+    if (!cwd || seen.has(cwd)) continue;
+    seen.add(cwd);
+    const config = readProjectImConfig(cwd);
+    if (config?.enabled) {
+      results.push(toPublicImConfig(cwd, config));
     }
-  } catch { /* ignore */ }
+  }
+
+  // 2. Also scan legacy flat dir for projects not yet registered
+  const { getAgentDir } = await import("@earendil-works/pi-coding-agent");
+  const legacyDir = join(getAgentDir(), "im");
+  try {
+    for (const name of readdirSync(legacyDir)) {
+      if (!name.endsWith(".json") || name.endsWith("-session.json") || name === "gateway.json") continue;
+      const configPath = join(legacyDir, name);
+      try {
+        const raw = JSON.parse(readFileSync(configPath, "utf-8")) as Record<string, unknown>;
+        if (raw.enabled !== true) continue;
+        const cwdFromFile = typeof raw.cwd === "string" ? raw.cwd.trim() : "";
+        const cwd = cwdFromFile || "";
+        if (!cwd || seen.has(cwd)) continue;
+        seen.add(cwd);
+
+        // This is a legacy entry — migrate and add
+        const config = readProjectImConfig(cwd);
+        if (config?.enabled) {
+          results.push(toPublicImConfig(cwd, config));
+        }
+      } catch { /* ignore corrupt */ }
+    }
+  } catch { /* dir doesn't exist */ }
+
   return results;
 }
 
+export function listEnabledImGatewayProjects(): ImGatewayProjectConfig[] {
+  const projects = listRegisteredProjectCwds();
+  const results: ImGatewayProjectConfig[] = [];
+
+  for (const cwd of projects) {
+    const config = readProjectImConfig(cwd);
+    if (!config?.enabled || !config.botId) continue;
+    const project = toGatewayImProject(cwd, config);
+    if (project) results.push(project);
+  }
+
+  return results;
+}
+
+function listRegisteredProjectCwds(): string[] {
+  const agentDir = (() => {
+    try {
+      // Dynamic require for pi-coding-agent
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const pi = require("@earendil-works/pi-coding-agent") as { getAgentDir: () => string };
+      return pi.getAgentDir();
+    } catch {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const os = require("os") as typeof import("os");
+      return join(os.homedir(), ".pi", "agent");
+    }
+  })();
+  const cwds = new Set<string>();
+
+  // Read the main project registry (annovibe-projects.json)
+  const registryPath = join(agentDir, "annovibe-projects.json");
+  if (existsSync(registryPath)) {
+    try {
+      const raw = JSON.parse(readFileSync(registryPath, "utf-8")) as { projects?: Record<string, { cwd?: string }> };
+      for (const [key, value] of Object.entries(raw.projects ?? {})) {
+        const cwd = (typeof value?.cwd === "string" ? value.cwd : key).trim().replace(/[\\/]+$/, "");
+        if (cwd) cwds.add(cwd);
+      }
+    } catch { /* ignore */ }
+  }
+
+  // Also scan legacy
+  const legacyDir = join(agentDir, "im");
+  if (existsSync(legacyDir)) {
+    try {
+      for (const name of readdirSync(legacyDir)) {
+        if (!name.endsWith(".json") || name.endsWith("-session.json") || name === "gateway.json") continue;
+        try {
+          const raw = JSON.parse(readFileSync(join(legacyDir, name), "utf-8")) as { cwd?: string };
+          if (typeof raw.cwd === "string" && raw.cwd.trim()) {
+            cwds.add(raw.cwd.trim().replace(/[\\/]+$/, ""));
+          }
+        } catch { /* ignore */ }
+      }
+    } catch { /* ignore */ }
+  }
+
+  return [...cwds];
+}
+
+// ── Auth helpers ────────────────────────────────────────────────────
+
 export function isUserAllowed(config: ProjectImConfig, userId: string): boolean {
-  return config.allowedUsers.length === 0 || config.allowedUsers.includes(userId);
+  const normalized = userId.trim();
+  if (!normalized) return false;
+  if (config.allowedUsers.length === 0) return true;
+  return config.allowedUsers.some((entry) => entry.trim() === normalized);
 }
 
 export function pairUserIfCodeMatches(
@@ -213,8 +466,9 @@ export function pairUserIfCodeMatches(
   message: string,
 ): { config: ProjectImConfig; paired: boolean; reply: string } {
   if (config.pairingCode && message.trim() === config.pairingCode) {
-    const updated = { ...config, allowedUsers: [...config.allowedUsers, userId] };
-    writeProjectImConfig(cwd, updated);
+    const updated = writeProjectImConfig(cwd, {
+      allowedUsers: [...config.allowedUsers, userId],
+    });
     return { config: updated, paired: true, reply: `已授权。你现在可以与此 bot 交互了。` };
   }
   return { config, paired: false, reply: "" };
@@ -227,3 +481,13 @@ export function pairingInstructions(config: ProjectImConfig, projectLabel: strin
     `发送配对码 ${config.pairingCode} 即可。`,
   ].join(" ");
 }
+
+export function projectNameFromCwd(cwd: string): string {
+  const trimmed = cwd.replace(/[\\/]+$/, "");
+  const parts = trimmed.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] || cwd;
+}
+
+export { encodeProjectKey } from "./paths";
+
+export { getImGatewayStatePath as getGatewayStatePath } from "./paths";

@@ -6,7 +6,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getRpcSession } from "@/lib/rpc-manager";
 import { readProjectImConfig, isUserAllowed, pairUserIfCodeMatches, pairingInstructions } from "@/lib/im/config";
 import { applyProjectImModel, resolveImSessionForProject } from "@/lib/im/session";
-import { runImTurn, IM_TURN_TIMEOUT_MS, type ImTurnEvent } from "@/lib/im/turn";
+import { runImTurn, type ImTurnEvent } from "@/lib/im/turn";
 import { verifyGatewayToken } from "@/lib/im/gateway-auth";
 
 export const dynamic = "force-dynamic";

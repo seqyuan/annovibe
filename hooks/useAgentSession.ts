@@ -5,6 +5,16 @@ import type { AgentMessage, SessionInfo, SessionTreeNode } from "@/lib/types";
 import { normalizeToolCalls } from "@/lib/normalize";
 import { sendAgentCommand } from "@/lib/agent-client";
 import { uploadChatImages, imageContentFromUpload } from "@/lib/image-upload-client";
+import { createSSEReader, type SSEReaderHandle } from "@/lib/sse-reader";
+import {
+  applyAgentEvent,
+  ensureStreamActive,
+  markStreamReconnect,
+  setStreamConnectionState,
+  registerStreamErrorCallback,
+  clearStreamSnapshot,
+  getStreamSnapshot,
+} from "@/lib/stream-session-manager";
 import type { ToolEntry } from "@/components/ToolPanel";
 import {
   getMemoryToolSelectionFromEntries,
@@ -197,11 +207,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [agentPhase, setAgentPhase] = useState<AgentPhase>(null);
   const [agentError, setAgentError] = useState<string | null>(null);
 
-  const eventSourceRef = useRef<EventSource | null>(null);
+  const sseReaderRef = useRef<SSEReaderHandle | null>(null);
   const sessionIdRef = useRef<string | null>(session?.id ?? null);
   const agentRunningRef = useRef(false);
   const handleAgentEventRef = useRef<((event: AgentEvent) => void) | null>(null);
   const reconcileAgentStateRef = useRef<((sid: string, reason?: string) => void) | null>(null);
+  const streamErrorUnregisterRef = useRef<(() => void) | null>(null);
   const initialScrollDoneRef = useRef(false);
   const lastUserMsgRef = useRef<HTMLDivElement | null>(null);
   const pendingScrollToUserRef = useRef(false);
@@ -345,29 +356,35 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, [setMemoryToolsState, setToolPresetState]);
 
   const connectEvents = useCallback((sid: string, options: { replay?: boolean } = {}) => {
-    if (eventSourceRef.current) {
-      eventSourceRef.current.close();
-      eventSourceRef.current = null;
-    }
-    const es = new EventSource(`/api/agent/${encodeURIComponent(sid)}/events${options.replay ? "?replay=1" : ""}`);
-    eventSourceRef.current = es;
-    es.onmessage = (e) => {
-      try {
-        const event = JSON.parse(e.data) as AgentEvent;
-        handleAgentEventRef.current?.(event);
-      } catch {
-        // ignore
-      }
-    };
-    es.onerror = () => {
-      if (eventSourceRef.current === es) {
-        es.close();
-        eventSourceRef.current = null;
-        setTimeout(() => {
-          reconcileAgentStateRef.current?.(sid, "sse-error");
-        }, 1000);
-      }
-    };
+    // Close previous reader
+    sseReaderRef.current?.close();
+    sseReaderRef.current = null;
+
+    const url = `/api/agent/${encodeURIComponent(sid)}/events${options.replay ? "?replay=1" : ""}`;
+
+    // Mark stream active in global session manager
+    ensureStreamActive(sid);
+
+    const reader = createSSEReader({
+      url,
+      onEvent: (dataStr) => {
+        try {
+          const event = JSON.parse(dataStr) as AgentEvent;
+          handleAgentEventRef.current?.(event);
+        } catch {
+          // ignore
+        }
+      },
+      onStateChange: (state) => {
+        // Sync connection state to idle watchdog
+        setStreamConnectionState(sid, state);
+      },
+      reconnectBaseMs: 1000,
+      reconnectMaxMs: 30_000,
+    });
+
+    sseReaderRef.current = reader;
+    reader.connect();
   }, []);
 
   const reconcileAgentState = useCallback(async (sid: string, _reason = "manual") => {
@@ -389,11 +406,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         agentRunningRef.current = true;
         setAgentRunning(true);
         setAgentPhase((prev) => prev ?? { kind: "waiting_model" });
-        if (!eventSourceRef.current) connectEvents(sid, { replay: true });
+        if (!sseReaderRef.current || sseReaderRef.current.state === "closed" || sseReaderRef.current.state === "error") {
+          markStreamReconnect(sid);
+          connectEvents(sid, { replay: true });
+        }
       } else {
         agentRunningRef.current = false;
-        eventSourceRef.current?.close();
-        eventSourceRef.current = null;
+        sseReaderRef.current?.close();
+        sseReaderRef.current = null;
+        clearStreamSnapshot(sid);
         setAgentRunning(false);
         setAgentPhase(null);
         setRetryInfo(null);
@@ -419,6 +440,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, [agentRunning]);
 
   const handleAgentEvent = useCallback((event: AgentEvent) => {
+    // Feed into global stream session manager (survives React remount).
+    // Only do this when we have a valid session id — skip stale/late events.
+    const sid = sessionIdRef.current;
+    if (sid) applyAgentEvent(sid, event);
+
     switch (event.type) {
       case "agent_start":
         setAgentError(null);
@@ -428,8 +454,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         break;
       case "agent_end":
         agentRunningRef.current = false;
-        eventSourceRef.current?.close();
-        eventSourceRef.current = null;
+        sseReaderRef.current?.close();
+        sseReaderRef.current = null;
+        // Keep completed snapshot in global manager for remount recovery;
+        // it will be replaced by the next agent_start or session switch.
         setAgentRunning(false);
         setAgentPhase(null);
         setRetryInfo(null);
@@ -603,6 +631,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         const realId = result.sessionId;
         sessionIdRef.current = realId;
         connectEvents(realId, { replay: true });
+        streamErrorUnregisterRef.current?.();
+        streamErrorUnregisterRef.current = registerStreamErrorCallback(realId, () => {
+          if (sessionIdRef.current === realId) {
+            setAgentRunning(false);
+            setAgentPhase(null);
+          }
+        });
         onSessionCreated?.({
           id: realId,
           path: "",
@@ -616,6 +651,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       } else if (session) {
         const toolNames = overrideToolNames ?? getPromptToolNames();
         connectEvents(session.id);
+        streamErrorUnregisterRef.current?.();
+        streamErrorUnregisterRef.current = registerStreamErrorCallback(session.id, () => {
+          if (sessionIdRef.current === session.id) {
+            setAgentRunning(false);
+            setAgentPhase(null);
+          }
+        });
         await sendAgentCommand(session.id, {
           type: "prompt",
           message: fullMessage,
@@ -642,8 +684,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setAgentRunning(false);
     setAgentPhase(null);
     dispatch({ type: "end" });
-    eventSourceRef.current?.close();
-    eventSourceRef.current = null;
+    sseReaderRef.current?.close();
+    sseReaderRef.current = null;
+    clearStreamSnapshot(sid);
     try {
       await sendAgentCommand(sid, { type: "abort" });
       await loadSession(sid);
@@ -841,6 +884,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   useEffect(() => {
     if (session) {
       sessionIdRef.current = session.id;
+
+      // Fast path: if global stream snapshot says this session is active,
+      // restore running state immediately (survives React remount / hot reload).
+      const existingSnapshot = getStreamSnapshot(session.id);
+      if (existingSnapshot?.phase === "active") {
+        setAgentRunning(true);
+        setAgentPhase({ kind: "waiting_model" });
+        dispatch({ type: "start" });
+        connectEvents(session.id, { replay: true });
+      }
+
       void (async () => {
         const agentState = await loadSession(session.id, true, true);
         if (sessionIdRef.current !== session.id) return;
@@ -849,10 +903,21 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           // Always reconnect when agent is running — not just when isStreaming.
           // During tool execution isStreaming is false, but the agent is still
           // active and we need to receive tool_result / agent_end events.
-          setAgentRunning(true);
-          setAgentPhase({ kind: "waiting_model" });
-          dispatch({ type: "start" });
-          connectEvents(session.id, { replay: true });
+          if (!existingSnapshot || existingSnapshot.phase !== "active") {
+            // Fast path didn't connect yet — do it now.
+            setAgentRunning(true);
+            setAgentPhase({ kind: "waiting_model" });
+            dispatch({ type: "start" });
+            connectEvents(session.id, { replay: true });
+          }
+          // Register idle watchdog callback — sets agentRunning=false when stream stalls
+          streamErrorUnregisterRef.current?.();
+          streamErrorUnregisterRef.current = registerStreamErrorCallback(session.id, () => {
+            if (sessionIdRef.current === session.id) {
+              setAgentRunning(false);
+              setAgentPhase(null);
+            }
+          });
         }
         if (agentState?.state) {
           if (agentState.state.isCompacting !== undefined) setIsCompacting(agentState.state.isCompacting);
@@ -863,12 +928,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       })();
     }
     return () => {
-      eventSourceRef.current?.close();
-      eventSourceRef.current = null;
+      sseReaderRef.current?.close();
+      sseReaderRef.current = null;
+      streamErrorUnregisterRef.current?.();
+      streamErrorUnregisterRef.current = null;
     };
   }, [connectEvents, loadSession, loadTools, onBranchDataChange, session]);
 
-  // Mobile browsers can suspend EventSource while backgrounded. When returning
+  // Mobile browsers can suspend network connections while backgrounded. When returning
   // to the foreground, reconcile against server truth so missed agent_end events
   // do not leave agentRunningRef stuck true forever.
   useEffect(() => {
@@ -957,7 +1024,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     agentPhase, agentError,
     isNew,
     // Refs
-    sessionIdRef, eventSourceRef, messagesEndRef, scrollContainerRef,
+    sessionIdRef, sseReaderRef, messagesEndRef, scrollContainerRef,
     lastUserMsgRef, pendingScrollToUserRef, initialScrollDoneRef,
     // Actions
     handleSend, handleAbort, handleFork, handleNavigate, handleModelChange,

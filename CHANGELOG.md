@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.8.82 - 2026-06-29
+
+### Changed
+
+- **SSE 流处理全面升级**：
+  - 心跳从 SSE 注释 (`:`) 改为真实 data 事件 (`{"type":"heartbeat"}`)，客户端 idle watchdog 可感知
+  - 服务端 SSE 路由重连空闲 session 时立即补发 `agent_end`（仅 `replay=1`），防止客户端卡 running 状态
+  - 客户端用 `createSSEReader`（fetch+ReadableStream）替代 `EventSource`，支持指数退避重连（1s→2s→4s→…→30s）
+  - 新增 `lib/stream-session-manager.ts` — 基于 `globalThis` 的流快照层，React remount/hot-reload 不丢流状态
+  - `agent_end` 后保留 completed snapshot，mount 恢复时优先读 globalThis 快照而非等 server poll
+  - 文本 delta 推送按 100ms 合并节流，减少 React render
+  - 180s idle watchdog：无事件且无心跳时自动置 error + 通知 UI
+- **WeCom 流式回复推送节流**：`WeComLiveReply` 新增 `schedulePush`/`flushPush`（300ms 间隔），防止高频推送被企业微信限流
+- **IM 配置存储重构**：
+  - 配置从 `~/.pi/agent/im/<sha256>.json` 迁移到 `<project>/.annovibe/im.json`（项目目录）
+  - `botSecret` 独立存储到 `~/.pi/agent/im-secrets/<sha1>.json`（非项目目录，防 Git 泄露）
+  - Session binding 移至 `~/.pi/agent/im-sessions/<sha1>.json`
+  - 旧格式自动迁移，gateway 项目发现修复为读取 `annovibe-projects.json`
+
 ## 0.8.81 - 2026-06-29
 
 ### Changed

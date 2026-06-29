@@ -1,10 +1,13 @@
 /**
  * GET/PATCH/DELETE /api/im/project — CRUD for project IM config.
+ * botSecret is stored separately in ~/.pi/agent/im-secrets/<sha1>.json
  */
 import { NextRequest, NextResponse } from "next/server";
 import {
   readProjectImConfig,
   writeProjectImConfig,
+  writeProjectImSecrets,
+  readProjectImSecrets,
   deleteProjectImConfig,
   readProjectImSession,
   ensureImGatewayToken,
@@ -21,6 +24,7 @@ export async function GET(request: NextRequest) {
 
   const cwdDecoded = decodeURIComponent(cwd);
   const config = readProjectImConfig(cwdDecoded);
+  const secrets = readProjectImSecrets(cwdDecoded);
   const gatewayToken = ensureImGatewayToken();
   const session = readProjectImSession(cwdDecoded);
 
@@ -28,11 +32,19 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ enabled: false, channel: "wecom", botId: "", requireMentionInGroup: false, allowedUsers: [], pairingCode: "", sessionId: null, gatewayToken });
   }
 
-  return NextResponse.json({ ...config, botSecret: undefined, hasSecret: !!config.botSecret, sessionId: session?.sessionId ?? null, gatewayToken });
+  return NextResponse.json({
+    ...config,
+    hasSecret: Boolean(secrets?.botSecret?.trim()),
+    sessionId: session?.sessionId ?? null,
+    gatewayToken,
+  });
 }
 
 export async function PATCH(request: NextRequest) {
-  const body = await request.json() as { cwd?: string; config?: Partial<ProjectImConfig> & { regeneratePairingCode?: boolean } };
+  const body = await request.json() as {
+    cwd?: string;
+    config?: Partial<ProjectImConfig> & { regeneratePairingCode?: boolean; botSecret?: string };
+  };
   const cwd = body.cwd?.trim();
   if (!cwd) {
     return NextResponse.json({ error: "Missing cwd" }, { status: 400 });
@@ -48,17 +60,30 @@ export async function PATCH(request: NextRequest) {
   };
 
   const patch = { ...body.config };
+  const botSecretPatch = typeof patch.botSecret === "string" ? patch.botSecret.trim() : "";
+  delete patch.botSecret;
+
   if ((patch as Record<string, unknown>).regeneratePairingCode) {
     delete (patch as Record<string, unknown>).regeneratePairingCode;
     patch.pairingCode = Math.floor(Math.random() * 1000000).toString().padStart(6, "0");
   }
 
-  const updated: ProjectImConfig = { ...existing, ...patch };
-  writeProjectImConfig(cwd, updated);
+  const updated = writeProjectImConfig(cwd, { ...existing, ...patch });
 
+  // Store secret separately if provided (non-empty)
+  if (botSecretPatch) {
+    writeProjectImSecrets(cwd, botSecretPatch);
+  }
+
+  const secrets = readProjectImSecrets(cwd);
   const session = readProjectImSession(cwd);
   const gatewayToken = ensureImGatewayToken();
-  return NextResponse.json({ ...updated, botSecret: undefined, hasSecret: !!updated.botSecret, sessionId: session?.sessionId ?? null, gatewayToken });
+  return NextResponse.json({
+    ...updated,
+    hasSecret: Boolean(secrets?.botSecret?.trim()),
+    sessionId: session?.sessionId ?? null,
+    gatewayToken,
+  });
 }
 
 export async function DELETE(request: NextRequest) {

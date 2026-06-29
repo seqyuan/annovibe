@@ -1,0 +1,233 @@
+/**
+ * SSE Reader — fetch + ReadableStream-based SSE consumption.
+ *
+ * Replaces browser EventSource with manual ReadableStream reader that:
+ *   - Reads bytes chunk-by-chunk via fetch().body.getReader()
+ *   - Parses SSE lines manually (no hidden buffering)
+ *   - Supports abort via AbortController
+ *   - Supports reconnection with exponential backoff
+ *   - Tracks connection state explicitly
+ *
+ * Adapted from annodex's sse-reader pattern.
+ */
+
+export type SSEReaderConnectionState = "idle" | "connecting" | "connected" | "closed" | "error";
+
+export interface SSEReaderOptions {
+  url: string;
+  onEvent: (data: string) => void;
+  onStateChange?: (state: SSEReaderConnectionState) => void;
+  onFatalError?: (error: Error) => void;
+  maxReconnectAttempts?: number;
+  reconnectBaseMs?: number;
+  reconnectMaxMs?: number;
+  autoReconnect?: boolean;
+}
+
+export interface SSEReaderHandle {
+  state: SSEReaderConnectionState;
+  connect: () => void;
+  close: () => void;
+  abortController: AbortController;
+}
+
+// ============================================================================
+// consumeSSEStream — core parsing loop
+// ============================================================================
+
+export async function consumeSSEStream(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  onEvent: (data: string) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  const aborted = new Promise<void>((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    signal?.addEventListener("abort", () => resolve(), { once: true });
+  });
+
+  while (true) {
+    const readResult = await Promise.race([
+      reader.read(),
+      aborted.then(() => ({ done: true as const, value: undefined as unknown as Uint8Array })),
+    ]);
+
+    if (readResult.done) break;
+
+    buffer += decoder.decode(readResult.value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() || "";
+
+    for (const line of lines) {
+      if (!line.startsWith("data: ")) continue;
+      const dataStr = line.slice(6);
+      if (dataStr === "[DONE]") continue;
+
+      try {
+        onEvent(dataStr);
+      } catch {
+        // Callback threw — continue reading
+      }
+    }
+  }
+
+  // Flush remaining buffer
+  if (buffer.trim()) {
+    const lines = buffer.split("\n");
+    for (const line of lines) {
+      if (!line.startsWith("data: ")) continue;
+      const dataStr = line.slice(6);
+      if (dataStr === "[DONE]") continue;
+      try {
+        onEvent(dataStr);
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+// ============================================================================
+// createSSEReader — managed fetch+reader lifecycle with exponential backoff
+// ============================================================================
+
+export function createSSEReader(options: SSEReaderOptions): SSEReaderHandle {
+  const {
+    url,
+    onEvent,
+    onStateChange,
+    onFatalError,
+    maxReconnectAttempts = Infinity,
+    reconnectBaseMs = 1000,
+    reconnectMaxMs = 30_000,
+    autoReconnect = true,
+  } = options;
+
+  let _state: SSEReaderConnectionState = "idle";
+  let abortController = new AbortController();
+  let reconnectAttempt = 0;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let closed = false;
+
+  const setState = (state: SSEReaderConnectionState) => {
+    if (_state === state) return;
+    _state = state;
+    onStateChange?.(state);
+  };
+
+  const clearReconnectTimer = () => {
+    if (reconnectTimer !== null) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+  };
+
+  const scheduleReconnect = () => {
+    if (closed) return;
+    if (!autoReconnect) {
+      setState("error");
+      return;
+    }
+    if (reconnectAttempt >= maxReconnectAttempts) {
+      setState("error");
+      onFatalError?.(new Error(`Max reconnect attempts (${maxReconnectAttempts}) reached`));
+      return;
+    }
+
+    // Exponential backoff: 1s → 2s → 4s → … → 30s cap
+    const delay = Math.min(reconnectMaxMs, reconnectBaseMs * 2 ** reconnectAttempt);
+    reconnectAttempt += 1;
+    setState("connecting");
+
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      doConnect();
+    }, delay);
+  };
+
+  const doConnect = async () => {
+    if (closed) return;
+    clearReconnectTimer();
+
+    abortController = new AbortController();
+    setState("connecting");
+
+    try {
+      const response = await fetch(url, {
+        signal: abortController.signal,
+        headers: {
+          Accept: "text/event-stream",
+          "Cache-Control": "no-cache",
+        },
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      }
+
+      const body = response.body;
+      if (!body) {
+        throw new Error("Response has no readable body");
+      }
+
+      const reader = body.getReader();
+      setState("connected");
+      reconnectAttempt = 0; // Reset on successful connection
+
+      await consumeSSEStream(reader, onEvent, abortController.signal);
+
+      // Stream ended cleanly
+      reader.releaseLock();
+      setState("closed");
+
+      if (!closed && autoReconnect) {
+        scheduleReconnect();
+      }
+    } catch (error: unknown) {
+      if (closed) {
+        setState("closed");
+        return;
+      }
+
+      if (error instanceof DOMException && error.name === "AbortError") {
+        setState("closed");
+        return;
+      }
+
+      setState("error");
+      if (autoReconnect) {
+        scheduleReconnect();
+      }
+    }
+  };
+
+  const connect = () => {
+    closed = false;
+    reconnectAttempt = 0;
+    clearReconnectTimer();
+    doConnect();
+  };
+
+  const close = () => {
+    closed = true;
+    clearReconnectTimer();
+    abortController.abort();
+    setState("closed");
+  };
+
+  return {
+    get state() {
+      return _state;
+    },
+    connect,
+    close,
+    get abortController() {
+      return abortController;
+    },
+  };
+}

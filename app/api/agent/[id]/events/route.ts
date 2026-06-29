@@ -41,35 +41,59 @@ export async function GET(
 
   const stream = new ReadableStream({
     start(controller) {
-      const encode = (data: unknown) => {
-        const text = `data: ${JSON.stringify(data)}\n\n`;
-        controller.enqueue(new TextEncoder().encode(text));
+      let closed = false;
+      let heartbeat: ReturnType<typeof setInterval> | null = null;
+      let unsubscribe: (() => void) | null = null;
+
+      const cleanup = () => {
+        if (closed) return;
+        closed = true;
+        if (heartbeat) clearInterval(heartbeat);
+        unsubscribe?.();
+        try { controller.close(); } catch { /* already closed */ }
       };
 
-      // Send initial connected event
-      encode({ type: "connected", sessionId: id });
+      const encode = (data: unknown) => {
+        if (closed) return;
+        const text = `data: ${JSON.stringify(data)}\n\n`;
+        try {
+          controller.enqueue(new TextEncoder().encode(text));
+        } catch {
+          cleanup();
+        }
+      };
 
-      const unsubscribe = session.onEvent((event) => {
+      unsubscribe = session.onEvent((event) => {
         encode(event);
       }, { replay });
 
-      // Heartbeat every 30s to prevent server/proxy timeout (Next.js default ~120-150s)
-      const heartbeat = setInterval(() => {
+      // Send connected after listener registration
+      encode({ type: "connected", sessionId: id });
+
+      // If session has no active turn AND client is reconnecting (replay=1),
+      // immediately send agent_end so the client-side idle watchdog doesn't
+      // wait for events that will never arrive.
+      // Do NOT send this on first connection — the client may be about to
+      // send a prompt via a separate API call and needs the SSE to stay open.
+      if (replay && !session.isBusy()) {
+        encode({ type: "agent_end" });
+      }
+
+      // Heartbeat every 15s as a proper data event (not SSE comment).
+      // EventSource.onmessage does NOT fire for comments starting with ':',
+      // so the client idle watchdog never saw the old heartbeat and couldn't
+      // distinguish between a live-but-quiet connection and a dead one.
+      heartbeat = setInterval(() => {
+        if (closed) return;
         try {
-          controller.enqueue(new TextEncoder().encode(":\n\n"));
+          controller.enqueue(new TextEncoder().encode(
+            `data: ${JSON.stringify({ type: "heartbeat" })}\n\n`,
+          ));
         } catch {
-          // controller already closed
+          cleanup();
         }
-      }, 30_000);
+      }, 15_000);
 
-      // Cleanup when client disconnects
-      const cleanup = () => {
-        clearInterval(heartbeat);
-        unsubscribe();
-        controller.close();
-      };
-
-      // Detect client disconnect via abort signal
       req.signal?.addEventListener("abort", cleanup);
     },
   });

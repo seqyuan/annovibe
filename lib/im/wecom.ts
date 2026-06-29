@@ -2,7 +2,6 @@
  * WeCom (企业微信) WebSocket protocol client.
  * Adapted from @pianno/channel-wecom.
  */
-import { randomUUID } from "node:crypto";
 import WebSocket from "ws";
 
 const REVISION_DIGITS = ["\u200b", "\u200c", "\u200d", "\u2060", "\ufeff"] as const;
@@ -24,6 +23,9 @@ export interface WeComTransport {
 export interface StreamingReplyHandle {
   beginProcessing(): Promise<void>;
   refreshProcessing(elapsedSeconds: number): Promise<void>;
+  /** Buffer text and push at most every ~300ms to avoid rate limiting. */
+  schedulePush(text: string): void;
+  /** Push text immediately (bypass throttle). */
   push(text: string): Promise<void>;
   finish(text: string): Promise<void>;
   fail(text: string): Promise<void>;
@@ -39,6 +41,11 @@ export type WeComWsClientOptions = {
 
 export class WeComLiveReply implements StreamingReplyHandle {
   private revision = 0;
+  private readonly pushIntervalMs = 300;
+  private lastPushAt = 0;
+  private pendingText: string | null = null;
+  private pushTimer: ReturnType<typeof setTimeout> | null = null;
+  private pushChain: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly transport: WeComTransport,
@@ -46,29 +53,65 @@ export class WeComLiveReply implements StreamingReplyHandle {
   ) {}
 
   async beginProcessing(): Promise<void> {
-    await this.transport.sendText(
-      this.reqId,
-      applyWeComRevisionSuffix(formatProcessingPlaceholder(1), this.nextRevision()),
-    );
+    await this.pushImmediate(formatProcessingPlaceholder(1));
   }
 
   async refreshProcessing(elapsedSeconds: number): Promise<void> {
-    await this.transport.overwriteText(
-      this.reqId,
-      applyWeComRevisionSuffix(formatProcessingPlaceholder(elapsedSeconds), this.nextRevision()),
-    );
+    await this.pushImmediate(formatProcessingPlaceholder(elapsedSeconds));
   }
 
+  /** Buffer text and push at most every pushIntervalMs to avoid WeCom rate limiting. */
+  schedulePush(text: string): void {
+    this.pendingText = text;
+    const now = Date.now();
+    if (now - this.lastPushAt >= this.pushIntervalMs) {
+      void this.flushPush();
+      return;
+    }
+    if (this.pushTimer) return;
+    this.pushTimer = setTimeout(() => {
+      void this.flushPush();
+    }, this.pushIntervalMs - (now - this.lastPushAt));
+  }
+
+  /** Push text immediately (bypass throttle). Use for final delivery. */
   async push(text: string): Promise<void> {
-    await this.transport.overwriteText(this.reqId, applyWeComRevisionSuffix(text, this.nextRevision()));
+    await this.pushImmediate(text);
   }
 
   async finish(text: string): Promise<void> {
-    await this.transport.overwriteText(this.reqId, applyWeComRevisionSuffix(text, this.nextRevision()));
+    if (this.pushTimer) {
+      clearTimeout(this.pushTimer);
+      this.pushTimer = null;
+    }
+    this.pendingText = null;
+    await this.pushImmediate(text);
   }
 
   async fail(text: string): Promise<void> {
-    await this.transport.overwriteText(this.reqId, applyWeComRevisionSuffix(text, this.nextRevision()));
+    await this.finish(text);
+  }
+
+  private async flushPush(): Promise<void> {
+    if (this.pushTimer) {
+      clearTimeout(this.pushTimer);
+      this.pushTimer = null;
+    }
+    const text = this.pendingText;
+    if (text === null) return;
+    this.pendingText = null;
+    await this.pushImmediate(text);
+  }
+
+  private async pushImmediate(text: string): Promise<void> {
+    this.pushChain = this.pushChain.then(async () => {
+      await this.transport.overwriteText(
+        this.reqId,
+        applyWeComRevisionSuffix(text, this.nextRevision()),
+      );
+      this.lastPushAt = Date.now();
+    });
+    await this.pushChain;
   }
 
   private nextRevision(): number {

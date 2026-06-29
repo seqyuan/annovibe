@@ -258,7 +258,7 @@ export function ProjectImPanel({ cwd, embedded = false }: Props) {
             Gateway 通过本地 API 读取已启用的项目配置和 bot secret —— 无需手动复制文件。
           </div>
           <div style={{ lineHeight: 1.55, color: "var(--text-dim)" }}>
-            配对码与白名单: <code style={codeStyle}>~/.pi/agent/im/{"<project>"}.json</code>
+            配置文件: <code style={codeStyle}>{"<project>"}/.annovibe/im.json</code>　·　Secrets: <code style={codeStyle}>~/.pi/agent/im-secrets/</code>
           </div>
 
           {error && (

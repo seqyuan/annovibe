@@ -616,7 +616,7 @@ class ProjectWeComBridge {
       refreshTimer = setInterval(() => {
         if (toolsRunning) {
           const elapsed = Math.max(1, Math.floor((Date.now() - startedAt) / 1000));
-          void pushText(`(working ${elapsed}s)`).catch(() => undefined);
+          void pushImmediate(`(working ${elapsed}s)`).catch(() => undefined);
         }
       }, 5000);
 
