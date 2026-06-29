@@ -42,6 +42,8 @@ const ALLOWED_RUNTIME_DEPENDENCIES = new Set([
   "@seqyuan/pi-kernel-plot",
   "bcryptjs",
   "next",
+  "otplib",
+  "qrcode",
   "react",
   "react-dom",
 ]);

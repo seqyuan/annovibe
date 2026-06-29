@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.80 - 2026-06-29
+
+### Fixed
+
+- **npm publish failure**: `scripts/check-npm-pack.mjs` 依赖白名单缺少 `otplib` 和 `qrcode`，导致 v0.8.71 ~ v0.8.79 均未成功发布到 npm。已补全白名单。
+
 ## 0.8.79 - 2026-06-29
 
 ### Added
