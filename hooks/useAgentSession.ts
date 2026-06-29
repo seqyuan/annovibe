@@ -132,7 +132,6 @@ export interface UseAgentSessionOptions {
   modelsRefreshKey?: number;
   chatInputRef?: React.RefObject<ChatInputHandle | null>;
   onBranchDataChange?: (tree: SessionTreeNode[], activeLeafId: string | null, onLeafChange: (leafId: string | null) => void) => void;
-  onSystemPromptChange?: (prompt: string | null) => void;
   setNewSessionModel?: (model: { provider: string; modelId: string } | null) => void;
   setToolPreset?: (preset: ToolPreset) => void;
   setMemoryTools?: (tools: MemoryToolName[]) => void;
@@ -166,7 +165,7 @@ export interface AttachedDocument {
 export function useAgentSession(opts: UseAgentSessionOptions) {
   const {
     session, newSessionCwd, planMode = false, onAgentEnd, onSessionCreated, onSessionForked,
-    modelsRefreshKey, onBranchDataChange, onSystemPromptChange,
+    modelsRefreshKey, onBranchDataChange,
   } = opts;
 
   const isNew = session === null && newSessionCwd !== null;
@@ -867,7 +866,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       eventSourceRef.current?.close();
       eventSourceRef.current = null;
     };
-  }, [connectEvents, loadSession, loadTools, onBranchDataChange, onSystemPromptChange, session]);
+  }, [connectEvents, loadSession, loadTools, onBranchDataChange, session]);
 
   // Mobile browsers can suspend EventSource while backgrounded. When returning
   // to the foreground, reconcile against server truth so missed agent_end events
@@ -901,10 +900,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }, 15_000);
     return () => window.clearInterval(timer);
   }, [loadSession]);
-
-  useEffect(() => {
-    onSystemPromptChange?.(systemPrompt);
-  }, [systemPrompt, onSystemPromptChange]);
 
   useEffect(() => {
     if (!onBranchDataChange) return;

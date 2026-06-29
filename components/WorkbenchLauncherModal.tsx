@@ -38,6 +38,7 @@ interface Props {
     kernelDisplayName: string | null;
     sourcePath: string;
     notes: string;
+    isDescribeMode: boolean;
   }) => Promise<void> | void;
   onReleaseCurrentRuntime?: () => void;
   onOpenSettings?: () => void;
@@ -75,6 +76,7 @@ export function WorkbenchLauncherModal({
   onOpenSettings,
 }: Props) {
   const [kernel, setKernel] = useState<WorkbenchKernel>("r");
+  const [isDescribeMode, setIsDescribeMode] = useState(false);
   const [kernelId, setKernelId] = useState<string | null>(null);
   const [kernels, setKernels] = useState<KernelEntry[]>([]);
   const [kernelsLoading, setKernelsLoading] = useState(false);
@@ -93,6 +95,7 @@ export function WorkbenchLauncherModal({
     setKernel("r");
     setKernelId(null);
     setShowFilePicker(false);
+    setIsDescribeMode(false);
   }, [cwd]);
 
   useEffect(() => {
@@ -272,6 +275,37 @@ export function WorkbenchLauncherModal({
                 );
               })}
             </div>
+          </section>
+
+          <section style={{ display: "grid", gap: 10 }}>
+            <div style={{ fontSize: 13, fontWeight: 700, color: "var(--text)" }}>Mode</div>
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 12,
+                padding: "12px 13px",
+                borderRadius: 10,
+                border: `1px solid ${isDescribeMode ? "rgba(37,99,235,0.45)" : "var(--border)"}`,
+                background: isDescribeMode ? "var(--bg-selected)" : "var(--bg-panel)",
+                cursor: "pointer",
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={isDescribeMode}
+                onChange={(e) => setIsDescribeMode(e.target.checked)}
+                style={{ accentColor: "var(--accent)" }}
+              />
+              <div>
+                <div style={{ fontSize: 12, fontWeight: 700, color: isDescribeMode ? "var(--text)" : "var(--text-muted)" }}>
+                  I describe, you code
+                </div>
+                <div style={{ marginTop: 2, fontSize: 11, color: "var(--text-dim)", lineHeight: 1.45 }}>
+                  Describe the analysis in domain terms. The agent will plan the approach, suggest methods, and write the code.
+                </div>
+              </div>
+            </label>
           </section>
 
           <section style={{ display: "grid", gap: 10 }}>
@@ -579,7 +613,7 @@ export function WorkbenchLauncherModal({
           </button>
           <button
             type="button"
-            onClick={() => void onLaunch({ kernel, kernelId: selectedKernel?.id ?? null, kernelDisplayName: selectedKernel?.displayName ?? null, sourcePath: sourcePath.trim(), notes: notes.trim() })}
+            onClick={() => void onLaunch({ kernel, kernelId: selectedKernel?.id ?? null, kernelDisplayName: selectedKernel?.displayName ?? null, sourcePath: sourcePath.trim(), notes: notes.trim(), isDescribeMode })}
             disabled={busy || !cwd || languageKernels.length === 0}
             style={{
               ...buttonStyle,

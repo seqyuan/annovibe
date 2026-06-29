@@ -116,6 +116,7 @@ function buildWorkbenchLaunchPrompt(input: {
   kernelDisplayName?: string | null;
   sourcePath: string;
   notes: string;
+  isDescribeMode?: boolean;
 }): string {
   const lines = [
     "Workbench session start.",
@@ -158,6 +159,7 @@ function buildWorkbenchLaunchPrompt(input: {
     kernelInstruction,
     "",
     ...runtimeInstructions,
+    ...(input.isDescribeMode ? ["", "DESCRIBE MODE — the user is a domain expert, not necessarily a coder:", "- The user will describe what they want in high-level terms (e.g. \"compare gene expression between clusters\", \"make a circos plot\").", "- Proactively suggest analysis approaches and explain your reasoning in plain language before writing code.", "- After each result, summarize what was found in domain terms and suggest logical next steps.", "- When the user mentions a figure type (heatmap, volcano, UMAP, circos, dotplot, etc.), pick the appropriate library and parameters without asking for low-level details.", "- If you need a parameter the user didn't specify (e.g. which genes to plot), ask clearly and concisely.", "- Always confirm what the output means for the user's research question."] : []),
     "",
     sourceInstruction,
   );
@@ -216,15 +218,10 @@ export function AppShell() {
     branchLeafChangeFnRef.current?.(leafId);
   }, []);
 
-  const [systemPrompt, setSystemPrompt] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
   const titleInputRef = useRef<HTMLInputElement>(null);
   const titleEditCanceledRef = useRef(false);
-
-  const handleSystemPromptChange = useCallback((prompt: string | null) => {
-    setSystemPrompt(prompt);
-  }, []);
 
   useEffect(() => {
     setEditingTitle(false);
@@ -392,7 +389,6 @@ export function AppShell() {
     setExplorerRefreshKey((k) => k + 1);
     setBranchTree([]);
     setBranchActiveLeafId(null);
-    setSystemPrompt(null);
     router.replace("/", { scroll: false });
   }, [router]);
 
@@ -411,7 +407,6 @@ export function AppShell() {
     setWorkbenchOpen(false);
     setWorkbenchLauncherCwd(null);
     setSessionKey((k) => k + 1);
-    setSystemPrompt(null);
     setInitialSessionRestored(true);
     if (isRestore) {
       // Suppress the redundant sessionKey bump that would come from the
@@ -435,7 +430,6 @@ export function AppShell() {
     setSessionKey((k) => k + 1);
     setBranchTree([]);
     setBranchActiveLeafId(null);
-    setSystemPrompt(null);
     router.replace("/", { scroll: false });
   }, [router]);
 
@@ -482,7 +476,6 @@ export function AppShell() {
       setSessionKey((k) => k + 1);
       setBranchTree([]);
       setBranchActiveLeafId(null);
-      setSystemPrompt(null);
       router.replace("/", { scroll: false });
     }
   }, [selectedSession, router]);
@@ -608,7 +601,6 @@ export function AppShell() {
   const rightTabs: Tab[] = [
     { id: "files", label: "Files", closable: false, icon: "files" },
     { id: "tools", label: "Status", closable: false, icon: "tools" },
-    { id: "system", label: "System", closable: false, icon: "tools" },
     ...(selectedSession?.sessionKind === "workbench"
       ? [{ id: "workbench", label: "Workbench", closable: false, icon: "report" as const }]
       : []),
@@ -688,6 +680,7 @@ export function AppShell() {
     kernelDisplayName: string | null;
     sourcePath: string;
     notes: string;
+    isDescribeMode: boolean;
   }) => {
     if (!workbenchCwd || workbenchBusy) return;
     setWorkbenchBusy(true);
@@ -742,7 +735,6 @@ export function AppShell() {
       });
       setBranchTree([]);
       setBranchActiveLeafId(null);
-      setSystemPrompt(null);
       setSessionKey((k) => k + 1);
       setRefreshKey((k) => k + 1);
       router.replace(`?session=${encodeURIComponent(data.sessionId)}`, { scroll: false });
@@ -994,8 +986,8 @@ export function AppShell() {
                 onClick={() => {
                   openToolsTab();
                 }}
-                title={plotTotalBytes > 0 ? `Open Workbench runtime · ${formatPlotBytes(plotTotalBytes)}` : "Open Workbench runtime status"}
-                aria-label={plotTotalBytes > 0 ? `Open Workbench runtime · ${formatPlotBytes(plotTotalBytes)}` : "Open Workbench runtime status"}
+                title={plotTotalBytes > 0 ? `Open Workbench runtime · ${formatPlotBytes(plotTotalBytes)}${plotCurrentSessionBytes > 0 ? ` (this session: ${formatPlotBytes(plotCurrentSessionBytes)})` : ""}` : "Open Workbench runtime status"}
+                aria-label={plotTotalBytes > 0 ? `Open Workbench runtime · ${formatPlotBytes(plotTotalBytes)}${plotCurrentSessionBytes > 0 ? ` (this session: ${formatPlotBytes(plotCurrentSessionBytes)})` : ""}` : "Open Workbench runtime status"}
                 style={{
                   display: "flex", alignItems: "center", gap: 6,
                   height: 28, padding: "0 9px",
@@ -1021,7 +1013,13 @@ export function AppShell() {
                   <path d="m7 16 3-5 4 3 4-7" />
                 </svg>
                 <span className="topbar-plot-label">Workbench</span>
-                {plotTotalBytes > 0 && <span className="topbar-plot-memory">{formatPlotBytes(plotTotalBytes)}</span>}
+                {plotTotalBytes > 0 && (
+                  <span className="topbar-plot-memory">
+                    {plotCurrentSessionBytes > 0 && plotCurrentSessionBytes !== plotTotalBytes
+                      ? `${formatPlotBytes(plotCurrentSessionBytes)} / ${formatPlotBytes(plotTotalBytes)}`
+                      : formatPlotBytes(plotTotalBytes)}
+                  </span>
+                )}
               </button>
             </div>
           )}
@@ -1056,8 +1054,8 @@ export function AppShell() {
               onClick={() => {
                 openToolsTab();
               }}
-              title={plotTotalBytes > 0 ? `Open Workbench runtime · ${formatPlotBytes(plotTotalBytes)}` : "Open Workbench runtime status"}
-              aria-label={plotTotalBytes > 0 ? `Open Workbench runtime · ${formatPlotBytes(plotTotalBytes)}` : "Open Workbench runtime status"}
+              title={plotTotalBytes > 0 ? `Open Workbench runtime · ${formatPlotBytes(plotTotalBytes)}${plotCurrentSessionBytes > 0 ? ` (this session: ${formatPlotBytes(plotCurrentSessionBytes)})` : ""}` : "Open Workbench runtime status"}
+              aria-label={plotTotalBytes > 0 ? `Open Workbench runtime · ${formatPlotBytes(plotTotalBytes)}${plotCurrentSessionBytes > 0 ? ` (this session: ${formatPlotBytes(plotCurrentSessionBytes)})` : ""}` : "Open Workbench runtime status"}
               style={{
                 display: "flex", alignItems: "center", gap: 4,
                 height: 28, padding: "0 7px", flexShrink: 0,
@@ -1077,7 +1075,13 @@ export function AppShell() {
                 <path d="m7 16 3-5 4 3 4-7" />
               </svg>
               <span className="topbar-plot-label">WB</span>
-              {plotTotalBytes > 0 && <span className="topbar-plot-memory">{formatPlotBytes(plotTotalBytes)}</span>}
+              {plotTotalBytes > 0 && (
+                <span className="topbar-plot-memory">
+                  {plotCurrentSessionBytes > 0 && plotCurrentSessionBytes !== plotTotalBytes
+                    ? `${formatPlotBytes(plotCurrentSessionBytes)} / ${formatPlotBytes(plotTotalBytes)}`
+                    : formatPlotBytes(plotTotalBytes)}
+                </span>
+              )}
             </button>
           )}
           {/* Session stats — right-aligned in top bar */}
@@ -1270,7 +1274,6 @@ export function AppShell() {
               modelsRefreshKey={modelsRefreshKey}
               chatInputRef={chatInputRef}
               onBranchDataChange={handleBranchDataChange}
-              onSystemPromptChange={handleSystemPromptChange}
               onSessionStatsChange={handleSessionStatsChange}
               onContextUsageChange={handleContextUsageChange}
               onToolPresetActive={setToolPresetIsWorkbench}
@@ -1397,30 +1400,14 @@ export function AppShell() {
               )}
             />
           ) : activeRightTabId === "workbench" && selectedSession ? (
-            <WorkbenchTab sessionId={selectedSession.id} />
-          ) : activeRightTabId === "system" ? (
-            <div style={{ height: "100%", overflow: "auto", background: "var(--bg)", padding: 12 }}>
-              <div style={{ border: "1px solid var(--border)", borderRadius: 8, background: "var(--bg-panel)", overflow: "hidden" }}>
-                <div style={{ padding: "10px 12px", borderBottom: "1px solid var(--border)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                  <div>
-                    <div style={{ fontSize: 13, fontWeight: 700, color: "var(--text)" }}>System Prompt</div>
-                    <div style={{ marginTop: 3, fontSize: 11, color: "var(--text-dim)" }}>Read-only prompt currently loaded for this session.</div>
-                  </div>
-                  {systemPrompt && (
-                    <button type="button" onClick={() => navigator.clipboard?.writeText(systemPrompt).catch(() => {})} style={{ height: 28, padding: "0 9px", border: "1px solid var(--border)", borderRadius: 6, background: "var(--bg)", color: "var(--text-muted)", cursor: "pointer", fontSize: 11 }}>
-                      Copy
-                    </button>
-                  )}
-                </div>
-                {systemPrompt ? (
-                  <pre style={{ margin: 0, padding: 12, color: "var(--text-muted)", fontSize: 12, lineHeight: 1.6, whiteSpace: "pre-wrap", fontFamily: "var(--font-mono)" }}>{systemPrompt}</pre>
-                ) : systemPrompt === "" ? (
-                  <div style={{ padding: 12, fontSize: 12, color: "var(--text-muted)", fontStyle: "italic" }}>System prompt is empty (tools are disabled).</div>
-                ) : (
-                  <div style={{ padding: 12, fontSize: 12, color: "var(--text-muted)", fontStyle: "italic" }}>Send a message to load the system prompt.</div>
-                )}
-              </div>
-            </div>
+            <WorkbenchTab
+              sessionId={selectedSession.id}
+              cwd={selectedSession.cwd}
+              onAskAboutCell={(code, cellIndex) => {
+                const snippet = code.length > 400 ? code.slice(0, 400) + "..." : code;
+                chatInputRef?.current?.insertText(`Explain the code in workbench cell #${cellIndex}:\n\`\`\`\n${snippet}\n\`\`\`\n`);
+              }}
+            />
           ) : activeFileTab?.filePath ? (
             activeFileTab.filePath.startsWith("__") ? (
               <GlobalFileEditor filePath={activeFileTab.filePath} />

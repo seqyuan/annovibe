@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.8.81 - 2026-06-29
+
+### Changed
+
+- **Remove System tab** from right channel — the read-only System Prompt panel was low value. Cleaned up related state (`systemPrompt`) and prop chain across AppShell, ChatWindow, and useAgentSession.
+- **Top bar Workbench memory** now shows per-session usage alongside total: `1.2G / 3.5G` when the current session's memory differs from the global total.
+
+### Added
+
+- **WorkbenchTab Runtime Memory card**: per-kernel memory breakdown (R/Python, PID, RSS, last activity) + "Release Memory" button.
+- **WorkbenchTab "Ask" button** on each cell: inserts an "Explain this cell" prompt into the chat input.
+- **Domain-expert mode** in Workbench launcher: "I describe, you code" checkbox injects targeted instructions for non-coder domain experts.
+- **WorkbenchTab image previews**: expanded cells show thumbnail grid of generated PNG/JPEG/WebP artifacts.
+- **WorkbenchTab Gallery view**: toggle between cell list and a grid browse of all generated images.
+- **Export .ipynb**: download the workbench session as a Jupyter notebook (code + stream outputs + artifact metadata).
+
 ## 0.8.80 - 2026-06-29
 
 ### Fixed
