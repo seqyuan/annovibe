@@ -38,6 +38,8 @@ interface Props {
   onContextUsageChange?: (usage: { percent: number | null; contextWindow: number; tokens: number | null } | null) => void;
   onToolPresetActive?: (isWorkbench: boolean) => void;
   generativeUI?: boolean;
+  activeFilePath?: string | null;
+  onOpenFileAtLine?: (filePath: string, fileName: string, line?: number) => void;
 }
 
 function advancePlanTasks(tasks: TaskItem[]): TaskItem[] {
@@ -181,7 +183,7 @@ function VersionBadge({ status }: { status: VersionStatus | null }) {
   );
 }
 
-export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked, modelsRefreshKey, chatInputRef, onBranchDataChange, onSystemPromptChange, onSessionStatsChange, onContextUsageChange, onToolPresetActive, generativeUI }: Props) {
+export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked, modelsRefreshKey, chatInputRef, onBranchDataChange, onSystemPromptChange, onSessionStatsChange, onContextUsageChange, onToolPresetActive, generativeUI, activeFilePath, onOpenFileAtLine }: Props) {
   // Streaming status tracking
   const [runStartedAt, setRunStartedAt] = useState<number | null>(null);
 
@@ -191,6 +193,15 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
   const [planText, setPlanText] = useState("");
   const [planExecuting, setPlanExecuting] = useState(false);
   const planTurnHadToolRef = useRef(false);
+
+  // File context state (P2: active file as chat context)
+  const [fileContextDismissed, setFileContextDismissed] = useState(false);
+  const effectiveFilePath = activeFilePath && !fileContextDismissed ? activeFilePath : null;
+
+  // Reset dismissal when file changes
+  useEffect(() => {
+    setFileContextDismissed(false);
+  }, [activeFilePath]);
 
   const {
     data, loading, error, messages, entryIds, streamState,
@@ -389,15 +400,20 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     if (next) setPlanExecuting(false);
   }, [memoryTools, planMode, session?.id, toolPreset]);
 
-  // Wrap handleSend to intercept /plan commands
+  // Wrap handleSend to intercept /plan commands and inject file context
   const sendOriginal = handleSend;
   const handleSendWithGoal = useCallback(async (message: string, images?: AttachedImage[], documents?: AttachedDocument[]) => {
     if (message.trim() === "/plan" || message.trim().startsWith("/plan ")) {
       handlePlanModeClick();
       return;
     }
-    await sendOriginal(message, images, documents);
-  }, [handlePlanModeClick, sendOriginal]);
+    // Inject active file context if a file is open and not dismissed
+    let finalMessage = message;
+    if (effectiveFilePath && message.trim()) {
+      finalMessage = `${message}\n\n[Current file: \`${effectiveFilePath}\`]`;
+    }
+    await sendOriginal(finalMessage, images, documents);
+  }, [handlePlanModeClick, sendOriginal, effectiveFilePath]);
 
 
 
@@ -434,6 +450,8 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       sessionHistoryKey={sessionHistoryKey}
       planMode={planMode}
       onPlanModeChange={() => handlePlanModeClick()}
+      activeFilePath={effectiveFilePath}
+      onDismissFileContext={() => setFileContextDismissed(true)}
     />
   );
 
@@ -502,6 +520,34 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       void handleSend(content);
     }
   }, [agentRunning, chatInputRef, handleSend]);
+
+  const handleApplyToFile = useCallback((code: string, language: string, targetFile?: string) => {
+    if (agentRunning) return;
+    const safeLang = language || "";
+    const fence = code.includes("```") ? "````" : "```";
+    const codeBlock = `${fence}${safeLang}\n${code}\n${fence}`;
+    const fileRef = targetFile ? ` to \`${targetFile}\`` : " to the appropriate file";
+    const message = `Please write the following code${fileRef} and then run it to show the result:\n\n${codeBlock}`;
+    void handleSend(message);
+  }, [agentRunning, handleSend]);
+
+  const handleRunCode = useCallback((code: string, language: string) => {
+    if (agentRunning) return;
+    const safeLang = language || "";
+    const fence = code.includes("```") ? "````" : "```";
+    const codeBlock = `${fence}${safeLang}\n${code}\n${fence}`;
+    const message = `Please run the following code and show the output:\n\n${codeBlock}`;
+    void handleSend(message);
+  }, [agentRunning, handleSend]);
+
+  const handleAcceptDiff = useCallback((code: string, filePath: string | null) => {
+    if (agentRunning) return;
+    const fileRef = filePath ? ` to \`${filePath}\`` : "";
+    const fence = code.includes("```") ? "````" : "```";
+    const diffBlock = `${fence}diff\n${code}\n${fence}`;
+    const message = `Please apply this diff${fileRef}:\n\n${diffBlock}`;
+    void handleSend(message);
+  }, [agentRunning, handleSend]);
 
   if (loading) {
     return (
@@ -704,6 +750,12 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
                     renderVisualCodeBlocks={!!generativeUI}
                     cwd={data?.info?.cwd ?? session?.cwd ?? newSessionCwd ?? undefined}
                     onOpenImage={handleOpenImage}
+                    activeFilePath={effectiveFilePath}
+                    agentRunning={agentRunning}
+                    onApplyToFile={handleApplyToFile}
+                    onRunCode={handleRunCode}
+                    onOpenFileAtLine={onOpenFileAtLine}
+                    onAcceptDiff={handleAcceptDiff}
                   />
                 );
                 if (!isVisible) return view;
@@ -726,7 +778,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
             )}
 
             {streamState.isStreaming && streamState.streamingMessage && (
-              <MessageView message={streamState.streamingMessage as AgentMessage} isStreaming toolResults={toolResultsMap} modelNames={modelNames} onSendMessage={handleWidgetSendMessage} renderVisualCodeBlocks={!!generativeUI} cwd={data?.info?.cwd ?? session?.cwd ?? newSessionCwd ?? undefined} />
+              <MessageView message={streamState.streamingMessage as AgentMessage} isStreaming toolResults={toolResultsMap} modelNames={modelNames} onSendMessage={handleWidgetSendMessage} renderVisualCodeBlocks={!!generativeUI} cwd={data?.info?.cwd ?? session?.cwd ?? newSessionCwd ?? undefined} activeFilePath={effectiveFilePath} agentRunning={agentRunning} onApplyToFile={handleApplyToFile} onRunCode={handleRunCode} onOpenFileAtLine={onOpenFileAtLine} onAcceptDiff={handleAcceptDiff} />
             )}
 
             {agentRunning && !streamState.streamingMessage && (

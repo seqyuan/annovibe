@@ -24,6 +24,7 @@ interface Props {
   filePath: string;
   cwd?: string;
   onOpenFile?: (filePath: string, fileName: string) => void;
+  scrollToLine?: number | null;
 }
 
 const LARGE_TEXT_LINE_LIMIT = 50000;
@@ -151,7 +152,7 @@ function DiffView({ oldContent, newContent, language }: { oldContent: string; ne
   return <FileDiffView diff={diff} />;
 }
 
-export function TextFileViewer({ filePath, cwd, onOpenFile }: Props) {
+export function TextFileViewer({ filePath, cwd, onOpenFile, scrollToLine }: Props) {
   const { isDark } = useTheme();
   const [data, setData] = useState<FileData | null>(null);
   const [prevContent, setPrevContent] = useState<string | null>(null);
@@ -582,6 +583,7 @@ export function TextFileViewer({ filePath, cwd, onOpenFile }: Props) {
             isDark={isDark}
             onChange={setEditedContent}
             onSave={() => void handleSave()}
+            scrollToLine={scrollToLine}
           />
         ) : editing && isMarkdown && previewMode ? (
           <MarkdownRenderer
@@ -635,6 +637,7 @@ export function TextFileViewer({ filePath, cwd, onOpenFile }: Props) {
             language={data.language}
             isDark={isDark}
             wrapLines={wrapLines}
+            scrollToLine={scrollToLine}
           />
         )}
       </FileViewerBody>

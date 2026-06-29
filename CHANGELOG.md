@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.79 - 2026-06-29
+
+### Added
+
+- **Chat 与文件视图联动增强**: Chat 代码块新增 apply/run 操作；当前打开文件自动作为上下文注入并显示 badge；文件 tab 支持 Ask AI 预填提示；Chat 中的 `file:line` 引用可跳转并高亮文件行。
+- **Notebook 风格执行展示**: bash 工具调用改为命令与输出内联展示，减少折叠面板跳转感。
+- **Diff 审阅工作流**: `diff`/`patch` 代码块渲染为结构化增删视图，并提供让 agent 应用 diff 的操作入口。
+
+### Fixed
+
+- **Widget 渲染异常处理**: widget HTML 中脚本抽取和重挂载逻辑纳入 `try/catch`，渲染异常会通过 `notifyError` 上报。
+
 ## 0.8.78 - 2026-06-28
 
 ### Fixed

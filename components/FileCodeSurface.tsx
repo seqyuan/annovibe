@@ -16,6 +16,7 @@ interface FileCodeSurfaceProps {
   language: string;
   isDark: boolean;
   wrapLines?: boolean;
+  scrollToLine?: number | null;
 }
 
 function displayLanguage(language: string): string {
@@ -38,9 +39,11 @@ export function FileCodeSurface({
   language,
   isDark,
   wrapLines = false,
+  scrollToLine,
 }: FileCodeSurfaceProps) {
   const renderedLanguage = displayLanguage(language);
   const lineCount = code.split("\n").length;
+  const lineRefs = useRef<Map<number, HTMLSpanElement>>(new Map());
 
   const cachedHighlight = useMemo(
     () => getCachedHighlight(code, renderedLanguage, isDark),
@@ -78,6 +81,12 @@ export function FileCodeSurface({
   }, [cachedHighlight, code, isDark, renderedLanguage]);
 
   const tokens = highlightedTokens ?? cachedHighlight?.tokens ?? plainTokens;
+
+  useEffect(() => {
+    if (scrollToLine == null || scrollToLine < 1) return;
+    const line = lineRefs.current.get(Math.min(scrollToLine, lineCount));
+    line?.scrollIntoView({ block: "center" });
+  }, [lineCount, scrollToLine, tokens]);
 
   return (
     <CodeBlock
@@ -120,9 +129,22 @@ export function FileCodeSurface({
         }}
       >
         <code style={{ fontFamily: "var(--font-mono)" }}>
-          {tokens.map((line, li) => (
-            <span key={li} style={{ display: "block" }}>
-              <span style={LINE_NUMBER_STYLE}>{li + 1}</span>
+          {tokens.map((line, li) => {
+            const lineNumber = li + 1;
+            const isTargetLine = scrollToLine === lineNumber;
+            return (
+            <span
+              key={li}
+              ref={(node) => {
+                if (node) lineRefs.current.set(lineNumber, node);
+                else lineRefs.current.delete(lineNumber);
+              }}
+              style={{
+                display: "block",
+                background: isTargetLine ? "color-mix(in srgb, var(--accent) 14%, transparent)" : undefined,
+              }}
+            >
+              <span style={LINE_NUMBER_STYLE}>{lineNumber}</span>
               {line.length === 0
                 ? "\n"
                 : line.map((token, ti) => {
@@ -142,7 +164,8 @@ export function FileCodeSurface({
                     );
                   })}
             </span>
-          ))}
+          );
+          })}
         </code>
       </pre>
     </CodeBlock>

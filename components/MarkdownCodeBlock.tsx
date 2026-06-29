@@ -11,6 +11,10 @@ interface MarkdownCodeBlockProps {
   variant: "chat" | "file";
   isStreaming?: boolean;
   testAsyncDelayMs?: number;
+  activeFilePath?: string | null;
+  agentRunning?: boolean;
+  onApplyToFile?: (code: string, language: string, targetFile?: string) => void;
+  onRunCode?: (code: string, language: string) => void;
 }
 
 export function MarkdownCodeBlock({
@@ -19,10 +23,15 @@ export function MarkdownCodeBlock({
   variant,
   isStreaming = false,
   testAsyncDelayMs = 0,
+  activeFilePath,
+  agentRunning,
+  onApplyToFile,
+  onRunCode,
 }: MarkdownCodeBlockProps) {
   const [copied, setCopied] = useState(false);
   const [copiedMarkdown, setCopiedMarkdown] = useState(false);
   const showLineNumbers = variant === "chat";
+  const showActions = variant === "chat" && !isStreaming;
 
   const normalizedCode = code.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   const totalLines = normalizedCode.split("\n").length;
@@ -85,6 +94,36 @@ export function MarkdownCodeBlock({
         title={langLabel}
         actions={(
           <>
+            {showActions && activeFilePath && onApplyToFile && (
+              <CodeBlockHeaderAction
+                onClick={() => onApplyToFile(code, language, activeFilePath ?? undefined)}
+                title={`Write code to ${activeFilePath}`}
+                ariaLabel={`Write code to ${activeFilePath}`}
+                label="apply"
+                activeLabel="apply"
+                active={false}
+              />
+            )}
+            {showActions && !activeFilePath && onApplyToFile && (
+              <CodeBlockHeaderAction
+                onClick={() => onApplyToFile(code, language)}
+                title="Write code to a file"
+                ariaLabel="Write code to a file"
+                label="apply..."
+                activeLabel="apply"
+                active={false}
+              />
+            )}
+            {showActions && onRunCode && !agentRunning && (
+              <CodeBlockHeaderAction
+                onClick={() => onRunCode(code, language)}
+                title="Run code in terminal and show output"
+                ariaLabel="Run code in terminal"
+                label="run"
+                activeLabel="run"
+                active={false}
+              />
+            )}
             <CodeBlockHeaderAction
               onClick={copyMarkdown}
               title="Copy as Markdown fence"

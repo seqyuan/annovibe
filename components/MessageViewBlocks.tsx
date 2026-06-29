@@ -30,6 +30,12 @@ interface AssistantBlockViewProps {
   onSendMessage?: (content: string) => void;
   renderVisualCodeBlocks?: boolean;
   cwd?: string;
+  activeFilePath?: string | null;
+  agentRunning?: boolean;
+  onApplyToFile?: (code: string, language: string, targetFile?: string) => void;
+  onRunCode?: (code: string, language: string) => void;
+  onOpenFileAtLine?: (filePath: string, fileName: string, line?: number) => void;
+  onAcceptDiff?: (code: string, filePath: string | null) => void;
 }
 
 export function AssistantBlockView({
@@ -41,6 +47,12 @@ export function AssistantBlockView({
   onSendMessage,
   renderVisualCodeBlocks,
   cwd,
+  activeFilePath,
+  agentRunning,
+  onApplyToFile,
+  onRunCode,
+  onOpenFileAtLine,
+  onAcceptDiff,
 }: AssistantBlockViewProps) {
   if (block.type === "text") {
     return (
@@ -50,6 +62,12 @@ export function AssistantBlockView({
         onSendMessage={onSendMessage}
         renderVisualCodeBlocks={renderVisualCodeBlocks}
         cwd={cwd}
+        activeFilePath={activeFilePath}
+        agentRunning={agentRunning}
+        onApplyToFile={onApplyToFile}
+        onRunCode={onRunCode}
+        onOpenFileAtLine={onOpenFileAtLine}
+        onAcceptDiff={onAcceptDiff}
       />
     );
   }
@@ -81,12 +99,24 @@ function TextBlock({
   onSendMessage,
   renderVisualCodeBlocks,
   cwd,
+  activeFilePath,
+  agentRunning,
+  onApplyToFile,
+  onRunCode,
+  onOpenFileAtLine,
+  onAcceptDiff,
 }: {
   block: TextContent;
   isStreaming?: boolean;
   onSendMessage?: (content: string) => void;
   renderVisualCodeBlocks?: boolean;
   cwd?: string;
+  activeFilePath?: string | null;
+  agentRunning?: boolean;
+  onApplyToFile?: (code: string, language: string, targetFile?: string) => void;
+  onRunCode?: (code: string, language: string) => void;
+  onOpenFileAtLine?: (filePath: string, fileName: string, line?: number) => void;
+  onAcceptDiff?: (code: string, filePath: string | null) => void;
 }) {
   const displayText = block.text;
   const segments = parseShowWidgets(displayText);
@@ -109,6 +139,12 @@ function TextBlock({
               onSendMessage={onSendMessage}
               renderVisualCodeBlocks={renderVisualCodeBlocks}
               cwd={cwd}
+              activeFilePath={activeFilePath}
+              agentRunning={agentRunning}
+              onApplyToFile={onApplyToFile}
+              onRunCode={onRunCode}
+              onOpenFileAtLine={onOpenFileAtLine}
+              onAcceptDiff={onAcceptDiff}
             />
           )}
           <WidgetLoadingPlaceholder />
@@ -123,6 +159,12 @@ function TextBlock({
         onSendMessage={onSendMessage}
         renderVisualCodeBlocks={renderVisualCodeBlocks}
         cwd={cwd}
+        activeFilePath={activeFilePath}
+        agentRunning={agentRunning}
+        onApplyToFile={onApplyToFile}
+        onRunCode={onRunCode}
+        onOpenFileAtLine={onOpenFileAtLine}
+        onAcceptDiff={onAcceptDiff}
       />
     );
   }
@@ -138,6 +180,12 @@ function TextBlock({
             onSendMessage={onSendMessage}
             renderVisualCodeBlocks={renderVisualCodeBlocks}
             cwd={cwd}
+            activeFilePath={activeFilePath}
+            agentRunning={agentRunning}
+            onApplyToFile={onApplyToFile}
+            onRunCode={onRunCode}
+            onOpenFileAtLine={onOpenFileAtLine}
+            onAcceptDiff={onAcceptDiff}
           />
         ) : (
           <WidgetRenderer
@@ -160,12 +208,24 @@ function TextBlockMarkdown({
   onSendMessage,
   renderVisualCodeBlocks,
   cwd,
+  activeFilePath,
+  agentRunning,
+  onApplyToFile,
+  onRunCode,
+  onOpenFileAtLine,
+  onAcceptDiff,
 }: {
   text: string;
   isStreaming?: boolean;
   onSendMessage?: (content: string) => void;
   renderVisualCodeBlocks?: boolean;
   cwd?: string;
+  activeFilePath?: string | null;
+  agentRunning?: boolean;
+  onApplyToFile?: (code: string, language: string, targetFile?: string) => void;
+  onRunCode?: (code: string, language: string) => void;
+  onOpenFileAtLine?: (filePath: string, fileName: string, line?: number) => void;
+  onAcceptDiff?: (code: string, filePath: string | null) => void;
 }) {
   const imagePaths = useMemo(() => extractLocalImagePreviewPaths(text, cwd), [cwd, text]);
 
@@ -178,6 +238,12 @@ function TextBlockMarkdown({
         renderVisualCodeBlocks={renderVisualCodeBlocks}
         isStreaming={isStreaming}
         renderer="streamdown"
+        activeFilePath={activeFilePath}
+        agentRunning={agentRunning}
+        onApplyToFile={onApplyToFile}
+        onRunCode={onRunCode}
+        onOpenFileAtLine={onOpenFileAtLine}
+        onAcceptDiff={onAcceptDiff}
       />
       {imagePaths.length > 0 && <LocalImagePathPreviewGrid imagePaths={imagePaths} />}
     </div>
@@ -228,6 +294,7 @@ function ToolCallBlock({
 }) {
   const status = deriveToolStatus(result, isStreaming);
   const statusColor = getToolStatusColor(status);
+  const isBash = block.toolName === "bash";
 
   return (
     <ToolCall
@@ -256,6 +323,7 @@ function ToolCallBlock({
         border: `1px solid color-mix(in srgb, ${statusColor} 38%, transparent)`,
         background: `color-mix(in srgb, ${statusColor} 8%, transparent)`,
       }}
+      notebookStyle={isBash}
     />
   );
 }

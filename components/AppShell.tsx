@@ -489,6 +489,17 @@ export function AppShell() {
 
   const currentCwd = selectedSession?.cwd ?? newSessionCwd ?? activeCwd ?? null;
 
+  // P4: Track pending scroll-to-line when opening a file
+  const [pendingScrollLine, setPendingScrollLine] = useState<number | null>(null);
+
+  // Clear pending scroll after it's consumed by FileViewer
+  useEffect(() => {
+    if (pendingScrollLine !== null) {
+      const timer = setTimeout(() => setPendingScrollLine(null), 500);
+      return () => clearTimeout(timer);
+    }
+  }, [pendingScrollLine]);
+
   const handleOpenFile = useCallback((filePath: string, fileName: string) => {
     if (isStexpFile(filePath) || isStexpFile(fileName)) {
       setInteractiveApp({ mode: "start", appType: "stexp", filePath, cwd: currentCwd, appId: null });
@@ -514,6 +525,11 @@ export function AppShell() {
     setActiveRightTabId(tabId);
     setRightPanelOpen(true);
   }, [currentCwd]);
+
+  const handleOpenFileAtLine = useCallback((filePath: string, fileName: string, line?: number) => {
+    if (line && line > 0) setPendingScrollLine(line);
+    handleOpenFile(filePath, fileName);
+  }, [handleOpenFile]);
 
   const handleExploreFile = useCallback((filePath: string, fileName: string) => {
     if (isH5adFile(filePath) || isH5adFile(fileName)) {
@@ -1259,6 +1275,8 @@ export function AppShell() {
               onContextUsageChange={handleContextUsageChange}
               onToolPresetActive={setToolPresetIsWorkbench}
               generativeUI={settings.generativeUI}
+              activeFilePath={activeFileTab?.filePath ?? null}
+              onOpenFileAtLine={handleOpenFileAtLine}
             />
           ) : showPlaceholder ? (
             activeCwd ? (
@@ -1342,6 +1360,10 @@ export function AppShell() {
               activeTabId={activeRightTabId}
               onSelectTab={setActiveRightTabId}
               onCloseTab={handleCloseFileTab}
+              onAskAI={(filePath) => {
+                const prompt = `I'm looking at \`${filePath}\`. `;
+                chatInputRef?.current?.insertIfEmpty(prompt);
+              }}
             />
           </div>
 
@@ -1403,7 +1425,7 @@ export function AppShell() {
             activeFileTab.filePath.startsWith("__") ? (
               <GlobalFileEditor filePath={activeFileTab.filePath} />
             ) : (
-              <FileViewerErrorBoundary filePath={activeFileTab.filePath}><FileViewer filePath={activeFileTab.filePath} cwd={activeCwd ?? undefined} onOpenFile={handleOpenFile} /></FileViewerErrorBoundary>
+              <FileViewerErrorBoundary filePath={activeFileTab.filePath}><FileViewer filePath={activeFileTab.filePath} cwd={activeCwd ?? undefined} onOpenFile={handleOpenFile} scrollToLine={pendingScrollLine} /></FileViewerErrorBoundary>
             )
           ) : (
             <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-dim)", fontSize: 12 }}>

@@ -23,6 +23,7 @@ interface Props {
   filePath: string;
   cwd?: string;
   onOpenFile?: (filePath: string, fileName: string) => void;
+  scrollToLine?: number | null;
 }
 
 const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif"]);
@@ -311,7 +312,7 @@ function AudioViewer({ filePath, cwd }: { filePath: string; cwd?: string }) {
   );
 }
 
-export function FileViewer({ filePath, cwd, onOpenFile }: Props) {
+export function FileViewer({ filePath, cwd, onOpenFile, scrollToLine }: Props) {
   if (isH5adPath(filePath)) {
     return <BinaryDatasetViewer filePath={filePath} cwd={cwd} />;
   }
@@ -327,7 +328,7 @@ export function FileViewer({ filePath, cwd, onOpenFile }: Props) {
   if (isDocPath(filePath)) {
     return <DocumentFileViewer filePath={filePath} cwd={cwd} />;
   }
-  return <TextFileViewer filePath={filePath} cwd={cwd} onOpenFile={onOpenFile} />;
+  return <TextFileViewer filePath={filePath} cwd={cwd} onOpenFile={onOpenFile} scrollToLine={scrollToLine} />;
 }
 
 function BinaryDatasetViewer({ filePath, cwd }: { filePath: string; cwd?: string }) {

@@ -16,9 +16,10 @@ interface Props {
   activeTabId: string;
   onSelectTab: (id: string) => void;
   onCloseTab: (id: string) => void;
+  onAskAI?: (filePath: string) => void;
 }
 
-export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab }: Props) {
+export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onAskAI }: Props) {
   const [hoveredClose, setHoveredClose] = useState<string | null>(null);
 
   return (
@@ -92,29 +93,55 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab }: Props) {
               {tab.label}
             </span>
             {closable && (
-              <button
-                onClick={(e) => { e.stopPropagation(); onCloseTab(tab.id); }}
-                onMouseEnter={() => setHoveredClose(tab.id)}
-                onMouseLeave={() => setHoveredClose(null)}
-                style={{
-                  display: "flex", alignItems: "center", justifyContent: "center",
-                  width: 16, height: 16,
-                  background: hoveredClose === tab.id ? "var(--bg-hover)" : "transparent",
-                  border: "none",
-                  borderRadius: 3,
-                  color: hoveredClose === tab.id ? "var(--text)" : "var(--text-dim)",
-                  cursor: "pointer",
-                  padding: 0,
-                  flexShrink: 0,
-                  transition: "background 0.1s, color 0.1s",
-                }}
-                title="Close"
-              >
-                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-                  <line x1="2" y1="2" x2="8" y2="8" />
-                  <line x1="8" y1="2" x2="2" y2="8" />
-                </svg>
-              </button>
+              <>
+                {isActive && onAskAI && tab.filePath && !tab.icon && (
+                  <button
+                    onClick={(e) => { e.stopPropagation(); onAskAI(tab.filePath!); }}
+                    title={`Ask AI about ${tab.label}`}
+                    style={{
+                      display: "flex", alignItems: "center", justifyContent: "center",
+                      width: 16, height: 16,
+                      background: "transparent",
+                      border: "none",
+                      borderRadius: 3,
+                      color: "var(--accent)",
+                      cursor: "pointer",
+                      padding: 0,
+                      flexShrink: 0,
+                      transition: "background 0.1s",
+                    }}
+                  >
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M15 18H3" />
+                      <path d="M17 6H3" />
+                      <path d="M21 12H3" />
+                    </svg>
+                  </button>
+                )}
+                <button
+                  onClick={(e) => { e.stopPropagation(); onCloseTab(tab.id); }}
+                  onMouseEnter={() => setHoveredClose(tab.id)}
+                  onMouseLeave={() => setHoveredClose(null)}
+                  style={{
+                    display: "flex", alignItems: "center", justifyContent: "center",
+                    width: 16, height: 16,
+                    background: hoveredClose === tab.id ? "var(--bg-hover)" : "transparent",
+                    border: "none",
+                    borderRadius: 3,
+                    color: hoveredClose === tab.id ? "var(--text)" : "var(--text-dim)",
+                    cursor: "pointer",
+                    padding: 0,
+                    flexShrink: 0,
+                    transition: "background 0.1s, color 0.1s",
+                  }}
+                  title="Close"
+                >
+                  <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                    <line x1="2" y1="2" x2="8" y2="8" />
+                    <line x1="8" y1="2" x2="2" y2="8" />
+                  </svg>
+                </button>
+              </>
             )}
           </div>
         );

@@ -373,53 +373,56 @@ ${styleBlock}
     try {
       var tmp = document.createElement("div");
       tmp.innerHTML = html;
-    var nodes = tmp.querySelectorAll("script");
-    var scripts = [];
-    for (var i = 0; i < nodes.length; i++) {
-      var item = { src: nodes[i].src || "", text: nodes[i].textContent || "", attrs: [] };
-      for (var j = 0; j < nodes[i].attributes.length; j++) {
-        var attr = nodes[i].attributes[j];
-        if (attr.name !== "src" && attr.name !== "onload") item.attrs.push({ name: attr.name, value: attr.value });
-      }
-      scripts.push(item);
-      nodes[i].remove();
-    }
-    var visualHtml = tmp.innerHTML;
-    if (root.innerHTML !== visualHtml) root.innerHTML = visualHtml;
-
-    var cdnScripts = scripts.filter(function(s) { return !!s.src; });
-    var inlineScripts = scripts.filter(function(s) { return !s.src && s.text; });
-    function appendInline() {
-      for (var k = 0; k < inlineScripts.length; k++) {
-        var s = document.createElement("script");
-        s.textContent = inlineScripts[k].text;
-        for (var a = 0; a < inlineScripts[k].attrs.length; a++) {
-          s.setAttribute(inlineScripts[k].attrs[a].name, inlineScripts[k].attrs[a].value);
+      var nodes = tmp.querySelectorAll("script");
+      var scripts = [];
+      for (var i = 0; i < nodes.length; i++) {
+        var item = { src: nodes[i].src || "", text: nodes[i].textContent || "", attrs: [] };
+        for (var j = 0; j < nodes[i].attributes.length; j++) {
+          var attr = nodes[i].attributes[j];
+          if (attr.name !== "src" && attr.name !== "onload") item.attrs.push({ name: attr.name, value: attr.value });
         }
-        root.appendChild(s);
+        scripts.push(item);
+        nodes[i].remove();
+      }
+      var visualHtml = tmp.innerHTML;
+      if (root.innerHTML !== visualHtml) root.innerHTML = visualHtml;
+
+      var cdnScripts = scripts.filter(function(s) { return !!s.src; });
+      var inlineScripts = scripts.filter(function(s) { return !s.src && s.text; });
+      function appendInline() {
+        for (var k = 0; k < inlineScripts.length; k++) {
+          var s = document.createElement("script");
+          s.textContent = inlineScripts[k].text;
+          for (var a = 0; a < inlineScripts[k].attrs.length; a++) {
+            s.setAttribute(inlineScripts[k].attrs[a].name, inlineScripts[k].attrs[a].value);
+          }
+          root.appendChild(s);
+        }
+        reportHeight();
+        setTimeout(function() { parent.postMessage({ type: "widget:scriptsReady" }, "*"); }, 50);
+      }
+      if (cdnScripts.length === 0) {
+        appendInline();
+      } else {
+        var pending = cdnScripts.length;
+        function done() { pending--; if (pending <= 0) appendInline(); }
+        for (var c = 0; c < cdnScripts.length; c++) {
+          var n = document.createElement("script");
+          n.src = cdnScripts[c].src;
+          n.onload = done;
+          n.onerror = done;
+          for (var d = 0; d < cdnScripts[c].attrs.length; d++) {
+            n.setAttribute(cdnScripts[c].attrs[d].name, cdnScripts[c].attrs[d].value);
+          }
+          root.appendChild(n);
+        }
       }
       reportHeight();
-      setTimeout(function() { parent.postMessage({ type: "widget:scriptsReady" }, "*"); }, 50);
+      setTimeout(reportHeight, 150);
+      setTimeout(reportHeight, 600);
+    } catch (error) {
+      notifyError(error && error.message ? error.message : error);
     }
-    if (cdnScripts.length === 0) {
-      appendInline();
-    } else {
-      var pending = cdnScripts.length;
-      function done() { pending--; if (pending <= 0) appendInline(); }
-      for (var c = 0; c < cdnScripts.length; c++) {
-        var n = document.createElement("script");
-        n.src = cdnScripts[c].src;
-        n.onload = done;
-        n.onerror = done;
-        for (var d = 0; d < cdnScripts[c].attrs.length; d++) {
-          n.setAttribute(cdnScripts[c].attrs[d].name, cdnScripts[c].attrs[d].value);
-        }
-        root.appendChild(n);
-      }
-    }
-    reportHeight();
-    setTimeout(reportHeight, 150);
-    setTimeout(reportHeight, 600);
   }
 
   function handleTheme(vars) {

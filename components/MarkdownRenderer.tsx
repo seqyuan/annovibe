@@ -13,6 +13,7 @@ import { useTheme } from "@/hooks/useTheme";
 import { MarkdownCodeBlock } from "@/components/MarkdownCodeBlock";
 import { isMermaidLanguage, MermaidDiagram } from "@/components/MermaidDiagram";
 import { WidgetRenderer } from "@/components/WidgetRenderer";
+import { DiffBlock } from "@/components/DiffBlock";
 import { createSharedShikiPlugin } from "@/lib/streamdown-shiki-plugin";
 import { parseShowWidgets } from "@/lib/widget-utils";
 import { encodeFilePathForApi, getFileName, resolveLocalPath } from "@/lib/file-paths";
@@ -32,6 +33,12 @@ interface Props {
   isStreaming?: boolean;
   renderer?: "react-markdown" | "streamdown";
   testAsyncCodeDelayMs?: number;
+  activeFilePath?: string | null;
+  agentRunning?: boolean;
+  onApplyToFile?: (code: string, language: string, targetFile?: string) => void;
+  onRunCode?: (code: string, language: string) => void;
+  onOpenFileAtLine?: (filePath: string, fileName: string, line?: number) => void;
+  onAcceptDiff?: (code: string, filePath: string | null) => void;
 }
 
 interface MarkdownGalleryItem {
@@ -46,6 +53,11 @@ function getLanguage(className?: string): string {
 
 function isWidgetLanguage(language: string): boolean {
   return language.trim().toLowerCase() === "show-widget";
+}
+
+function isDiffLanguage(language: string): boolean {
+  const lang = language.trim().toLowerCase();
+  return lang === "diff" || lang === "patch" || lang === "unified-diff";
 }
 
 function isGalleryLanguage(language: string): boolean {
@@ -100,6 +112,68 @@ function resolveLocalMarkdownPath(
 
 function fileReadUrl(filePath: string): string {
   return `/api/files/${encodeFilePathForApi(filePath)}?type=read`;
+}
+
+function looksLikeFileLineRef(value: string): boolean {
+  return /^(?:\.{1,2}\/|\/|~\/|[\w@.-]+\/)[\w@./+-]+\.[A-Za-z0-9]{1,12}:\d+$/.test(value.trim());
+}
+
+function autolinkFileLineRefs(markdown: string): string {
+  const lines = markdown.split("\n");
+  let inFence = false;
+  return lines.map((line) => {
+    if (/^\s*(```|~~~)/.test(line)) {
+      inFence = !inFence;
+      return line;
+    }
+    if (inFence || /\]\([^)]*$/.test(line)) return line;
+    return line.replace(
+      /(^|[\s([{"'])((?:\.{1,2}\/|\/|~\/|[\w@.-]+\/)[\w@./+-]+\.[A-Za-z0-9]{1,12}:\d+)\b/g,
+      (_match, prefix: string, ref: string) => `${prefix}[${ref}](${ref})`,
+    );
+  }).join("\n");
+}
+
+function InlineFileLineCode({
+  value,
+  baseFilePath,
+  cwd,
+  onOpenLocalFile,
+  onOpenFileAtLine,
+}: {
+  value: string;
+  baseFilePath?: string;
+  cwd?: string;
+  onOpenLocalFile?: (filePath: string, fileName: string) => void;
+  onOpenFileAtLine?: (filePath: string, fileName: string, line?: number) => void;
+}) {
+  const code = (
+    <code
+      style={{
+        background: "var(--bg-selected)",
+        padding: "1px 4px",
+        borderRadius: 3,
+        fontFamily: "var(--font-mono)",
+        fontSize: "0.9em",
+      }}
+    >
+      {value}
+    </code>
+  );
+
+  if (!looksLikeFileLineRef(value)) return code;
+  return (
+    <MarkdownLink
+      href={value}
+      baseFilePath={baseFilePath}
+      cwd={cwd}
+      onOpenLocalFile={onOpenLocalFile}
+      onOpenFileAtLine={onOpenFileAtLine}
+      style={{ textDecoration: "none" }}
+    >
+      {code}
+    </MarkdownLink>
+  );
 }
 
 function parseImageLine(line: string): MarkdownGalleryItem | null {
@@ -294,27 +368,44 @@ function MarkdownLink({
   baseFilePath,
   cwd,
   onOpenLocalFile,
+  onOpenFileAtLine,
   title,
   ...props
 }: AnchorHTMLAttributes<HTMLAnchorElement> & {
   baseFilePath?: string;
   cwd?: string;
   onOpenLocalFile?: (filePath: string, fileName: string) => void;
+  onOpenFileAtLine?: (filePath: string, fileName: string, line?: number) => void;
 }) {
-  const resolvedPath = resolveLocalMarkdownPath(baseFilePath, cwd, href);
+  // Detect file:line pattern (e.g., "src/foo.py:42" → line 42)
+  const lineMatch = href ? /^(.*):(\d+)$/.exec(href.replace(/[?#].*$/, "")) : null;
+  const cleanHref = lineMatch ? lineMatch[1] : href;
+  const fileLine = lineMatch ? parseInt(lineMatch[2], 10) : undefined;
+
+  const resolvedPath = resolveLocalMarkdownPath(baseFilePath, cwd, cleanHref);
   const isLocalFile = !!resolvedPath;
   const isExternal = !!href && isExternalUrl(href);
+
+  // Encode line info in href hash so TextFileViewer can detect it
+  const hrefWithLine = resolvedPath && fileLine
+    ? `${fileReadUrl(resolvedPath)}#L${fileLine}`
+    : isLocalFile ? fileReadUrl(resolvedPath) : href;
 
   return (
     <a
       {...props}
-      href={isLocalFile ? fileReadUrl(resolvedPath) : href}
+      href={hrefWithLine}
       target={isExternal ? "_blank" : undefined}
       rel={isExternal ? "noreferrer" : undefined}
       onClick={(event) => {
-        if (!resolvedPath || !onOpenLocalFile) return;
+        if (!resolvedPath) return;
         event.preventDefault();
-        onOpenLocalFile(resolvedPath, getFileName(resolvedPath));
+        const fileName = getFileName(resolvedPath);
+        if (onOpenFileAtLine) {
+          onOpenFileAtLine(resolvedPath, fileName, fileLine);
+        } else if (onOpenLocalFile) {
+          onOpenLocalFile(resolvedPath, fileName);
+        }
       }}
       title={isLocalFile ? resolvedPath : title}
     >
@@ -385,6 +476,11 @@ function MarkdownBlockRenderer({
   onWidgetSendMessage,
   renderVisualCodeBlocks = false,
   testAsyncCodeDelayMs = 0,
+  activeFilePath,
+  agentRunning,
+  onApplyToFile,
+  onRunCode,
+  onAcceptDiff,
 }: {
   code: string;
   language: string;
@@ -396,9 +492,18 @@ function MarkdownBlockRenderer({
   onWidgetSendMessage?: (message: string) => void;
   renderVisualCodeBlocks?: boolean;
   testAsyncCodeDelayMs?: number;
+  activeFilePath?: string | null;
+  agentRunning?: boolean;
+  onApplyToFile?: (code: string, language: string, targetFile?: string) => void;
+  onRunCode?: (code: string, language: string) => void;
+  onAcceptDiff?: (code: string, filePath: string | null) => void;
 }) {
   if (isMermaidLanguage(language)) {
     return <MermaidDiagram chart={code} />;
+  }
+
+  if (isDiffLanguage(language)) {
+    return <DiffBlock code={code} onAcceptDiff={onAcceptDiff} agentRunning={agentRunning} />;
   }
 
   if (isWidgetLanguage(language)) {
@@ -447,6 +552,10 @@ function MarkdownBlockRenderer({
       variant={variant}
       isStreaming={isStreaming}
       testAsyncDelayMs={testAsyncCodeDelayMs}
+      activeFilePath={activeFilePath}
+      agentRunning={agentRunning}
+      onApplyToFile={onApplyToFile}
+      onRunCode={onRunCode}
     />
   );
 }
@@ -462,6 +571,12 @@ function StreamdownCodeBlock({
   renderVisualCodeBlocks = false,
   isStreaming = false,
   testAsyncCodeDelayMs = 0,
+  activeFilePath,
+  agentRunning,
+  onApplyToFile,
+  onRunCode,
+  onOpenFileAtLine,
+  onAcceptDiff,
   ...props
 }: React.HTMLAttributes<HTMLElement> & ExtraProps & {
   baseFilePath?: string;
@@ -471,6 +586,12 @@ function StreamdownCodeBlock({
   renderVisualCodeBlocks?: boolean;
   isStreaming?: boolean;
   testAsyncCodeDelayMs?: number;
+  activeFilePath?: string | null;
+  agentRunning?: boolean;
+  onApplyToFile?: (code: string, language: string, targetFile?: string) => void;
+  onRunCode?: (code: string, language: string) => void;
+  onOpenFileAtLine?: (filePath: string, fileName: string, line?: number) => void;
+  onAcceptDiff?: (code: string, filePath: string | null) => void;
 }) {
   void node;
   const blockProps = props as React.HTMLAttributes<HTMLElement> & {
@@ -487,18 +608,13 @@ function StreamdownCodeBlock({
 
   if (!isBlock) {
     return (
-      <code
-        style={{
-          background: "var(--bg-selected)",
-          padding: "1px 4px",
-          borderRadius: 3,
-          fontFamily: "var(--font-mono)",
-          fontSize: "0.9em",
-        }}
-        {...props}
-      >
-        {children}
-      </code>
+      <InlineFileLineCode
+        value={code}
+        baseFilePath={baseFilePath}
+        cwd={cwd}
+        onOpenLocalFile={onOpenLocalFile}
+        onOpenFileAtLine={onOpenFileAtLine}
+      />
     );
   }
 
@@ -514,6 +630,11 @@ function StreamdownCodeBlock({
       onWidgetSendMessage={onWidgetSendMessage}
       renderVisualCodeBlocks={renderVisualCodeBlocks}
       testAsyncCodeDelayMs={testAsyncCodeDelayMs}
+      activeFilePath={activeFilePath}
+      agentRunning={agentRunning}
+      onApplyToFile={onApplyToFile}
+      onRunCode={onRunCode}
+      onAcceptDiff={onAcceptDiff}
     />
   );
 }
@@ -532,9 +653,16 @@ export function MarkdownRenderer({
   isStreaming = false,
   renderer = "react-markdown",
   testAsyncCodeDelayMs = 0,
+  activeFilePath,
+  agentRunning,
+  onApplyToFile,
+  onRunCode,
+  onOpenFileAtLine,
+  onAcceptDiff,
 }: Props) {
   const { isDark } = useTheme();
-  const renderedContent = enableImageGallery ? preprocessImageGalleries(content) : content;
+  const galleryContent = enableImageGallery ? preprocessImageGalleries(content) : content;
+  const renderedContent = onOpenFileAtLine ? autolinkFileLineRefs(galleryContent) : galleryContent;
   const streamdownPlugins = useMemo(
     () => (isStreaming
       ? { cjk, math, mermaid }
@@ -569,6 +697,12 @@ export function MarkdownRenderer({
                   renderVisualCodeBlocks={renderVisualCodeBlocks}
                   isStreaming={isStreaming}
                   testAsyncCodeDelayMs={testAsyncCodeDelayMs}
+                  activeFilePath={activeFilePath}
+                  agentRunning={agentRunning}
+                  onApplyToFile={onApplyToFile}
+                  onRunCode={onRunCode}
+                  onOpenFileAtLine={onOpenFileAtLine}
+                  onAcceptDiff={onAcceptDiff}
                 >
                   {children}
                 </StreamdownCodeBlock>
@@ -583,6 +717,7 @@ export function MarkdownRenderer({
                   baseFilePath={baseFilePath}
                   cwd={cwd}
                   onOpenLocalFile={onOpenLocalFile}
+                  onOpenFileAtLine={onOpenFileAtLine}
                 >
                   {children}
                 </MarkdownLink>
@@ -614,7 +749,7 @@ export function MarkdownRenderer({
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
-          code({ className, children, node, ...props }) {
+          code({ className, children, node }) {
             void node;
             const language = getLanguage(className);
             const raw = String(children);
@@ -634,23 +769,23 @@ export function MarkdownRenderer({
                   onWidgetSendMessage={onWidgetSendMessage}
                   renderVisualCodeBlocks={renderVisualCodeBlocks}
                   testAsyncCodeDelayMs={testAsyncCodeDelayMs}
+                  activeFilePath={activeFilePath}
+                  agentRunning={agentRunning}
+                  onApplyToFile={onApplyToFile}
+                  onRunCode={onRunCode}
+                  onAcceptDiff={onAcceptDiff}
                 />
               );
             }
 
             return (
-              <code
-                style={{
-                  background: "var(--bg-selected)",
-                  padding: "1px 4px",
-                  borderRadius: 3,
-                  fontFamily: "var(--font-mono)",
-                  fontSize: "0.9em",
-                }}
-                {...props}
-              >
-                {children}
-              </code>
+              <InlineFileLineCode
+                value={code}
+                baseFilePath={baseFilePath}
+                cwd={cwd}
+                onOpenLocalFile={onOpenLocalFile}
+                onOpenFileAtLine={onOpenFileAtLine}
+              />
             );
           },
           pre({ children }) {
@@ -665,6 +800,7 @@ export function MarkdownRenderer({
                 baseFilePath={baseFilePath}
                 cwd={cwd}
                 onOpenLocalFile={onOpenLocalFile}
+                onOpenFileAtLine={onOpenFileAtLine}
               >
                 {children}
               </MarkdownLink>

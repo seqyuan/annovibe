@@ -58,6 +58,8 @@ interface Props {
   onPlanModeChange?: (mode: boolean) => void;
   promptHistory?: string[];
   sessionHistoryKey?: string | null;
+  activeFilePath?: string | null;
+  onDismissFileContext?: () => void;
 }
 
 export interface ChatInputHandle {
@@ -332,6 +334,8 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   cornerBadge,
   promptHistory,
   sessionHistoryKey,
+  activeFilePath,
+  onDismissFileContext,
 }: Props, ref) {
   const [value, setValue] = useState("");
   const [modelDropdownOpen, setModelDropdownOpen] = useState(false);
@@ -860,6 +864,49 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
               <path d="M3 3v5h5" />
             </svg>
             Retrying ({retryInfo.attempt}/{retryInfo.maxAttempts})…{retryInfo.errorMessage && <span style={{ opacity: 0.7, marginLeft: 4 }}>— {retryInfo.errorMessage}</span>}
+          </div>
+        )}
+        {/* File context badge */}
+        {activeFilePath && (
+          <div style={{
+            marginBottom: isMobile ? 6 : 8,
+            padding: isMobile ? "3px 8px" : "4px 10px",
+            background: "color-mix(in srgb, var(--accent) 8%, transparent)",
+            border: "1px solid color-mix(in srgb, var(--accent) 25%, transparent)",
+            borderRadius: 6,
+            fontSize: isMobile ? 11 : 12,
+            color: "var(--text-muted)",
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 6,
+            maxWidth: "100%",
+          }}>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+              <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" />
+              <polyline points="14 2 14 8 20 8" />
+            </svg>
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {activeFilePath.replace(/^.*[\\/]/, "")}
+            </span>
+            {onDismissFileContext && (
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); onDismissFileContext(); }}
+                title="Stop including this file in context"
+                style={{
+                  background: "none",
+                  border: "none",
+                  color: "var(--text-dim)",
+                  cursor: "pointer",
+                  fontSize: 14,
+                  lineHeight: 1,
+                  padding: "0 2px",
+                  flexShrink: 0,
+                }}
+              >
+                ×
+              </button>
+            )}
           </div>
         )}
         {/* Attachments preview */}

@@ -37,6 +37,7 @@ export interface ToolCallProps extends Omit<ToolCallHeaderProps, "expanded" | "o
   unavailableLabel?: string;
   showInputBorderTop?: boolean;
   containerStyle?: React.CSSProperties;
+  notebookStyle?: boolean;
 }
 
 export interface ToolCallBodyProps {
@@ -117,6 +118,17 @@ export function ToolCallBody({
   );
 }
 
+function notebookInputText(input: unknown): string {
+  if (input && typeof input === "object") {
+    const record = input as Record<string, unknown>;
+    for (const key of ["command", "cmd", "script"]) {
+      if (typeof record[key] === "string") return record[key] as string;
+    }
+  }
+  if (typeof input === "string") return input;
+  return JSON.stringify(input ?? {}, null, 2);
+}
+
 export function ToolCall({
   tool,
   result,
@@ -136,6 +148,7 @@ export function ToolCall({
   titleStyle,
   buttonStyle,
   containerStyle,
+  notebookStyle = false,
 }: ToolCallProps) {
   const [expanded, setExpanded] = useState(false);
   const contentModel = useMemo(
@@ -143,6 +156,55 @@ export function ToolCall({
     [cwd, result, tool.input],
   );
 
+  // Notebook style: inline code-block + output, no collapsible header
+  if (notebookStyle) {
+    const notebookModel = { ...contentModel, inputText: notebookInputText(tool.input) };
+    return (
+      <DisclosureSurface
+        kind="tool-call"
+        style={{
+          fontSize: 12,
+          minWidth: 0,
+          marginTop: 2,
+          marginBottom: 6,
+          ...containerStyle,
+        }}
+      >
+        {/* Input as code block */}
+        <div
+          style={{
+            padding: "3px 10px",
+            background: "var(--bg-panel)",
+            borderBottom: "1px solid var(--border)",
+            fontSize: 11,
+            color: "var(--text-dim)",
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+          }}
+        >
+          <span style={{ fontWeight: 500 }}>{tool.toolName}</span>
+          {durationLabel && <span style={{ opacity: 0.6 }}>{durationLabel}</span>}
+        </div>
+        <ToolCallInput
+          model={notebookModel}
+          showBorderTop={false}
+          inputMaxHeight={260}
+          inputBackground="var(--bg)"
+        />
+        {/* Output directly below */}
+        {result && (
+          <ToolCallOutput
+            model={contentModel}
+            result={result}
+            showUnavailableWhenMissing={false}
+          />
+        )}
+      </DisclosureSurface>
+    );
+  }
+
+  // Default collapsible style
   return (
     <DisclosureSurface
       kind="tool-call"

@@ -54,9 +54,10 @@ interface Props {
   isDark: boolean;
   onChange?: (content: string) => void;
   onSave?: () => void;
+  scrollToLine?: number | null;
 }
 
-export function CodeMirrorEditor({ initialContent, language, isDark, onChange, onSave }: Props) {
+export function CodeMirrorEditor({ initialContent, language, isDark, onChange, onSave, scrollToLine }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
@@ -145,6 +146,16 @@ export function CodeMirrorEditor({ initialContent, language, isDark, onChange, o
       });
     }
   }, [initialContent]);
+
+  // Scroll to a specific line when scrollToLine changes
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || scrollToLine == null || scrollToLine < 1) return;
+    const line = view.state.doc.line(Math.min(scrollToLine, view.state.doc.lines));
+    view.dispatch({
+      effects: EditorView.scrollIntoView(line.from, { y: "center" }),
+    });
+  }, [scrollToLine]);
 
   return <div ref={containerRef} style={{ height: "100%", overflow: "hidden" }} />;
 }

@@ -56,6 +56,12 @@ interface Props {
   prevTimestamp?: number;
   renderVisualCodeBlocks?: boolean;
   cwd?: string;
+  activeFilePath?: string | null;
+  agentRunning?: boolean;
+  onApplyToFile?: (code: string, language: string, targetFile?: string) => void;
+  onRunCode?: (code: string, language: string) => void;
+  onOpenFileAtLine?: (filePath: string, fileName: string, line?: number) => void;
+  onAcceptDiff?: (code: string, filePath: string | null) => void;
 }
 
 const EMPTY_ASSISTANT_BLOCKS: AssistantContentBlock[] = [];
@@ -99,6 +105,12 @@ export function MessageView({
   renderVisualCodeBlocks,
   cwd,
   onOpenImage,
+  activeFilePath,
+  agentRunning,
+  onApplyToFile,
+  onRunCode,
+  onOpenFileAtLine,
+  onAcceptDiff,
 }: Props) {
   if (message.role === "user") {
     return (
@@ -127,6 +139,12 @@ export function MessageView({
         prevTimestamp={prevTimestamp}
         renderVisualCodeBlocks={renderVisualCodeBlocks}
         cwd={cwd}
+        activeFilePath={activeFilePath}
+        agentRunning={agentRunning}
+        onApplyToFile={onApplyToFile}
+        onRunCode={onRunCode}
+        onOpenFileAtLine={onOpenFileAtLine}
+        onAcceptDiff={onAcceptDiff}
       />
     );
   }
@@ -292,6 +310,12 @@ function AssistantMessageView({
   prevTimestamp,
   renderVisualCodeBlocks,
   cwd,
+  activeFilePath,
+  agentRunning,
+  onApplyToFile,
+  onRunCode,
+  onOpenFileAtLine,
+  onAcceptDiff,
 }: {
   message: AssistantMessage;
   isStreaming?: boolean;
@@ -302,6 +326,12 @@ function AssistantMessageView({
   prevTimestamp?: number;
   renderVisualCodeBlocks?: boolean;
   cwd?: string;
+  activeFilePath?: string | null;
+  agentRunning?: boolean;
+  onApplyToFile?: (code: string, language: string, targetFile?: string) => void;
+  onRunCode?: (code: string, language: string) => void;
+  onOpenFileAtLine?: (filePath: string, fileName: string, line?: number) => void;
+  onAcceptDiff?: (code: string, filePath: string | null) => void;
 }) {
   const time = showTimestamp ? formatTime(message.timestamp) : null;
   const blocks = message.content ?? EMPTY_ASSISTANT_BLOCKS;
@@ -420,6 +450,12 @@ function AssistantMessageView({
             onSendMessage={onSendMessage}
             renderVisualCodeBlocks={renderVisualCodeBlocks}
             cwd={cwd}
+            activeFilePath={activeFilePath}
+            agentRunning={agentRunning}
+            onApplyToFile={onApplyToFile}
+            onRunCode={onRunCode}
+            onOpenFileAtLine={onOpenFileAtLine}
+            onAcceptDiff={onAcceptDiff}
           />
         ))}
       </AssistantMessageBody>
