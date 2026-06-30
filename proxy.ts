@@ -29,6 +29,19 @@ function isPublicPath(pathname: string): boolean {
     pathname === "/api/auth/status";
 }
 
+function isLocalHostRequest(request: NextRequest): boolean {
+  const hostname = request.nextUrl.hostname.toLowerCase();
+  if (hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1") return true;
+  const host = (request.headers.get("host") ?? "").split(":")[0]?.toLowerCase() ?? "";
+  return host === "localhost" || host === "127.0.0.1" || host === "::1";
+}
+
+/** Sidecar processes (IM gateway, memory MCP) call these from the same machine without browser cookies. */
+function isLocalSidecarApiPath(pathname: string): boolean {
+  return pathname.startsWith("/api/im/")
+    || pathname.startsWith("/api/memory/");
+}
+
 function isAuthEnabled(config: AuthConfig | null): config is AuthConfig & { passwordHash: string } {
   return config?.enabled !== false && !!config?.passwordHash;
 }
@@ -39,6 +52,7 @@ export async function proxy(request: NextRequest) {
 
   if (!isAuthEnabled(authConfig)) return NextResponse.next();
   if (isPublicPath(pathname)) return NextResponse.next();
+  if (isLocalHostRequest(request) && isLocalSidecarApiPath(pathname)) return NextResponse.next();
 
   const token = request.cookies.get(COOKIE_NAME)?.value
     ?? request.cookies.get(LEGACY_COOKIE_NAME)?.value;

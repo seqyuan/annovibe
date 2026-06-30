@@ -64,7 +64,7 @@ export async function POST(request: NextRequest) {
   // Check pairing
   const pairingAttempt = pairUserIfCodeMatches(config, cwd, userId, message);
   if (pairingAttempt.paired) {
-    return createDoneStream({ type: "done", ok: true, reply: pairingAttempt.reply, paired: true });
+    return createDoneStream({ type: "done", ok: true, reply: pairingAttempt.reply ?? "已授权。你现在可以与此 bot 交互了。", paired: true });
   }
 
   if (!isUserAllowed(pairingAttempt.config, userId)) {

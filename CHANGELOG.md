@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.83 - 2026-06-30
+
+### Fixed
+
+- **企业微信 IM 配置修复**：修复 IM gateway 与企业微信握手失败的问题
+  - `proxy.ts` 添加 localhost sidecar API 旁路（`/api/im/*`），避免 web-auth 拦截 gateway 请求
+  - `lib/im/gateway-auth.ts` 无 token 时允许 localhost 请求，让 gateway 能首次同步 token
+  - `app/api/im/project/route.ts` 启用 IM 时自动调用 `upsertProject(cwd)` 注册项目
+  - `lib/im/config.ts` `isUserAllowed()` 空列表改为拒绝访问，与 annodex 一致；`pairUserIfCodeMatches()` 支持 `PAIR <code>` 格式和已配对检测
+
 ## 0.8.82 - 2026-06-29
 
 ### Changed

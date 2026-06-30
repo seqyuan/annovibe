@@ -455,7 +455,7 @@ function listRegisteredProjectCwds(): string[] {
 export function isUserAllowed(config: ProjectImConfig, userId: string): boolean {
   const normalized = userId.trim();
   if (!normalized) return false;
-  if (config.allowedUsers.length === 0) return true;
+  if (config.allowedUsers.length === 0) return false;
   return config.allowedUsers.some((entry) => entry.trim() === normalized);
 }
 
@@ -464,14 +464,19 @@ export function pairUserIfCodeMatches(
   cwd: string,
   userId: string,
   message: string,
-): { config: ProjectImConfig; paired: boolean; reply: string } {
-  if (config.pairingCode && message.trim() === config.pairingCode) {
+): { config: ProjectImConfig; paired: boolean; reply?: string } {
+  const trimmed = message.trim().toUpperCase();
+  const code = config.pairingCode.trim().toUpperCase();
+  if (trimmed === code || trimmed === `PAIR ${code}`) {
+    if (isUserAllowed(config, userId)) {
+      return { config, paired: true, reply: "已授权。你现在可以与此 bot 交互了。" };
+    }
     const updated = writeProjectImConfig(cwd, {
-      allowedUsers: [...config.allowedUsers, userId],
+      allowedUsers: [...config.allowedUsers, userId.trim()],
     });
-    return { config: updated, paired: true, reply: `已授权。你现在可以与此 bot 交互了。` };
+    return { config: updated, paired: true, reply: "已授权。你现在可以与此 bot 交互了。" };
   }
-  return { config, paired: false, reply: "" };
+  return { config, paired: false };
 }
 
 export function pairingInstructions(config: ProjectImConfig, projectLabel: string): string {

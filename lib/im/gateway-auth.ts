@@ -21,10 +21,14 @@ export function isLocalHostRequest(request: Request): boolean {
   return first === "127.0.0.1" || first === "::1";
 }
 
+/** Verify gateway token or allow localhost without token. */
 export function verifyGatewayToken(request: NextRequest): boolean {
   const state = readGatewayState();
   const expectedToken = state?.token?.trim();
-  if (!expectedToken) return false;
+  if (!expectedToken) {
+    // No token configured yet — allow localhost so the gateway can sync one
+    return isLocalHostRequest(request);
+  }
 
   const authHeader = request.headers.get("authorization");
   if (!authHeader) return false;

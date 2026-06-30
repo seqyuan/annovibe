@@ -13,6 +13,7 @@ import {
   ensureImGatewayToken,
   type ProjectImConfig,
 } from "@/lib/im/config";
+import { upsertProject } from "@/lib/projects";
 
 export const dynamic = "force-dynamic";
 
@@ -69,6 +70,11 @@ export async function PATCH(request: NextRequest) {
   }
 
   const updated = writeProjectImConfig(cwd, { ...existing, ...patch });
+
+  // Register project when enabling IM
+  if (updated.enabled) {
+    upsertProject(cwd);
+  }
 
   // Store secret separately if provided (non-empty)
   if (botSecretPatch) {
