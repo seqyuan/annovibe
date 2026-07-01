@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.85 - 2026-07-01
+
+### Fixed
+
+- **Plan mode 状态同步修复**：后端 `get_state` 返回 plan 状态，前端刷新/重新打开 session 时恢复 Plan/Code 按钮状态和计划任务面板
+- **Plan mode 持久化降噪**：只在 enabled/todos/executing 变化时写入 `plan-mode` entry，避免每个 turn 产生 `enabled:false` 空快照
+- **Plan todo 结构兼容**：新增统一解析层，将持久化的 `{step,text,completed}` 转换为前端任务面板使用的状态结构
+
 ## 0.8.84 - 2026-07-01
 
 ### Changed

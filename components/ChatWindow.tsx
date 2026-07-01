@@ -16,6 +16,7 @@ import { derivePromptHistory } from "@/lib/composer-input-history";
 import { SessionMetaPanel, type TaskItem } from "./SessionMetaPanel";
 import { sendAgentCommand } from "@/lib/agent-client";
 import { mergePresetAndMemoryTools } from "@/lib/tool-presets";
+import type { PlanModeSnapshot } from "@/lib/plan-mode";
 
 function projectNameFromCwd(cwd: string | null | undefined): string | null {
   if (!cwd) return null;
@@ -39,6 +40,19 @@ interface Props {
   generativeUI?: boolean;
   activeFilePath?: string | null;
   onOpenFileAtLine?: (filePath: string, fileName: string, line?: number) => void;
+}
+
+function planSnapshotToTaskItems(snapshot: PlanModeSnapshot): TaskItem[] {
+  const firstIncomplete = snapshot.todos.findIndex((todo) => !todo.completed);
+  return snapshot.todos.map((todo, index) => ({
+    id: `plan-${todo.step || index + 1}`,
+    step: todo.text,
+    status: todo.completed
+      ? "completed"
+      : index === firstIncomplete
+        ? "inProgress"
+        : "pending",
+  }));
 }
 
 function advancePlanTasks(tasks: TaskItem[]): TaskItem[] {
@@ -202,6 +216,17 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     setFileContextDismissed(false);
   }, [activeFilePath]);
 
+  const handlePlanModeState = useCallback((snapshot: PlanModeSnapshot) => {
+    setPlanMode(snapshot.enabled);
+    setPlanExecuting(snapshot.executing);
+    const tasks = planSnapshotToTaskItems(snapshot);
+    if (snapshot.enabled || snapshot.executing || tasks.length > 0) {
+      setPlanTasks(tasks);
+    } else {
+      setPlanTasks([]);
+    }
+  }, []);
+
   const {
     data, loading, error, messages, entryIds, streamState,
     agentRunning, modelNames, modelList, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, memoryTools, thinkingLevel,
@@ -216,7 +241,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     handleToolPresetChange, handleMemoryToolsChange, handleThinkingLevelChange, handleAgentEventRef,
   } = useAgentSession({
     session, newSessionCwd, planMode, onAgentEnd, onSessionCreated, onSessionForked,
-    modelsRefreshKey, onBranchDataChange,
+    modelsRefreshKey, onBranchDataChange, onPlanModeState: handlePlanModeState,
   });
 
   const { soundEnabled, onSoundToggle, playDoneSound } = useAudio();

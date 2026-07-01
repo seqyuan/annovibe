@@ -10,6 +10,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { writeFileSync, readFileSync, existsSync, unlinkSync } from "fs";
 import { join } from "path";
 import { getExplicitPlanMode, setExplicitPlanMode } from "./plan-mode-state";
+import { planModeSnapshotsEqual, type PlanModeSnapshot } from "./plan-mode";
 
 // Read-only tools for plan mode (Annnovibe's pi tool set)
 const PLAN_MODE_TOOLS = ["read", "bash", "grep", "find", "ls"];
@@ -84,7 +85,7 @@ function extractTodoItems(message: string): TodoItem[] {
   const items: TodoItem[] = [];
   const numberedPattern = /^\s*(\d+)[.)]\s+\*{0,2}([^*\n]+)/gm;
   for (const match of message.matchAll(numberedPattern)) {
-    let text = match[2].trim().replace(/\*{1,2}$/, "").trim();
+    const text = match[2].trim().replace(/\*{1,2}$/, "").trim();
     if (text.length > 5 && !text.startsWith("`") && !text.startsWith("/") && !text.startsWith("-")) {
       const cleaned = cleanStepText(text);
       if (cleaned.length > 3) items.push({ step: items.length + 1, text: cleaned, completed: false });
@@ -140,6 +141,22 @@ export function registerAnnoVibePlanModeExtension(pi: ExtensionAPI): void {
   let toolsCalledThisTurn = false;
   let executionMode = false;
   let todoItems: TodoItem[] = [];
+  let lastPersistedPlanMode: PlanModeSnapshot | null = null;
+
+  function currentPlanModeSnapshot(): PlanModeSnapshot {
+    return {
+      enabled: planModeEnabled,
+      todos: todoItems.map((todo) => ({ step: todo.step, text: todo.text, completed: todo.completed })),
+      executing: executionMode,
+    };
+  }
+
+  function persistPlanModeIfChanged() {
+    const snapshot = currentPlanModeSnapshot();
+    if (lastPersistedPlanMode && planModeSnapshotsEqual(lastPersistedPlanMode, snapshot)) return;
+    pi.appendEntry("plan-mode", snapshot);
+    lastPersistedPlanMode = snapshot;
+  }
 
   function applyPlanModeState(enabled: boolean) {
     if (enabled !== planModeEnabled) {
@@ -220,6 +237,7 @@ export function registerAnnoVibePlanModeExtension(pi: ExtensionAPI): void {
     const nextStep = todoItems.find((t) => !t.completed);
     if (nextStep) {
       nextStep.completed = true;
+      persistPlanModeIfChanged();
     }
   });
 
@@ -298,6 +316,7 @@ Do NOT make changes — just describe what you would do.`,
         );
         executionMode = false;
         todoItems = [];
+        persistPlanModeIfChanged();
         deletePlanFile(ctx.cwd);
         await pi.setActiveTools(NORMAL_MODE_TOOLS);
       }
@@ -323,6 +342,7 @@ Do NOT make changes — just describe what you would do.`,
     }
 
     const hasTodos = todoItems.length > 0;
+    persistPlanModeIfChanged();
 
     // Show todo list in chat
     if (hasTodos) {
@@ -361,6 +381,7 @@ Do NOT make changes — just describe what you would do.`,
       planModeEnabled = false;
       setExplicitPlanMode(ctx.sessionManager.getSessionId(), false);
       executionMode = hasTodos;
+      persistPlanModeIfChanged();
       await pi.setActiveTools(NORMAL_MODE_TOOLS);
 
       const execMsg = hasTodos
@@ -406,6 +427,7 @@ Do NOT make changes — just describe what you would do.`,
       if (planEntry.data.enabled !== undefined) planModeEnabled = planEntry.data.enabled;
       if (planEntry.data.todos) todoItems = planEntry.data.todos;
       if (planEntry.data.executing) executionMode = planEntry.data.executing;
+      lastPersistedPlanMode = currentPlanModeSnapshot();
     }
 
     setExplicitPlanMode(ctx.sessionManager.getSessionId(), planModeEnabled);
@@ -444,11 +466,7 @@ Do NOT make changes — just describe what you would do.`,
   pi.on("turn_start", async (_event, ctx) => {
     syncPlanModeState(ctx.sessionManager.getSessionId());
     toolsCalledThisTurn = false;
-    pi.appendEntry("plan-mode", {
-      enabled: planModeEnabled,
-      todos: todoItems,
-      executing: executionMode,
-    });
+    persistPlanModeIfChanged();
   });
 
   // Handle non-tool turn completion
@@ -456,7 +474,10 @@ Do NOT make changes — just describe what you would do.`,
     if (!executionMode || todoItems.length === 0) return;
     if (!toolsCalledThisTurn) {
       const nextStep = todoItems.find((t) => !t.completed);
-      if (nextStep) nextStep.completed = true;
+      if (nextStep) {
+        nextStep.completed = true;
+        persistPlanModeIfChanged();
+      }
     }
   });
 }

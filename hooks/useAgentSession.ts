@@ -2,6 +2,7 @@
 
 import { useState, useCallback, useRef, useEffect, useReducer } from "react";
 import type { AgentMessage, SessionInfo, SessionTreeNode } from "@/lib/types";
+import type { PlanModeSnapshot } from "@/lib/plan-mode";
 import { normalizeToolCalls } from "@/lib/normalize";
 import { sendAgentCommand } from "@/lib/agent-client";
 import { uploadChatImages, imageContentFromUpload } from "@/lib/image-upload-client";
@@ -145,6 +146,7 @@ export interface UseAgentSessionOptions {
   setNewSessionModel?: (model: { provider: string; modelId: string } | null) => void;
   setToolPreset?: (preset: ToolPreset) => void;
   setMemoryTools?: (tools: MemoryToolName[]) => void;
+  onPlanModeState?: (snapshot: PlanModeSnapshot) => void;
 }
 
 export type ThinkingLevelOption = "auto" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
@@ -175,7 +177,7 @@ export interface AttachedDocument {
 export function useAgentSession(opts: UseAgentSessionOptions) {
   const {
     session, newSessionCwd, planMode = false, onAgentEnd, onSessionCreated, onSessionForked,
-    modelsRefreshKey, onBranchDataChange,
+    modelsRefreshKey, onBranchDataChange, onPlanModeState,
   } = opts;
 
   const isNew = session === null && newSessionCwd !== null;
@@ -297,7 +299,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         return null;
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const d = await res.json() as SessionData & { agentState?: { running: boolean; state?: { isStreaming?: boolean; isCompacting?: boolean; contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null; systemPrompt?: string; thinkingLevel?: string } } };
+      const d = await res.json() as SessionData & { agentState?: { running: boolean; state?: { isStreaming?: boolean; isCompacting?: boolean; contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null; systemPrompt?: string; thinkingLevel?: string; planMode?: PlanModeSnapshot } } };
       setData(d);
       setActiveLeafId(d.leafId);
       setMessages(d.context.messages);
@@ -318,6 +320,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (!d.agentState?.state?.thinkingLevel && d.context.thinkingLevel && d.context.thinkingLevel !== "off") {
         setThinkingLevel(d.context.thinkingLevel as ThinkingLevelOption);
       }
+      if (d.agentState?.state?.planMode) onPlanModeState?.(d.agentState.state.planMode);
       return d.agentState ?? null;
     } catch (e) {
       setError(String(e));
@@ -325,7 +328,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } finally {
       if (showLoading) setLoading(false);
     }
-  }, []);
+  }, [onPlanModeState]);
 
   const loadContext = useCallback(async (sid: string, leafId: string | null) => {
     try {
@@ -398,6 +401,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           systemPrompt?: string;
           isCompacting?: boolean;
           thinkingLevel?: string;
+          planMode?: PlanModeSnapshot;
         };
       };
       if (sessionIdRef.current !== sid) return;
@@ -426,10 +430,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (d.state?.systemPrompt !== undefined) setSystemPrompt(d.state.systemPrompt ?? null);
       if (d.state?.isCompacting !== undefined) setIsCompacting(d.state.isCompacting);
       if (d.state?.thinkingLevel !== undefined) setThinkingLevel((d.state.thinkingLevel as ThinkingLevelOption) ?? "auto");
+      if (d.state?.planMode !== undefined) onPlanModeState?.(d.state.planMode);
     } catch {
       // Keep local state; a later focus/interval/event reconnect will retry.
     }
-  }, [connectEvents, loadSession]);
+  }, [connectEvents, loadSession, onPlanModeState]);
 
   useEffect(() => {
     reconcileAgentStateRef.current = reconcileAgentState;
@@ -924,6 +929,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           if (agentState.state.contextUsage !== undefined) setContextUsage(agentState.state.contextUsage ?? null);
           if (agentState.state.systemPrompt !== undefined) setSystemPrompt(agentState.state.systemPrompt ?? null);
           if (agentState.state.thinkingLevel !== undefined) setThinkingLevel((agentState.state.thinkingLevel as ThinkingLevelOption) ?? "auto");
+          if (agentState.state.planMode !== undefined) onPlanModeState?.(agentState.state.planMode);
         }
       })();
     }
@@ -933,7 +939,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       streamErrorUnregisterRef.current?.();
       streamErrorUnregisterRef.current = null;
     };
-  }, [connectEvents, loadSession, loadTools, onBranchDataChange, session]);
+  }, [connectEvents, loadSession, loadTools, onBranchDataChange, onPlanModeState, session]);
 
   // Mobile browsers can suspend network connections while backgrounded. When returning
   // to the foreground, reconcile against server truth so missed agent_end events

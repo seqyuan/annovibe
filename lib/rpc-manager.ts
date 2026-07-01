@@ -30,6 +30,7 @@ import { PRESET_FULL, SUBAGENT_TOOL_NAME } from "./tool-presets";
 import { getSessionMeta, setSessionMeta, updateSessionMeta } from "./session-meta-store";
 import { injectImChannelPrompt } from "./im/system-prompt";
 import { clearExplicitPlanMode, setExplicitPlanMode } from "./plan-mode-state";
+import { getLatestPlanModeSnapshot } from "./plan-mode";
 import { parseWorkbenchKernelState, buildKernelStateSummary } from "./workbench-kernel-state";
 
 const localRequire = createRequire(import.meta.url);
@@ -234,6 +235,7 @@ export class AgentSessionWrapper {
           messageCount: 0,
           pendingMessageCount: 0,
           goal: sessionMeta?.goal ?? null,
+          planMode: getLatestPlanModeSnapshot(this.inner.sessionManager.getEntries() as never),
           contextUsage: contextUsage
             ? { percent: contextUsage.percent, contextWindow: contextUsage.contextWindow, tokens: contextUsage.tokens }
             : null,

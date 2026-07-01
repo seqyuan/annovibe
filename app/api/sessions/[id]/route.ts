@@ -11,6 +11,7 @@ import {
 } from "@/lib/session-reader";
 import { getRpcSession } from "@/lib/rpc-manager";
 import { getSessionMeta, removeSessionMeta } from "@/lib/session-meta-store";
+import { getLatestPlanModeSnapshot } from "@/lib/plan-mode";
 
 export async function GET(
   req: Request,
@@ -78,7 +79,7 @@ export async function GET(
         const state = await rpc.send({ type: "get_state" });
         agentState = { running: rpc.isBusy(), state };
       } else {
-        agentState = { running: false };
+        agentState = { running: false, state: { planMode: getLatestPlanModeSnapshot(entries as never) } };
       }
     }
 
