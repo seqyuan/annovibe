@@ -2,7 +2,9 @@ import { SessionManager, buildSessionContext as piBuildSessionContext, getAgentD
 import type { SessionEntry, SessionInfo, SessionContext, SessionTreeNode, AssistantMessage } from "./types";
 import type { SessionEntry as PiSessionEntry, SessionInfo as PiSessionInfo } from "@earendil-works/pi-coding-agent";
 import { normalizeToolCalls } from "./normalize";
-import { loadAllSessionMeta } from "./session-meta-store";
+import { loadAllSessionMeta, type SessionMeta } from "./session-meta-store";
+import { existsSync } from "fs";
+import { resolve, join } from "path";
 
 export { getAgentDir };
 
@@ -10,15 +12,8 @@ export function getSessionsDir(): string {
   return `${getAgentDir()}/sessions`;
 }
 
-export async function listAllSessions(): Promise<SessionInfo[]> {
-  const piSessions: PiSessionInfo[] = await SessionManager.listAll();
-  const pathToId = new Map<string, string>();
-  const metaBySessionId = loadAllSessionMeta();
-  for (const s of piSessions) pathToId.set(s.path, s.id);
-
-  const cache = getPathCache();
+function convertPiSessions(piSessions: PiSessionInfo[], pathToId: Map<string, string>, metaBySessionId: Record<string, SessionMeta>, cache: Map<string, string>): SessionInfo[] {
   return piSessions.map((s) => {
-    // Populate path cache so resolveSessionPath works without a full scan
     cache.set(s.id, s.path);
     const sessionMeta = metaBySessionId[s.id] ?? null;
     return {
@@ -31,11 +26,44 @@ export async function listAllSessions(): Promise<SessionInfo[]> {
       messageCount: s.messageCount,
       firstMessage: s.firstMessage || "(no messages)",
       parentSessionId: s.parentSessionPath ? pathToId.get(s.parentSessionPath) : undefined,
-      sessionKind: sessionMeta?.sessionKind,
-      createdBy: sessionMeta?.createdBy,
+      sessionKind: sessionMeta?.sessionKind as SessionInfo["sessionKind"],
+      createdBy: sessionMeta?.createdBy as SessionInfo["createdBy"],
       sessionMeta,
     };
   });
+}
+
+function getSessionDirForCwd(cwd: string): string {
+  const resolvedCwd = resolve(cwd);
+  const safePath = `--${resolvedCwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
+  return join(getAgentDir(), "sessions", safePath);
+}
+
+export async function listAllSessions(): Promise<SessionInfo[]> {
+  const piSessions: PiSessionInfo[] = await SessionManager.listAll();
+  const pathToId = new Map<string, string>();
+  for (const s of piSessions) pathToId.set(s.path, s.id);
+  const metaBySessionId = loadAllSessionMeta();
+  return convertPiSessions(piSessions, pathToId, metaBySessionId, getPathCache());
+}
+
+/** List sessions only for specific CWDs — much faster than scanning all directories. */
+export async function listSessionsByCwds(cwds: string[]): Promise<SessionInfo[]> {
+  const allPiSessions: PiSessionInfo[] = [];
+  for (const cwd of cwds) {
+    const dir = getSessionDirForCwd(cwd);
+    if (!existsSync(dir)) continue;
+    try {
+      const sessions = await SessionManager.listAll(dir);
+      allPiSessions.push(...sessions);
+    } catch {
+      // skip inaccessible directories
+    }
+  }
+  const pathToId = new Map<string, string>();
+  for (const s of allPiSessions) pathToId.set(s.path, s.id);
+  const metaBySessionId = loadAllSessionMeta();
+  return convertPiSessions(allPiSessions, pathToId, metaBySessionId, getPathCache());
 }
 
 // ============================================================================

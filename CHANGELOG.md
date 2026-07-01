@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.84 - 2026-07-01
+
+### Changed
+
+- **左侧栏懒加载优化**：解决 "Loading timed out" 问题
+  - `loadSessions` 改为先获取轻量项目列表（跳过全量 session 扫描），再按 pin 项目 + 当前项目定向拉取 session
+  - 后端新增 `listSessionsByCwds()` 只扫描指定 CWD 目录，避免全量扫描 125 个 session 文件
+  - `/api/projects?sessions=false` 跳过 session 扫描，大幅降低超时概率
+  - 新增 `/api/sessions?cwds=` 参数，支持批量按 CWD 定向拉取
+
 ## 0.8.83 - 2026-06-30
 
 ### Fixed

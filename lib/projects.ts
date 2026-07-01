@@ -171,8 +171,12 @@ function summarizeSessions(sessions: SessionInfo[]): Map<string, { count: number
   return summaries;
 }
 
-export async function listProjects(options: { includeHidden?: boolean } = {}): Promise<ProjectInfo[]> {
-  const [sessions, registry] = await Promise.all([listAllSessions(), Promise.resolve(readRegistry())]);
+export async function listProjects(options: { includeHidden?: boolean; includeSessions?: boolean } = {}): Promise<ProjectInfo[]> {
+  const includeSessions = options.includeSessions !== false;
+  const [sessions, registry] = await Promise.all([
+    includeSessions ? listAllSessions() : Promise.resolve([] as SessionInfo[]),
+    Promise.resolve(readRegistry()),
+  ]);
   const sessionSummaries = summarizeSessions(sessions);
   const cwds = new Set<string>([...sessionSummaries.keys(), ...Object.keys(registry.projects)]);
   const projects: ProjectInfo[] = [];

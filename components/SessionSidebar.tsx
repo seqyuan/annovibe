@@ -297,19 +297,34 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         () => controller.abort(abortTimeoutError("Loading timed out")),
         SIDEBAR_FETCH_TIMEOUT_MS,
       );
-      const [sessionsRes, projectsRes] = await Promise.all([
-        fetch("/api/sessions", { signal: controller.signal }),
-        fetch("/api/projects", { signal: controller.signal }),
-      ]);
-      clearTimeout(timeoutId);
-      if (!sessionsRes.ok) throw new Error(await getResponseError("sessions", sessionsRes));
+
+      // 1) Fetch projects (lightweight — skip full session scan)
+      const projectsRes = await fetch("/api/projects?sessions=false", { signal: controller.signal });
       if (!projectsRes.ok) throw new Error(await getResponseError("projects", projectsRes));
-      const sessionsData = await sessionsRes.json() as { sessions: SessionInfo[] };
       const projectsData = await projectsRes.json() as { projects: ProjectInfo[] };
-      setAllSessions(sessionsData.sessions);
+
+      // 2) Determine which CWDs to fetch sessions for: pinned + current
+      const pinnedCwds = projectsData.projects
+        .filter((p) => p.pinned === true)
+        .map((p) => p.cwd);
+      const current = effectiveCwdRef.current;
+      const currentIsPinned = current ? pinnedCwds.includes(current) : false;
+      const cwdsToFetch = currentIsPinned ? pinnedCwds : (current ? [...pinnedCwds, current] : pinnedCwds);
+
+      // 3) Fetch sessions only for those CWDs (fast, targeted directory scans)
+      let allSessionsData: SessionInfo[] = [];
+      if (cwdsToFetch.length > 0) {
+        const cwdsParam = cwdsToFetch.map((c) => encodeURIComponent(c)).join(",");
+        const sessionsRes = await fetch(`/api/sessions?cwds=${cwdsParam}`, { signal: controller.signal });
+        if (!sessionsRes.ok) throw new Error(await getResponseError("sessions", sessionsRes));
+        const sessionsData = await sessionsRes.json() as { sessions: SessionInfo[] };
+        allSessionsData = sessionsData.sessions ?? [];
+      }
+
+      clearTimeout(timeoutId);
+      setAllSessions(allSessionsData);
       setProjects(projectsData.projects);
       setError(null);
-      // no-op — refresh signal handled by re-render
     } catch (e) {
       const message = sidebarFetchError(e, "Loading timed out. Codex may still be starting; try the refresh button.");
       setError(message);
@@ -430,6 +445,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   }, [allSessions, projects, selectedCwd, initialSessionId, onSelectSession, onInitialRestoreDone, touchProject]);
 
   const effectiveCwd = selectedCwdProp ?? selectedCwd;
+  const effectiveCwdRef = useRef(effectiveCwd);
+  effectiveCwdRef.current = effectiveCwd;
 
   const createAgentSessionInCwd = useCallback((cwd: string | null) => {
     if (!cwd) {

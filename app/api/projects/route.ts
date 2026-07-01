@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { mkdirSync, statSync } from "fs";
 import {
   listProjects,
@@ -18,9 +18,10 @@ function isDirectory(path: string): boolean {
   }
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
-    const projects = await listProjects();
+    const includeSessions = request.nextUrl.searchParams.get("sessions") !== "false";
+    const projects = await listProjects({ includeSessions });
     return NextResponse.json({ projects });
   } catch (error) {
     return NextResponse.json({ error: String(error) }, { status: 500 });
