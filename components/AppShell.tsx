@@ -732,7 +732,19 @@ export function AppShell() {
         modified: now,
         messageCount: 1,
         firstMessage: message,
+        sessionKind: "workbench",
+        createdBy: "launcher",
+        sessionMeta: {
+          sessionKind: "workbench",
+          lastToolNames: getToolNamesForPreset("workbench"),
+          createdBy: "launcher",
+          createdAt: now,
+          initialSourcePath: input.sourcePath || undefined,
+          initialKernel: input.kernel,
+        },
       });
+      setActiveRightTabId("workbench");
+      setRightPanelOpen(true);
       setBranchTree([]);
       setBranchActiveLeafId(null);
       setSessionKey((k) => k + 1);

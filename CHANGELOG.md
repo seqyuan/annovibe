@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.87 - 2026-07-01
+
+### Added
+
+- **Workbench provenance/reviewer implementation plan**: documented the scoped roadmap for artifact provenance, Artifacts/Notes views, artifact-level Ask/Edit, and deterministic review checks while explicitly deferring compute/HPC and access-approval work.
+
+### Fixed
+
+- **Workbench right-panel startup**: newly launched Workbench sessions now carry `sessionKind: "workbench"` immediately in frontend state and automatically open the right-side Workbench tab, so the notebook-like run record is available without refreshing or reselecting the session.
+
 ## 0.8.86 - 2026-07-01
 
 ### Fixed
