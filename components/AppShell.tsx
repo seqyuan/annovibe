@@ -17,6 +17,7 @@ import { WorkbenchTab } from "./WorkbenchTab";
 import { BranchNavigator } from "./BranchNavigator";
 import { SettingsDialog, type SettingsTab } from "./SettingsDialog";
 import { WorkbenchLauncherModal } from "./WorkbenchLauncherModal";
+import { WorkbenchRuntimePopover, type WorkbenchRuntimeKernel } from "./WorkbenchRuntimePopover";
 import { useTheme } from "@/hooks/useTheme";
 import { useResizable } from "@/hooks/useResizable";
 import type { SessionInfo, SessionTreeNode } from "@/lib/types";
@@ -204,6 +205,7 @@ export function AppShell() {
   const rightPanelResize = useResizable({ initialWidth: 500, minWidth: 300, maxWidth: 1200, storageKey: "--pi-right-panel-width", direction: "left" });
   const chatInputRef = useRef<ChatInputHandle | null>(null);
   const topBarRef = useRef<HTMLDivElement>(null);
+  const workbenchRuntimeButtonRef = useRef<HTMLButtonElement>(null);
 
   // Branch navigator state — populated by ChatWindow via onBranchDataChange
   const [branchTree, setBranchTree] = useState<SessionTreeNode[]>([]);
@@ -328,6 +330,7 @@ export function AppShell() {
   }, []);
 
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
+  const [workbenchRuntimeOpen, setWorkbenchRuntimeOpen] = useState(false);
   const [workbenchLauncherCwd, setWorkbenchLauncherCwd] = useState<string | null>(null);
   const [workbenchBusy, setWorkbenchBusy] = useState(false);
   const [toolPresetIsWorkbench, setToolPresetIsWorkbench] = useState(false);
@@ -613,6 +616,7 @@ export function AppShell() {
   const topBarCwd = selectedSession?.cwd ?? effectiveNewSessionCwd ?? activeCwd ?? "";
   const topBarProjectName = topBarCwd ? topBarCwd.replace(/\/+$/, "").split(/[\\/]/).filter(Boolean).pop() || topBarCwd : "";
   const settingsCwd = currentCwd;
+  const selectedSessionId = selectedSession?.id ?? null;
   const workbenchCwd = workbenchLauncherCwd ?? settingsCwd;
   const openSettings = useCallback((tab: SettingsTab = "projects") => {
     setSettingsInitialTab(tab);
@@ -621,15 +625,15 @@ export function AppShell() {
 
   const [plotStatus, setPlotStatus] = useState<PlotKernelStatus | null>(null);
   const [plotStatusError, setPlotStatusError] = useState<string | null>(null);
-  const [plotBusy, setPlotBusy] = useState<"all" | null>(null);
-  const plotRequestKey = `${selectedSession?.id ?? ""}|${settingsCwd ?? ""}`;
+  const [plotBusy, setPlotBusy] = useState<"all" | number | null>(null);
+  const plotRequestKey = `${selectedSessionId ?? ""}|${settingsCwd ?? ""}`;
   const plotTotalBytes = plotStatus?.totalBytes ?? 0;
   const plotCurrentSessionBytes = plotStatus?.currentSessionBytes ?? 0;
 
   const loadPlotStatus = useCallback(async () => {
     const params = new URLSearchParams();
     if (settingsCwd) params.set("cwd", settingsCwd);
-    if (selectedSession?.id) params.set("sessionId", selectedSession.id);
+    if (selectedSessionId) params.set("sessionId", selectedSessionId);
     try {
       const res = await fetch(`/api/plot-kernels/status${params.toString() ? `?${params}` : ""}`);
       const data = await res.json() as PlotKernelStatus | { error?: string };
@@ -639,14 +643,14 @@ export function AppShell() {
     } catch (error) {
       setPlotStatusError(error instanceof Error ? error.message : String(error));
     }
-  }, [selectedSession?.id, settingsCwd]);
+  }, [selectedSessionId, settingsCwd]);
 
   useEffect(() => {
     let cancelled = false;
     const tick = async () => {
       await loadPlotStatus();
       if (!cancelled) {
-        timer = window.setTimeout(tick, workbenchOpen ? 3000 : 8000);
+        timer = window.setTimeout(tick, workbenchOpen || workbenchRuntimeOpen ? 3000 : 8000);
       }
     };
     let timer = window.setTimeout(tick, 0);
@@ -654,17 +658,17 @@ export function AppShell() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [loadPlotStatus, plotRequestKey, workbenchOpen]);
+  }, [loadPlotStatus, plotRequestKey, workbenchOpen, workbenchRuntimeOpen]);
 
   const handlePlotStop = useCallback(async () => {
-    if (!selectedSession?.id || plotBusy) return;
+    if (!selectedSessionId || plotBusy) return;
     setPlotBusy("all");
     setPlotStatusError(null);
     try {
       const res = await fetch("/api/plot-kernels/stop", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId: selectedSession.id }),
+        body: JSON.stringify({ sessionId: selectedSessionId }),
       });
       const data = await res.json() as { error?: string };
       if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
@@ -674,7 +678,51 @@ export function AppShell() {
     } finally {
       setPlotBusy(null);
     }
-  }, [loadPlotStatus, plotBusy, selectedSession?.id]);
+  }, [loadPlotStatus, plotBusy, selectedSessionId]);
+
+  const handlePlotKernelsRelease = useCallback(async (kernels: WorkbenchRuntimeKernel[]) => {
+    if (plotBusy || kernels.length === 0) return;
+    setPlotBusy(kernels[0].pid);
+    setPlotStatusError(null);
+    try {
+      for (const kernel of kernels) {
+        const res = await fetch("/api/plot-kernels/stop", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            pid: kernel.pid,
+            cwd: kernel.cwd,
+            sessionId: kernel.sessionId,
+            language: kernel.language,
+          }),
+        });
+        const data = await res.json() as { error?: string };
+        if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
+      }
+      window.setTimeout(() => { void loadPlotStatus(); }, 600);
+    } catch (error) {
+      setPlotStatusError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPlotBusy(null);
+    }
+  }, [loadPlotStatus, plotBusy]);
+
+  const handleWorkbenchRuntimeButtonClick = useCallback(() => {
+    setWorkbenchRuntimeOpen((open) => !open);
+    void loadPlotStatus();
+  }, [loadPlotStatus]);
+
+  const handleOpenStatusFromWorkbenchRuntime = useCallback(() => {
+    setWorkbenchRuntimeOpen(false);
+    openToolsTab();
+  }, [openToolsTab]);
+
+  const handleOpenRuntimeSettings = useCallback(() => {
+    setWorkbenchRuntimeOpen(false);
+    setWorkbenchOpen(false);
+    setWorkbenchLauncherCwd(null);
+    openSettings("workbench-runtime");
+  }, [openSettings]);
 
   const handleLaunchWorkbench = useCallback(async (input: {
     kernel: PlotKernelLanguage;
@@ -997,16 +1045,15 @@ export function AppShell() {
               <button
                 type="button"
                 className="topbar-plot-button"
-                onClick={() => {
-                  openToolsTab();
-                }}
+                ref={workbenchRuntimeButtonRef}
+                onClick={handleWorkbenchRuntimeButtonClick}
                 title={plotTotalBytes > 0 ? `Open Workbench runtime · ${formatPlotBytes(plotTotalBytes)}${plotCurrentSessionBytes > 0 ? ` (this session: ${formatPlotBytes(plotCurrentSessionBytes)})` : ""}` : "Open Workbench runtime status"}
                 aria-label={plotTotalBytes > 0 ? `Open Workbench runtime · ${formatPlotBytes(plotTotalBytes)}${plotCurrentSessionBytes > 0 ? ` (this session: ${formatPlotBytes(plotCurrentSessionBytes)})` : ""}` : "Open Workbench runtime status"}
                 style={{
                   display: "flex", alignItems: "center", gap: 6,
                   height: 28, padding: "0 9px",
-                  background: workbenchOpen ? "var(--bg-selected)" : (plotTotalBytes > 0 || toolPresetIsWorkbench) ? "rgba(37,99,235,0.08)" : "var(--bg-panel)",
-                  border: `1px solid ${workbenchOpen || plotTotalBytes > 0 || toolPresetIsWorkbench ? "rgba(37,99,235,0.45)" : "var(--border)"}`,
+                  background: workbenchRuntimeOpen ? "var(--bg-selected)" : (plotTotalBytes > 0 || toolPresetIsWorkbench) ? "rgba(37,99,235,0.08)" : "var(--bg-panel)",
+                  border: `1px solid ${workbenchRuntimeOpen || plotTotalBytes > 0 || toolPresetIsWorkbench ? "rgba(37,99,235,0.45)" : "var(--border)"}`,
                   borderRadius: 7,
                   cursor: "pointer",
                   color: (plotTotalBytes > 0 || toolPresetIsWorkbench) ? "var(--accent)" : "var(--text-muted)",
@@ -1018,7 +1065,7 @@ export function AppShell() {
                 onMouseEnter={(e) => { e.currentTarget.style.color = (plotTotalBytes > 0 || toolPresetIsWorkbench) ? "var(--accent)" : "var(--text)"; e.currentTarget.style.background = "var(--bg-hover)"; }}
                 onMouseLeave={(e) => {
                   e.currentTarget.style.color = (plotTotalBytes > 0 || toolPresetIsWorkbench) ? "var(--accent)" : "var(--text-muted)";
-                  e.currentTarget.style.background = workbenchOpen ? "var(--bg-selected)" : (plotTotalBytes > 0 || toolPresetIsWorkbench) ? "rgba(37,99,235,0.08)" : "var(--bg-panel)";
+                  e.currentTarget.style.background = workbenchRuntimeOpen ? "var(--bg-selected)" : (plotTotalBytes > 0 || toolPresetIsWorkbench) ? "rgba(37,99,235,0.08)" : "var(--bg-panel)";
                 }}
               >
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
@@ -1065,16 +1112,15 @@ export function AppShell() {
             <button
               type="button"
               className="topbar-plot-button"
-              onClick={() => {
-                openToolsTab();
-              }}
+              ref={workbenchRuntimeButtonRef}
+              onClick={handleWorkbenchRuntimeButtonClick}
               title={plotTotalBytes > 0 ? `Open Workbench runtime · ${formatPlotBytes(plotTotalBytes)}${plotCurrentSessionBytes > 0 ? ` (this session: ${formatPlotBytes(plotCurrentSessionBytes)})` : ""}` : "Open Workbench runtime status"}
               aria-label={plotTotalBytes > 0 ? `Open Workbench runtime · ${formatPlotBytes(plotTotalBytes)}${plotCurrentSessionBytes > 0 ? ` (this session: ${formatPlotBytes(plotCurrentSessionBytes)})` : ""}` : "Open Workbench runtime status"}
               style={{
                 display: "flex", alignItems: "center", gap: 4,
                 height: 28, padding: "0 7px", flexShrink: 0,
-                background: workbenchOpen ? "var(--bg-selected)" : (plotTotalBytes > 0 || toolPresetIsWorkbench) ? "rgba(37,99,235,0.08)" : "var(--bg-panel)",
-                border: `1px solid ${workbenchOpen || plotTotalBytes > 0 || toolPresetIsWorkbench ? "rgba(37,99,235,0.45)" : "var(--border)"}`,
+                background: workbenchRuntimeOpen ? "var(--bg-selected)" : (plotTotalBytes > 0 || toolPresetIsWorkbench) ? "rgba(37,99,235,0.08)" : "var(--bg-panel)",
+                border: `1px solid ${workbenchRuntimeOpen || plotTotalBytes > 0 || toolPresetIsWorkbench ? "rgba(37,99,235,0.45)" : "var(--border)"}`,
                 borderRadius: 7,
                 cursor: "pointer",
                 color: (plotTotalBytes > 0 || toolPresetIsWorkbench) ? "var(--accent)" : "var(--text-muted)",
@@ -1446,6 +1492,21 @@ export function AppShell() {
         </div>
       </div>
     </div>
+    <WorkbenchRuntimePopover
+      open={workbenchRuntimeOpen}
+      anchorRef={workbenchRuntimeButtonRef}
+      status={plotStatus}
+      error={plotStatusError}
+      currentSessionId={selectedSessionId}
+      currentCwd={settingsCwd}
+      idleTimeoutLabel={formatIdleTimeout(settings.plotIdleTimeoutMs)}
+      busyPid={typeof plotBusy === "number" ? plotBusy : null}
+      onClose={() => setWorkbenchRuntimeOpen(false)}
+      onRefresh={() => { void loadPlotStatus(); }}
+      onReleaseKernels={(kernels) => { void handlePlotKernelsRelease(kernels); }}
+      onOpenSettings={handleOpenRuntimeSettings}
+      onOpenStatus={handleOpenStatusFromWorkbenchRuntime}
+    />
     {settingsOpen && (
       <SettingsDialog
         cwd={settingsCwd}
@@ -1474,7 +1535,7 @@ export function AppShell() {
         onClose={closeWorkbenchLauncher}
         onLaunch={(input) => handleLaunchWorkbench(input)}
         onReleaseCurrentRuntime={selectedSession?.id && selectedSession.cwd === workbenchCwd ? (() => { void handlePlotStop(); }) : undefined}
-        onOpenSettings={() => openSettings("workbench-runtime")}
+        onOpenSettings={handleOpenRuntimeSettings}
       />
     )}
     <InteractiveAppModal

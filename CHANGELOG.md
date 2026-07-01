@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.89 - 2026-07-01
+
+### Added
+
+- **Workbench runtime popover**: top-bar Workbench memory now opens a focused runtime popover instead of jumping to Status, grouping warm R/Python kernels by Workbench session with memory, pid, project, idle time, and per-session release actions.
+- **Safer runtime release**: `/api/plot-kernels/stop` can release a detected Workbench kernel by pid after re-validating it as a plot kernel process.
+
+### Changed
+
+- **Workbench kernel attribution**: runtime status now scans detected kernel process cwd values for recent owner manifests, improving cross-project session attribution.
+
 ## 0.8.88 - 2026-07-01
 
 ### Added

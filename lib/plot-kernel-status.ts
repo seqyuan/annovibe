@@ -168,33 +168,40 @@ function latestOwnerActivity(kernels: PlotKernelProcess[], owners: RunOwnerInfo[
 }
 
 export async function getPlotKernelStatus(input: { cwd?: string | null; sessionId?: string | null } = {}): Promise<PlotKernelStatus> {
-  const [rows, owners] = await Promise.all([
-    readProcessTable(),
-    scanRecentRunOwners(input.cwd ?? null),
-  ]);
-
-  const detected = await Promise.all(rows.flatMap((row) => {
+  const rows = await readProcessTable();
+  const candidates = await Promise.all(rows.flatMap((row) => {
     const language = detectWarmKernelLanguage(row.command);
     if (!language) return [];
-    return [getProcessCwd(row.pid).then((processCwd): PlotKernelProcess | null => {
-      const cwd = processCwd ? resolve(processCwd) : input.cwd ? resolve(input.cwd) : null;
-      const matchingOwners = cwd
-        ? owners.filter((owner) => resolve(owner.cwd) === cwd)
-        : owners;
-      if (language === "r" && !matchingOwners.some((owner) => owner.language === "r")) return null;
-      return {
-        pid: row.pid,
-        ppid: row.ppid,
-        rssBytes: row.rssBytes,
-        language,
-        command: row.command,
-        cwd,
-        sessionId: inferSessionId({ cwd, language, sessionId: input.sessionId ?? null, owners: matchingOwners }),
-        lastActivity: null,
-        source: "process",
-      };
-    })];
+    return [getProcessCwd(row.pid).then((processCwd) => ({
+      row,
+      language,
+      cwd: processCwd ? resolve(processCwd) : input.cwd ? resolve(input.cwd) : null,
+    }))];
   }));
+
+  const ownerCwds = [...new Set([
+    ...(input.cwd ? [resolve(input.cwd)] : []),
+    ...candidates.map((candidate) => candidate.cwd).filter((cwd): cwd is string => !!cwd),
+  ])];
+  const owners = (await Promise.all(ownerCwds.map((cwd) => scanRecentRunOwners(cwd)))).flat();
+
+  const detected = candidates.map((candidate): PlotKernelProcess | null => {
+    const matchingOwners = candidate.cwd
+      ? owners.filter((owner) => resolve(owner.cwd) === candidate.cwd)
+      : owners;
+    if (candidate.language === "r" && !matchingOwners.some((owner) => owner.language === "r")) return null;
+    return {
+      pid: candidate.row.pid,
+      ppid: candidate.row.ppid,
+      rssBytes: candidate.row.rssBytes,
+      language: candidate.language,
+      command: candidate.row.command,
+      cwd: candidate.cwd,
+      sessionId: inferSessionId({ cwd: candidate.cwd, language: candidate.language, sessionId: input.sessionId ?? null, owners: matchingOwners }),
+      lastActivity: null,
+      source: "process",
+    };
+  });
   const kernels = latestOwnerActivity(
     detected.filter((kernel): kernel is PlotKernelProcess => kernel !== null),
     owners,
@@ -244,6 +251,35 @@ export async function stopPlotKernel(input: { sessionId: string; language?: Plot
     throw new Error("No matching plot kernel process was detected for this chat");
   }
   await stopPlotKernelProcesses(kernels);
+}
+
+export async function stopPlotKernelByPid(input: {
+  pid: number;
+  cwd?: string | null;
+  sessionId?: string | null;
+  language?: PlotKernelLanguage;
+}): Promise<void> {
+  if (!Number.isInteger(input.pid) || input.pid <= 0) {
+    throw new Error("Invalid plot kernel pid");
+  }
+
+  const status = await getPlotKernelStatus({ cwd: input.cwd ?? null, sessionId: input.sessionId ?? null });
+  const kernel = status.kernels.find((item) => {
+    if (item.pid !== input.pid) return false;
+    if (input.language && item.language !== input.language) return false;
+    if (input.cwd && item.cwd && resolve(item.cwd) !== resolve(input.cwd)) return false;
+    if (input.sessionId && item.sessionId && item.sessionId !== input.sessionId) return false;
+    return true;
+  });
+
+  if (!kernel) {
+    throw new Error("No matching plot kernel process was detected for this pid");
+  }
+
+  const stopped = await stopPlotKernelProcesses([kernel]);
+  if (stopped === 0) {
+    throw new Error("No matching plot kernel process was stopped");
+  }
 }
 
 export async function stopPlotKernelProcesses(kernels: PlotKernelProcess[]): Promise<number> {
