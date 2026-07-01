@@ -158,6 +158,12 @@ Reused behaviors:
 
 This preserves one lifecycle system.
 
+## Artifact Provenance and Review
+
+Workbench artifacts are derived from the session JSONL and linked back to the `kernel_plot_run` or `kernel_plot_render` call that produced them. The right-panel Workbench tab presents this derived state as Runs, Artifacts, Notes, and Review views.
+
+The first reviewer pass is deterministic. It checks whether generated files still exist and whether artifacts came from failed or unknown-status cells. It is a traceability aid, not a scientific correctness validator.
+
 ## UI Migration Rules
 
 ### Replace

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.88 - 2026-07-01
+
+### Added
+
+- **Artifact provenance**: derived every Workbench artifact from session JSONL with full cell/tool-call/code/runtime/status provenance; added deterministic artifact ID based on SHA-1(session|toolCallId|path).
+- **Artifacts/Notes/Review views**: replaced the old Gallery toggle in WorkbenchTab with a four-view segmented control (Runs, Artifacts, Notes, Review). Artifacts view shows thumbnails with Open/Ask/Edit actions; Notes view shows deterministic per-cell research log with Copy action; Review view lists traceability issues.
+- **Artifact-level Ask/Edit**: prompts builders (`buildAskAboutArtifactPrompt`, `buildEditArtifactPrompt`) include artifact path, cell index, status, code, and stdout/stderr excerpts; wired into WorkbenchTab card buttons and image FileViewer toolbar.
+- **Deterministic Reviewer MVP**: checks artifact file existence, failed/unknown producing-cell status; exposed via `/api/sessions/:id/workbench-review` endpoint and inline in kernel-state response.
+- **Artifact lookup endpoint**: `/api/sessions/:id/workbench-artifact?path=...` returns an artifact record with filtered review issues by path.
+
 ## 0.8.87 - 2026-07-01
 
 ### Added

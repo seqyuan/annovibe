@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { resolveSessionPath } from "@/lib/session-reader";
 import { parseWorkbenchKernelState } from "@/lib/workbench-kernel-state";
+import { buildWorkbenchArtifactRecords } from "@/lib/workbench-artifacts";
+import { buildWorkbenchNotes } from "@/lib/workbench-notes";
+import { buildWorkbenchReview } from "@/lib/workbench-review";
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -13,7 +16,10 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     const state = parseWorkbenchKernelState(sessionPath);
     if (!state) return NextResponse.json({ error: "no kernel state found" }, { status: 404 });
 
-    return NextResponse.json(state);
+    const artifacts = buildWorkbenchArtifactRecords(id, state.cells);
+    const notes = buildWorkbenchNotes(state.cells, artifacts);
+    const review = buildWorkbenchReview(state, artifacts);
+    return NextResponse.json({ ...state, artifacts, notes, review });
   } catch (error) {
     return NextResponse.json({ error: String(error) }, { status: 500 });
   }

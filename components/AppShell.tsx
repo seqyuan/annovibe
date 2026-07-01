@@ -22,6 +22,8 @@ import { useResizable } from "@/hooks/useResizable";
 import type { SessionInfo, SessionTreeNode } from "@/lib/types";
 import type { ExternalAppType, SerializedExternalApp } from "@/lib/external-app-types";
 import { getToolNamesForPreset } from "@/lib/tool-presets";
+import { buildAskAboutArtifactPrompt, buildEditArtifactPrompt } from "@/lib/workbench-prompts";
+import type { WorkbenchArtifactRecord } from "@/lib/workbench-artifacts";
 import type { ChatInputHandle } from "./ChatInput";
 
 interface AppSettings {
@@ -1419,12 +1421,22 @@ export function AppShell() {
                 const snippet = code.length > 400 ? code.slice(0, 400) + "..." : code;
                 chatInputRef?.current?.insertText(`Explain the code in workbench cell #${cellIndex}:\n\`\`\`\n${snippet}\n\`\`\`\n`);
               }}
+              onAskAboutArtifact={(artifact: WorkbenchArtifactRecord) => {
+                chatInputRef?.current?.insertText(buildAskAboutArtifactPrompt(artifact));
+              }}
+              onEditArtifact={(artifact: WorkbenchArtifactRecord) => {
+                chatInputRef?.current?.insertText(buildEditArtifactPrompt(artifact));
+              }}
+              onOpenArtifact={(filePath) => {
+                const fileName = filePath.split(/[\\/]/).pop() || filePath;
+                handleOpenFile(filePath, fileName);
+              }}
             />
           ) : activeFileTab?.filePath ? (
             activeFileTab.filePath.startsWith("__") ? (
               <GlobalFileEditor filePath={activeFileTab.filePath} />
             ) : (
-              <FileViewerErrorBoundary filePath={activeFileTab.filePath}><FileViewer filePath={activeFileTab.filePath} cwd={activeCwd ?? undefined} onOpenFile={handleOpenFile} scrollToLine={pendingScrollLine} /></FileViewerErrorBoundary>
+              <FileViewerErrorBoundary filePath={activeFileTab.filePath}><FileViewer filePath={activeFileTab.filePath} cwd={activeCwd ?? undefined} onOpenFile={handleOpenFile} scrollToLine={pendingScrollLine} workbenchSessionId={selectedSession?.sessionKind === "workbench" ? selectedSession.id : null} onAskAboutArtifact={(artifact) => chatInputRef?.current?.insertText(buildAskAboutArtifactPrompt(artifact))} onEditArtifact={(artifact) => chatInputRef?.current?.insertText(buildEditArtifactPrompt(artifact))} /></FileViewerErrorBoundary>
             )
           ) : (
             <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-dim)", fontSize: 12 }}>

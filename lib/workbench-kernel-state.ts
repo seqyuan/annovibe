@@ -1,4 +1,7 @@
 import { readFileSync } from "fs";
+import type { WorkbenchArtifactRecord } from "./workbench-artifacts";
+import type { WorkbenchNote } from "./workbench-notes";
+import type { WorkbenchReview } from "./workbench-review";
 
 // ============================================================================
 // Types
@@ -36,6 +39,9 @@ export interface WorkbenchKernelState {
   loadedObjects: LoadedObject[];
   recentRuns: { index: number; title: string; status: string }[];
   cells: WorkbenchCell[];
+  artifacts?: WorkbenchArtifactRecord[];
+  notes?: WorkbenchNote[];
+  review?: WorkbenchReview;
 }
 
 export interface WorkbenchLiveObject {
@@ -216,6 +222,7 @@ export function parseWorkbenchKernelState(sessionJsonlPath: string): WorkbenchKe
         }
 
         const code = typeof input["code"] === "string" ? input["code"] : "";
+        const createdAt = typeof entry["timestamp"] === "string" ? entry["timestamp"] : undefined;
         const cellLang = (typeof input["language"] === "string" ? input["language"] : null) as "python" | "r" | null;
         const cellRuntime = typeof input["runtime"] === "string" ? input["runtime"] as "kernel-lite" | "worker" : undefined;
         const cellKernelId = typeof input["kernelId"] === "string" ? input["kernelId"] : undefined;
@@ -248,6 +255,7 @@ export function parseWorkbenchKernelState(sessionJsonlPath: string): WorkbenchKe
           stdoutPreview: "",
           stderrPreview: "",
           artifacts: [],
+          createdAt,
         };
 
         cells.push(cell);
