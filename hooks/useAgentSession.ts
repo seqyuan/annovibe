@@ -302,18 +302,30 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const d = await res.json() as SessionData & { agentState?: { running: boolean; state?: { isStreaming?: boolean; isCompacting?: boolean; contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null; systemPrompt?: string; thinkingLevel?: string; planMode?: PlanModeSnapshot } } };
       setData(d);
       setActiveLeafId(d.leafId);
-      setMessages(d.context.messages);
-      setEntryIds(d.context.entryIds ?? []);
-      // Merge dynamically-tracked state with file state.
-      // Preserve optimistic user messages that haven't been persisted yet.
-      const fileKeys = new Set(d.context.messages.map(getMessageKey).filter((key): key is string => !!key));
-      const pendingKeys = new Set(pendingOptimisticUserMessagesRef.current.keys());
-      for (const key of pendingKeys) {
-        if (fileKeys.has(key)) {
+      const fileMessages = d.context.messages;
+      const fileMessageKeys = new Set(fileMessages.map(getMessageKey).filter((key): key is string => !!key));
+      const fileUserKeys = new Set(fileMessages.map(getUserMessageKey).filter((key): key is string => !!key));
+      for (const key of Array.from(pendingOptimisticUserMessagesRef.current.keys())) {
+        if (fileUserKeys.has(key)) {
           pendingOptimisticUserMessagesRef.current.delete(key);
         }
       }
-      completedMessageKeysRef.current = fileKeys;
+      setMessages((prev) => {
+        const optimisticToKeep: AgentMessage[] = [];
+        const keptCounts = new Map<string, number>();
+        for (const msg of prev) {
+          const key = getUserMessageKey(msg);
+          if (!key || !pendingOptimisticUserMessagesRef.current.has(key) || fileUserKeys.has(key)) continue;
+          const maxCount = pendingOptimisticUserMessagesRef.current.get(key) ?? 0;
+          const keptCount = keptCounts.get(key) ?? 0;
+          if (keptCount >= maxCount) continue;
+          optimisticToKeep.push(msg);
+          keptCounts.set(key, keptCount + 1);
+        }
+        return optimisticToKeep.length > 0 ? [...fileMessages, ...optimisticToKeep] : fileMessages;
+      });
+      setEntryIds(d.context.entryIds ?? []);
+      completedMessageKeysRef.current = fileMessageKeys;
       setCurrentModelOverride(null);
       setError(null);
       // If no live agent state, fall back to thinking level from session file
