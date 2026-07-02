@@ -163,11 +163,16 @@ function streamInstall(req: Request, args: string[], cwd: string | undefined): R
       }, SKILLS_INSTALL_TIMEOUT_MS);
 
       req.signal.addEventListener("abort", abort);
-      child = spawnNpx(args, {
-        cwd,
-        env: { ...process.env, FORCE_COLOR: "0" },
-        detached: process.platform !== "win32",
-      });
+      try {
+        child = spawnNpx(args, {
+          cwd,
+          env: { ...process.env, FORCE_COLOR: "0" },
+          detached: process.platform !== "win32",
+        });
+      } catch (error) {
+        fail(error instanceof Error ? error.message : String(error));
+        return;
+      }
 
       send({ type: "progress", stage: "Starting installer", line: "Starting installer" });
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.91 - 2026-07-02
+
+### Fixed
+
+- **Skill installation cwd handling**: run `npx skills add` from a verified working directory and fall back to a stable agent/home/tmp directory when the server cwd is unavailable, preventing npm `uv_cwd` ENOENT crashes during skill installs.
+- **Project skill install errors**: validate project install directories before spawning the installer and return a readable error when the selected cwd no longer exists or is inaccessible.
+
 ## 0.8.90 - 2026-07-02
 
 ### Fixed

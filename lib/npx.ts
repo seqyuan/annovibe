@@ -1,8 +1,9 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "child_process";
 import { promisify } from "util";
-import { existsSync } from "fs";
+import { existsSync, statSync } from "fs";
 import { dirname, join } from "path";
 import { execPath } from "process";
+import { homedir, tmpdir } from "os";
 
 const execFileAsync = promisify(execFile);
 
@@ -52,6 +53,46 @@ export interface RunNpxResult {
   stderr: string;
 }
 
+function isExistingDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function getFallbackCwd(): string {
+  const candidates = [
+    process.env.PI_CODING_AGENT_DIR,
+    homedir(),
+    tmpdir(),
+  ].filter((path): path is string => Boolean(path));
+  for (const candidate of candidates) {
+    if (isExistingDirectory(candidate)) return candidate;
+  }
+  return "/";
+}
+
+function resolveNpxCwd(cwd?: string): string {
+  if (cwd) {
+    if (!isExistingDirectory(cwd)) {
+      throw new Error(`Working directory does not exist or is not accessible: ${cwd}`);
+    }
+    return cwd;
+  }
+
+  try {
+    const current = process.cwd();
+    if (isExistingDirectory(current)) return current;
+  } catch {
+    // The server may have been started from a directory that was later deleted
+    // or unmounted. npm/npx calls process.cwd() during config initialization and
+    // otherwise fails with a low-level `uv_cwd` ENOENT stack trace.
+  }
+
+  return getFallbackCwd();
+}
+
 function getNpxCommand(args: string[]): { command: string; commandArgs: string[] } {
   const npxCli = findNpxCli();
   return npxCli
@@ -67,7 +108,7 @@ export async function runNpx(args: string[], opts: RunNpxOptions = {}): Promise<
   const { command, commandArgs } = getNpxCommand(args);
   return execFileAsync(command, commandArgs, {
     timeout: opts.timeout,
-    cwd: opts.cwd,
+    cwd: resolveNpxCwd(opts.cwd),
     env: opts.env,
     maxBuffer: opts.maxBuffer ?? 10 * 1024 * 1024,
   });
@@ -76,7 +117,7 @@ export async function runNpx(args: string[], opts: RunNpxOptions = {}): Promise<
 export function spawnNpx(args: string[], opts: SpawnNpxOptions = {}): ChildProcessWithoutNullStreams {
   const { command, commandArgs } = getNpxCommand(args);
   const child = spawn(command, commandArgs, {
-    cwd: opts.cwd,
+    cwd: resolveNpxCwd(opts.cwd),
     env: opts.env,
     detached: opts.detached,
     stdio: ["pipe", "pipe", "pipe"],
