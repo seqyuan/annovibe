@@ -90,6 +90,38 @@ function isSuccessfulInstall(output: string): boolean {
   return /Installation complete|Installed \d+ skill/.test(output);
 }
 
+function formatInstallFailure(output: string, fallback: string): string {
+  const tail = tailOutput(output);
+  const lower = output.toLowerCase();
+  const isQuotaError =
+    /unknown system error -122/i.test(output) ||
+    /\berrno\s+-122\b/i.test(output) ||
+    /\bedquot\b/i.test(output);
+  const isNpmCacheError =
+    /_cacache|_npx|npm cache|tar_entry_error/i.test(output) ||
+    (/eexist/i.test(output) && /file exists/i.test(output));
+
+  if (isQuotaError) {
+    return [
+      "Skill installer failed while npm was unpacking the `skills` CLI because the system reported EDQUOT (disk quota exceeded).",
+      "Free space/quota in the user's home directory, or move npm's cache to a writable location with enough quota, then retry.",
+      "Useful checks: `quota -s`, `df -h ~`, `du -sh ~/.npm`.",
+      "Useful cleanup: `npm cache verify`, then `rm -rf ~/.npm/_npx ~/.npm/_cacache/tmp` if stale temp files remain.",
+      tail,
+    ].filter(Boolean).join("\n");
+  }
+
+  if (isNpmCacheError && lower.includes("file exists")) {
+    return [
+      "Skill installer failed while npm was unpacking the `skills` CLI, likely because the local npm cache is corrupted or was left in a partial state.",
+      "Run `npm cache verify` and remove stale npx temp directories with `rm -rf ~/.npm/_npx ~/.npm/_cacache/tmp`, then retry.",
+      tail,
+    ].filter(Boolean).join("\n");
+  }
+
+  return tail || fallback;
+}
+
 function killProcessTree(child: ReturnType<typeof spawnNpx>) {
   if (child.exitCode !== null || child.signalCode !== null) return;
   try {
@@ -200,7 +232,7 @@ function streamInstall(req: Request, args: string[], cwd: string | undefined): R
           return;
         }
         const suffix = code !== null ? `exit code ${code}` : `signal ${signal ?? "unknown"}`;
-        fail(`${tailOutput(clean) || "Install failed"}\nInstaller exited with ${suffix}.`);
+        fail(`${formatInstallFailure(clean, "Install failed")}\nInstaller exited with ${suffix}.`);
       });
     },
     cancel() {
@@ -239,7 +271,7 @@ export async function POST(req: Request) {
     const output = cleanOutput(stdout + stderr);
     const success = isSuccessfulInstall(output);
     if (!success) {
-      return NextResponse.json({ error: tailOutput(output) || "Install failed", output }, { status: 500 });
+      return NextResponse.json({ error: formatInstallFailure(output, "Install failed"), output }, { status: 500 });
     }
     return NextResponse.json({ success: true, output });
   } catch (e: unknown) {
@@ -248,7 +280,7 @@ export async function POST(req: Request) {
     const timedOut = err.killed || err.signal === "SIGTERM" || /timed out|timeout/i.test(err.message ?? "");
     const message = timedOut
       ? `Skill installation timed out after ${Math.round(SKILLS_INSTALL_TIMEOUT_MS / 60000)} minutes while cloning or installing. Last output:\n${tailOutput(output)}`
-      : tailOutput(output) || (err.message ?? String(e));
+      : formatInstallFailure(output, err.message ?? String(e));
     return NextResponse.json({ error: message, output }, { status: 500 });
   }
 }

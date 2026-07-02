@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.92 - 2026-07-02
+
+### Fixed
+
+- **Chat reply streaming**: wait for the SSE event stream to confirm connection before sending prompts, preventing turns from running in the background without live UI updates.
+- **User message duplication**: align chat message handling with pi-web by treating session files as the source of truth and ignoring user messages from SSE completion events.
+- **Skill install diagnostics**: surface npm cache and disk quota failures as actionable install errors instead of raw tar extraction messages.
+
 ## 0.8.91 - 2026-07-02
 
 ### Fixed

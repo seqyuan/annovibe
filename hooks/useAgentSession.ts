@@ -74,52 +74,6 @@ function streamReducer(state: StreamingState, action: StreamAction): StreamingSt
   }
 }
 
-function normalizeUserContentForKey(content: unknown): string {
-  if (typeof content === "string") return `text:${content}`;
-  if (!Array.isArray(content)) {
-    try {
-      return `other:${JSON.stringify(content)}`;
-    } catch {
-      return "other:";
-    }
-  }
-
-  const normalized = content.map((block) => {
-    if (!block || typeof block !== "object") return block;
-    const record = block as Record<string, unknown>;
-    if (record.type === "text") return { type: "text", text: record.text };
-    if (record.type === "image") {
-      const source = record.source && typeof record.source === "object" ? record.source as Record<string, unknown> : {};
-      return {
-        type: "image",
-        mimeType: source.media_type ?? record.mimeType,
-        data: source.data ?? record.data,
-        url: source.url,
-      };
-    }
-    return record;
-  });
-
-  try {
-    return `blocks:${JSON.stringify(normalized)}`;
-  } catch {
-    return "blocks:";
-  }
-}
-
-function getUserMessageKey(message: Partial<AgentMessage>): string | null {
-  if (message.role !== "user") return null;
-  return normalizeUserContentForKey((message as { content?: unknown }).content);
-}
-
-function getMessageKey(message: Partial<AgentMessage>): string | null {
-  if (!message.role) return null;
-  try {
-    return `${message.role}:${JSON.stringify(message)}`;
-  } catch {
-    return null;
-  }
-}
 
 interface AgentEvent {
   type: string;
@@ -220,8 +174,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const pendingScrollToUserRef = useRef(false);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-  const pendingOptimisticUserMessagesRef = useRef<Map<string, number>>(new Map());
-  const completedMessageKeysRef = useRef<Set<string>>(new Set());
+
 
   const setNewSessionModel = opts.setNewSessionModel ?? setNewSessionModelState;
   const setToolPresetState = opts.setToolPreset ?? setToolPreset;
@@ -244,24 +197,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       return `${header}\n[Text extraction unavailable: ${doc.extractionError ?? "unsupported file type"}]`;
     }).join("\n\n---\n\n");
-  }, []);
-
-  const markOptimisticUserMessage = useCallback((message: AgentMessage) => {
-    const key = getUserMessageKey(message);
-    if (!key) return;
-    const pending = pendingOptimisticUserMessagesRef.current;
-    pending.set(key, (pending.get(key) ?? 0) + 1);
-  }, []);
-
-  const consumeOptimisticUserMessage = useCallback((message: Partial<AgentMessage>) => {
-    const key = getUserMessageKey(message);
-    if (!key) return false;
-    const pending = pendingOptimisticUserMessagesRef.current;
-    const count = pending.get(key) ?? 0;
-    if (count <= 0) return false;
-    if (count === 1) pending.delete(key);
-    else pending.set(key, count - 1);
-    return true;
   }, []);
 
   const sessionStats = (() => {
@@ -302,30 +237,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const d = await res.json() as SessionData & { agentState?: { running: boolean; state?: { isStreaming?: boolean; isCompacting?: boolean; contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null; systemPrompt?: string; thinkingLevel?: string; planMode?: PlanModeSnapshot } } };
       setData(d);
       setActiveLeafId(d.leafId);
-      const fileMessages = d.context.messages;
-      const fileMessageKeys = new Set(fileMessages.map(getMessageKey).filter((key): key is string => !!key));
-      const fileUserKeys = new Set(fileMessages.map(getUserMessageKey).filter((key): key is string => !!key));
-      for (const key of Array.from(pendingOptimisticUserMessagesRef.current.keys())) {
-        if (fileUserKeys.has(key)) {
-          pendingOptimisticUserMessagesRef.current.delete(key);
-        }
-      }
-      setMessages((prev) => {
-        const optimisticToKeep: AgentMessage[] = [];
-        const keptCounts = new Map<string, number>();
-        for (const msg of prev) {
-          const key = getUserMessageKey(msg);
-          if (!key || !pendingOptimisticUserMessagesRef.current.has(key) || fileUserKeys.has(key)) continue;
-          const maxCount = pendingOptimisticUserMessagesRef.current.get(key) ?? 0;
-          const keptCount = keptCounts.get(key) ?? 0;
-          if (keptCount >= maxCount) continue;
-          optimisticToKeep.push(msg);
-          keptCounts.set(key, keptCount + 1);
-        }
-        return optimisticToKeep.length > 0 ? [...fileMessages, ...optimisticToKeep] : fileMessages;
-      });
+      setMessages(d.context.messages);
       setEntryIds(d.context.entryIds ?? []);
-      completedMessageKeysRef.current = fileMessageKeys;
       setCurrentModelOverride(null);
       setError(null);
       // If no live agent state, fall back to thinking level from session file
@@ -352,7 +265,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const d = await res.json() as { context: { messages: AgentMessage[]; entryIds: string[] } };
       setMessages(d.context.messages);
       setEntryIds(d.context.entryIds ?? []);
-      pendingOptimisticUserMessagesRef.current.clear();
     } catch (e) {
       console.error("Failed to load context:", e);
     }
@@ -370,39 +282,64 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, [setMemoryToolsState, setToolPresetState]);
 
-  const connectEvents = useCallback((sid: string, options: { replay?: boolean } = {}) => {
-    // Close previous reader
+  const connectEvents = useCallback((sid: string, options: { replay?: boolean; requireConnected?: boolean; timeoutMs?: number } = {}): Promise<void> => {
     sseReaderRef.current?.close();
     sseReaderRef.current = null;
 
     const url = `/api/agent/${encodeURIComponent(sid)}/events${options.replay ? "?replay=1" : ""}`;
-
-    // Mark stream active in global session manager
     ensureStreamActive(sid);
 
-    const reader = createSSEReader({
-      url,
-      onEvent: (dataStr) => {
-        try {
-          const event = JSON.parse(dataStr) as AgentEvent;
-          handleAgentEventRef.current?.(event);
-        } catch {
-          // ignore
+    return new Promise<void>((resolve, reject) => {
+      let settled = false;
+      let reader: SSEReaderHandle | null = null;
+      const settle = (error?: Error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        if (error) {
+          reader?.close();
+          if (sseReaderRef.current === reader) sseReaderRef.current = null;
+          reject(error);
+          return;
         }
-      },
-      onStateChange: (state) => {
-        // Sync connection state to idle watchdog
-        setStreamConnectionState(sid, state);
-      },
-      reconnectBaseMs: 1000,
-      reconnectMaxMs: 30_000,
-    });
+        resolve();
+      };
+      const timeout = setTimeout(() => {
+        if (options.requireConnected) {
+          settle(new Error("Timed out waiting for event stream connection"));
+        } else {
+          settle();
+        }
+      }, options.timeoutMs ?? 10_000);
 
-    sseReaderRef.current = reader;
-    reader.connect();
+      reader = createSSEReader({
+        url,
+        onEvent: (dataStr) => {
+          try {
+            const event = JSON.parse(dataStr) as AgentEvent;
+            if (event.type === "connected") settle();
+            handleAgentEventRef.current?.(event);
+          } catch {
+            // ignore
+          }
+        },
+        onStateChange: (state) => {
+          setStreamConnectionState(sid, state);
+          if (options.requireConnected && state === "error") {
+            settle(new Error("Failed to connect event stream"));
+          }
+        },
+        reconnectBaseMs: 1000,
+        reconnectMaxMs: 30_000,
+      });
+
+      sseReaderRef.current = reader;
+      reader.connect();
+    });
   }, []);
 
-  const reconcileAgentState = useCallback(async (sid: string, _reason = "manual") => {
+  const reconcileAgentState = useCallback(async (sid: string, reason = "manual") => {
+    void reason;
     if (!sid || sessionIdRef.current !== sid) return;
     try {
       const res = await fetch(`/api/agent/${encodeURIComponent(sid)}`);
@@ -457,14 +394,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, [agentRunning]);
 
   const handleAgentEvent = useCallback((event: AgentEvent) => {
-    // Feed into global stream session manager (survives React remount).
-    // Only do this when we have a valid session id — skip stale/late events.
     const sid = sessionIdRef.current;
     if (sid) applyAgentEvent(sid, event);
 
     switch (event.type) {
       case "agent_start":
         setAgentError(null);
+        agentRunningRef.current = true;
         setAgentRunning(true);
         setAgentPhase({ kind: "waiting_model" });
         dispatch({ type: "start" });
@@ -473,8 +409,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         agentRunningRef.current = false;
         sseReaderRef.current?.close();
         sseReaderRef.current = null;
-        // Keep completed snapshot in global manager for remount recovery;
-        // it will be replaced by the next agent_start or session switch.
         setAgentRunning(false);
         setAgentPhase(null);
         setRetryInfo(null);
@@ -500,25 +434,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       case "message_start":
       case "message_update": {
         const msg = event.message as Partial<AgentMessage> | undefined;
+        if (msg?.role === "user") break;
         if (msg) {
-          const normalized = normalizeToolCalls(msg as AgentMessage);
-          if (!completedMessageKeysRef.current.has(getMessageKey(normalized) ?? "")) {
-            dispatch({ type: "update", message: normalized });
-          }
+          dispatch({ type: "update", message: normalizeToolCalls(msg as AgentMessage) });
         }
         setAgentPhase(null);
         break;
       }
       case "message_end": {
         const completed = event.message as AgentMessage | undefined;
-        if (completed) {
-          const normalized = normalizeToolCalls(completed);
-          const messageKey = getMessageKey(normalized);
-          const alreadyCompleted = !!messageKey && completedMessageKeysRef.current.has(messageKey);
-          if (messageKey) completedMessageKeysRef.current.add(messageKey);
-          if (!alreadyCompleted && !(normalized.role === "user" && consumeOptimisticUserMessage(normalized))) {
-            setMessages((prev) => [...prev, normalized]);
-          }
+        if (completed && completed.role !== "user") {
+          setMessages((prev) => [...prev, normalizeToolCalls(completed)]);
         }
         dispatch({ type: "reset" });
         setAgentPhase({ kind: "waiting_model" });
@@ -569,7 +495,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         }
         break;
     }
-  }, [consumeOptimisticUserMessage, loadSession, onAgentEnd]);
+  }, [loadSession, onAgentEnd]);
   handleAgentEventRef.current = handleAgentEvent;
 
   const handleSend = useCallback(async (message: string, images?: AttachedImage[], documents?: AttachedDocument[], overrideToolNames?: string[]) => {
@@ -604,9 +530,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         : fullMessage,
       timestamp: Date.now(),
     };
-    markOptimisticUserMessage(userMsg);
     setMessages((prev) => [...prev, userMsg]);
     setAgentError(null);
+    agentRunningRef.current = true;
     setAgentRunning(true);
     setAgentPhase({ kind: "waiting_model" });
     dispatch({ type: "start" });
@@ -615,8 +541,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const currentModelInput = modelList.find(
       (m) => m.provider === currentModel?.provider && m.id === currentModel?.modelId,
     )?.input;
-    // Only send images when the model's input array is empty/undefined or explicitly includes "image".
-    // An explicit ["text"] declaration (e.g. DeepSeek) means the model does NOT support images.
     const modelSupportsImages = !currentModelInput || currentModelInput.length === 0 || currentModelInput.includes("image");
     const piImages = modelSupportsImages
       ? images?.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }))
@@ -647,13 +571,20 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         }
         const realId = result.sessionId;
         sessionIdRef.current = realId;
-        connectEvents(realId, { replay: true });
         streamErrorUnregisterRef.current?.();
         streamErrorUnregisterRef.current = registerStreamErrorCallback(realId, () => {
           if (sessionIdRef.current === realId) {
             setAgentRunning(false);
             setAgentPhase(null);
           }
+        });
+        await connectEvents(realId, { requireConnected: true });
+        await sendAgentCommand(realId, {
+          type: "prompt",
+          message: fullMessage,
+          toolNames,
+          planMode,
+          ...(piImages?.length ? { images: piImages } : {}),
         });
         onSessionCreated?.({
           id: realId,
@@ -667,7 +598,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         });
       } else if (session) {
         const toolNames = overrideToolNames ?? getPromptToolNames();
-        connectEvents(session.id);
         streamErrorUnregisterRef.current?.();
         streamErrorUnregisterRef.current = registerStreamErrorCallback(session.id, () => {
           if (sessionIdRef.current === session.id) {
@@ -675,6 +605,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             setAgentPhase(null);
           }
         });
+        await connectEvents(session.id, { requireConnected: true });
         await sendAgentCommand(session.id, {
           type: "prompt",
           message: fullMessage,
@@ -684,14 +615,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         });
       }
     } catch (e) {
-      consumeOptimisticUserMessage(userMsg);
       console.error("Failed to send message:", e);
       setAgentError(e instanceof Error ? e.message : String(e));
+      agentRunningRef.current = false;
       setAgentRunning(false);
       setAgentPhase(null);
       dispatch({ type: "end" });
     }
-  }, [isNew, newSessionCwd, newSessionModel, getPromptToolNames, thinkingLevel, session, agentRunning, connectEvents, onSessionCreated, buildDocumentAppendix, consumeOptimisticUserMessage, markOptimisticUserMessage, planMode, modelList, currentModel]);
+  }, [isNew, newSessionCwd, newSessionModel, getPromptToolNames, thinkingLevel, session, data?.info?.cwd, agentRunning, connectEvents, onSessionCreated, buildDocumentAppendix, planMode, modelList, currentModel]);
 
   const handleAbort = useCallback(async () => {
     const sid = sessionIdRef.current;
@@ -789,7 +720,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       ? (docRefs ? `${message}\n\nAttached document text:\n\n${docRefs}` : message)
       : (docRefs ? `Attached document text:\n\n${docRefs}` : "");
     const userMsg = { role: "user", content: `[steer] ${fullMessage}`, timestamp: Date.now() } as AgentMessage;
-    markOptimisticUserMessage(userMsg);
     setMessages((prev) => [...prev, userMsg]);
     const currentModelInput = modelList.find(
       (m) => m.provider === currentModel?.provider && m.id === currentModel?.modelId,
@@ -805,10 +735,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         ...(piImages?.length ? { images: piImages } : {}),
       });
     } catch (e) {
-      consumeOptimisticUserMessage(userMsg);
       console.error("Failed to steer:", e);
     }
-  }, [buildDocumentAppendix, consumeOptimisticUserMessage, markOptimisticUserMessage, modelList, currentModel]);
+  }, [buildDocumentAppendix, modelList, currentModel]);
 
   const handleFollowUp = useCallback(async (message: string, images?: AttachedImage[], documents?: AttachedDocument[]) => {
     const sid = sessionIdRef.current;
@@ -818,7 +747,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       ? (docRefs ? `${message}\n\nAttached document text:\n\n${docRefs}` : message)
       : (docRefs ? `Attached document text:\n\n${docRefs}` : "");
     const userMsg = { role: "user", content: fullMessage, timestamp: Date.now() } as AgentMessage;
-    markOptimisticUserMessage(userMsg);
     setMessages((prev) => [...prev, userMsg]);
     const currentModelInput = modelList.find(
       (m) => m.provider === currentModel?.provider && m.id === currentModel?.modelId,
@@ -834,10 +762,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         ...(piImages?.length ? { images: piImages } : {}),
       });
     } catch (e) {
-      consumeOptimisticUserMessage(userMsg);
       console.error("Failed to follow up:", e);
     }
-  }, [buildDocumentAppendix, consumeOptimisticUserMessage, markOptimisticUserMessage, modelList, currentModel]);
+  }, [buildDocumentAppendix, modelList, currentModel]);
 
   const handleAbortCompaction = useCallback(async () => {
     const sid = sessionIdRef.current;
