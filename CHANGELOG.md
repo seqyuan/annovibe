@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.90 - 2026-07-02
+
+### Fixed
+
+- **Startup robustness**: ensure the AnnoVibe agent directory exists before opening the managed IM gateway log, preventing v0.8.89 from failing to start with `ENOENT` on fresh or custom `PI_CODING_AGENT_DIR` deployments.
+
 ## 0.8.89 - 2026-07-01
 
 ### Added

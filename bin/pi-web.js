@@ -1094,6 +1094,7 @@ async function runServerProcess() {
   const gatewayScript = path.join(__dirname, "annovibe-im-gateway.js");
   let imGatewayChild = null;
   if (fs.existsSync(gatewayScript)) {
+    ensureAgentDir();
     const gwFd = fs.openSync(imGatewayLogFile, "a");
     imGatewayChild = spawn(process.execPath, [gatewayScript], {
       cwd: pkgDir,
