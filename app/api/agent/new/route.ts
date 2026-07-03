@@ -7,7 +7,8 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { setSessionMeta } from "@/lib/session-meta-store";
 
 // POST /api/agent/new  body: { cwd: string; type: string; message: string; ... }
-// Spawns a brand-new pi session and immediately sends the first command.
+// Spawns a brand-new pi session. By default it also sends the first command;
+// pass deferPrompt=true to create the session only and send the prompt later.
 // Returns { sessionId, data } where sessionId is pi's real session id.
 export async function POST(req: Request) {
   try {
@@ -22,7 +23,7 @@ export async function POST(req: Request) {
     }
 
     // Use a one-time key so startRpcSession's lock doesn't conflict with real session ids
-    const { provider, modelId, toolNames, thinkingLevel, parentSessionId, sessionName, workbenchMeta, ...promptCommand } = command as {
+    const { provider, modelId, toolNames, thinkingLevel, parentSessionId, sessionName, workbenchMeta, deferPrompt, ...promptCommand } = command as {
       provider?: string;
       modelId?: string;
       toolNames?: string[];
@@ -30,6 +31,7 @@ export async function POST(req: Request) {
       parentSessionId?: string;
       sessionName?: string;
       workbenchMeta?: { sourcePath?: string; kernel?: "r" | "python"; kernelId?: string; kernelDisplayName?: string };
+      deferPrompt?: boolean;
       [key: string]: unknown;
     };
 
@@ -80,8 +82,11 @@ export async function POST(req: Request) {
       });
     }
 
-    const result = await session.send(promptCommand);
+    if (deferPrompt === true) {
+      return NextResponse.json({ success: true, sessionId: realSessionId, data: null });
+    }
 
+    const result = await session.send(promptCommand);
     return NextResponse.json({ success: true, sessionId: realSessionId, data: result });
   } catch (error) {
     return NextResponse.json({ error: String(error) }, { status: 500 });

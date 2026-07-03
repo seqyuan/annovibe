@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.93 - 2026-07-03
+
+### Fixed
+
+- **SSE connection timeout**: added `POST /api/agent/[id]/prepare` to warm up AgentSession before connecting the event stream, avoiding 10s timeouts from `startRpcSession()` blocking the SSE route. Increased default timeout to 30s.
+- **User input disappearance**: optimistic user messages are now tracked with a `pendingLocalMessagesRef` keyed by UUID and confirmed via text-content + image-count fingerprint. `loadSession`/`loadContext` merge pending messages instead of replacing, and `steer`/`followUp` use the real sent content for confirmation.
+- **Sidebar loading timeout**: refactored `SessionSidebar` from a single bulk-fetch to per-CWD loading (`loadProjects` + `loadSessionsForCwd`). Each CWD has independent timeout, error, loading, and `stale` states. UI shows loading/error/empty/session-list with proper four-state rendering. Auto-refresh scoped to `effectiveCwd` only.
+- **New session double-prompt**: `POST /api/agent/new` now accepts `deferPrompt: true` to create the session only, letting the client send the first prompt after connecting SSE, eliminating duplicate prompt execution.
+
 ## 0.8.92 - 2026-07-02
 
 ### Fixed

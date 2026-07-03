@@ -85,7 +85,64 @@ export type AgentPhase =
   | { kind: "running_tools"; tools: { id: string; name: string; args?: string }[] }
   | null;
 
+interface PendingLocalMessage {
+  localId: string;
+  sessionId: string;
+  leafId: string | null;
+  message: AgentMessage;
+  createdAt: number;
+  kind: "prompt" | "steer" | "follow_up";
+  confirmKey: string | null;
+  confirmCountAtCreate: number;
+}
+
+/** Maximum age before a pending message is discarded as unconfirmed. */
+const PENDING_MAX_AGE_MS = 120_000;
+
 const PLAN_MODE_TOOL_NAMES = ["read", "bash", "grep", "find", "ls"];
+
+function buildUserContentConfirmKey(text: string, imageCount: number): string | null {
+  if (!text.trim() && imageCount === 0) return null;
+  return `text:${text}|images:${imageCount}`;
+}
+
+function getUserContentConfirmKey(content: unknown): string | null {
+  if (typeof content === "string") {
+    return buildUserContentConfirmKey(content, 0);
+  }
+  if (!Array.isArray(content)) return null;
+  const text = content
+    .filter((block): block is { type: "text"; text: string } =>
+      !!block && typeof block === "object" && (block as { type?: unknown }).type === "text" && typeof (block as { text?: unknown }).text === "string",
+    )
+    .map((block) => block.text)
+    .join("\n");
+  const imageCount = content.filter((block) =>
+    !!block && typeof block === "object" && (block as { type?: unknown }).type === "image",
+  ).length;
+  return buildUserContentConfirmKey(text, imageCount);
+}
+
+function getUserConfirmKey(message: AgentMessage): string | null {
+  if (message.role !== "user") return null;
+  return getUserContentConfirmKey((message as { content?: unknown }).content);
+}
+
+function buildUserConfirmCounts(messages: AgentMessage[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const message of messages) {
+    const key = getUserConfirmKey(message);
+    if (!key) continue;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
+
+function pendingBelongsToContext(pending: PendingLocalMessage, sessionId: string, entryIds: string[]): boolean {
+  if (pending.sessionId !== sessionId) return false;
+  if (!pending.leafId) return true;
+  return entryIds.includes(pending.leafId);
+}
 
 export interface UseAgentSessionOptions {
   session: SessionInfo | null;
@@ -174,7 +231,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const pendingScrollToUserRef = useRef(false);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const pendingLocalMessagesRef = useRef<Map<string, PendingLocalMessage>>(new Map());
+  const persistedUserConfirmCountsRef = useRef<Map<string, number>>(new Map());
+  const activeLeafIdRef = useRef<string | null>(null);
 
+  // Keep activeLeafIdRef in sync so callbacks always read the latest leafId
+  useEffect(() => {
+    activeLeafIdRef.current = activeLeafId;
+  }, [activeLeafId]);
 
   const setNewSessionModel = opts.setNewSessionModel ?? setNewSessionModelState;
   const setToolPresetState = opts.setToolPreset ?? setToolPreset;
@@ -197,6 +261,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       return `${header}\n[Text extraction unavailable: ${doc.extractionError ?? "unsupported file type"}]`;
     }).join("\n\n---\n\n");
+  }, []);
+
+  /** Warm up the AgentSession so the SSE route doesn't block on startRpcSession. */
+  const prepareAgentSession = useCallback(async (sid: string) => {
+    const res = await fetch(`/api/agent/${encodeURIComponent(sid)}/prepare`, { method: "POST" });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({})) as { error?: string };
+      throw new Error(body.error ?? `Failed to prepare session (HTTP ${res.status})`);
+    }
   }, []);
 
   const sessionStats = (() => {
@@ -237,7 +310,32 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const d = await res.json() as SessionData & { agentState?: { running: boolean; state?: { isStreaming?: boolean; isCompacting?: boolean; contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null; systemPrompt?: string; thinkingLevel?: string; planMode?: PlanModeSnapshot } } };
       setData(d);
       setActiveLeafId(d.leafId);
-      setMessages(d.context.messages);
+      // Merge pending local messages that haven't been confirmed in the file yet.
+      const fileMessages = d.context.messages;
+      const fileConfirmCounts = buildUserConfirmCounts(fileMessages);
+      const consumedConfirmCounts = new Map<string, number>();
+      const now = Date.now();
+      for (const [localId, pending] of pendingLocalMessagesRef.current) {
+        if (pending.sessionId !== sid) continue;
+        if (now - pending.createdAt > PENDING_MAX_AGE_MS) {
+          pendingLocalMessagesRef.current.delete(localId);
+          continue;
+        }
+        if (pending.confirmKey) {
+          const persistedCount = fileConfirmCounts.get(pending.confirmKey) ?? 0;
+          const consumedCount = consumedConfirmCounts.get(pending.confirmKey) ?? 0;
+          if (persistedCount - consumedCount > pending.confirmCountAtCreate) {
+            pendingLocalMessagesRef.current.delete(localId);
+            consumedConfirmCounts.set(pending.confirmKey, consumedCount + 1);
+          }
+        }
+      }
+      persistedUserConfirmCountsRef.current = fileConfirmCounts;
+      const fileEntryIds = d.context.entryIds ?? [];
+      const pendingForDisplay = [...pendingLocalMessagesRef.current.values()]
+        .filter((p) => pendingBelongsToContext(p, sid, fileEntryIds))
+        .map((p) => p.message);
+      setMessages(pendingForDisplay.length > 0 ? [...fileMessages, ...pendingForDisplay] : fileMessages);
       setEntryIds(d.context.entryIds ?? []);
       setCurrentModelOverride(null);
       setError(null);
@@ -263,8 +361,32 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const res = await fetch(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const d = await res.json() as { context: { messages: AgentMessage[]; entryIds: string[] } };
-      setMessages(d.context.messages);
-      setEntryIds(d.context.entryIds ?? []);
+      const fileMessages = d.context.messages;
+      const fileEntryIds = d.context.entryIds ?? [];
+      const fileConfirmCounts = buildUserConfirmCounts(fileMessages);
+      const consumedConfirmCounts = new Map<string, number>();
+      const now = Date.now();
+      for (const [localId, pending] of pendingLocalMessagesRef.current) {
+        if (pending.sessionId !== sid) continue;
+        if (now - pending.createdAt > PENDING_MAX_AGE_MS) {
+          pendingLocalMessagesRef.current.delete(localId);
+          continue;
+        }
+        if (pending.confirmKey) {
+          const persistedCount = fileConfirmCounts.get(pending.confirmKey) ?? 0;
+          const consumedCount = consumedConfirmCounts.get(pending.confirmKey) ?? 0;
+          if (persistedCount - consumedCount > pending.confirmCountAtCreate) {
+            pendingLocalMessagesRef.current.delete(localId);
+            consumedConfirmCounts.set(pending.confirmKey, consumedCount + 1);
+          }
+        }
+      }
+      persistedUserConfirmCountsRef.current = fileConfirmCounts;
+      const pendingForDisplay = [...pendingLocalMessagesRef.current.values()]
+        .filter((p) => pendingBelongsToContext(p, sid, fileEntryIds))
+        .map((p) => p.message);
+      setMessages(pendingForDisplay.length > 0 ? [...fileMessages, ...pendingForDisplay] : fileMessages);
+      setEntryIds(fileEntryIds);
     } catch (e) {
       console.error("Failed to load context:", e);
     }
@@ -310,7 +432,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         } else {
           settle();
         }
-      }, options.timeoutMs ?? 10_000);
+      }, options.timeoutMs ?? 30_000);
 
       reader = createSSEReader({
         url,
@@ -530,6 +652,20 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         : fullMessage,
       timestamp: Date.now(),
     };
+    const localId = crypto.randomUUID();
+    const sid = isNew ? null : session?.id ?? null;
+    const currentLeafId = activeLeafIdRef.current;
+    const confirmKey = getUserContentConfirmKey(userMsg.content);
+    pendingLocalMessagesRef.current.set(localId, {
+      localId,
+      sessionId: sid ?? "__new__",
+      leafId: currentLeafId,
+      message: userMsg,
+      createdAt: Date.now(),
+      kind: "prompt",
+      confirmKey,
+      confirmCountAtCreate: isNew ? 0 : (confirmKey ? (persistedUserConfirmCountsRef.current.get(confirmKey) ?? 0) : 0),
+    });
     setMessages((prev) => [...prev, userMsg]);
     setAgentError(null);
     agentRunningRef.current = true;
@@ -560,6 +696,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             message: fullMessage,
             toolNames,
             planMode,
+            deferPrompt: true,
             ...(piImages?.length ? { images: piImages } : {}),
             ...(selectedModel ? { provider: selectedModel.provider, modelId: selectedModel.modelId } : {}),
             ...(thinkingLevel !== "auto" ? { thinkingLevel } : {}),
@@ -571,6 +708,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         }
         const realId = result.sessionId;
         sessionIdRef.current = realId;
+        // Update pending message with the real session id
+        const pendingMsg = pendingLocalMessagesRef.current.get(localId);
+        if (pendingMsg) {
+          pendingMsg.sessionId = realId;
+        }
         streamErrorUnregisterRef.current?.();
         streamErrorUnregisterRef.current = registerStreamErrorCallback(realId, () => {
           if (sessionIdRef.current === realId) {
@@ -598,6 +740,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         });
       } else if (session) {
         const toolNames = overrideToolNames ?? getPromptToolNames();
+        // Warm up the session before connecting SSE so the events route
+        // doesn't block on startRpcSession and trigger a timeout.
+        await prepareAgentSession(session.id);
         streamErrorUnregisterRef.current?.();
         streamErrorUnregisterRef.current = registerStreamErrorCallback(session.id, () => {
           if (sessionIdRef.current === session.id) {
@@ -615,6 +760,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         });
       }
     } catch (e) {
+      pendingLocalMessagesRef.current.delete(localId);
       console.error("Failed to send message:", e);
       setAgentError(e instanceof Error ? e.message : String(e));
       agentRunningRef.current = false;
@@ -622,7 +768,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setAgentPhase(null);
       dispatch({ type: "end" });
     }
-  }, [isNew, newSessionCwd, newSessionModel, getPromptToolNames, thinkingLevel, session, data?.info?.cwd, agentRunning, connectEvents, onSessionCreated, buildDocumentAppendix, planMode, modelList, currentModel]);
+  }, [isNew, newSessionCwd, newSessionModel, getPromptToolNames, thinkingLevel, session, data?.info?.cwd, agentRunning, connectEvents, onSessionCreated, buildDocumentAppendix, planMode, modelList, currentModel, prepareAgentSession]);
 
   const handleAbort = useCallback(async () => {
     const sid = sessionIdRef.current;
@@ -719,8 +865,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const fullMessage = message.trim()
       ? (docRefs ? `${message}\n\nAttached document text:\n\n${docRefs}` : message)
       : (docRefs ? `Attached document text:\n\n${docRefs}` : "");
-    const userMsg = { role: "user", content: `[steer] ${fullMessage}`, timestamp: Date.now() } as AgentMessage;
-    setMessages((prev) => [...prev, userMsg]);
     const currentModelInput = modelList.find(
       (m) => m.provider === currentModel?.provider && m.id === currentModel?.modelId,
     )?.input;
@@ -728,6 +872,20 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const piImages = modelSupportsImages
       ? images?.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }))
       : undefined;
+    const userMsg = { role: "user", content: `[steer] ${fullMessage}`, timestamp: Date.now() } as AgentMessage;
+    const localId = crypto.randomUUID();
+    const confirmKey = buildUserContentConfirmKey(fullMessage, piImages?.length ?? 0);
+    pendingLocalMessagesRef.current.set(localId, {
+      localId,
+      sessionId: sid,
+      leafId: activeLeafIdRef.current,
+      message: userMsg,
+      createdAt: Date.now(),
+      kind: "steer",
+      confirmKey,
+      confirmCountAtCreate: confirmKey ? (persistedUserConfirmCountsRef.current.get(confirmKey) ?? 0) : 0,
+    });
+    setMessages((prev) => [...prev, userMsg]);
     try {
       await sendAgentCommand(sid, {
         type: "steer",
@@ -735,6 +893,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         ...(piImages?.length ? { images: piImages } : {}),
       });
     } catch (e) {
+      pendingLocalMessagesRef.current.delete(localId);
       console.error("Failed to steer:", e);
     }
   }, [buildDocumentAppendix, modelList, currentModel]);
@@ -746,8 +905,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const fullMessage = message.trim()
       ? (docRefs ? `${message}\n\nAttached document text:\n\n${docRefs}` : message)
       : (docRefs ? `Attached document text:\n\n${docRefs}` : "");
-    const userMsg = { role: "user", content: fullMessage, timestamp: Date.now() } as AgentMessage;
-    setMessages((prev) => [...prev, userMsg]);
     const currentModelInput = modelList.find(
       (m) => m.provider === currentModel?.provider && m.id === currentModel?.modelId,
     )?.input;
@@ -755,6 +912,20 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const piImages = modelSupportsImages
       ? images?.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }))
       : undefined;
+    const userMsg = { role: "user", content: fullMessage, timestamp: Date.now() } as AgentMessage;
+    const localId = crypto.randomUUID();
+    const confirmKey = buildUserContentConfirmKey(fullMessage, piImages?.length ?? 0);
+    pendingLocalMessagesRef.current.set(localId, {
+      localId,
+      sessionId: sid,
+      leafId: activeLeafIdRef.current,
+      message: userMsg,
+      createdAt: Date.now(),
+      kind: "follow_up",
+      confirmKey,
+      confirmCountAtCreate: confirmKey ? (persistedUserConfirmCountsRef.current.get(confirmKey) ?? 0) : 0,
+    });
+    setMessages((prev) => [...prev, userMsg]);
     try {
       await sendAgentCommand(sid, {
         type: "follow_up",
@@ -762,6 +933,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         ...(piImages?.length ? { images: piImages } : {}),
       });
     } catch (e) {
+      pendingLocalMessagesRef.current.delete(localId);
       console.error("Failed to follow up:", e);
     }
   }, [buildDocumentAppendix, modelList, currentModel]);
