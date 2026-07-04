@@ -7,7 +7,7 @@ import { validatePassword } from "./auth-password-policy";
 import { logAuthEvent } from "./auth-audit";
 
 // Re-export token functions
-export { createAuthToken, verifyAuthToken, getAuthCookieHeader, getClearCookieHeader, getClearLegacyCookieHeader, COOKIE_NAME, LEGACY_COOKIE_NAME } from "./auth-token";
+export { createAuthToken, verifyAuthToken, getAuthCookieHeader, getClearCookieHeader, getClearLegacyCookieHeader, getCookieName, COOKIE_NAME, LEGACY_COOKIE_NAME } from "./auth-token";
 
 // ---------- TOTP types ----------
 

@@ -811,35 +811,21 @@ if (firstPos === "passwd") {
   (async () => {
     const exists = fs.existsSync(authFile);
     if (exists) {
-      console.log("\n   Changing password...\n");
-      const oldPw = await ask("Current password: ");
-      try {
-        const cfg = JSON.parse(fs.readFileSync(authFile, "utf8"));
-        if (!bcrypt.compareSync(oldPw, cfg.passwordHash)) {
-          console.log("   ❌ Incorrect password.\n");
-          rl.close();
-          process.exit(1);
-        }
-      } catch { console.log("   ❌ Could not read auth file.\n"); rl.close(); process.exit(1); }
+      console.log("\n   Changing password...");
+      console.log("   (Terminal access grants reset permission — no old password needed)\n");
     }
-    const pw1 = await ask("New password (empty to disable): ");
-    if (!pw1.trim()) {
+    const pw = await ask("New password (empty to disable): ");
+    if (!pw.trim()) {
       if (fs.existsSync(authFile)) fs.unlinkSync(authFile);
       console.log("   🔓 Auth disabled.\n");
       rl.close();
       process.exit(0);
     }
-    const pw2 = await ask("Confirm new password: ");
-    if (pw1 !== pw2) {
-      console.log("   ❌ Passwords don't match.\n");
-      rl.close();
-      process.exit(1);
-    }
-    const hash = bcrypt.hashSync(pw1, 10);
+    const hash = bcrypt.hashSync(pw, 10);
     const dir = path.dirname(authFile);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(authFile, JSON.stringify({ passwordHash: hash, enabled: true }, null, 2));
-    console.log(exists ? "   ✅ Password changed.\n" : "   ✅ Password set.\n");
+    console.log(exists ? "   ✅ Password changed.\n" : "   ✅ Password set. Restart won't prompt.\n");
     rl.close();
     process.exit(0);
   })();
@@ -1083,6 +1069,7 @@ async function runServerProcess() {
     stdio: ["ignore", "pipe", "pipe"],
     env: {
       ...process.env,
+      PORT: String(port),
       ANNOVIBE_INTERNAL_TOKEN: internalToken,
       ANNOVIBE_SUPERVISOR_PID: String(process.pid),
       ANNOVIBE_NEXT_WRAPPER: "1",

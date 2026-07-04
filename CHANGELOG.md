@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.95 - 2026-07-04
+
+### Changed
+
+- **Per-port cookie isolation**: auth cookie name now includes the port suffix (e.g. `annovibe-auth-30141`) so multiple AnnoVibe instances on the same host with different ports no longer collide. The `PORT` env var is explicitly passed to the Next.js child process. (`lib/auth-token.ts`, `proxy.ts`, `bin/pi-web.js`)
+- **passwd simplified**: changing password no longer requires the old password — terminal access is trusted as sufficient authorization, matching annodex behavior. (`bin/pi-web.js`)
+
 ## 0.8.94 - 2026-07-04
 
 ### Fixed

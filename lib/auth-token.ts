@@ -2,6 +2,27 @@ export const COOKIE_NAME = "annovibe-auth";
 export const LEGACY_COOKIE_NAME = "pidex-auth";
 const COOKIE_MAX_AGE = 30 * 24 * 60 * 60; // 30 days
 
+function getPort(): string {
+  if (process.env.PORT) return process.env.PORT;
+  // Fallback: parse from next CLI args (next start -p <port>)
+  const argv = process.argv;
+  for (let i = 0; i < argv.length; i++) {
+    if ((argv[i] === "-p" || argv[i] === "--port") && i + 1 < argv.length) {
+      return argv[i + 1];
+    }
+  }
+  return "30141";
+}
+
+/** Cookie name scoped by port so multiple instances on the same host don't collide. */
+export function getCookieName(): string {
+  return `annovibe-auth-${getPort()}`;
+}
+
+function getLegacyCookieName(): string {
+  return `pidex-auth-${getPort()}`;
+}
+
 function getSecret(): string {
   return process.env.ANNOVIBE_AUTH_SECRET ?? process.env.PIDEX_AUTH_SECRET ?? "annovibe-default-secret";
 }
@@ -54,13 +75,13 @@ export async function verifyAuthToken(token: string, secret?: string): Promise<b
 }
 
 export function getAuthCookieHeader(token: string): string {
-  return `${COOKIE_NAME}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${COOKIE_MAX_AGE}`;
+  return `${getCookieName()}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${COOKIE_MAX_AGE}`;
 }
 
 export function getClearCookieHeader(): string {
-  return `${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`;
+  return `${getCookieName()}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`;
 }
 
 export function getClearLegacyCookieHeader(): string {
-  return `${LEGACY_COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`;
+  return `${getLegacyCookieName()}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`;
 }
