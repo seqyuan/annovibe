@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.94 - 2026-07-04
+
+### Fixed
+
+- **HTTP context compatibility**: replaced `crypto.randomUUID()` with `generateLocalId()` in `useAgentSession` so the web UI works on plain HTTP (non-SSL) deployments. `crypto.randomUUID()` requires a Secure Context (HTTPS / localhost) and threw `TypeError` on HTTP, silently crashing `handleSend` before adding the user message to state or making any API calls.
+- **New chat first-message reload flash**: `selfCreatedSessionIdRef` prevents the mount effect from re-running `loadSession` / `loadTools` and tearing down the active SSE connection when `onSessionCreated` triggers a parent re-render. The agent now streams uninterrupted from the first message.
+
 ## 0.8.93 - 2026-07-03
 
 ### Fixed

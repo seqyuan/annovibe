@@ -99,6 +99,15 @@ interface PendingLocalMessage {
 /** Maximum age before a pending message is discarded as unconfirmed. */
 const PENDING_MAX_AGE_MS = 120_000;
 
+/** Generate a locally-unique ID. Falls back when crypto.randomUUID is not available (HTTP). */
+function generateLocalId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  // Fallback for non-secure contexts (HTTP) — sufficient for in-session uniqueness
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 11)}-${Math.random().toString(36).slice(2, 11)}`;
+}
+
 const PLAN_MODE_TOOL_NAMES = ["read", "bash", "grep", "find", "ls"];
 
 function buildUserContentConfirmKey(text: string, imageCount: number): string | null {
@@ -234,6 +243,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const pendingLocalMessagesRef = useRef<Map<string, PendingLocalMessage>>(new Map());
   const persistedUserConfirmCountsRef = useRef<Map<string, number>>(new Map());
   const activeLeafIdRef = useRef<string | null>(null);
+  // Tracks session ids created by this component's handleSend — prevents
+  // the mount effect from reloading a session we're already streaming.
+  const selfCreatedSessionIdRef = useRef<string | null>(null);
 
   // Keep activeLeafIdRef in sync so callbacks always read the latest leafId
   useEffect(() => {
@@ -652,7 +664,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         : fullMessage,
       timestamp: Date.now(),
     };
-    const localId = crypto.randomUUID();
+    const localId = generateLocalId();
     const sid = isNew ? null : session?.id ?? null;
     const currentLeafId = activeLeafIdRef.current;
     const confirmKey = getUserContentConfirmKey(userMsg.content);
@@ -720,6 +732,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             setAgentPhase(null);
           }
         });
+        selfCreatedSessionIdRef.current = realId;
         await connectEvents(realId, { requireConnected: true });
         await sendAgentCommand(realId, {
           type: "prompt",
@@ -873,7 +886,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       ? images?.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }))
       : undefined;
     const userMsg = { role: "user", content: `[steer] ${fullMessage}`, timestamp: Date.now() } as AgentMessage;
-    const localId = crypto.randomUUID();
+    const localId = generateLocalId();
     const confirmKey = buildUserContentConfirmKey(fullMessage, piImages?.length ?? 0);
     pendingLocalMessagesRef.current.set(localId, {
       localId,
@@ -913,7 +926,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       ? images?.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }))
       : undefined;
     const userMsg = { role: "user", content: fullMessage, timestamp: Date.now() } as AgentMessage;
-    const localId = crypto.randomUUID();
+    const localId = generateLocalId();
     const confirmKey = buildUserContentConfirmKey(fullMessage, piImages?.length ?? 0);
     pendingLocalMessagesRef.current.set(localId, {
       localId,
@@ -1000,6 +1013,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   useEffect(() => {
     if (session) {
       sessionIdRef.current = session.id;
+
+      // Skip full reload for sessions just created by handleSend — the SSE
+      // is already active and state is managed by the streaming event flow.
+      if (session.id === selfCreatedSessionIdRef.current) {
+        selfCreatedSessionIdRef.current = null;
+        return () => {
+          // SSE lifecycle is managed by handleSend, not this mount effect.
+          selfCreatedSessionIdRef.current = null;
+        };
+      }
 
       // Fast path: if global stream snapshot says this session is active,
       // restore running state immediately (survives React remount / hot reload).
