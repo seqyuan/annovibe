@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.8.97 - 2026-07-23
+
+### Added
+
+- **Right panel file tree rewrite** — replaced the recursive useState-based FileExplorer with a modular virtual-scrolling architecture (`components/file-tree/`):
+  - In-memory cache with `dirCache`, `pathIndex`, `loadedDirs` for O(1) lookups and no redundant fetches
+  - Manual virtual scrolling (`OVERSCAN=10`, `ROW_HEIGHT=26`) — handles 10K+ file directories without lag
+  - Right-click context menu (Open, Rename F2, Delete Del, Copy Path, Copy Relative Path, @mention, @explore h5ad, Reveal in Finder)
+  - Keyboard navigation (↑↓←→ Enter F2 Delete)
+  - Toolbar (New File, New Folder, Refresh, Collapse All + item count)
+  - Inline rename with auto-select file name (exclude extension)
+  - Optimistic file operations (create/rename/delete) with cache invalidation
+  - Secondary directory dimming (`node_modules`, `.git`, `dist`, etc.)
+  - File operation API routes (`/api/file-tree/write|mkdir|rename|delete|reveal`)
+  - Preserved: drag-and-drop upload, @mention, @explore, search filter
+- **Real-time file watcher** — `fs.watch`-based SSE endpoint (`/api/file-watch?cwd=...`) pushes file changes to all connected clients. Watchers live on `globalThis.__piFileWatchers` (survives hot-reload), use reference counting for shared directories, and debounce events at 300ms per batch. (`lib/file-watch.ts`, `app/api/file-watch/route.ts`)
+
 ## 0.8.96 - 2026-07-23
 
 ### Added

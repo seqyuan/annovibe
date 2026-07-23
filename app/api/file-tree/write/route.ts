@@ -1,0 +1,39 @@
+import { NextRequest, NextResponse } from "next/server";
+import fs from "fs";
+import path from "path";
+
+export const dynamic = "force-dynamic";
+
+export async function POST(request: NextRequest) {
+  try {
+    const body = await request.json() as { path: string; content: string };
+    const filePath = body.path;
+
+    if (!filePath || typeof filePath !== "string") {
+      return NextResponse.json({ error: "Missing 'path' field" }, { status: 400 });
+    }
+
+    // Ensure parent directory exists
+    const dir = path.dirname(filePath);
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+    } catch (error) {
+      // Directory may already exist or be inaccessible
+      if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
+        return NextResponse.json({ error: "Cannot create parent directory" }, { status: 403 });
+      }
+    }
+
+    // Write the file (creates if not exists, overwrites if exists)
+    try {
+      fs.writeFileSync(filePath, body.content ?? "", "utf-8");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return NextResponse.json({ error: message }, { status: 403 });
+    }
+
+    return NextResponse.json({ success: true, path: filePath });
+  } catch (error) {
+    return NextResponse.json({ error: String(error) }, { status: 500 });
+  }
+}

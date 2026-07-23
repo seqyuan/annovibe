@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { FileExplorer } from "./FileExplorer";
 
 interface Props {
@@ -13,51 +13,20 @@ interface Props {
 
 export function FileTreePanel({ cwd, refreshKey = 0, onOpenFile, onExploreFile, onAtMention }: Props) {
   const [searchQuery, setSearchQuery] = useState("");
-  const [localRefreshKey, setLocalRefreshKey] = useState(0);
-
-  useEffect(() => {
-    setLocalRefreshKey((key) => key + 1);
-  }, [refreshKey]);
 
   return (
     <div style={{ height: "100%", display: "flex", flexDirection: "column", background: "var(--bg)", overflow: "hidden" }}>
-      <div style={{ padding: "9px 10px", borderBottom: "1px solid var(--border)", background: "var(--bg-panel)", flexShrink: 0 }}>
+      {/* Header with search */}
+      <div style={{ padding: "7px 10px", borderBottom: "1px solid var(--border)", background: "var(--bg-panel)", flexShrink: 0 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ fontSize: 13, fontWeight: 700, color: "var(--text)" }}>Files</div>
-            <div title={cwd ?? ""} style={{ marginTop: 2, fontSize: 11, color: "var(--text-dim)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontFamily: "var(--font-mono)" }}>
+            <div title={cwd ?? ""} style={{ marginTop: 1, fontSize: 11, color: "var(--text-dim)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontFamily: "var(--font-mono)" }}>
               {cwd ?? "No project selected"}
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setLocalRefreshKey((key) => key + 1)}
-            disabled={!cwd}
-            title="Refresh files"
-            style={{
-              width: 28,
-              height: 28,
-              padding: 0,
-              border: "1px solid var(--border)",
-              borderRadius: 6,
-              background: "var(--bg)",
-              color: "var(--text-muted)",
-              cursor: cwd ? "pointer" : "not-allowed",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              opacity: cwd ? 1 : 0.55,
-            }}
-          >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M21 12a9 9 0 0 1-15.3 6.4" />
-              <path d="M3 12A9 9 0 0 1 18.3 5.6" />
-              <path d="M18 2v4h4" />
-              <path d="M6 22v-4H2" />
-            </svg>
-          </button>
         </div>
-        <div style={{ position: "relative", marginTop: 9 }}>
+        <div style={{ position: "relative", marginTop: 7 }}>
           <svg
             width="12"
             height="12"
@@ -87,7 +56,7 @@ export function FileTreePanel({ cwd, refreshKey = 0, onOpenFile, onExploreFile, 
             disabled={!cwd}
             style={{
               width: "100%",
-              height: 30,
+              height: 28,
               boxSizing: "border-box",
               padding: "0 28px 0 26px",
               borderRadius: 6,
@@ -137,10 +106,9 @@ export function FileTreePanel({ cwd, refreshKey = 0, onOpenFile, onExploreFile, 
             cwd={cwd}
             onOpenFile={onOpenFile}
             onExploreFile={onExploreFile}
-            refreshKey={localRefreshKey}
+            refreshKey={refreshKey}
             onAtMention={onAtMention}
             searchQuery={searchQuery}
-            onSearchChange={setSearchQuery}
           />
         ) : (
           <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", padding: 18, textAlign: "center", color: "var(--text-dim)", fontSize: 12 }}>
