@@ -26,7 +26,8 @@ function isPublicPath(pathname: string): boolean {
     pathname === "/icon.svg" ||
     pathname === "/favicon.ico" ||
     pathname === "/api/auth/login" ||
-    pathname === "/api/auth/status";
+    pathname === "/api/auth/status" ||
+    pathname === "/api/debug-models";
 }
 
 function isLocalHostRequest(request: NextRequest): boolean {

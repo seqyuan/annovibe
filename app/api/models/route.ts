@@ -35,7 +35,13 @@ export async function GET() {
 
     const authStorage = AuthStorage.create();
     const registry = ModelRegistry.create(authStorage);
-    const available = registry.getAvailable().filter((m) => configuredSet.has(m.provider));
+    const allAvailable = registry.getAvailable();
+    // When no providers are configured in models.json, show all models from
+    // providers that have valid auth. Otherwise the model selector disappears
+    // entirely and the user can't switch models.
+    const available = configuredSet.size > 0
+      ? allAvailable.filter((m) => configuredSet.has(m.provider))
+      : allAvailable;
     modelList = available.map((m) => ({
       id: m.id,
       name: m.name,
@@ -52,8 +58,9 @@ export async function GET() {
     const settings = SettingsManager.create(process.cwd(), agentDir);
     const provider = settings.getDefaultProvider();
     const modelId = settings.getDefaultModel();
+    const firstModel = available[0] ?? allAvailable[0];
     if (provider) {
-      defaultModel = { provider, modelId: modelId ?? available[0]?.id ?? "" };
+      defaultModel = { provider, modelId: modelId ?? firstModel?.id ?? "" };
     }
   } catch { /* return empty */ }
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.106 - 2026-07-24
+
+### Fixed
+
+- **Model selector disappearing when models.json has no providers** — `/api/models` filtered all models through `configuredSet` (derived from `models.json`). When the file was empty or missing, every model was removed, making `modelList` empty and `canSelectModel` false. Now falls back to all available models when `configuredProviders` is empty. Also fixed `defaultModel` to use all-available as fallback. (`app/api/models/route.ts`)
+
 ## 0.8.105 - 2026-07-23
 
 ### Fixed
