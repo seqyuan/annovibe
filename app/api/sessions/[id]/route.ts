@@ -15,6 +15,7 @@ import {
 import { getRpcSession } from "@/lib/rpc-manager";
 import { getSessionMeta, removeSessionMeta } from "@/lib/session-meta-store";
 import { getLatestPlanModeSnapshot } from "@/lib/plan-mode";
+import { invalidateSessionListCache } from "@/lib/session-list-cache";
 
 export async function GET(
   req: Request,
@@ -183,9 +184,13 @@ export async function DELETE(
     // Read header before deleting to get parentSession path
     const firstLine = readFileSync(filePath, "utf8").split("\n")[0];
     let parentSessionPath: string | undefined;
+    let sessionCwd: string | undefined;
     try {
-      const header = JSON.parse(firstLine) as { type?: string; parentSession?: string };
-      if (header.type === "session") parentSessionPath = header.parentSession;
+      const header = JSON.parse(firstLine) as { type?: string; parentSession?: string; cwd?: string };
+      if (header.type === "session") {
+        parentSessionPath = header.parentSession;
+        sessionCwd = header.cwd;
+      }
     } catch { /* ignore */ }
 
     // Re-attach all direct children to this session's parent
@@ -212,6 +217,7 @@ export async function DELETE(
     invalidateSessionPathCache(id);
     await removeSessionMeta(id);
     invalidateCachedSessionContext(id);
+    if (sessionCwd) invalidateSessionListCache(sessionCwd);
     return NextResponse.json({ ok: true });
   } catch (error) {
     return NextResponse.json({ error: String(error) }, { status: 500 });

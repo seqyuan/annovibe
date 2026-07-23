@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.99 - 2026-07-23
+
+### Added
+
+- **Session list cache** — per-project session listings are now cached server-side (10s TTL on `globalThis`). Rapid project switching or expand/collapse no longer triggers repeated directory scans. Cache invalidated on session create/delete. (`lib/session-list-cache.ts`)
+- **Optimized `?cwd=` API** — `GET /api/sessions?cwd=/path` now uses `listSessionsByCwds` (single directory scan) instead of scanning all session directories then filtering. Sidebar per-project loads are O(1) filesystem I/O per project. (`app/api/sessions/route.ts`)
+- **Break**: The `?cwds=` parameter also uses per-cwd cache now via `listSessionsByCwdsCached`.
+
 ## 0.8.98 - 2026-07-23
 
 ### Added

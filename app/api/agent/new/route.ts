@@ -5,6 +5,7 @@ import { startRpcSession } from "@/lib/rpc-manager";
 import { resolveSessionPath } from "@/lib/session-reader";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { setSessionMeta } from "@/lib/session-meta-store";
+import { invalidateSessionListCache } from "@/lib/session-list-cache";
 
 // POST /api/agent/new  body: { cwd: string; type: string; message: string; ... }
 // Spawns a brand-new pi session. By default it also sends the first command;
@@ -83,10 +84,12 @@ export async function POST(req: Request) {
     }
 
     if (deferPrompt === true) {
+      invalidateSessionListCache(cwd);
       return NextResponse.json({ success: true, sessionId: realSessionId, data: null });
     }
 
     const result = await session.send(promptCommand);
+    invalidateSessionListCache(cwd);
     return NextResponse.json({ success: true, sessionId: realSessionId, data: result });
   } catch (error) {
     return NextResponse.json({ error: String(error) }, { status: 500 });
