@@ -234,7 +234,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     isCompacting, compactError, displayModel: displayModelValue, sessionStats,
     agentPhase, agentError,
     isNew,
-    loadMoreMessages, hasMoreMessages, totalMessages,
+    loadMoreMessages, hasMoreMessages, totalMessages, loadedMessagesCount,
     messagesEndRef, scrollContainerRef,
     lastUserMsgRef,
     handleSend, handleAbort, handleFork, handleNavigate, handleModelChange,

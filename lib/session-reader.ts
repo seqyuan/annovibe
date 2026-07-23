@@ -236,6 +236,7 @@ interface CachedSessionContext {
   context: SessionContext;
   filePath: string;
   mtime: number;
+  header?: { id?: string; cwd?: string; timestamp?: string; [key: string]: unknown };
 }
 
 const MAX_CACHED_SESSIONS = 5;

@@ -376,10 +376,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, [onPlanModeState]);
 
-  const [loadMoreAvailable, setLoadMoreAvailable] = useState(false);
+  const loadMoreLockRef = useRef(false);
   const loadMoreMessages = useCallback(async () => {
+    if (loadMoreLockRef.current) return;
+    loadMoreLockRef.current = true;
     const sid = sessionIdRef.current;
-    if (!sid) return;
+    if (!sid) { loadMoreLockRef.current = false; return; }
     const offset = loadedMessagesCount;
     try {
       const res = await fetch(`/api/sessions/${encodeURIComponent(sid)}?limit=50&offset=${offset}`);
@@ -395,6 +397,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setHasMoreMessages(d.hasMore ?? false);
     } catch {
       // silently retry on next scroll
+    } finally {
+      loadMoreLockRef.current = false;
     }
   }, [loadedMessagesCount]);
 
@@ -1220,7 +1224,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     handleCompact, handleSteer, handleFollowUp, handleAbortCompaction,
     handleToolPresetChange, handleMemoryToolsChange, handleThinkingLevelChange, loadTools, setActiveLeafId, setData, setMessages,
     dispatch, setAgentRunning, setForkingEntryId,
-    loadMoreMessages, hasMoreMessages, totalMessages,
+    loadMoreMessages, hasMoreMessages, totalMessages, loadedMessagesCount,
     // Subscriptions
     handleAgentEventRef,
   };

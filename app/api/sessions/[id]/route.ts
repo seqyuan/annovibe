@@ -37,18 +37,24 @@ export async function GET(
     let tree: unknown;
     let leafId: string | null;
     let context: ReturnType<typeof buildSessionContext>;
+    let header: { id?: string; cwd?: string; timestamp?: string; [key: string]: unknown } | undefined;
 
     if (cached) {
       entries = cached.entries as ReturnType<ReturnType<typeof SessionManager.open>["getEntries"]>;
       tree = cached.tree;
       leafId = cached.leafId;
       context = cached.context;
+      header = cached.header ?? (() => {
+        const sm = SessionManager.open(filePath);
+        return sm.getHeader();
+      })() as { id?: string; cwd?: string; timestamp?: string; [key: string]: unknown } | undefined;
     } else {
       const sm = SessionManager.open(filePath);
       entries = sm.getEntries() as never;
       tree = sm.getTree();
       leafId = sm.getLeafId();
       context = buildSessionContext(entries as never, leafId);
+      header = sm.getHeader() as { id?: string; cwd?: string; timestamp?: string; [key: string]: unknown } | undefined;
 
       // Seed cache for future loads
       setCachedSessionContext(id, {
@@ -58,6 +64,7 @@ export async function GET(
         context,
         filePath,
         mtime: currentMtime,
+        header,
       });
     }
 
@@ -76,11 +83,6 @@ export async function GET(
         }
       : context;
     const hasMore = offset + limit < totalMessages;
-
-    const header = (() => {
-      const sm = SessionManager.open(filePath);
-      return sm.getHeader();
-    })();
 
     let modified = header?.timestamp ?? new Date().toISOString();
     try { modified = statSync(filePath).mtime.toISOString(); } catch { /* use header timestamp */ }
