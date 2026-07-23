@@ -37,7 +37,7 @@ export async function GET(
     let tree: unknown;
     let leafId: string | null;
     let context: ReturnType<typeof buildSessionContext>;
-    let header: { id?: string; cwd?: string; timestamp?: string; [key: string]: unknown } | undefined;
+    let header: { id?: string; cwd?: string; timestamp?: string } | undefined;
 
     if (cached) {
       entries = cached.entries as ReturnType<ReturnType<typeof SessionManager.open>["getEntries"]>;
@@ -47,14 +47,14 @@ export async function GET(
       header = cached.header ?? (() => {
         const sm = SessionManager.open(filePath);
         return sm.getHeader();
-      })() as { id?: string; cwd?: string; timestamp?: string; [key: string]: unknown } | undefined;
+      })() as unknown as { id?: string; cwd?: string; timestamp?: string } | undefined;
     } else {
       const sm = SessionManager.open(filePath);
       entries = sm.getEntries() as never;
       tree = sm.getTree();
       leafId = sm.getLeafId();
       context = buildSessionContext(entries as never, leafId);
-      header = sm.getHeader() as { id?: string; cwd?: string; timestamp?: string; [key: string]: unknown } | undefined;
+      header = sm.getHeader() as unknown as { id?: string; cwd?: string; timestamp?: string } | undefined;
 
       // Seed cache for future loads
       setCachedSessionContext(id, {
@@ -125,7 +125,6 @@ export async function GET(
       sessionMeta,
     } : null;
 
-    const url = new URL(req.url);
     let agentState: { running: boolean; state?: unknown } | undefined;
     if (url.searchParams.has("includeState")) {
       const rpc = getRpcSession(id);

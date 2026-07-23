@@ -7,6 +7,7 @@ import { existsSync } from "fs";
 import { resolve, join } from "path";
 
 export { getAgentDir };
+export type { SessionInfo, SessionEntry, SessionContext, SessionTreeNode, AssistantMessage } from "./types";
 
 export function getSessionsDir(): string {
   return `${getAgentDir()}/sessions`;
