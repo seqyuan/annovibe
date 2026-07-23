@@ -39,7 +39,6 @@
     "@seqyuan/kernel-lite-core": "^0.2.1",
     "@seqyuan/pi-kernel-plot": "^0.2.1",
     "bcryptjs": "^3.0.3",
-    "chokidar": "^5.0.0",
     "next": "16.2.1",
     "otplib": "^13.4.1",
     "qrcode": "^1.5.4",
