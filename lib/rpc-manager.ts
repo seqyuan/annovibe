@@ -151,9 +151,13 @@ export class AgentSessionWrapper {
       this.recordRuntimeEvent(event);
       this.bufferReplayEvent(event);
       this.resetIdleTimer();
+      if (event.type === "agent_end" || event.type === "agent_start") {
+        notifyRunningChange();
+      }
       for (const l of this.listeners) l(event);
     });
     this.resetIdleTimer();
+    notifyRunningChange();
   }
 
   private resetIdleTimer(): void {
@@ -210,7 +214,13 @@ export class AgentSessionWrapper {
         const modelInput = (this.inner.model as { input?: string[] } | null)?.input;
         const modelSupportsImages = !modelInput || modelInput.length === 0 || modelInput.includes("image");
         const safeImages = modelSupportsImages ? promptImages : undefined;
-        this.trackBusy("prompt", this.inner.prompt(command.message as string, safeImages?.length ? { images: safeImages } : undefined)).catch(() => {});
+        notifyRunningChange();
+        this.trackBusy("prompt", this.inner.prompt(command.message as string, safeImages?.length ? { images: safeImages } : undefined))
+          .then(() => {
+            this.emit({ type: "prompt_done" });
+            notifyRunningChange();
+          })
+          .catch(() => {});
         return null;
       }
 
@@ -400,6 +410,7 @@ export class AgentSessionWrapper {
     clearExplicitPlanMode(this.sessionId);
     this.unsubscribe?.();
     this.onDestroyCallback?.();
+    notifyRunningChange();
   }
 
   private preparePromptContext(message: string): void {
@@ -420,11 +431,13 @@ export class AgentSessionWrapper {
   private async trackBusy<T>(operation: BusyOperation, promise: Promise<T>): Promise<T> {
     this.busyOperations.add(operation);
     this.resetIdleTimer();
+    notifyRunningChange();
     try {
       return await promise;
     } finally {
       this.busyOperations.delete(operation);
       this.resetIdleTimer();
+      notifyRunningChange();
     }
   }
 
@@ -435,6 +448,10 @@ export class AgentSessionWrapper {
       return this.firstModelEventAtMs ? "streaming" : "waiting_model";
     }
     return "idle";
+  }
+
+  private emit(event: AgentEvent): void {
+    for (const l of this.listeners) l(event);
   }
 
   private recordRuntimeEvent(event: AgentEvent): void {
@@ -706,6 +723,7 @@ function filterAvailableStartupToolNames(toolNames: string[] | undefined, agentD
 declare global {
   var __piSessions: Map<string, AgentSessionWrapper> | undefined;
   var __piStartLocks: Map<string, Promise<{ session: AgentSessionWrapper; realSessionId: string }>> | undefined;
+  var __piRunningListeners: Set<(ids: string[]) => void> | undefined;
 }
 
 function getRegistry(): Map<string, AgentSessionWrapper> {
@@ -726,6 +744,38 @@ function getLocks(): Map<string, Promise<{ session: AgentSessionWrapper; realSes
 
 export function getRpcSession(sessionId: string): AgentSessionWrapper | undefined {
   return getRegistry().get(sessionId);
+}
+
+export function getRunningRpcSessionIds(): string[] {
+  const ids = new Set<string>();
+  for (const [sessionId, session] of getRegistry()) {
+    if (session.isAlive() && session.isBusy()) ids.add(session.sessionId || sessionId);
+  }
+  return [...ids];
+}
+
+// Running-status broadcaster
+function getRunningListeners(): Set<(ids: string[]) => void> {
+  if (!globalThis.__piRunningListeners) globalThis.__piRunningListeners = new Set();
+  return globalThis.__piRunningListeners;
+}
+
+export function subscribeRunningSessions(listener: (ids: string[]) => void): () => void {
+  const listeners = getRunningListeners();
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+let lastRunningSnapshot = "";
+
+export function notifyRunningChange(): void {
+  const ids = getRunningRpcSessionIds();
+  const snapshot = JSON.stringify([...ids].sort());
+  if (snapshot === lastRunningSnapshot) return;
+  lastRunningSnapshot = snapshot;
+  for (const listener of getRunningListeners()) {
+    try { listener(ids); } catch { /* ignore listener errors */ }
+  }
 }
 
 export function getRuntimeStatus(): RuntimeStatus {

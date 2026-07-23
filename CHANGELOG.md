@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.96 - 2026-07-23
+
+### Added
+
+- **Running Sessions SSE**: new `/api/agent/running/events` SSE endpoint pushes the set of currently-running session IDs to the sidebar in real time, eliminating the 30-second poll for busy badges. Sessions now show a green pulsing dot while the agent is working. (`lib/rpc-manager.ts`, `app/api/agent/running/events/route.ts`, `components/SessionSidebar.tsx`)
+- **Stale event guards**: `agentRunningRef.current` checks in `handleAgentEvent` prevent buffered SSE events from a completed run from resurrecting ghost streaming bubbles after tab backgrounding. `promptRunIdRef` guards reconciliation responses against crossing run boundaries. (`hooks/useAgentSession.ts`)
+- **`prompt_done` event**: emitted by `AgentSessionWrapper` when the prompt Promise resolves, enabling faster completion detection for slash commands and reducing reliance on `agent_end` polling. (`lib/rpc-manager.ts`, `hooks/useAgentSession.ts`)
+- **Running session IDs in sessions API**: `/api/sessions` responses now include `runningSessionIds` as a fallback before SSE connects. (`app/api/sessions/route.ts`)
+
 ## 0.8.95 - 2026-07-04
 
 ### Changed

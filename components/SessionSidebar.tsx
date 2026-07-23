@@ -274,6 +274,8 @@ function AnnoVibeTitle() {
 export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSession, onNewWorkbench, initialSessionId, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange }: Props) {
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
   const [sessionsByCwd, setSessionsByCwd] = useState<Record<string, ProjectSessionsState>>({});
+  const [runningSessionIds, setRunningSessionIds] = useState<Set<string>>(() => new Set());
+  const sseAuthoritativeRef = useRef(false);
   const [loading, setLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -354,7 +356,11 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
           );
           const sessionsRes = await fetch(`/api/sessions?cwd=${encodeURIComponent(cwd)}`, { signal: controller.signal });
           if (!sessionsRes.ok) throw new Error(await getResponseError("sessions", sessionsRes));
-          const sessionsData = await sessionsRes.json() as { sessions: SessionInfo[] };
+          const sessionsData = await sessionsRes.json() as { sessions: SessionInfo[]; runningSessionIds?: string[] };
+          // Use fetched running IDs as initial fallback before SSE connects
+          if (sessionsData.runningSessionIds && !sseAuthoritativeRef.current) {
+            setRunningSessionIds(new Set(sessionsData.runningSessionIds));
+          }
           setSessionsByCwd((prev) => ({
             ...prev,
             [cwd]: {
@@ -503,7 +509,30 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
 
   const effectiveCwd = selectedCwdProp ?? selectedCwd;
 
-  // Auto-refresh sessions for the current project every 30 seconds.
+  // Live running status via SSE — no polling needed for busy badges.
+  // The server pushes the current set of running session ids whenever
+  // any session starts/stops working.
+  useEffect(() => {
+    const source = new EventSource("/api/agent/running/events");
+
+    source.onmessage = (e) => {
+      try {
+        const data = JSON.parse(e.data) as { type?: string; runningSessionIds?: string[] };
+        if (data.type === "running") {
+          sseAuthoritativeRef.current = true;
+          setRunningSessionIds(new Set(data.runningSessionIds ?? []));
+        }
+      } catch {
+        // ignore malformed frames
+      }
+    };
+
+    // On error EventSource auto-reconnects; keep the last known state meanwhile.
+    return () => source.close();
+  }, []);
+
+  // Auto-refresh sessions for the current project every 30 seconds
+  // (handles external changes from CLI sessions, metadata updates, etc.).
   useEffect(() => {
     if (!effectiveCwd) return;
     const timer = window.setInterval(() => {
@@ -1216,6 +1245,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
                           void loadSessionsForCwd(group.cwd, false);
                         }}
                         depth={0}
+                        runningSessionIds={runningSessionIds}
                       />
                     ))}
                       </>
@@ -1580,6 +1610,7 @@ function SessionTreeItem({
   onRenamed,
   onSessionDeleted,
   depth,
+  runningSessionIds,
 }: {
   node: SessionTreeNode;
   selectedSessionId: string | null;
@@ -1587,6 +1618,7 @@ function SessionTreeItem({
   onRenamed?: () => void;
   onSessionDeleted?: (id: string) => void;
   depth: number;
+  runningSessionIds: Set<string>;
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const hasChildren = node.children.length > 0;
@@ -1615,6 +1647,7 @@ function SessionTreeItem({
           hasChildren={hasChildren}
           collapsed={collapsed}
           onToggleCollapse={() => setCollapsed((v) => !v)}
+          isRunning={runningSessionIds.has(node.session.id)}
         />
       </div>
       {hasChildren && !collapsed && (
@@ -1628,6 +1661,7 @@ function SessionTreeItem({
               onRenamed={onRenamed}
               onSessionDeleted={onSessionDeleted}
               depth={depth + 1}
+              runningSessionIds={runningSessionIds}
             />
           ))}
         </div>
@@ -1646,6 +1680,7 @@ function SessionItem({
   hasChildren = false,
   collapsed = false,
   onToggleCollapse,
+  isRunning = false,
 }: {
   session: SessionInfo;
   isSelected: boolean;
@@ -1656,6 +1691,7 @@ function SessionItem({
   hasChildren?: boolean;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
+  isRunning?: boolean;
 }) {
   const [hovered, setHovered] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -1754,7 +1790,15 @@ function SessionItem({
             </svg>
           )}
           {depth === 0 && (
-            <span aria-hidden="true" style={{ width: 5, height: 5, borderRadius: "50%", background: isSelected ? "var(--accent)" : "var(--text-dim)", opacity: isSelected ? 1 : 0.35, flexShrink: 0 }} />
+            <span aria-hidden="true" style={{
+              width: isRunning ? 7 : 5,
+              height: isRunning ? 7 : 5,
+              borderRadius: "50%",
+              background: isRunning ? "#22c55e" : isSelected ? "var(--accent)" : "var(--text-dim)",
+              opacity: isSelected ? 1 : 0.35,
+              flexShrink: 0,
+              ...(isRunning ? { boxShadow: "0 0 6px rgba(34,197,94,0.5)", animation: "pulse 2s infinite" } : {}),
+            }} />
           )}
           {isWorkbenchSession && (
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><path d="M4 19V5" /><path d="M4 19h16" /><path d="m7 16 3-5 4 3 4-7" /></svg>

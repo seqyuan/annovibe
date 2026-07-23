@@ -246,6 +246,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // Tracks session ids created by this component's handleSend — prevents
   // the mount effect from reloading a session we're already streaming.
   const selfCreatedSessionIdRef = useRef<string | null>(null);
+  // Monotonically increasing run id — guards against stale SSE events
+  // and reconciliation responses from a previous run after a new one started.
+  const promptRunIdRef = useRef(0);
 
   // Keep activeLeafIdRef in sync so callbacks always read the latest leafId
   useEffect(() => {
@@ -475,6 +478,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const reconcileAgentState = useCallback(async (sid: string, reason = "manual") => {
     void reason;
     if (!sid || sessionIdRef.current !== sid) return;
+    const runId = promptRunIdRef.current;
     try {
       const res = await fetch(`/api/agent/${encodeURIComponent(sid)}`);
       const d = await res.json().catch(() => ({})) as {
@@ -488,6 +492,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         };
       };
       if (sessionIdRef.current !== sid) return;
+      // A slow response can straddle a run boundary — everything in it is stale.
+      if (promptRunIdRef.current !== runId) return;
 
       if (d.running) {
         agentRunningRef.current = true;
@@ -567,6 +573,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         break;
       case "message_start":
       case "message_update": {
+        // Ignore streaming events arriving after this run already finished
+        // (e.g. SSE data buffered while the tab was frozen).
+        if (!agentRunningRef.current) break;
         const msg = event.message as Partial<AgentMessage> | undefined;
         if (msg?.role === "user") break;
         if (msg) {
@@ -576,6 +585,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         break;
       }
       case "message_end": {
+        // Same late-event guard: after reconciliation finished this run,
+        // loadSession already loaded this message — appending again would duplicate.
+        if (!agentRunningRef.current) break;
         const completed = event.message as AgentMessage | undefined;
         if (completed && completed.role !== "user") {
           setMessages((prev) => [...prev, normalizeToolCalls(completed)]);
@@ -584,6 +596,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setAgentPhase({ kind: "waiting_model" });
         break;
       }
+      case "prompt_done":
+        // Fast completion signal from the server — prompt promise resolved.
+        if (!agentRunningRef.current) break;
+        void reconcileAgentState(sessionIdRef.current ?? "", "prompt_done");
+        break;
       case "tool_execution_start": {
         const id = event.toolCallId as string;
         const name = event.toolName as string;
@@ -635,6 +652,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const handleSend = useCallback(async (message: string, images?: AttachedImage[], documents?: AttachedDocument[], overrideToolNames?: string[]) => {
     if (!message.trim() && !images?.length && !documents?.length) return;
     if (agentRunning) return;
+
+    promptRunIdRef.current += 1;
 
     const docRefs = buildDocumentAppendix(documents);
     const fullMessage = message.trim()
