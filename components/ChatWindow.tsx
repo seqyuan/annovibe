@@ -811,7 +811,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
                   <div key={idx} ref={(el) => {
                     messageRefs.current[currentRefIdx] = el;
                     if (idx === lastUserIdx) { (lastUserMsgRef as { current: HTMLDivElement | null }).current = el; }
-                  }}>
+                  }} style={{ contentVisibility: "auto", containIntrinsicSize: "auto 100px" }}>
                     {view}
                   </div>
                 );
