@@ -208,6 +208,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [activeLeafId, setActiveLeafId] = useState<string | null>(null);
   const [messages, setMessages] = useState<AgentMessage[]>([]);
   const [entryIds, setEntryIds] = useState<string[]>([]);
+  const [totalMessages, setTotalMessages] = useState(0);
+  const [hasMoreMessages, setHasMoreMessages] = useState(false);
+  const [loadedMessagesCount, setLoadedMessagesCount] = useState(0);
   const [streamState, dispatch] = useReducer(streamReducer, { isStreaming: false, streamingMessage: null });
   const [agentRunning, setAgentRunning] = useState(false);
   const [modelNames, setModelNames] = useState<Record<string, string>>({});
@@ -309,7 +312,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (showLoading) setLoading(true);
       const url = includeState
         ? `/api/sessions/${encodeURIComponent(sid)}?includeState`
-        : `/api/sessions/${encodeURIComponent(sid)}`;
+        : `/api/sessions/${encodeURIComponent(sid)}?limit=50&offset=0`;
       const res = await fetch(url);
       if (sessionIdRef.current && sessionIdRef.current !== sid) return null;
       if (res.status === 404) {
@@ -323,6 +326,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const d = await res.json() as SessionData & { agentState?: { running: boolean; state?: { isStreaming?: boolean; isCompacting?: boolean; contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null; systemPrompt?: string; thinkingLevel?: string; planMode?: PlanModeSnapshot } } };
+      if (!includeState) {
+        setTotalMessages(d.totalMessages ?? d.context.messages.length);
+        setHasMoreMessages(d.hasMore ?? false);
+        setLoadedMessagesCount(d.context.messages.length);
+      }
       setData(d);
       setActiveLeafId(d.leafId);
       // Merge pending local messages that haven't been confirmed in the file yet.
@@ -367,6 +375,28 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (showLoading) setLoading(false);
     }
   }, [onPlanModeState]);
+
+  const [loadMoreAvailable, setLoadMoreAvailable] = useState(false);
+  const loadMoreMessages = useCallback(async () => {
+    const sid = sessionIdRef.current;
+    if (!sid) return;
+    const offset = loadedMessagesCount;
+    try {
+      const res = await fetch(`/api/sessions/${encodeURIComponent(sid)}?limit=50&offset=${offset}`);
+      if (!res.ok) return;
+      const d = await res.json() as {
+        context: { messages: AgentMessage[]; entryIds: string[] };
+        totalMessages?: number;
+        hasMore?: boolean;
+      };
+      setMessages((prev) => [...d.context.messages, ...prev]);
+      setEntryIds((prev) => [...(d.context.entryIds ?? []), ...prev]);
+      setLoadedMessagesCount((prev) => prev + d.context.messages.length);
+      setHasMoreMessages(d.hasMore ?? false);
+    } catch {
+      // silently retry on next scroll
+    }
+  }, [loadedMessagesCount]);
 
   const loadContext = useCallback(async (sid: string, leafId: string | null) => {
     try {
@@ -1190,6 +1220,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     handleCompact, handleSteer, handleFollowUp, handleAbortCompaction,
     handleToolPresetChange, handleMemoryToolsChange, handleThinkingLevelChange, loadTools, setActiveLeafId, setData, setMessages,
     dispatch, setAgentRunning, setForkingEntryId,
+    loadMoreMessages, hasMoreMessages, totalMessages,
     // Subscriptions
     handleAgentEventRef,
   };

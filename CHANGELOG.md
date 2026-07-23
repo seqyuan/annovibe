@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.100 - 2026-07-23
+
+### Added
+
+- **Session content pagination** — `GET /api/sessions/[id]?limit=50&offset=0` returns only the last 50 messages. The full session is still parsed (necessary for tree walking) and cached via P1 LRU cache, but the API response is smaller. A **"Load N earlier messages"** button appears above the message list on sessions with more messages than the initial page. (`app/api/sessions/[id]/route.ts`, `hooks/useAgentSession.ts`, `components/ChatWindow.tsx`)
+
 ## 0.8.99 - 2026-07-23
 
 ### Added

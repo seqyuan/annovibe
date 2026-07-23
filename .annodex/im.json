@@ -1,0 +1,9 @@
+{
+  "enabled": false,
+  "channel": "wecom",
+  "botId": "",
+  "requireMentionInGroup": true,
+  "allowedUsers": [],
+  "pairingCode": "5D1226",
+  "updatedAt": "2026-07-06T13:21:17.668Z"
+}

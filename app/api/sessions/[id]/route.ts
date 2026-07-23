@@ -61,6 +61,22 @@ export async function GET(
       });
     }
 
+    // Pagination: slice messages for limit/offset
+    const url = new URL(req.url);
+    const limitParam = url.searchParams.get("limit");
+    const offsetParam = url.searchParams.get("offset");
+    const limit = limitParam ? Math.max(1, Math.min(200, Number(limitParam))) : 0;
+    const offset = offsetParam ? Math.max(0, Number(offsetParam)) : 0;
+    const totalMessages = context.messages.length;
+    const pageContext = limit > 0
+      ? {
+          ...context,
+          messages: context.messages.slice(Math.max(0, totalMessages - offset - limit), totalMessages - offset),
+          entryIds: (context.entryIds ?? []).slice(Math.max(0, totalMessages - offset - limit), totalMessages - offset),
+        }
+      : context;
+    const hasMore = offset + limit < totalMessages;
+
     const header = (() => {
       const sm = SessionManager.open(filePath);
       return sm.getHeader();
@@ -93,7 +109,7 @@ export async function GET(
       name: smName,
       created: header.timestamp,
       modified,
-      messageCount: context.messages.length,
+      messageCount: totalMessages,
       firstMessage: context.messages.find((m) => m.role === "user")
         ? (() => {
             const msg = context.messages.find((m) => m.role === "user")!;
@@ -126,7 +142,9 @@ export async function GET(
       info,
       tree,
       leafId,
-      context,
+      context: pageContext,
+      totalMessages,
+      hasMore,
       sessionMeta,
       ...(agentState !== undefined ? { agentState } : {}),
     };

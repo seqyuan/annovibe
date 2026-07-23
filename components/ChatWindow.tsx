@@ -234,6 +234,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     isCompacting, compactError, displayModel: displayModelValue, sessionStats,
     agentPhase, agentError,
     isNew,
+    loadMoreMessages, hasMoreMessages, totalMessages,
     messagesEndRef, scrollContainerRef,
     lastUserMsgRef,
     handleSend, handleAbort, handleFork, handleNavigate, handleModelChange,
@@ -736,7 +737,30 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
                 if (messages[i].role === "user") { lastUserIdx = i; break; }
               }
               let refIdx = 0;
-              return messages.map((msg, idx) => {
+              return (
+                <>
+                  {hasMoreMessages && messages.length > 0 && (
+                    <div style={{ textAlign: "center", padding: "8px 0 4px" }}>
+                      <button
+                        onClick={() => loadMoreMessages()}
+                        style={{
+                          padding: "6px 16px",
+                          fontSize: 11,
+                          color: "var(--accent)",
+                          background: "var(--bg-panel)",
+                          border: "1px solid var(--border)",
+                          borderRadius: 6,
+                          cursor: "pointer",
+                          transition: "background 0.12s",
+                        }}
+                        onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
+                        onMouseLeave={(e) => { e.currentTarget.style.background = "var(--bg-panel)"; }}
+                      >
+                        Load {totalMessages - loadedMessagesCount} earlier message{totalMessages - loadedMessagesCount === 1 ? "" : "s"}
+                      </button>
+                    </div>
+                  )}
+                  {messages.map((msg, idx) => {
                 const prevAssistantEntryId =
                   msg.role === "user" && idx > 0 && messages[idx - 1].role === "assistant"
                     ? entryIds[idx - 1]
@@ -791,7 +815,9 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
                     {view}
                   </div>
                 );
-              });
+              })}
+            </>
+          );
             })()}
 
             {agentRunning && (

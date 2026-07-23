@@ -1,0 +1,14 @@
+{
+  "enabled": true,
+  "channel": "wecom",
+  "botId": "aibhdVggctRZ0NXJX_BHlJ7AkNgUcuK4phb",
+  "requireMentionInGroup": true,
+  "allowedUsers": [
+    "wo3k2CCwAAQH8lH8UJ7wddqGj5zXsK9g"
+  ],
+  "pairingCode": "428232",
+  "boundChatId": null,
+  "modelProvider": null,
+  "modelId": null,
+  "updatedAt": "2026-07-03T10:16:09.861Z"
+}
