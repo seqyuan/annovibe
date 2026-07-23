@@ -96,23 +96,96 @@ export async function GET() {
   return Response.json({ models: Object.fromEntries(nameMap), modelList, defaultModel, thinkingLevels, thinkingLevelMaps });
 }
 
-/** Fallback: use pi-ai compat functions directly when ModelRegistry is broken. */
+/** Read user-configured models from models.json, keyed by "provider:modelId". */
+function readUserConfiguredModels(): Map<string, ModelListItem> {
+  const map = new Map<string, ModelListItem>();
+  try {
+    const agentDir = getAgentDir();
+    const modelsJsonPath = join(agentDir, "models.json");
+    if (!existsSync(modelsJsonPath)) return map;
+    const raw = JSON.parse(readFileSync(modelsJsonPath, "utf-8"));
+    const providers = raw.providers ?? {};
+    for (const [providerName, providerConfig] of Object.entries(providers)) {
+      const models = (providerConfig as Record<string, unknown>).models as Array<Record<string, unknown>> | undefined;
+      if (!Array.isArray(models)) continue;
+      for (const m of models) {
+        const id = String(m.id ?? "");
+        const name = String(m.name ?? id);
+        const input = Array.isArray(m.input) ? (m.input as string[]).filter((v): v is string => typeof v === "string") : undefined;
+        map.set(`${providerName}:${id}`, {
+          id,
+          name: name || id,
+          provider: providerName,
+          ...(input && input.length > 0 ? { input } : {}),
+        });
+      }
+    }
+  } catch { /* ignore */ }
+  return map;
+}
+
+/** Fallback: use pi-ai compat functions directly when ModelRegistry is broken.
+ *  Merges SDK built-in models with user-configured models from models.json. */
 function buildModelListFromCompat(configuredProviders: string[]): ModelListItem[] {
   const configuredSet = new Set(configuredProviders.map(normalizeProvider));
   const result: ModelListItem[] = [];
+  const seen = new Set<string>();
+  
+  // Load user-configured models from models.json
+  const userModels = readUserConfiguredModels();
+  
   try {
-    const providers = configuredSet.size > 0
-      ? getProviders().filter((p) => configuredSet.has(normalizeProvider(p)))
-      : getProviders();
-    for (const provider of providers) {
-      const models = getModels(provider);
-      for (const m of models) {
-        result.push({
-          id: m.id,
-          name: m.name,
-          provider: m.provider,
-          ...(Array.isArray(m.input) ? { input: [...m.input] } : {}),
-        });
+    const sdkProviders = getProviders();
+    
+    if (configuredProviders.length > 0) {
+      // For each configured provider, merge user-configured + built-in models.
+      // User-configured models always take precedence.
+      for (const providerName of configuredProviders) {
+        const normName = normalizeProvider(providerName);
+        const sdkMatch = sdkProviders.find((p) => normalizeProvider(p) === normName);
+        
+        // Add user-configured models for this provider (always include)
+        for (const [, m] of userModels) {
+          if (m.provider !== providerName) continue;
+          const key = `${m.provider}:${m.id}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          result.push({ ...m });
+        }
+        
+        // If the provider is not known to the SDK, we're done (user models only)
+        if (!sdkMatch) continue;
+        
+        // Supplement with built-in models that the user hasn't configured
+        const models = getModels(sdkMatch);
+        for (const m of models) {
+          const key = `${m.provider}:${m.id}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          result.push({
+            id: m.id,
+            name: m.name,
+            provider: m.provider,
+            ...(Array.isArray(m.input) ? { input: [...m.input] } : {}),
+          });
+        }
+      }
+    } else {
+      // No configured providers: show all SDK built-in models
+      // so the model selector is always visible.
+      for (const provider of sdkProviders) {
+        const models = getModels(provider);
+        for (const m of models) {
+          const key = `${m.provider}:${m.id}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          result.push({
+            id: m.id,
+            name: m.name,
+            provider: m.provider,
+            ...(Array.isArray(m.input) ? { input: [...m.input] } : {}),
+          });
+        }
       }
     }
   } catch { /* fallback also failed — return empty */ }

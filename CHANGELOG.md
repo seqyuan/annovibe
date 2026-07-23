@@ -1,4 +1,10 @@
 # Changelog
+## v0.8.108 — 2026-07-24
+
+- 修复模型选择器与设置中 Models 标签页不一致的问题
+- 根因: ModelRegistry 抛异常后, compat 回退路径只返回 SDK 内置模型, 忽略用户 models.json 中自定义的模型
+- 修复: buildModelListFromCompat() 新增 readUserConfiguredModels(), 优先展示用户配置模型, SDK 内置模型作为补充
+
 
 ## 0.8.107 - 2026-07-24
 
