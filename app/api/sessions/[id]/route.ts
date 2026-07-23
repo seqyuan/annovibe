@@ -8,6 +8,9 @@ import {
   invalidateSessionPathCache,
   buildSessionContext,
   listAllSessions,
+  getCachedSessionContext,
+  setCachedSessionContext,
+  invalidateCachedSessionContext,
 } from "@/lib/session-reader";
 import { getRpcSession } from "@/lib/rpc-manager";
 import { getSessionMeta, removeSessionMeta } from "@/lib/session-meta-store";
@@ -24,13 +27,44 @@ export async function GET(
       return NextResponse.json({ error: "Session not found" }, { status: 404 });
     }
 
-    const sm = SessionManager.open(filePath);
-    const entries = sm.getEntries() as never;
-    const tree = sm.getTree();
-    const leafId = sm.getLeafId();
-    const context = buildSessionContext(entries, leafId);
+    // Check LRU cache before parsing the JSONL
+    let currentMtime = 0;
+    try { currentMtime = statSync(filePath).mtimeMs; } catch { /* stat failed */ }
+    const cached = getCachedSessionContext(id, currentMtime);
 
-    const header = sm.getHeader();
+    let entries: ReturnType<ReturnType<typeof SessionManager.open>["getEntries"]>;
+    let tree: unknown;
+    let leafId: string | null;
+    let context: ReturnType<typeof buildSessionContext>;
+
+    if (cached) {
+      entries = cached.entries as ReturnType<ReturnType<typeof SessionManager.open>["getEntries"]>;
+      tree = cached.tree;
+      leafId = cached.leafId;
+      context = cached.context;
+    } else {
+      const sm = SessionManager.open(filePath);
+      entries = sm.getEntries() as never;
+      tree = sm.getTree();
+      leafId = sm.getLeafId();
+      context = buildSessionContext(entries as never, leafId);
+
+      // Seed cache for future loads
+      setCachedSessionContext(id, {
+        entries: entries as never,
+        tree: tree as never,
+        leafId,
+        context,
+        filePath,
+        mtime: currentMtime,
+      });
+    }
+
+    const header = (() => {
+      const sm = SessionManager.open(filePath);
+      return sm.getHeader();
+    })();
+
     let modified = header?.timestamp ?? new Date().toISOString();
     try { modified = statSync(filePath).mtime.toISOString(); } catch { /* use header timestamp */ }
     const cwd = header?.cwd ?? "";
@@ -49,12 +83,13 @@ export async function GET(
       // session listing failed — still load the session
     }
     if (!sessionMeta) sessionMeta = getSessionMeta(id);
+    const smName = (() => { try { return SessionManager.open(filePath).getSessionName(); } catch { return ""; } })();
     const info = header ? {
       path: filePath,
       id: header.id,
       cwd,
       cwdExists,
-      name: sm.getSessionName(),
+      name: smName,
       created: header.timestamp,
       modified,
       messageCount: context.messages.length,
@@ -97,7 +132,7 @@ export async function GET(
     try {
       return NextResponse.json(body);
     } catch (_jsonErr) {
-      // Fall back to iterative serializer for very deep trees that overflow JSON.stringify
+      // Fall back to iterative serializer for very deep trees
       const json = tryStringify(body);
       return new Response(json, {
         status: 200,
@@ -126,6 +161,7 @@ export async function PATCH(
     }
     const sm = SessionManager.open(filePath);
     sm.appendSessionInfo(name.trim());
+    invalidateCachedSessionContext(id);
     return NextResponse.json({ ok: true });
   } catch (error) {
     return NextResponse.json({ error: String(error) }, { status: 500 });
@@ -152,8 +188,7 @@ export async function DELETE(
       if (header.type === "session") parentSessionPath = header.parentSession;
     } catch { /* ignore */ }
 
-    // Re-attach all direct children to this session's parent (cascade re-parent)
-    // Scan sibling files in the same directory
+    // Re-attach all direct children to this session's parent
     const dir = filePath.replace(/\\/g, "/").split("/").slice(0, -1).join("/");
     try {
       const files = readdirSync(dir).filter((f) => f.endsWith(".jsonl") && join(dir, f) !== filePath);
@@ -164,7 +199,6 @@ export async function DELETE(
           const lines = content.split("\n");
           const header = JSON.parse(lines[0]) as { type?: string; parentSession?: string };
           if (header.type === "session" && header.parentSession === filePath) {
-            // Rewrite header with new parentSession
             header.parentSession = parentSessionPath;
             lines[0] = JSON.stringify(header);
             writeFileSync(childPath, lines.join("\n"));
@@ -177,6 +211,7 @@ export async function DELETE(
     unlinkSync(filePath);
     invalidateSessionPathCache(id);
     await removeSessionMeta(id);
+    invalidateCachedSessionContext(id);
     return NextResponse.json({ ok: true });
   } catch (error) {
     return NextResponse.json({ error: String(error) }, { status: 500 });

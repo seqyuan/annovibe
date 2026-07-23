@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.98 - 2026-07-23
+
+### Added
+
+- **Session context LRU cache** — `buildSessionContext` results are now cached in memory (max 5 sessions, globalThis-based). Opening a session you've recently viewed is instant — no JSONL re-parse, no tree rebuild. Cache is invalidated on file mtime change (agent writes new messages), PATCH rename, and DELETE. (`lib/session-reader.ts`, `app/api/sessions/[id]/route.ts`)
+
 ## 0.8.97 - 2026-07-23
 
 ### Added

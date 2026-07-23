@@ -72,6 +72,9 @@ export async function listSessionsByCwds(cwds: string[]): Promise<SessionInfo[]>
 // ============================================================================
 declare global {
   var __piSessionPathCache: Map<string, string> | undefined;
+  var __piSessionContextCache:
+    | { map: Map<string, CachedSessionContext>; order: string[] }
+    | undefined;
 }
 
 function getPathCache(): Map<string, string> {
@@ -220,6 +223,83 @@ export function buildSessionContext(entries: SessionEntry[], leafId?: string | n
 export function getLeafId(entries: SessionEntry[]): string | null {
   if (entries.length === 0) return null;
   return entries[entries.length - 1].id;
+}
+
+// ============================================================================
+// Session context LRU cache — avoid re-parsing large JSONL files on every load
+// ============================================================================
+
+interface CachedSessionContext {
+  entries: SessionEntry[];
+  tree: SessionTreeNode[];
+  leafId: string | null;
+  context: SessionContext;
+  filePath: string;
+  mtime: number;
+}
+
+const MAX_CACHED_SESSIONS = 5;
+
+function getContextCache(): { map: Map<string, CachedSessionContext>; order: string[] } {
+  if (!globalThis.__piSessionContextCache) {
+    globalThis.__piSessionContextCache = { map: new Map(), order: [] };
+  }
+  return globalThis.__piSessionContextCache;
+}
+
+/** Get cached session context if file hasn't changed on disk */
+export function getCachedSessionContext(
+  sessionId: string,
+  currentMtime: number,
+): CachedSessionContext | null {
+  const cache = getContextCache();
+  const entry = cache.map.get(sessionId);
+  if (!entry) return null;
+  if (entry.mtime !== currentMtime) {
+    // File changed on disk — evict stale entry
+    cache.map.delete(sessionId);
+    const idx = cache.order.indexOf(sessionId);
+    if (idx > -1) cache.order.splice(idx, 1);
+    return null;
+  }
+  // LRU touch: move to end
+  const idx = cache.order.indexOf(sessionId);
+  if (idx > -1) cache.order.splice(idx, 1);
+  cache.order.push(sessionId);
+  return entry;
+}
+
+/** Store session context in LRU cache */
+export function setCachedSessionContext(
+  sessionId: string,
+  value: CachedSessionContext,
+): void {
+  const cache = getContextCache();
+
+  // Evict LRU if at capacity
+  const existing = cache.map.has(sessionId);
+  if (!existing && cache.order.length >= MAX_CACHED_SESSIONS) {
+    const oldestId = cache.order.shift();
+    if (oldestId) cache.map.delete(oldestId);
+  }
+
+  cache.map.set(sessionId, value);
+  if (!existing) {
+    cache.order.push(sessionId);
+  } else {
+    // Move to end
+    const idx = cache.order.indexOf(sessionId);
+    if (idx > -1) cache.order.splice(idx, 1);
+    cache.order.push(sessionId);
+  }
+}
+
+/** Invalidate a cached session context */
+export function invalidateCachedSessionContext(sessionId: string): void {
+  const cache = getContextCache();
+  cache.map.delete(sessionId);
+  const idx = cache.order.indexOf(sessionId);
+  if (idx > -1) cache.order.splice(idx, 1);
 }
 
 
