@@ -125,40 +125,76 @@ function readUserConfiguredModels(): Map<string, ModelListItem> {
 }
 
 /**
- * Fallback: when ModelRegistry is unavailable (throws in some Next.js contexts),
- * build the model list directly from models.json.
+ * Build model list when ModelRegistry.create() is unavailable inside Next.js.
  *
- * Key contract: this MUST return the same model list that the normal
- * ModelRegistry path would produce.  The normal path only ever returns models
- * from the user's models.json (filtered by configured providers).  Therefore
- * the fallback must also only use models.json — it must NOT supplement with
- * SDK built-in models that the user never configured, otherwise the chat-input
- * model selector shows different models than the Settings → Models tab.
+ * The compat API (getProviders / getModels) only knows SDK-built-in providers
+ * (moonshotai, deepseek, …) – NOT user-configured custom providers from
+ * models.json (deep-provider, moonshot-ai, …).  We therefore use models.json
+ * as the authoritative source and optionally enrich with SDK data.
+ *
+ * Provider names are kept as models.json keys, which registry.find() accepts
+ * (verified for both hyphenated and unhyphenated forms).
  */
 function buildModelListFromCompat(configuredProviders: string[]): ModelListItem[] {
   const result: ModelListItem[] = [];
+  const userModels = readUserConfiguredModels();
 
   if (configuredProviders.length > 0) {
-    // The user has configured providers in models.json.
-    // Return ONLY those user-configured models — matching the behaviour
-    // of the normal ModelRegistry path which reads from models.json.
-    const userModels = readUserConfiguredModels();
+    // Build a lookup of SDK data for enrichment: normalized provider → SDK provider name
+    let sdkProvMap: Map<string, string> | undefined;
+    try {
+      const sdkProviders = getProviders();
+      sdkProvMap = new Map();
+      for (const sp of sdkProviders) {
+        sdkProvMap.set(normalizeProvider(sp), sp);
+      }
+    } catch { /* sdkProvMap stays undefined → no enrichment */ }
+
     for (const providerName of configuredProviders) {
+      // Collect user-configured models for this provider.
+      const providerModels: ModelListItem[] = [];
       for (const [, m] of userModels) {
         if (m.provider !== providerName) continue;
-        result.push({ ...m });
+        providerModels.push({
+          id: m.id,
+          name: m.name,
+          provider: providerName, // keep models.json key as canonical provider
+          ...(m.input && m.input.length > 0 ? { input: [...m.input] } : {}),
+        });
       }
+      if (providerModels.length === 0) continue;
+
+      // Try to enrich with SDK model data (input types like ["text","image"]).
+      const normName = normalizeProvider(providerName);
+      const sdkProv = sdkProvMap?.get(normName);
+      if (sdkProv) {
+        try {
+          const sdkModels = (getModels as (p: string) => any)(sdkProv);
+          const sdkById = new Map<string, (typeof sdkModels)[0]>();
+          for (const sm of sdkModels) {
+            sdkById.set(normalizeProvider(sm.id), sm);
+          }
+          for (const pm of providerModels) {
+            const normId = normalizeProvider(pm.id);
+            const sdkMatch = sdkById.get(normId);
+            if (sdkMatch && Array.isArray(sdkMatch.input) && sdkMatch.input.length > 0) {
+              // Enrich with SDK input types but keep user-configured ID & provider.
+              pm.input = [...sdkMatch.input];
+            }
+          }
+        } catch { /* enrichment failed – use models.json data as-is */ }
+      }
+
+      result.push(...providerModels);
     }
   } else {
-    // No configured providers: show all SDK built-in models so the model
-    // selector is never empty.
+    // No configured providers: show all SDK built-in models.
     try {
       const seen = new Set<string>();
-      const sdkProviders = getProviders();
-      for (const provider of sdkProviders) {
+      for (const provider of getProviders()) {
         const models = getModels(provider);
         for (const m of models) {
-          const key = `${m.provider}:${m.id}`;
+          const key = m.provider + ':' + m.id;
           if (seen.has(key)) continue;
           seen.add(key);
           result.push({

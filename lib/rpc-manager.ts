@@ -257,7 +257,16 @@ export class AgentSessionWrapper {
       case "set_model": {
         const { provider, modelId } = command as { provider: string; modelId: string };
         const registry = this.inner.modelRegistry;
-        const model = registry.find(provider, modelId);
+        let model = registry.find(provider, modelId);
+        // Defense-in-depth: models.json may use hyphenated provider names
+        // (e.g. "moonshot-ai") while the SDK registry uses unhyphenated
+        // (e.g. "moonshotai").  Try normalized fallback before giving up.
+        if (!model) {
+          const normalized = provider.toLowerCase().replace(/-/g, "");
+          if (normalized !== provider) {
+            model = registry.find(normalized, modelId);
+          }
+        }
         if (!model) throw new Error(`Model not found: ${provider}/${modelId}`);
         await this.inner.setModel(model);
         return { id: model.id, provider: model.provider };

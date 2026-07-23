@@ -1,4 +1,12 @@
 # Changelog
+## v0.8.110 — 2026-07-24
+
+- 彻底修复模型选择器：使用 models.json 作为权威数据源，同时利用 SDK 数据补充
+  - v0.8.109 的修复限制了仅显示 models.json 中的用户模型，但丢失了 SDK 支持输入类型（如 image）的信息
+  - v0.8.110 修复：以 models.json 用户配置模型为主，通过归一化匹配 SDK 模型补充输入类型信息
+  - 解决自定义 provider（如 deep-provider）在 compat 回退路径中完全消失的问题
+  - 使用 models.json 的 provider key 作为规范名称（已验证 registry.find() 接受 hyphenated 格式）
+
 ## v0.8.109 — 2026-07-24
 
 - 修复模型选择器与 Settings → Models 标签页不一致的根因
