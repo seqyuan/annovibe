@@ -1,4 +1,11 @@
 # Changelog
+## v0.8.109 — 2026-07-24
+
+- 修复模型选择器与 Settings → Models 标签页不一致的根因
+  - 之前 v0.8.108 的 compat 回退会将 SDK 内置模型补充到用户配置的模型列表中
+  - 当 SDK 内置模型与 models.json 中模型 ID 不同时（如 moonshot-ai），模型选择器会多出大量用户未配置的模型
+  - 修复: compat 回退在有配置 provider 时仅使用 models.json 中的用户模型，不再补充 SDK 内置模型
+  - SDK 内置模型仅在 models.json 无 provider 配置时作为全量回退使用
 ## v0.8.108 — 2026-07-24
 
 - 修复模型选择器与设置中 Models 标签页不一致的问题

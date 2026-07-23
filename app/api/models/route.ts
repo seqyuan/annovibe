@@ -124,55 +124,37 @@ function readUserConfiguredModels(): Map<string, ModelListItem> {
   return map;
 }
 
-/** Fallback: use pi-ai compat functions directly when ModelRegistry is broken.
- *  Merges SDK built-in models with user-configured models from models.json. */
+/**
+ * Fallback: when ModelRegistry is unavailable (throws in some Next.js contexts),
+ * build the model list directly from models.json.
+ *
+ * Key contract: this MUST return the same model list that the normal
+ * ModelRegistry path would produce.  The normal path only ever returns models
+ * from the user's models.json (filtered by configured providers).  Therefore
+ * the fallback must also only use models.json — it must NOT supplement with
+ * SDK built-in models that the user never configured, otherwise the chat-input
+ * model selector shows different models than the Settings → Models tab.
+ */
 function buildModelListFromCompat(configuredProviders: string[]): ModelListItem[] {
-  const configuredSet = new Set(configuredProviders.map(normalizeProvider));
   const result: ModelListItem[] = [];
-  const seen = new Set<string>();
-  
-  // Load user-configured models from models.json
-  const userModels = readUserConfiguredModels();
-  
-  try {
-    const sdkProviders = getProviders();
-    
-    if (configuredProviders.length > 0) {
-      // For each configured provider, merge user-configured + built-in models.
-      // User-configured models always take precedence.
-      for (const providerName of configuredProviders) {
-        const normName = normalizeProvider(providerName);
-        const sdkMatch = sdkProviders.find((p) => normalizeProvider(p) === normName);
-        
-        // Add user-configured models for this provider (always include)
-        for (const [, m] of userModels) {
-          if (m.provider !== providerName) continue;
-          const key = `${m.provider}:${m.id}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          result.push({ ...m });
-        }
-        
-        // If the provider is not known to the SDK, we're done (user models only)
-        if (!sdkMatch) continue;
-        
-        // Supplement with built-in models that the user hasn't configured
-        const models = getModels(sdkMatch);
-        for (const m of models) {
-          const key = `${m.provider}:${m.id}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          result.push({
-            id: m.id,
-            name: m.name,
-            provider: m.provider,
-            ...(Array.isArray(m.input) ? { input: [...m.input] } : {}),
-          });
-        }
+
+  if (configuredProviders.length > 0) {
+    // The user has configured providers in models.json.
+    // Return ONLY those user-configured models — matching the behaviour
+    // of the normal ModelRegistry path which reads from models.json.
+    const userModels = readUserConfiguredModels();
+    for (const providerName of configuredProviders) {
+      for (const [, m] of userModels) {
+        if (m.provider !== providerName) continue;
+        result.push({ ...m });
       }
-    } else {
-      // No configured providers: show all SDK built-in models
-      // so the model selector is always visible.
+    }
+  } else {
+    // No configured providers: show all SDK built-in models so the model
+    // selector is never empty.
+    try {
+      const seen = new Set<string>();
+      const sdkProviders = getProviders();
       for (const provider of sdkProviders) {
         const models = getModels(provider);
         for (const m of models) {
@@ -187,7 +169,8 @@ function buildModelListFromCompat(configuredProviders: string[]): ModelListItem[
           });
         }
       }
-    }
-  } catch { /* fallback also failed — return empty */ }
+    } catch { /* fallback also failed — return empty */ }
+  }
+
   return result;
 }
