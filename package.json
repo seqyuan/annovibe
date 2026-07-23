@@ -1,6 +1,6 @@
 {
   "name": "@seqyuan/annovibe",
-  "version": "0.8.106",
+  "version": "0.8.107",
   "description": "AI-native bioinformatics workspace by Annoroad",
   "license": "MIT",
   "bin": {
@@ -88,7 +88,7 @@
     "shiki": "^4.2.0",
     "streamdown": "^2.5.0",
     "tailwindcss": "^4.2.2",
-    "typescript": "^5.9.3",
+    "typescript": "5.9.3",
     "xlsx": "^0.18.5"
   }
 }

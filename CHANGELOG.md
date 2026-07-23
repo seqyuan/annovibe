@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.107 - 2026-07-24
+
+### Fixed
+
+- **Model selector not appearing** — Root cause was a stale Next.js compilation cache after pi SDK upgrade (v0.8.67), causing `ModelRegistry.create()` to throw `Cannot read properties of undefined (reading 'create')` inside the bundled server context. Added a compat fallback that uses `@earendil-works/pi-ai/compat`'s `getModels()`/`getProviders()` directly when the registry fails. (`app/api/models/route.ts`)
+- **Provider name mismatch in models.json filter** — `models.json` uses `moonshot-ai` but pi SDK uses `moonshotai`. The configured-provider filter (added in v0.8.64 to hide unconfigured providers) did exact string matching, silently hiding all moonshot models. Added `normalizeProvider()` (lowercase + strip hyphens) for comparison. (`app/api/models/route.ts`)
+- **Debug endpoint improvements** — `/api/debug-models` now shows `filteredCount` (after configured-provider filter) alongside `totalBuiltin`, and also uses the compat fallback. (`app/api/debug-models/route.ts`)
+
 ## 0.8.106 - 2026-07-24
 
 ### Fixed
