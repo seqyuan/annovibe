@@ -3,7 +3,7 @@ import { homedir } from "os";
 import { join } from "path";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { verifyAuthToken, getCookieName, LEGACY_COOKIE_NAME } from "@/lib/auth-token";
+import { verifyAuthToken, getCookieName, COOKIE_NAME, LEGACY_COOKIE_NAME } from "@/lib/auth-token";
 
 interface AuthConfig {
   passwordHash?: string;
@@ -55,6 +55,7 @@ export async function proxy(request: NextRequest) {
   if (isLocalHostRequest(request) && isLocalSidecarApiPath(pathname)) return NextResponse.next();
 
   const token = request.cookies.get(getCookieName())?.value
+    ?? request.cookies.get(COOKIE_NAME)?.value
     ?? request.cookies.get(LEGACY_COOKIE_NAME)?.value;
   if (token && await verifyAuthToken(token, authConfig.passwordHash)) {
     return NextResponse.next();
