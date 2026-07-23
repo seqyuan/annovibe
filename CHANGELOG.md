@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.105 - 2026-07-23
+
+### Fixed
+
+- **Remove chokidar from runtime deps** — accidentally added during dev, broke npm publish. Not actually used (file watcher uses Node.js `fs.watch`). (`package.json`)
+
 ## 0.8.104 - 2026-07-23
 
 ### Fixed
