@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.8.104 - 2026-07-23
+
+### Fixed
+
+- **Proxy cookie fallback** — v0.8.95 changed the auth cookie name to `annovibe-auth-{port}` but the proxy only fell back to `pidex-auth`, not the old `annovibe-auth`. Users with the pre-upgrade cookie were rejected by all authenticated APIs, including `/api/models`, causing the model selector to disappear. Added `COOKIE_NAME` as a middle fallback. (`proxy.ts`)
+- **CI type errors** — Fixed `SessionHeader` type assertions, duplicate `url` variable, missing `SessionInfo` export, and missing `totalMessages`/`hasMore` type fields. (`lib/session-reader.ts`, `app/api/sessions/[id]/route.ts`, `app/api/sessions/route.ts`, `hooks/useAgentSession.ts`)
+
+## 0.8.103 - 2026-07-23
+
+### Fixed
+
+- **Proxy cookie fallback** — restore model selector by adding COOKIE_NAME fallback to proxy auth. (`proxy.ts`)
+
+## 0.8.102 - 2026-07-23
+
+### Fixed
+
+- **Lazy loading review fixes** — cache header in P1, concurrency lock on loadMore, export loadedMessagesCount, remove unused state. (`lib/session-reader.ts`, `app/api/sessions/[id]/route.ts`, `hooks/useAgentSession.ts`, `components/ChatWindow.tsx`)
+
+## 0.8.101 - 2026-07-23
+
+### Added
+
+- **content-visibility auto** — browser-native off-screen message rendering optimization. (`components/ChatWindow.tsx`)
+
 ## 0.8.100 - 2026-07-23
 
 ### Added
