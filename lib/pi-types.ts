@@ -16,6 +16,10 @@ export interface ToolInfo {
   description: string;
 }
 
+export interface ModelRegistryLike {
+  find(provider: string, modelId: string): ModelLike | undefined;
+}
+
 export interface ExtensionToolLike {
   execute(
     toolCallId: string,
@@ -41,7 +45,6 @@ export interface AgentSessionLike {
   readonly autoCompactionEnabled: boolean;
   readonly autoRetryEnabled: boolean;
   readonly model: ModelLike | undefined;
-  readonly modelRegistry: { find: (provider: string, modelId: string) => ModelLike | undefined };
   readonly sessionManager: SessionManager;
   readonly settingsManager: SettingsManager;
   readonly agent: { state?: { systemPrompt?: string; thinkingLevel?: string } };

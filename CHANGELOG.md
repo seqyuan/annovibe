@@ -1,4 +1,12 @@
 # Changelog
+## v0.8.111 — 2026-07-24
+
+- 修复模型列表可见但无法选中的问题
+  - 根因是 Next.js bundle 中 `AgentSession.modelRegistry` 为 undefined，模型切换请求在调用 `find()` 前即返回 500
+  - 使用 pi SDK services API 显式创建并持有 model registry，保持原有工具、扩展和会话恢复行为
+  - 使用服务端返回的规范模型标识更新前端，并防止会话自动刷新回滚刚完成的选择
+  - 模型切换失败时显示错误提示，不再仅记录到浏览器 console
+
 ## v0.8.110 — 2026-07-24
 
 - 彻底修复模型选择器：使用 models.json 作为权威数据源，同时利用 SDK 数据补充

@@ -360,7 +360,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         .map((p) => p.message);
       setMessages(pendingForDisplay.length > 0 ? [...fileMessages, ...pendingForDisplay] : fileMessages);
       setEntryIds(d.context.entryIds ?? []);
-      setCurrentModelOverride(null);
+      setCurrentModelOverride((selected) => {
+        if (!selected) return null;
+        const loaded = d.context.model;
+        return loaded?.provider === selected.provider && loaded.modelId === selected.modelId
+          ? null
+          : selected;
+      });
       setError(null);
       // If no live agent state, fall back to thinking level from session file
       if (!d.agentState?.state?.thinkingLevel && d.context.thinkingLevel && d.context.thinkingLevel !== "off") {
@@ -902,10 +908,18 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const sid = sessionIdRef.current;
     if (!sid) return;
     try {
-      await sendAgentCommand(sid, { type: "set_model", provider, modelId });
-      setCurrentModelOverride({ provider, modelId });
+      setAgentError(null);
+      const selected = await sendAgentCommand<{ id: string; provider: string }>(sid, { type: "set_model", provider, modelId });
+      const nextModel = { provider: selected.provider, modelId: selected.id };
+      setCurrentModelOverride(nextModel);
+      setData((current) => current ? {
+        ...current,
+        context: { ...current.context, model: nextModel },
+      } : current);
     } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
       console.error("Failed to set model:", e);
+      setAgentError(message);
     }
   }, [isNew, setNewSessionModel]);
 

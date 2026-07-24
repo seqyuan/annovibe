@@ -1,6 +1,6 @@
-import { createAgentSession, DefaultResourceLoader, getAgentDir, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { createAgentSessionFromServices, createAgentSessionServices, getAgentDir, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { cacheSessionPath } from "./session-reader";
-import type { AgentSessionLike, ToolInfo } from "./pi-types";
+import type { AgentSessionLike, ModelRegistryLike, ToolInfo } from "./pi-types";
 import { readAnnoVibeSettings } from "./annovibe-settings";
 import { registerAnnoVibePlotKernelExtension } from "./plot-kernel-extension";
 import { registerAnnoVibeMemoryExtension } from "./memory-extension";
@@ -99,6 +99,7 @@ export class AgentSessionWrapper {
 
   constructor(
     public readonly inner: AgentSessionLike,
+    private readonly modelRegistry: ModelRegistryLike,
     private readonly options: { systemPromptDisabled?: boolean } = {},
   ) {}
 
@@ -256,15 +257,14 @@ export class AgentSessionWrapper {
 
       case "set_model": {
         const { provider, modelId } = command as { provider: string; modelId: string };
-        const registry = this.inner.modelRegistry;
-        let model = registry.find(provider, modelId);
+        let model = this.modelRegistry.find(provider, modelId);
         // Defense-in-depth: models.json may use hyphenated provider names
         // (e.g. "moonshot-ai") while the SDK registry uses unhyphenated
         // (e.g. "moonshotai").  Try normalized fallback before giving up.
         if (!model) {
           const normalized = provider.toLowerCase().replace(/-/g, "");
           if (normalized !== provider) {
-            model = registry.find(normalized, modelId);
+            model = this.modelRegistry.find(normalized, modelId);
           }
         }
         if (!model) throw new Error(`Model not found: ${provider}/${modelId}`);
@@ -830,23 +830,20 @@ export async function startRpcSession(
 
     const settingsManager = SettingsManager.create(cwd, agentDir);
     const plotPackageRoot = resolvePackageRoot("@seqyuan/pi-kernel-plot");
-    const resourceLoader = new DefaultResourceLoader({
+    const services = await createAgentSessionServices({
       cwd,
       agentDir,
       settingsManager,
-      additionalSkillPaths: plotPackageRoot ? [join(plotPackageRoot, "skills")] : [],
-      extensionFactories: [registerAnnoVibePlotKernelExtension, registerAnnoVibeMemoryExtension, registerAnnoVibePlanModeExtension, registerAnnoVibeGoalModeExtension],
+      resourceLoaderOptions: {
+        additionalSkillPaths: plotPackageRoot ? [join(plotPackageRoot, "skills")] : [],
+        extensionFactories: [registerAnnoVibePlotKernelExtension, registerAnnoVibeMemoryExtension, registerAnnoVibePlanModeExtension, registerAnnoVibeGoalModeExtension],
+      },
     });
-    await resourceLoader.reload();
-
     const metaToolNames = !toolNames && sessionId ? getSessionMeta(sessionId)?.lastToolNames : undefined;
     const startupToolNames = filterAvailableStartupToolNames(toolNames ?? metaToolNames, agentDir);
-    const { session: inner } = await createAgentSession({
-      cwd,
-      agentDir,
+    const { session: inner } = await createAgentSessionFromServices({
+      services,
       sessionManager,
-      settingsManager,
-      resourceLoader,
       tools: startupToolNames ?? DEFAULT_ACTIVE_TOOL_NAMES,
     });
 
@@ -876,7 +873,7 @@ export async function startRpcSession(
       setSessionSystemPrompt(inner, buildFinalBaseSystemPrompt({ cwd, agentDir, piSystemPrompt: "" }));
     }
 
-    const wrapper = new AgentSessionWrapper(inner, {
+    const wrapper = new AgentSessionWrapper(inner, services.modelRegistry, {
       systemPromptDisabled: startupToolNames?.length === 0,
     });
     wrapper.start();
