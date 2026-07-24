@@ -1,37 +1,167 @@
 import { SessionManager, buildSessionContext as piBuildSessionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { SessionEntry, SessionInfo, SessionContext, SessionTreeNode, AssistantMessage } from "./types";
-import type { SessionEntry as PiSessionEntry, SessionInfo as PiSessionInfo } from "@earendil-works/pi-coding-agent";
+import type { SessionEntry as PiSessionEntry } from "@earendil-works/pi-coding-agent";
 import { normalizeToolCalls } from "./normalize";
 import { loadAllSessionMeta, type SessionMeta } from "./session-meta-store";
-import { existsSync } from "fs";
+import { existsSync, readdirSync, statSync, openSync, readSync, closeSync } from "fs";
 import { resolve, join } from "path";
+
+const SESSION_LIST_HEAD_BYTES = 5120; // 5 KB — enough for header + ~10 messages
 
 export { getAgentDir };
 export type { SessionInfo, SessionEntry, SessionContext, SessionTreeNode, AssistantMessage } from "./types";
 
-export function getSessionsDir(): string {
-  return `${getAgentDir()}/sessions`;
+// ═══════════════════════════════════════════════════════════════════════════
+// Fast session header parsing from head slice
+// ═══════════════════════════════════════════════════════════════════════════
+
+interface ParsedSessionHeader {
+  id: string;
+  cwd: string;
+  timestamp: string;
+  parentSession?: string;
+  title?: string;
 }
 
-function convertPiSessions(piSessions: PiSessionInfo[], pathToId: Map<string, string>, metaBySessionId: Record<string, SessionMeta>, cache: Map<string, string>): SessionInfo[] {
-  return piSessions.map((s) => {
-    cache.set(s.id, s.path);
-    const sessionMeta = metaBySessionId[s.id] ?? null;
+function parseSessionListHeader(headText: string): ParsedSessionHeader | null {
+  const firstLine = headText.split("\n")[0]?.trim();
+  if (!firstLine) return null;
+  try {
+    const header = JSON.parse(firstLine) as Record<string, unknown>;
+    if (header.type !== "session" || typeof header.id !== "string") return null;
     return {
-      path: s.path,
-      id: s.id,
-      cwd: s.cwd,
-      name: s.name,
-      created: s.created instanceof Date ? s.created.toISOString() : String(s.created),
-      modified: s.modified instanceof Date ? s.modified.toISOString() : String(s.modified),
-      messageCount: s.messageCount,
-      firstMessage: s.firstMessage || "(no messages)",
-      parentSessionId: s.parentSessionPath ? pathToId.get(s.parentSessionPath) : undefined,
-      sessionKind: sessionMeta?.sessionKind as SessionInfo["sessionKind"],
-      createdBy: sessionMeta?.createdBy as SessionInfo["createdBy"],
-      sessionMeta,
+      id: header.id,
+      cwd: typeof header.cwd === "string" ? header.cwd : "",
+      timestamp: typeof header.timestamp === "string" ? header.timestamp : new Date().toISOString(),
+      parentSession: typeof header.parentSession === "string" ? header.parentSession : undefined,
+      title: typeof header.title === "string" ? header.title : undefined,
     };
-  });
+  } catch {
+    return null;
+  }
+}
+
+/** Extract a UUID-looking session id from an absolute session file path. */
+function sessionIdFromPath(filePath: string): string | undefined {
+  const base = filePath.split("/").pop() ?? "";
+  const match = base.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+  return match?.[0];
+}
+
+/** Approximate message count from raw JSONL head text. */
+function countMessageMarkers(text: string): number {
+  let count = 0;
+  let pos = -1;
+  while ((pos = text.indexOf('"type":"message"', pos + 1)) !== -1) count++;
+  return count;
+}
+
+/** Extract the first user-message text from parsed JSONL head lines. */
+function extractFirstUserMessage(headText: string): string {
+  const lines = headText.split("\n");
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    try {
+      const entry = JSON.parse(line) as Record<string, unknown>;
+      if (entry.type !== "message") continue;
+      const message = entry.message as Record<string, unknown> | undefined;
+      if (message?.role !== "user") continue;
+      const content = message.content;
+      if (typeof content === "string") return content;
+      if (Array.isArray(content)) {
+        const textBlock = content.find(
+          (b: unknown): b is { text: string } =>
+            typeof b === "object" && b !== null && (b as { type: string }).type === "text",
+        );
+        if (textBlock?.text) return textBlock.text;
+      }
+    } catch {
+      // skip malformed lines
+    }
+  }
+  return "";
+}
+
+/** Read the first `bytes` of a file without loading the entire file into memory. */
+function readFileHead(filePath: string, maxBytes: number): string {
+  let fd: number | undefined;
+  try {
+    fd = openSync(filePath, "r");
+    const buf = Buffer.alloc(maxBytes);
+    const bytesRead = readSync(fd, buf, 0, maxBytes, 0);
+    return buf.toString("utf-8", 0, bytesRead);
+  } finally {
+    if (fd !== undefined) {
+      try { closeSync(fd); } catch { /* ignore */ }
+    }
+  }
+}
+
+/**
+ * Fast session listing: scan directories, read only the head of each .jsonl.
+ * Replaces {@link SessionManager.listAll} which reads and parses every file in full.
+ */
+function listSessionsFast(dirs: string[]): SessionInfo[] {
+  const files: string[] = [];
+  for (const dir of dirs) {
+    if (!existsSync(dir)) continue;
+    try {
+      for (const entry of readdirSync(dir)) {
+        if (entry.endsWith(".jsonl")) files.push(join(dir, entry));
+      }
+    } catch {
+      // skip inaccessible directories
+    }
+  }
+
+  const metaBySessionId = loadAllSessionMeta();
+  const pathCache = getPathCache();
+  const result: SessionInfo[] = [];
+
+  for (const filePath of files) {
+    try {
+      const stat = statSync(filePath);
+      const headText = readFileHead(filePath, SESSION_LIST_HEAD_BYTES);
+      const header = parseSessionListHeader(headText);
+      if (!header) continue;
+
+      const messageCount = countMessageMarkers(headText);
+      const firstMessage = extractFirstUserMessage(headText) || "(no messages)";
+      const sessionMeta = metaBySessionId[header.id] ?? null;
+
+      pathCache.set(header.id, filePath);
+
+      result.push({
+        path: filePath,
+        id: header.id,
+        cwd: header.cwd,
+        name: header.title,
+        created: header.timestamp,
+        modified: stat.mtime.toISOString(),
+        messageCount,
+        firstMessage,
+        parentSessionId: header.parentSession ? sessionIdFromPath(header.parentSession) : undefined,
+        sessionKind: sessionMeta?.sessionKind as SessionInfo["sessionKind"],
+        createdBy: sessionMeta?.createdBy as SessionInfo["createdBy"],
+        sessionMeta,
+      });
+    } catch {
+      // skip broken files
+    }
+  }
+
+  // Sort by modified time, newest first
+  result.sort((a, b) => new Date(b.modified).getTime() - new Date(a.modified).getTime());
+  return result;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Public API
+// ═══════════════════════════════════════════════════════════════════════════
+
+export function getSessionsDir(): string {
+  return `${getAgentDir()}/sessions`;
 }
 
 function getSessionDirForCwd(cwd: string): string {
@@ -41,30 +171,24 @@ function getSessionDirForCwd(cwd: string): string {
 }
 
 export async function listAllSessions(): Promise<SessionInfo[]> {
-  const piSessions: PiSessionInfo[] = await SessionManager.listAll();
-  const pathToId = new Map<string, string>();
-  for (const s of piSessions) pathToId.set(s.path, s.id);
-  const metaBySessionId = loadAllSessionMeta();
-  return convertPiSessions(piSessions, pathToId, metaBySessionId, getPathCache());
+  const sessionsDir = getSessionsDir();
+  // Collect all CWD subdirectories
+  const dirs: string[] = [];
+  try {
+    for (const entry of readdirSync(sessionsDir)) {
+      const full = join(sessionsDir, entry);
+      try {
+        if (statSync(full).isDirectory()) dirs.push(full);
+      } catch { /* skip */ }
+    }
+  } catch { /* sessions dir missing */ }
+  return listSessionsFast(dirs);
 }
 
-/** List sessions only for specific CWDs — much faster than scanning all directories. */
+/** List sessions only for specific CWDs. */
 export async function listSessionsByCwds(cwds: string[]): Promise<SessionInfo[]> {
-  const allPiSessions: PiSessionInfo[] = [];
-  for (const cwd of cwds) {
-    const dir = getSessionDirForCwd(cwd);
-    if (!existsSync(dir)) continue;
-    try {
-      const sessions = await SessionManager.listAll(dir);
-      allPiSessions.push(...sessions);
-    } catch {
-      // skip inaccessible directories
-    }
-  }
-  const pathToId = new Map<string, string>();
-  for (const s of allPiSessions) pathToId.set(s.path, s.id);
-  const metaBySessionId = loadAllSessionMeta();
-  return convertPiSessions(allPiSessions, pathToId, metaBySessionId, getPathCache());
+  const dirs = cwds.map((cwd) => getSessionDirForCwd(cwd));
+  return listSessionsFast(dirs);
 }
 
 // ============================================================================
@@ -240,7 +364,7 @@ interface CachedSessionContext {
   header?: { id?: string; cwd?: string; timestamp?: string; [key: string]: unknown };
 }
 
-const MAX_CACHED_SESSIONS = 5;
+const MAX_CACHED_SESSIONS = 16;
 
 function getContextCache(): { map: Map<string, CachedSessionContext>; order: string[] } {
   if (!globalThis.__piSessionContextCache) {

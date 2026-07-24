@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "fs";
 import { randomUUID } from "crypto";
-import { dirname, join } from "path";
+import { join } from "path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 
 export type SessionKind = "workbench" | "chat";
@@ -29,32 +29,133 @@ export interface SessionMeta {
   goal?: SessionGoalState;
 }
 
-const META_PATH = join(getAgentDir(), "annovibe-session-meta.json");
-let writeLock: Promise<void> = Promise.resolve();
+// per-session meta files stored in `~/.pi/agent/session-meta/<sessionId>.json`
+const LEGACY_META_PATH = join(getAgentDir(), "annovibe-session-meta.json");
+const META_DIR = join(getAgentDir(), "session-meta");
+
+function metaPath(sessionId: string): string {
+  return join(META_DIR, `${sessionId}.json`);
+}
 
 function ensureMetaDir(): void {
-  const dir = dirname(META_PATH);
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+  if (!existsSync(META_DIR)) mkdirSync(META_DIR, { recursive: true });
 }
 
-function atomicWrite(data: Record<string, SessionMeta>): void {
+/** Atomic write: temp file + rename. No global lock needed — per-session isolation. */
+function atomicWriteMeta(sessionId: string, meta: SessionMeta): void {
   ensureMetaDir();
-  const tmpPath = `${META_PATH}.${randomUUID().slice(0, 8)}.tmp`;
-  writeFileSync(tmpPath, JSON.stringify(data, null, 2));
-  renameSync(tmpPath, META_PATH);
+  const target = metaPath(sessionId);
+  const tmp = `${target}.${randomUUID().slice(0, 8)}.tmp`;
+  writeFileSync(tmp, JSON.stringify(meta));
+  renameSync(tmp, target);
 }
 
-async function withWriteLock<T>(fn: () => T | Promise<T>): Promise<T> {
-  const previous = writeLock;
-  let release!: () => void;
-  writeLock = new Promise<void>((resolve) => { release = resolve; });
-  await previous;
+// ---- one-time migration from old single-file to per-session files ----
+
+function migrateIfNeeded(): void {
+  if (!existsSync(LEGACY_META_PATH)) return;
   try {
-    return await fn();
-  } finally {
-    release();
+    ensureMetaDir();
+    const raw = JSON.parse(readFileSync(LEGACY_META_PATH, "utf-8")) as Record<string, unknown>;
+    for (const [sessionId, value] of Object.entries(raw)) {
+      const meta = normalizeMeta(value);
+      if (!meta) continue;
+      const mp = metaPath(sessionId);
+      if (!existsSync(mp)) {
+        atomicWriteMeta(sessionId, meta);
+      }
+    }
+    // Rename to .migrated — keeps old data as backup, won't be re-migrated
+    renameSync(LEGACY_META_PATH, `${LEGACY_META_PATH}.migrated`);
+  } catch {
+    // Migration failed — leave legacy file in place.  New per-session reads
+    // will simply return null for unmigrated sessions (recreated on next write).
   }
 }
+
+// Run at import time — reads one file, O(1) after migration
+migrateIfNeeded();
+
+// ---- public API ----
+
+/**
+ * Load metadata for ALL sessions by scanning the per-session directory.
+ * Only used by session-listing paths (listAllSessions, listSessionsByCwds).
+ */
+export function loadAllSessionMeta(): Record<string, SessionMeta> {
+  if (!existsSync(META_DIR)) return {};
+  const result: Record<string, SessionMeta> = {};
+  try {
+    const files = readdirSync(META_DIR);
+    for (const file of files) {
+      if (!file.endsWith(".json") || file.endsWith(".tmp")) continue;
+      const sessionId = file.slice(0, -5); // strip ".json"
+      try {
+        const raw = JSON.parse(readFileSync(join(META_DIR, file), "utf-8")) as unknown;
+        const meta = normalizeMeta(raw);
+        if (meta) result[sessionId] = meta;
+      } catch {
+        // skip malformed files
+      }
+    }
+  } catch {
+    // dir unreadable
+  }
+  return result;
+}
+
+/** O(1) — reads exactly one per-session file. */
+export function getSessionMeta(sessionId: string): SessionMeta | null {
+  const mp = metaPath(sessionId);
+  if (!existsSync(mp)) return null;
+  try {
+    const raw = JSON.parse(readFileSync(mp, "utf-8")) as unknown;
+    return normalizeMeta(raw);
+  } catch {
+    return null;
+  }
+}
+
+/** Atomic write — writes exactly one per-session file. */
+export async function setSessionMeta(sessionId: string, meta: SessionMeta): Promise<void> {
+  atomicWriteMeta(sessionId, meta);
+}
+
+/** Read-modify-write on one per-session file. Last-write-wins under contention. */
+export async function updateSessionMeta(sessionId: string, patch: Partial<SessionMeta>): Promise<void> {
+  const existing = getSessionMeta(sessionId);
+  if (!existing) return;
+  atomicWriteMeta(sessionId, { ...existing, ...patch });
+}
+
+/** Delete one per-session file. */
+export async function removeSessionMeta(sessionId: string): Promise<void> {
+  const mp = metaPath(sessionId);
+  if (!existsSync(mp)) return;
+  try {
+    unlinkSync(mp);
+  } catch {
+    // already gone
+  }
+}
+
+export async function setSessionGoal(sessionId: string, goal: SessionGoalState | undefined): Promise<void> {
+  const existing = getSessionMeta(sessionId);
+  if (!existing) {
+    if (!goal) return;
+    await setSessionMeta(sessionId, {
+      sessionKind: "chat",
+      lastToolNames: [],
+      createdBy: "manual",
+      createdAt: new Date().toISOString(),
+      goal,
+    });
+  } else {
+    await setSessionMeta(sessionId, { ...existing, goal });
+  }
+}
+
+// ---- helpers ----
 
 function normalizeMeta(value: unknown): SessionMeta | null {
   if (!value || typeof value !== "object") return null;
@@ -85,64 +186,4 @@ function normalizeMeta(value: unknown): SessionMeta | null {
     }
   }
   return { sessionKind, lastToolNames, createdBy, createdAt, initialSourcePath, initialKernel, initialKernelId, initialKernelDisplayName, goal };
-}
-
-export function loadAllSessionMeta(): Record<string, SessionMeta> {
-  if (!existsSync(META_PATH)) return {};
-  try {
-    const raw = JSON.parse(readFileSync(META_PATH, "utf-8")) as Record<string, unknown>;
-    const normalized: Record<string, SessionMeta> = {};
-    for (const [sessionId, value] of Object.entries(raw)) {
-      const meta = normalizeMeta(value);
-      if (meta) normalized[sessionId] = meta;
-    }
-    return normalized;
-  } catch {
-    return {};
-  }
-}
-
-export function getSessionMeta(sessionId: string): SessionMeta | null {
-  return loadAllSessionMeta()[sessionId] ?? null;
-}
-
-export async function setSessionMeta(sessionId: string, meta: SessionMeta): Promise<void> {
-  await withWriteLock(() => {
-    const data = loadAllSessionMeta();
-    data[sessionId] = meta;
-    atomicWrite(data);
-  });
-}
-
-export async function updateSessionMeta(sessionId: string, patch: Partial<SessionMeta>): Promise<void> {
-  await withWriteLock(() => {
-    const data = loadAllSessionMeta();
-    const existing = data[sessionId];
-    if (!existing) return;
-    data[sessionId] = { ...existing, ...patch };
-    atomicWrite(data);
-  });
-}
-
-export async function removeSessionMeta(sessionId: string): Promise<void> {
-  await withWriteLock(() => {
-    const data = loadAllSessionMeta();
-    if (!(sessionId in data)) return;
-    delete data[sessionId];
-    atomicWrite(data);
-  });
-}
-
-export async function setSessionGoal(sessionId: string, goal: SessionGoalState | undefined): Promise<void> {
-  await withWriteLock(() => {
-    const data = loadAllSessionMeta();
-    const existing = data[sessionId];
-    if (!existing) {
-      if (!goal) return;
-      data[sessionId] = { sessionKind: "chat", lastToolNames: [], createdBy: "manual", createdAt: new Date().toISOString(), goal };
-    } else {
-      data[sessionId] = { ...existing, goal };
-    }
-    atomicWrite(data);
-  });
 }

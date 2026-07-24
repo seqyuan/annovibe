@@ -1,4 +1,17 @@
 # Changelog
+## v0.8.114 — 2026-07-25
+
+- Session 元数据从中心化 JSON 改为 per-session 文件存储
+  - `~/.pi/agent/session-meta/<sessionId>.json` 替代 `annovibe-session-meta.json`
+  - 单 session 读写 O(1)，不再每次读全量；写操作不再需要全局锁
+  - 启动时自动迁移旧文件，完成后重命名为 `.migrated` 备份
+- Session 列表改为头切片读取，不再全量解析 .jsonl
+  - `listAllSessions()` / `listSessionsByCwds()` 每个文件只读前 5KB
+  - 只解析 header 行 + 统计 message 标记 + 提取首条用户消息
+  - parentSessionId 从 header 的 parentSession 路径 UUID 正则提取
+  - 不再调用 `SessionManager.listAll()` 全量读全量解析
+- 上下文 LRU 缓存从 5 增加到 16
+
 ## v0.8.113 — 2026-07-25
 
 - 修复多标签页打开历史 session 时永久 loading 的问题
