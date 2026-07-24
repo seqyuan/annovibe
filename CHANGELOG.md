@@ -1,4 +1,13 @@
 # Changelog
+## v0.8.112 — 2026-07-24
+
+- 修复 v0.8.111 在 npm 安装环境中的模型运行时回归
+  - 根因是 `^0.80.2` 在全局安装时解析到带破坏性 SDK 变更的 pi `0.80.10`，services 字段由 `modelRegistry` 改为 `modelRuntime`，再次触发 undefined `find()`
+  - 将 `pi-ai` 与 `pi-coding-agent` 精确锁定为已验证的 `0.80.2`，包括其 shrinkwrap 固定的配套传递依赖
+  - 模型列表正常路径和 fallback 统一以 `models.json` 的显式 provider/model 为准
+  - fallback 保留 `reasoning` 与 `thinkingLevelMap`，恢复模型对应的可用思考档位
+  - 切换模型后同步 SDK 实际 clamp 的思考级别，避免显示旧模型不支持的强度
+
 ## v0.8.111 — 2026-07-24
 
 - 修复模型列表可见但无法选中的问题

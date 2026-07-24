@@ -269,7 +269,11 @@ export class AgentSessionWrapper {
         }
         if (!model) throw new Error(`Model not found: ${provider}/${modelId}`);
         await this.inner.setModel(model);
-        return { id: model.id, provider: model.provider };
+        return {
+          id: model.id,
+          provider: model.provider,
+          thinkingLevel: this.inner.agent.state?.thinkingLevel ?? "off",
+        };
       }
 
       case "fork": {

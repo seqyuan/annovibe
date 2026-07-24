@@ -171,6 +171,11 @@ export interface UseAgentSessionOptions {
 
 export type ThinkingLevelOption = "auto" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
 
+function isThinkingLevelOption(value: string): value is ThinkingLevelOption {
+  return value === "auto" || value === "off" || value === "minimal" || value === "low"
+    || value === "medium" || value === "high" || value === "xhigh";
+}
+
 export interface ChatInputHandle {
   insertText: (text: string) => void;
   insertIfEmpty: (content: string) => void;
@@ -909,8 +914,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (!sid) return;
     try {
       setAgentError(null);
-      const selected = await sendAgentCommand<{ id: string; provider: string }>(sid, { type: "set_model", provider, modelId });
+      const selected = await sendAgentCommand<{ id: string; provider: string; thinkingLevel?: string }>(sid, { type: "set_model", provider, modelId });
       const nextModel = { provider: selected.provider, modelId: selected.id };
+      if (selected.thinkingLevel && isThinkingLevelOption(selected.thinkingLevel)) {
+        setThinkingLevel(selected.thinkingLevel);
+      }
       setCurrentModelOverride(nextModel);
       setData((current) => current ? {
         ...current,

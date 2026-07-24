@@ -11,12 +11,34 @@ type ModelListItem = {
   name: string;
   provider: string;
   input?: string[];
+  reasoning?: boolean;
+  thinkingLevelMap?: Record<string, string | null>;
 };
 
 /** Normalize provider names for comparison (case-insensitive, strip hyphens).
  *  models.json may use "moonshot-ai" while pi SDK uses "moonshotai". */
 function normalizeProvider(name: string): string {
   return name.toLowerCase().replace(/-/g, "");
+}
+
+const FALLBACK_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh"];
+
+function getFallbackThinkingLevels(model: ModelListItem): string[] {
+  if (!model.reasoning) return ["off"];
+  return FALLBACK_THINKING_LEVELS.filter((level) => {
+    const mapped = model.thinkingLevelMap?.[level];
+    if (mapped === null) return false;
+    return level !== "xhigh" || mapped !== undefined;
+  });
+}
+
+function parseThinkingLevelMap(value: unknown): Record<string, string | null> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const result: Record<string, string | null> = {};
+  for (const [level, mapped] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof mapped === "string" || mapped === null) result[level] = mapped;
+  }
+  return Object.keys(result).length > 0 ? result : undefined;
 }
 
 export async function GET() {
@@ -29,13 +51,21 @@ export async function GET() {
   // Read models.json early (before the try block) so it's available in both
   // the normal path and the compat fallback.
   let configuredProviders: string[] = [];
+  const configuredProviderModels = new Map<string, Set<string> | null>();
   try {
     const agentDir = getAgentDir();
     const modelsJsonPath = join(agentDir, "models.json");
     try {
       if (existsSync(modelsJsonPath)) {
         const raw = JSON.parse(readFileSync(modelsJsonPath, "utf-8"));
-        configuredProviders = Object.keys(raw.providers ?? {});
+        const providers = raw.providers ?? {};
+        configuredProviders = Object.keys(providers);
+        for (const [providerName, providerConfig] of Object.entries(providers)) {
+          const models = (providerConfig as Record<string, unknown>).models;
+          configuredProviderModels.set(providerName, Array.isArray(models)
+            ? new Set(models.map((model) => String((model as Record<string, unknown>).id ?? "")).filter(Boolean))
+            : null);
+        }
       }
     } catch { /* fall through to empty */ }
   } catch { /* getAgentDir failed */ }
@@ -47,11 +77,20 @@ export async function GET() {
     const authStorage = AuthStorage.create();
     const registry = ModelRegistry.create(authStorage);
     const allAvailable = registry.getAvailable();
-    // When no providers are configured in models.json, show all models from
-    // providers that have valid auth. Otherwise the model selector disappears
-    // entirely and the user can't switch models.
+    const registryProviders = new Set(allAvailable.map((model) => model.provider));
+    // Explicit models arrays are authoritative. A normalized provider alias is
+    // only used when the registry did not preserve the models.json provider key.
     const available = configuredSet.size > 0
-      ? allAvailable.filter((m) => configuredSet.has(normalizeProvider(m.provider)))
+      ? allAvailable.filter((model) => {
+        const exactModels = configuredProviderModels.get(model.provider);
+        if (exactModels !== undefined) return exactModels === null || exactModels.has(model.id);
+        for (const [providerName, modelIds] of configuredProviderModels) {
+          if (registryProviders.has(providerName)) continue;
+          if (normalizeProvider(providerName) !== normalizeProvider(model.provider)) continue;
+          return modelIds === null || modelIds.has(model.id);
+        }
+        return false;
+      })
       : allAvailable;
     modelList = available.map((m) => ({
       id: m.id,
@@ -81,6 +120,8 @@ export async function GET() {
     for (const m of modelList) {
       const key = `${m.provider}:${m.id}`;
       nameMap.set(key, m.name);
+      thinkingLevels[key] = getFallbackThinkingLevels(m);
+      if (m.thinkingLevelMap) thinkingLevelMaps[key] = m.thinkingLevelMap;
     }
     if (modelList.length > 0) {
       const settings = SettingsManager.create(process.cwd(), getAgentDir());
@@ -112,11 +153,14 @@ function readUserConfiguredModels(): Map<string, ModelListItem> {
         const id = String(m.id ?? "");
         const name = String(m.name ?? id);
         const input = Array.isArray(m.input) ? (m.input as string[]).filter((v): v is string => typeof v === "string") : undefined;
+        const thinkingLevelMap = parseThinkingLevelMap(m.thinkingLevelMap);
         map.set(`${providerName}:${id}`, {
           id,
           name: name || id,
           provider: providerName,
           ...(input && input.length > 0 ? { input } : {}),
+          ...(typeof m.reasoning === "boolean" ? { reasoning: m.reasoning } : {}),
+          ...(thinkingLevelMap ? { thinkingLevelMap } : {}),
         });
       }
     }
@@ -160,6 +204,8 @@ function buildModelListFromCompat(configuredProviders: string[]): ModelListItem[
           name: m.name,
           provider: providerName, // keep models.json key as canonical provider
           ...(m.input && m.input.length > 0 ? { input: [...m.input] } : {}),
+          ...(typeof m.reasoning === "boolean" ? { reasoning: m.reasoning } : {}),
+          ...(m.thinkingLevelMap ? { thinkingLevelMap: { ...m.thinkingLevelMap } } : {}),
         });
       }
       if (providerModels.length === 0) continue;
@@ -169,7 +215,12 @@ function buildModelListFromCompat(configuredProviders: string[]): ModelListItem[
       const sdkProv = sdkProvMap?.get(normName);
       if (sdkProv) {
         try {
-          const sdkModels = (getModels as (p: string) => any)(sdkProv);
+          const sdkModels = (getModels as unknown as (provider: string) => Array<{
+            id: string;
+            input?: string[];
+            reasoning?: boolean;
+            thinkingLevelMap?: Record<string, string | null>;
+          }>)(sdkProv);
           const sdkById = new Map<string, (typeof sdkModels)[0]>();
           for (const sm of sdkModels) {
             sdkById.set(normalizeProvider(sm.id), sm);
@@ -177,9 +228,10 @@ function buildModelListFromCompat(configuredProviders: string[]): ModelListItem[
           for (const pm of providerModels) {
             const normId = normalizeProvider(pm.id);
             const sdkMatch = sdkById.get(normId);
-            if (sdkMatch && Array.isArray(sdkMatch.input) && sdkMatch.input.length > 0) {
-              // Enrich with SDK input types but keep user-configured ID & provider.
-              pm.input = [...sdkMatch.input];
+            if (sdkMatch) {
+              if (Array.isArray(sdkMatch.input) && sdkMatch.input.length > 0) pm.input = [...sdkMatch.input];
+              if (pm.reasoning === undefined && typeof sdkMatch.reasoning === "boolean") pm.reasoning = sdkMatch.reasoning;
+              if (!pm.thinkingLevelMap && sdkMatch.thinkingLevelMap) pm.thinkingLevelMap = { ...sdkMatch.thinkingLevelMap };
             }
           }
         } catch { /* enrichment failed – use models.json data as-is */ }
@@ -202,6 +254,8 @@ function buildModelListFromCompat(configuredProviders: string[]): ModelListItem[
             name: m.name,
             provider: m.provider,
             ...(Array.isArray(m.input) ? { input: [...m.input] } : {}),
+            ...(typeof m.reasoning === "boolean" ? { reasoning: m.reasoning } : {}),
+            ...(m.thinkingLevelMap ? { thinkingLevelMap: { ...m.thinkingLevelMap } } : {}),
           });
         }
       }
