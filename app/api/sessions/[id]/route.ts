@@ -7,7 +7,6 @@ import {
   resolveSessionPath,
   invalidateSessionPathCache,
   buildSessionContext,
-  listAllSessions,
   getCachedSessionContext,
   setCachedSessionContext,
   invalidateCachedSessionContext,
@@ -16,6 +15,15 @@ import { getRpcSession } from "@/lib/rpc-manager";
 import { getSessionMeta, removeSessionMeta } from "@/lib/session-meta-store";
 import { getLatestPlanModeSnapshot } from "@/lib/plan-mode";
 import { invalidateSessionListCache } from "@/lib/session-list-cache";
+
+export const dynamic = "force-dynamic";
+
+/** Extract a UUID-looking session id from an absolute session file path. */
+function sessionIdFromPath(filePath: string): string | undefined {
+  const base = filePath.split("/").pop() ?? "";
+  const match = base.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+  return match?.[0];
+}
 
 export async function GET(
   req: Request,
@@ -91,17 +99,15 @@ export async function GET(
     if (cwd) {
       try { cwdExists = statSync(cwd).isDirectory(); } catch { cwdExists = false; }
     }
+    // Read parentSession and metadata directly — avoid the full listAllSessions()
+    // scan which blocks the event loop when another tab has an active agent
+    // writing to session files.
     let parentSessionId: string | undefined = undefined;
-    let sessionMeta: ReturnType<typeof getSessionMeta> = null;
-    try {
-      const allSessions = await listAllSessions();
-      const matchedSession = allSessions.find((s) => s.id === id);
-      parentSessionId = matchedSession?.parentSessionId;
-      sessionMeta = matchedSession?.sessionMeta ?? null;
-    } catch {
-      // session listing failed — still load the session
+    const parentPath = (header as Record<string, unknown>)?.parentSession as string | undefined;
+    if (parentPath) {
+      parentSessionId = sessionIdFromPath(parentPath);
     }
-    if (!sessionMeta) sessionMeta = getSessionMeta(id);
+    const sessionMeta: ReturnType<typeof getSessionMeta> = getSessionMeta(id);
     const smName = (() => { try { return SessionManager.open(filePath).getSessionName(); } catch { return ""; } })();
     const info = header ? {
       path: filePath,

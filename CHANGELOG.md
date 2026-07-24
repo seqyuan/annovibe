@@ -1,4 +1,12 @@
 # Changelog
+## v0.8.113 — 2026-07-25
+
+- 修复多标签页打开历史 session 时永久 loading 的问题
+  - 根因是 `GET /api/sessions/[id]` 每次加载都调用 `listAllSessions()` 全量扫描所有 session 文件，仅为了提取 `parentSessionId` 和 `sessionMeta`。当另一标签页有 agent 正在高频读写 session 文件时，磁盘 I/O 阻塞事件循环导致请求卡死
+  - 改为直接从 session 文件 header 的 `parentSession` 字段通过 UUID 正则提取 `parentSessionId`，`sessionMeta` 直接按 id 读取
+  - 为 `sessions/[id]` 和 `agent/[id]` 路由补充缺失的 `dynamic = "force-dynamic"`
+  - 客户端 `loadSession` 的 fetch 添加 30s AbortController 超时，防止服务端阻塞时 loading spinner 永不消失
+
 ## v0.8.112 — 2026-07-24
 
 - 修复 v0.8.111 在 npm 安装环境中的模型运行时回归

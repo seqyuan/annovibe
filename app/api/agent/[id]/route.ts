@@ -4,6 +4,8 @@ import { resolveSessionPath } from "@/lib/session-reader";
 import { startRpcSession, getRpcSession } from "@/lib/rpc-manager";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 
+export const dynamic = "force-dynamic";
+
 function directoryExists(path: string): boolean {
   try {
     return statSync(path).isDirectory();

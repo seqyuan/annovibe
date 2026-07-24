@@ -318,7 +318,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const url = includeState
         ? `/api/sessions/${encodeURIComponent(sid)}?includeState`
         : `/api/sessions/${encodeURIComponent(sid)}?limit=50&offset=0`;
-      const res = await fetch(url);
+      // Guard against server hang: abort after 30s so the loading spinner
+      // doesn't stay on screen forever when the server is under heavy I/O.
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 30_000);
+      const res = await fetch(url, { signal: controller.signal }).finally(() => clearTimeout(timeout));
       if (sessionIdRef.current && sessionIdRef.current !== sid) return null;
       if (res.status === 404) {
         if (showLoading) {
