@@ -1,0 +1,234 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useAgentSession } from "@/hooks/useAgentSession";
+import type { AgentMessage, SessionInfo } from "@/lib/types";
+
+const SESSION_ID = "session-stream-smoke";
+const CWD = "/tmp/annovibe-session-stream-smoke";
+const BASE_USER: AgentMessage = { role: "user", content: "baseline", timestamp: 1 };
+const FINAL_ASSISTANT: AgentMessage = {
+  role: "assistant",
+  content: [{ type: "text", text: "remote completion" }],
+  provider: "smoke",
+  model: "smoke-model",
+  timestamp: 2,
+};
+const SESSION_INFO: SessionInfo = {
+  id: SESSION_ID,
+  path: "/tmp/session-stream-smoke.jsonl",
+  cwd: CWD,
+  created: new Date(0).toISOString(),
+  modified: new Date(0).toISOString(),
+  messageCount: 1,
+  firstMessage: "baseline",
+};
+
+interface SmokeControls {
+  remoteStart: () => void;
+  remoteFinish: () => void;
+}
+
+declare global {
+  interface Window {
+    __sessionStreamSmoke?: SmokeControls;
+  }
+}
+
+function jsonResponse(body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function SessionStreamFixture() {
+  const state = useAgentSession({ session: SESSION_INFO, newSessionCwd: null });
+  const assistantCount = state.messages.filter((message) => message.role === "assistant").length;
+
+  return (
+    <main style={{ padding: 24, fontFamily: "sans-serif" }}>
+      <h1>Session stream smoke</h1>
+      <div data-smoke-running={state.agentRunning ? "true" : "false"}>{state.agentRunning ? "running" : "idle"}</div>
+      <div data-smoke-message-count={state.messages.length}>{state.messages.length}</div>
+      <div data-smoke-assistant-count={assistantCount}>{assistantCount}</div>
+      <div data-smoke-error={state.agentError ?? "none"}>{state.agentError ?? "none"}</div>
+      <button type="button" onClick={() => window.__sessionStreamSmoke?.remoteStart()}>Remote start</button>
+      <button type="button" onClick={() => window.__sessionStreamSmoke?.remoteFinish()}>Remote finish</button>
+    </main>
+  );
+}
+
+export default function SessionStreamSmokePage() {
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    const originalFetch = window.fetch.bind(window);
+    const OriginalEventSource = window.EventSource;
+    let runtimeRunning = false;
+    let fileMessages: AgentMessage[] = [BASE_USER];
+    let fileEntryIds = ["entry-user"];
+    const streamControllers = new Set<ReadableStreamDefaultController<Uint8Array>>();
+    const encoder = new TextEncoder();
+
+    class MockEventSource {
+      static readonly CONNECTING = 0;
+      static readonly OPEN = 1;
+      static readonly CLOSED = 2;
+      readonly CONNECTING = 0;
+      readonly OPEN = 1;
+      readonly CLOSED = 2;
+      readonly url: string;
+      readonly withCredentials = false;
+      readyState = 1;
+      onopen: ((this: EventSource, ev: Event) => unknown) | null = null;
+      onmessage: ((this: EventSource, ev: MessageEvent) => unknown) | null = null;
+      onerror: ((this: EventSource, ev: Event) => unknown) | null = null;
+      static instances = new Set<MockEventSource>();
+
+      constructor(url: string | URL) {
+        this.url = String(url);
+        MockEventSource.instances.add(this);
+        window.setTimeout(() => {
+          this.onopen?.call(this as unknown as EventSource, new Event("open"));
+          this.emitRunning();
+        }, 0);
+      }
+
+      close() {
+        this.readyState = 2;
+        MockEventSource.instances.delete(this);
+      }
+
+      addEventListener() {}
+      removeEventListener() {}
+      dispatchEvent() { return true; }
+
+      emitRunning() {
+        if (this.readyState !== 1 || !this.url.includes("/api/agent/running/events")) return;
+        this.onmessage?.call(this as unknown as EventSource, new MessageEvent("message", {
+          data: JSON.stringify({
+            type: "running",
+            runningSessionIds: runtimeRunning ? [SESSION_ID] : [],
+          }),
+        }));
+      }
+    }
+
+    const emitRunning = () => {
+      for (const source of MockEventSource.instances) source.emitRunning();
+    };
+    const emitAgentEvent = (eventId: string, event: Record<string, unknown>) => {
+      const frame = encoder.encode(`id: ${eventId}\ndata: ${JSON.stringify(event)}\n\n`);
+      for (const controller of streamControllers) controller.enqueue(frame);
+    };
+
+    window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const method = init?.method ?? "GET";
+      if (url.includes(`/api/agent/${SESSION_ID}/events`)) {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            streamControllers.add(controller);
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "connected", sessionId: SESSION_ID })}\n\n`));
+          },
+          cancel() {
+            // AbortController closes the reader after agent_end/session cleanup.
+          },
+        });
+        return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
+      }
+      if (url.includes(`/api/sessions/${SESSION_ID}`)) {
+        return jsonResponse({
+          sessionId: SESSION_ID,
+          filePath: SESSION_INFO.path,
+          info: SESSION_INFO,
+          tree: [],
+          leafId: fileEntryIds[fileEntryIds.length - 1] ?? null,
+          context: {
+            messages: fileMessages,
+            entryIds: fileEntryIds,
+            thinkingLevel: "off",
+            model: { provider: "smoke", modelId: "smoke-model" },
+          },
+          totalMessages: fileMessages.length,
+          hasMore: false,
+          agentState: {
+            running: runtimeRunning,
+            state: {
+              isStreaming: runtimeRunning,
+              isCompacting: false,
+              thinkingLevel: "off",
+              contextUsage: null,
+            },
+          },
+        });
+      }
+      if (url.endsWith(`/api/agent/${SESSION_ID}`) && method === "GET") {
+        return jsonResponse({
+          running: runtimeRunning,
+          state: {
+            isStreaming: runtimeRunning,
+            isCompacting: false,
+            thinkingLevel: "off",
+            contextUsage: null,
+          },
+        });
+      }
+      if (url.endsWith(`/api/agent/${SESSION_ID}`) && method === "POST") {
+        const command = JSON.parse(String(init?.body ?? "{}")) as { type?: string };
+        return jsonResponse({ success: true, data: command.type === "get_tools" ? [] : null });
+      }
+      if (url === "/api/models" || url.endsWith("/api/models")) {
+        return jsonResponse({
+          models: { "smoke:smoke-model": "Smoke model" },
+          modelList: [{ id: "smoke-model", name: "Smoke model", provider: "smoke" }],
+          defaultModel: { provider: "smoke", modelId: "smoke-model" },
+        });
+      }
+      return originalFetch(input as RequestInfo, init);
+    };
+
+    Object.defineProperty(window, "EventSource", {
+      configurable: true,
+      writable: true,
+      value: MockEventSource as unknown as typeof EventSource,
+    });
+
+    window.__sessionStreamSmoke = {
+      remoteStart() {
+        runtimeRunning = true;
+        emitRunning();
+      },
+      remoteFinish() {
+        fileMessages = [BASE_USER, FINAL_ASSISTANT];
+        fileEntryIds = ["entry-user", "entry-assistant"];
+        runtimeRunning = false;
+        emitAgentEvent("smoke-epoch:1", {
+          type: "message_end",
+          message: FINAL_ASSISTANT,
+          __entryId: "entry-assistant",
+        });
+        emitAgentEvent("smoke-epoch:2", { type: "agent_end" });
+        emitRunning();
+      },
+    };
+
+    setReady(true);
+    return () => {
+      delete window.__sessionStreamSmoke;
+      window.fetch = originalFetch;
+      Object.defineProperty(window, "EventSource", {
+        configurable: true,
+        writable: true,
+        value: OriginalEventSource,
+      });
+      for (const controller of streamControllers) {
+        try { controller.close(); } catch { /* already closed */ }
+      }
+      streamControllers.clear();
+    };
+  }, []);
+
+  return ready ? <SessionStreamFixture /> : null;
+}

@@ -25,6 +25,7 @@ import {
 import { readFileSync, existsSync, statSync } from "fs";
 import { dirname, join } from "path";
 import { createRequire } from "module";
+import { randomUUID } from "crypto";
 import { getPiSubagentsStatus } from "./subagents";
 import { PRESET_FULL, SUBAGENT_TOOL_NAME } from "./tool-presets";
 import { getSessionMeta, setSessionMeta, updateSessionMeta } from "./session-meta-store";
@@ -32,6 +33,7 @@ import { injectImChannelPrompt } from "./im/system-prompt";
 import { clearExplicitPlanMode, setExplicitPlanMode } from "./plan-mode-state";
 import { getLatestPlanModeSnapshot } from "./plan-mode";
 import { parseWorkbenchKernelState, buildKernelStateSummary } from "./workbench-kernel-state";
+import { planEventReplay } from "./sse-replay";
 
 const localRequire = createRequire(import.meta.url);
 
@@ -95,6 +97,8 @@ export class AgentSessionWrapper {
   private lastEventAtMs: number | null = null;
   private lastEventType: string | null = null;
   private lastErrorMessage: string | null = null;
+  private streamEpoch = randomUUID();
+  private nextEventId = 1;
   private _alive = true;
 
   constructor(
@@ -149,16 +153,45 @@ export class AgentSessionWrapper {
 
   start(): void {
     this.unsubscribe = this.inner.subscribe((event: AgentEvent) => {
-      this.recordRuntimeEvent(event);
-      this.bufferReplayEvent(event);
-      this.resetIdleTimer();
-      if (event.type === "agent_end" || event.type === "agent_start") {
-        notifyRunningChange();
+      if (event.type === "message_end") {
+        // AgentSession persists message_end after notifying subscribers. Defer
+        // forwarding one microtask so the generated session entry id exists.
+        queueMicrotask(() => this.forwardEvent(this.withLatestEntryId(event)));
+        return;
       }
-      for (const l of this.listeners) l(event);
+      this.forwardEvent(event);
     });
     this.resetIdleTimer();
     notifyRunningChange();
+  }
+
+  private forwardEvent(event: AgentEvent): void {
+    this.recordRuntimeEvent(event);
+    const sequencedEvent = this.sequenceEvent(event);
+    this.bufferReplayEvent(sequencedEvent);
+    this.resetIdleTimer();
+    if (event.type === "agent_end" || event.type === "agent_start") notifyRunningChange();
+    for (const listener of this.listeners) listener(sequencedEvent);
+  }
+
+  private withLatestEntryId(event: AgentEvent): AgentEvent {
+    const message = event.message as { role?: unknown } | undefined;
+    if (!message || (message.role !== "user" && message.role !== "assistant" && message.role !== "toolResult")) {
+      return event;
+    }
+    try {
+      const entries = this.inner.sessionManager.getEntries() as Array<{ type?: string; id?: string; message?: unknown }>;
+      const serializedMessage = JSON.stringify(message);
+      for (let index = entries.length - 1; index >= 0; index--) {
+        const entry = entries[index];
+        if (entry.type === "message" && typeof entry.id === "string" && JSON.stringify(entry.message) === serializedMessage) {
+          return { ...event, __entryId: entry.id };
+        }
+      }
+    } catch {
+      // Content/timestamp fallback remains available client-side.
+    }
+    return event;
   }
 
   private resetIdleTimer(): void {
@@ -172,6 +205,20 @@ export class AgentSessionWrapper {
     }, 10 * 60 * 1000);
   }
 
+  private sequenceEvent(event: AgentEvent): AgentEvent {
+    // Global wrappers can survive development hot reloads, so tolerate an
+    // instance created before epoch/sequence tracking was introduced.
+    if (typeof this.streamEpoch !== "string") this.streamEpoch = randomUUID();
+    const sequence = Number.isSafeInteger(this.nextEventId) ? this.nextEventId : 1;
+    this.nextEventId = sequence + 1;
+    return {
+      ...event,
+      __eventId: `${this.streamEpoch}:${sequence}`,
+      __eventSequence: sequence,
+      __streamEpoch: this.streamEpoch,
+    };
+  }
+
   private bufferReplayEvent(event: AgentEvent): void {
     if (event.type === "agent_start") this.replayEvents = [];
     this.replayEvents.push(event);
@@ -180,10 +227,29 @@ export class AgentSessionWrapper {
     }
   }
 
-  onEvent(listener: EventListener, options: { replay?: boolean } = {}): () => void {
+  onEvent(listener: EventListener, options: { replay?: boolean; afterEventId?: string } = {}): () => void {
     this.listeners.push(listener);
     if (options.replay) {
-      for (const event of this.replayEvents) listener(event);
+      const replayPlan = planEventReplay({
+        streamEpoch: this.streamEpoch,
+        nextSequence: this.nextEventId,
+        events: this.replayEvents,
+        afterEventId: options.afterEventId,
+      });
+      let { afterSequence } = replayPlan;
+      if (replayPlan.replayGap) {
+        listener({
+          type: "replay_gap",
+          requestedAfter: options.afterEventId,
+          streamEpoch: this.streamEpoch,
+          oldestEventId: this.replayEvents[0]?.__eventId ?? null,
+        });
+        afterSequence = undefined;
+      }
+      for (const event of this.replayEvents) {
+        const sequence = typeof event.__eventSequence === "number" ? event.__eventSequence : 0;
+        if (afterSequence === undefined || sequence > afterSequence) listener(event);
+      }
     }
     return () => {
       const i = this.listeners.indexOf(listener);
@@ -464,7 +530,9 @@ export class AgentSessionWrapper {
   }
 
   private emit(event: AgentEvent): void {
-    for (const l of this.listeners) l(event);
+    const sequencedEvent = this.sequenceEvent(event);
+    this.bufferReplayEvent(sequencedEvent);
+    for (const l of this.listeners) l(sequencedEvent);
   }
 
   private recordRuntimeEvent(event: AgentEvent): void {

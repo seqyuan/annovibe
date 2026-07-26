@@ -15,7 +15,7 @@ export type SSEReaderConnectionState = "idle" | "connecting" | "connected" | "cl
 
 export interface SSEReaderOptions {
   url: string;
-  onEvent: (data: string) => void;
+  onEvent: (data: string, eventId?: string) => void;
   onStateChange?: (state: SSEReaderConnectionState) => void;
   onFatalError?: (error: Error) => void;
   maxReconnectAttempts?: number;
@@ -37,11 +37,29 @@ export interface SSEReaderHandle {
 
 export async function consumeSSEStream(
   reader: ReadableStreamDefaultReader<Uint8Array>,
-  onEvent: (data: string) => void,
+  onEvent: (data: string, eventId?: string) => void,
   signal?: AbortSignal,
 ): Promise<void> {
   const decoder = new TextDecoder();
   let buffer = "";
+  let currentEventId: string | undefined;
+
+  const processLine = (line: string) => {
+    if (line.startsWith("id: ")) {
+      currentEventId = line.slice(4);
+      return;
+    }
+    if (!line.startsWith("data: ")) return;
+    const dataStr = line.slice(6);
+    if (dataStr === "[DONE]") return;
+    try {
+      onEvent(dataStr, currentEventId);
+    } catch {
+      // Callback threw — continue reading
+    } finally {
+      currentEventId = undefined;
+    }
+  };
 
   const aborted = new Promise<void>((resolve) => {
     if (signal?.aborted) {
@@ -63,32 +81,13 @@ export async function consumeSSEStream(
     const lines = buffer.split("\n");
     buffer = lines.pop() || "";
 
-    for (const line of lines) {
-      if (!line.startsWith("data: ")) continue;
-      const dataStr = line.slice(6);
-      if (dataStr === "[DONE]") continue;
-
-      try {
-        onEvent(dataStr);
-      } catch {
-        // Callback threw — continue reading
-      }
-    }
+    for (const line of lines) processLine(line);
   }
 
   // Flush remaining buffer
   if (buffer.trim()) {
     const lines = buffer.split("\n");
-    for (const line of lines) {
-      if (!line.startsWith("data: ")) continue;
-      const dataStr = line.slice(6);
-      if (dataStr === "[DONE]") continue;
-      try {
-        onEvent(dataStr);
-      } catch {
-        // ignore
-      }
-    }
+    for (const line of lines) processLine(line);
   }
 }
 
@@ -112,7 +111,13 @@ export function createSSEReader(options: SSEReaderOptions): SSEReaderHandle {
   let abortController = new AbortController();
   let reconnectAttempt = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastEventId: string | null = null;
   let closed = false;
+
+  const handleEvent = (data: string, eventId?: string) => {
+    if (eventId) lastEventId = eventId;
+    onEvent(data, eventId);
+  };
 
   const setState = (state: SSEReaderConnectionState) => {
     if (_state === state) return;
@@ -163,6 +168,7 @@ export function createSSEReader(options: SSEReaderOptions): SSEReaderHandle {
         headers: {
           Accept: "text/event-stream",
           "Cache-Control": "no-cache",
+          ...(lastEventId ? { "Last-Event-ID": lastEventId } : {}),
         },
       });
 
@@ -179,7 +185,7 @@ export function createSSEReader(options: SSEReaderOptions): SSEReaderHandle {
       setState("connected");
       reconnectAttempt = 0; // Reset on successful connection
 
-      await consumeSSEStream(reader, onEvent, abortController.signal);
+      await consumeSSEStream(reader, handleEvent, abortController.signal);
 
       // Stream ended cleanly
       reader.releaseLock();

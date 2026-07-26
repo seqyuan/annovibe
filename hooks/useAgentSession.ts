@@ -104,6 +104,8 @@ interface PendingLocalMessage {
 
 /** Maximum age before a pending message is discarded as unconfirmed. */
 const PENDING_MAX_AGE_MS = 120_000;
+const EVENT_STREAM_CONNECT_TIMEOUT_MS = 10_000;
+const AGENT_STATE_RECONCILE_MS = 15_000;
 
 /** Generate a locally-unique ID. Falls back when crypto.randomUUID is not available (HTTP). */
 function generateLocalId(): string {
@@ -157,6 +159,20 @@ function pendingBelongsToContext(pending: PendingLocalMessage, sessionId: string
   if (pending.sessionId !== sessionId) return false;
   if (!pending.leafId) return true;
   return entryIds.includes(pending.leafId);
+}
+
+function messagesMatch(left: AgentMessage, right: AgentMessage): boolean {
+  const leftTimestamp = (left as { timestamp?: unknown }).timestamp;
+  const rightTimestamp = (right as { timestamp?: unknown }).timestamp;
+  if (typeof leftTimestamp !== "number" || typeof rightTimestamp !== "number" || leftTimestamp !== rightTimestamp) {
+    return false;
+  }
+  if (left.role !== right.role) return false;
+  try {
+    return JSON.stringify(left) === JSON.stringify(right);
+  } catch {
+    return false;
+  }
 }
 
 export interface UseAgentSessionOptions {
@@ -257,16 +273,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const pendingLocalMessagesRef = useRef<Map<string, PendingLocalMessage>>(new Map());
   const persistedUserConfirmCountsRef = useRef<Map<string, number>>(new Map());
   const activeLeafIdRef = useRef<string | null>(null);
+  const entryIdsRef = useRef<string[]>([]);
   // Tracks session ids created by this component's handleSend — prevents
   // the mount effect from reloading a session we're already streaming.
   const selfCreatedSessionIdRef = useRef<string | null>(null);
   // Monotonically increasing run id — guards against stale SSE events
   // and reconciliation responses from a previous run after a new one started.
   const promptRunIdRef = useRef(0);
-  // Timestamp of the last SSE event (any type, including heartbeat).
-  // Used by the auto-refresh interval to detect stale connections where
-  // agentRunningRef is still true but no events have arrived for >45s.
-  const lastSseEventAtRef = useRef<number>(0);
   // Suppress scroll-to-bottom during background message preloads.
   const suppressScrollRef = useRef(false);
   // Tracks the full message count from the initial includeState load.
@@ -274,6 +287,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const fullMessageCountRef = useRef(0);
   // Prevents duplicate background preload triggers.
   const backgroundPreloadDoneRef = useRef(false);
+  const remoteRunningObservedRef = useRef(false);
+  const lastForcedIdleSyncAtRef = useRef(0);
+  const completionSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Keep activeLeafIdRef in sync so callbacks always read the latest leafId
   useEffect(() => {
@@ -360,7 +376,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           const olderEntryIds = d.context.entryIds ?? [];
           if (olderMessages.length === 0) break;
           setMessages((prev) => [...olderMessages, ...prev]);
-          setEntryIds((prev) => [...olderEntryIds, ...prev]);
+          setEntryIds((prev) => {
+            const next = [...olderEntryIds, ...prev];
+            entryIdsRef.current = next;
+            return next;
+          });
           const newCount = offset + olderMessages.length;
           setLoadedMessagesCount(newCount);
           fullMessageCountRef.current = newCount;
@@ -381,19 +401,20 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, []);
 
-  const loadSession = useCallback(async (sid: string, showLoading = false, includeState = false) => {
+  const loadSession = useCallback(async (sid: string, showLoading = false, includeState = false, bypassCache = false) => {
     try {
       if (showLoading) setLoading(true);
 
       // Fast path: restore from in-memory cache for non-state loads.
       // This gives instant display when switching back to a recently-viewed session.
-      if (!includeState && !agentRunningRef.current) {
+      if (!includeState && !agentRunningRef.current && !bypassCache) {
         const cached = getCachedSession(sid);
         if (cached) {
           setTotalMessages(cached.totalMessages);
           setHasMoreMessages(cached.hasMore);
           setLoadedMessagesCount(cached.loadedMessagesCount);
           setMessages(cached.messages);
+          entryIdsRef.current = cached.entryIds;
           setEntryIds(cached.entryIds);
           setActiveLeafId(cached.leafId);
           fullMessageCountRef.current = cached.loadedMessagesCount;
@@ -430,6 +451,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setTotalMessages(d.totalMessages ?? d.context.messages.length);
         setHasMoreMessages(d.hasMore ?? false);
         setLoadedMessagesCount(d.context.messages.length);
+      } else {
+        setTotalMessages(d.totalMessages ?? d.context.messages.length);
+        setHasMoreMessages(false);
+        setLoadedMessagesCount(d.context.messages.length);
       }
       setData(d);
       setActiveLeafId(d.leafId);
@@ -454,46 +479,40 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         }
       }
       persistedUserConfirmCountsRef.current = fileConfirmCounts;
-      // When the agent is actively running, skip overwriting messages from the file —
-      // the SSE stream manages live message state. Loading from the file mid-stream
-      // would wipe streaming content and cause a visible flicker on mount.
-      if (!agentRunningRef.current) {
-        const fileEntryIds = d.context.entryIds ?? [];
-        const pendingForDisplay = [...pendingLocalMessagesRef.current.values()]
-          .filter((p) => pendingBelongsToContext(p, sid, fileEntryIds))
-          .map((p) => p.message);
-        const finalMessages = pendingForDisplay.length > 0 ? [...fileMessages, ...pendingForDisplay] : fileMessages;
-        const finalEntryIds = fileEntryIds;
+      // The session file is the durable baseline. The separate streamingMessage
+      // state continues to render the in-flight assistant response on top of it.
+      const fileEntryIds = d.context.entryIds ?? [];
+      const pendingForDisplay = [...pendingLocalMessagesRef.current.values()]
+        .filter((p) => pendingBelongsToContext(p, sid, fileEntryIds))
+        .map((p) => p.message);
+      const finalMessages = pendingForDisplay.length > 0 ? [...fileMessages, ...pendingForDisplay] : fileMessages;
+      const finalEntryIds = fileEntryIds;
 
-        // Guard against the 15s auto-refresh (limit=50) truncating a full
-        // message list that was already loaded via includeState on mount.
-        const newCount = finalMessages.length;
-        if (!includeState && fullMessageCountRef.current > newCount) {
-          // We already have more messages — keep them, just update metadata.
-          setTotalMessages(d.totalMessages ?? d.context.messages.length);
-          setHasMoreMessages(d.hasMore ?? false);
+      // Guard against the 15s auto-refresh (limit=50) truncating a full
+      // message list that was already loaded via includeState on mount.
+      const newCount = finalMessages.length;
+      if (!includeState && fullMessageCountRef.current > newCount) {
+        // We already have more messages — keep them, just update metadata.
+        setTotalMessages(d.totalMessages ?? d.context.messages.length);
+        setHasMoreMessages(d.hasMore ?? false);
+      } else {
+        setMessages(finalMessages);
+        entryIdsRef.current = finalEntryIds;
+        setEntryIds(finalEntryIds);
+        if (includeState) {
+          fullMessageCountRef.current = newCount;
         } else {
-          setMessages(finalMessages);
-          setEntryIds(finalEntryIds);
-          if (includeState) {
-            fullMessageCountRef.current = newCount;
-          } else {
-            fullMessageCountRef.current = Math.max(fullMessageCountRef.current, newCount);
-          }
+          fullMessageCountRef.current = Math.max(fullMessageCountRef.current, newCount);
         }
-
-        // Cache for fast restore on session switch-back
-        if (!includeState) {
-          setCachedSession(sid, {
-            sessionId: sid,
-            leafId: d.leafId,
-            messages: finalMessages,
-            entryIds: finalEntryIds,
-            totalMessages: d.totalMessages ?? d.context.messages.length,
-            hasMore: d.hasMore ?? false,
-            loadedMessagesCount: d.context.messages.length,
-          });
-        }
+        setCachedSession(sid, {
+          sessionId: sid,
+          leafId: d.leafId,
+          messages: finalMessages,
+          entryIds: finalEntryIds,
+          totalMessages: d.totalMessages ?? d.context.messages.length,
+          hasMore: includeState ? false : (d.hasMore ?? false),
+          loadedMessagesCount: d.context.messages.length,
+        });
       }
       setCurrentModelOverride((selected) => {
         if (!selected) return null;
@@ -535,7 +554,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const olderMessages = d.context.messages;
       const olderEntryIds = d.context.entryIds ?? [];
       setMessages((prev) => [...olderMessages, ...prev]);
-      setEntryIds((prev) => [...olderEntryIds, ...prev]);
+      setEntryIds((prev) => {
+        const next = [...olderEntryIds, ...prev];
+        entryIdsRef.current = next;
+        return next;
+      });
       setLoadedMessagesCount((prev) => prev + olderMessages.length);
       setHasMoreMessages(d.hasMore ?? false);
       // Update cache with the newly loaded older messages
@@ -580,6 +603,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         .filter((p) => pendingBelongsToContext(p, sid, fileEntryIds))
         .map((p) => p.message);
       setMessages(pendingForDisplay.length > 0 ? [...fileMessages, ...pendingForDisplay] : fileMessages);
+      entryIdsRef.current = fileEntryIds;
       setEntryIds(fileEntryIds);
     } catch (e) {
       console.error("Failed to load context:", e);
@@ -607,6 +631,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
     return new Promise<void>((resolve, reject) => {
       let settled = false;
+      let hasConnected = false;
       let reader: SSEReaderHandle | null = null;
       const settle = (error?: Error) => {
         if (settled) return;
@@ -634,6 +659,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           try {
             const event = JSON.parse(dataStr) as AgentEvent;
             if (event.type === "connected") settle();
+            if (sessionIdRef.current !== sid) return;
             handleAgentEventRef.current?.(event);
           } catch {
             // ignore
@@ -641,8 +667,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         },
         onStateChange: (state) => {
           setStreamConnectionState(sid, state);
-          if (options.requireConnected && state === "error") {
-            settle(new Error("Failed to connect event stream"));
+          if (state === "connected") {
+            if (hasConnected) {
+              markStreamReconnect(sid);
+              reconcileAgentStateRef.current?.(sid, "sse_reconnected");
+            }
+            hasConnected = true;
           }
         },
         reconnectBaseMs: 1000,
@@ -691,7 +721,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setAgentPhase(null);
         setRetryInfo(null);
         dispatch({ type: "end" });
-        await loadSession(sid);
+        invalidateCachedSession(sid);
+        await loadSession(sid, false, false, true);
       }
 
       if (d.state?.contextUsage !== undefined) setContextUsage(d.state.contextUsage ?? null);
@@ -713,7 +744,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, [agentRunning]);
 
   const handleAgentEvent = useCallback((event: AgentEvent) => {
-    lastSseEventAtRef.current = Date.now();
     const sid = sessionIdRef.current;
     if (sid) applyAgentEvent(sid, event);
 
@@ -725,7 +755,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setAgentPhase({ kind: "waiting_model" });
         dispatch({ type: "start" });
         break;
-      case "agent_end":
+      case "agent_end": {
         agentRunningRef.current = false;
         sseReaderRef.current?.close();
         sseReaderRef.current = null;
@@ -733,11 +763,19 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setAgentPhase(null);
         setRetryInfo(null);
         dispatch({ type: "end" });
-        // Fetch agent state for context-usage / compaction — no need to
-        // reload messages from file; the SSE stream already delivered them
-        // via message_end.  The auto-refresh interval will sync if needed.
-        if (sessionIdRef.current) {
-          fetch(`/api/agent/${encodeURIComponent(sessionIdRef.current)}`)
+        // SSE is the live transport; the session file is the final authority.
+        // Force a network-backed refresh so a pre-run message cache cannot
+        // overwrite the completed turn on the next idle poll.
+        if (sid) {
+          invalidateCachedSession(sid);
+          void loadSession(sid, false, false, true);
+          if (completionSyncTimerRef.current) clearTimeout(completionSyncTimerRef.current);
+          completionSyncTimerRef.current = setTimeout(() => {
+            if (sessionIdRef.current !== sid || agentRunningRef.current) return;
+            invalidateCachedSession(sid);
+            void loadSession(sid, false, false, true);
+          }, 500);
+          fetch(`/api/agent/${encodeURIComponent(sid)}`)
             .then((r) => r.json())
             .then((d: { running?: boolean; state?: { contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null; systemPrompt?: string; isCompacting?: boolean } }) => {
               if (d.state?.contextUsage !== undefined) setContextUsage(d.state.contextUsage ?? null);
@@ -748,6 +786,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         }
         onAgentEnd?.();
         break;
+      }
       case "message_start":
       case "message_update": {
         // Ignore streaming events arriving after this run already finished
@@ -766,13 +805,36 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // loadSession already loaded this message — appending again would duplicate.
         if (!agentRunningRef.current) break;
         const completed = event.message as AgentMessage | undefined;
+        const completedEntryId = typeof event.__entryId === "string" ? event.__entryId : null;
         if (completed && completed.role !== "user") {
-          setMessages((prev) => [...prev, normalizeToolCalls(completed)]);
+          const normalized = normalizeToolCalls(completed);
+          const alreadyPresent = completedEntryId
+            ? entryIdsRef.current.includes(completedEntryId)
+            : false;
+          if (!alreadyPresent) {
+            setMessages((prev) => prev.some((message) => messagesMatch(message, normalized))
+              ? prev
+              : [...prev, normalized]);
+            if (completedEntryId) {
+              setEntryIds((prev) => {
+                if (prev.includes(completedEntryId)) return prev;
+                const next = [...prev, completedEntryId];
+                entryIdsRef.current = next;
+                return next;
+              });
+            }
+          }
         }
         dispatch({ type: "reset" });
         setAgentPhase({ kind: "waiting_model" });
         break;
       }
+      case "replay_gap":
+        if (sid) {
+          invalidateCachedSession(sid);
+          void loadSession(sid, false, false, true);
+        }
+        break;
       case "prompt_done":
         // Fast completion signal from the server — prompt promise resolved.
         if (!agentRunningRef.current) break;
@@ -823,7 +885,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         }
         break;
     }
-  }, [loadSession, onAgentEnd]);
+  }, [loadSession, onAgentEnd, reconcileAgentState]);
   handleAgentEventRef.current = handleAgentEvent;
 
   const handleSend = useCallback(async (message: string, images?: AttachedImage[], documents?: AttachedDocument[], overrideToolNames?: string[]) => {
@@ -862,6 +924,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     };
     const localId = generateLocalId();
     const sid = isNew ? null : session?.id ?? null;
+    if (sid) invalidateCachedSession(sid);
     const currentLeafId = activeLeafIdRef.current;
     const confirmKey = getUserContentConfirmKey(userMsg.content);
     pendingLocalMessagesRef.current.set(localId, {
@@ -929,11 +992,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           }
         });
         selfCreatedSessionIdRef.current = realId;
-        lastSseEventAtRef.current = Date.now();
-        // Start SSE in parallel with the prompt — don't block on the
-        // 'connected' event. If SSE is slow, the auto-refresh interval
-        // will recover by loading from the session file.
-        void connectEvents(realId);
+        await connectEvents(realId, {
+          requireConnected: true,
+          timeoutMs: EVENT_STREAM_CONNECT_TIMEOUT_MS,
+        });
         await sendAgentCommand(realId, {
           type: "prompt",
           message: fullMessage,
@@ -963,11 +1025,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             setAgentPhase(null);
           }
         });
-        lastSseEventAtRef.current = Date.now();
-        // Start SSE in parallel with the prompt — don't block on the
-        // 'connected' event. If SSE is slow, the auto-refresh interval
-        // will recover by loading from the session file.
-        void connectEvents(session.id);
+        await connectEvents(session.id, {
+          requireConnected: true,
+          timeoutMs: EVENT_STREAM_CONNECT_TIMEOUT_MS,
+        });
         await sendAgentCommand(session.id, {
           type: "prompt",
           message: fullMessage,
@@ -977,7 +1038,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         });
       }
     } catch (e) {
+      const failedSid = sessionIdRef.current;
       pendingLocalMessagesRef.current.delete(localId);
+      setMessages((prev) => prev[prev.length - 1] === userMsg ? prev.slice(0, -1) : prev);
       console.error("Failed to send message:", e);
       // Clean up orphan session when new-session creation succeeded but SSE/prompt failed.
       // The .jsonl file was already created by POST /api/agent/new (deferPrompt=true) —
@@ -989,6 +1052,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         fetch(`/api/sessions/${encodeURIComponent(orphanId)}`, { method: "DELETE" }).catch(() => {});
       }
       setAgentError(e instanceof Error ? e.message : String(e));
+      sseReaderRef.current?.close();
+      sseReaderRef.current = null;
+      if (failedSid) clearStreamSnapshot(failedSid);
       agentRunningRef.current = false;
       setAgentRunning(false);
       setAgentPhase(null);
@@ -1007,12 +1073,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     sseReaderRef.current?.close();
     sseReaderRef.current = null;
     clearStreamSnapshot(sid);
+    invalidateCachedSession(sid);
     try {
       await sendAgentCommand(sid, { type: "abort" });
-      await loadSession(sid);
+      await loadSession(sid, false, false, true);
     } catch (e) {
       console.error("Failed to abort:", e);
-      await loadSession(sid);
+      await loadSession(sid, false, false, true);
     }
   }, [loadSession]);
 
@@ -1039,6 +1106,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const handleNavigate = useCallback(async (entryId: string) => {
     const sid = sessionIdRef.current;
     if (!sid) return;
+    invalidateCachedSession(sid);
     sendAgentCommand(sid, { type: "navigate_tree", targetId: entryId }).catch(() => {});
     setActiveLeafId(entryId);
     await loadContext(sid, entryId);
@@ -1048,6 +1116,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setActiveLeafId(leafId);
     const sid = sessionIdRef.current;
     if (!sid) return;
+    invalidateCachedSession(sid);
     await loadContext(sid, leafId);
     if (leafId) {
       sendAgentCommand(sid, { type: "navigate_tree", targetId: leafId }).catch(() => {});
@@ -1098,6 +1167,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const handleSteer = useCallback(async (message: string, images?: AttachedImage[], documents?: AttachedDocument[]) => {
     const sid = sessionIdRef.current;
     if (!sid) return;
+    invalidateCachedSession(sid);
     const docRefs = buildDocumentAppendix(documents);
     const fullMessage = message.trim()
       ? (docRefs ? `${message}\n\nAttached document text:\n\n${docRefs}` : message)
@@ -1138,6 +1208,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const handleFollowUp = useCallback(async (message: string, images?: AttachedImage[], documents?: AttachedDocument[]) => {
     const sid = sessionIdRef.current;
     if (!sid) return;
+    invalidateCachedSession(sid);
     const docRefs = buildDocumentAppendix(documents);
     const fullMessage = message.trim()
       ? (docRefs ? `${message}\n\nAttached document text:\n\n${docRefs}` : message)
@@ -1242,47 +1313,56 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // is already active and state is managed by the streaming event flow.
       if (session.id === selfCreatedSessionIdRef.current) {
         selfCreatedSessionIdRef.current = null;
+        // handleSend established this stream. The session effect now takes
+        // ownership so later session switches still close it normally.
         return () => {
-          // SSE lifecycle is managed by handleSend, not this mount effect.
-          selfCreatedSessionIdRef.current = null;
+          if (completionSyncTimerRef.current) clearTimeout(completionSyncTimerRef.current);
+          completionSyncTimerRef.current = null;
+          sseReaderRef.current?.close();
+          sseReaderRef.current = null;
+          streamErrorUnregisterRef.current?.();
+          streamErrorUnregisterRef.current = null;
         };
       }
 
-      // Fast path: if global stream snapshot says this session is active,
-      // restore running state immediately (survives React remount / hot reload).
+      // Restore the running affordance immediately, but load the persisted
+      // message baseline before replaying events. This prevents an active
+      // session remount from showing only the current assistant turn.
       backgroundPreloadDoneRef.current = false;
       fullMessageCountRef.current = 0;
       const existingSnapshot = getStreamSnapshot(session.id);
       if (existingSnapshot?.phase === "active") {
+        agentRunningRef.current = true;
         setAgentRunning(true);
         setAgentPhase({ kind: "waiting_model" });
         dispatch({ type: "start" });
-        connectEvents(session.id, { replay: true });
       }
 
       void (async () => {
-        const agentState = await loadSession(session.id, true, true);
+        const agentState = await loadSession(session.id, true, true, true);
         if (sessionIdRef.current !== session.id) return;
         await loadTools(session.id);
         if (agentState?.running) {
-          // Always reconnect when agent is running — not just when isStreaming.
-          // During tool execution isStreaming is false, but the agent is still
-          // active and we need to receive tool_result / agent_end events.
-          if (!existingSnapshot || existingSnapshot.phase !== "active") {
-            // Fast path didn't connect yet — do it now.
-            setAgentRunning(true);
-            setAgentPhase({ kind: "waiting_model" });
-            dispatch({ type: "start" });
-            connectEvents(session.id, { replay: true });
-          }
-          // Register idle watchdog callback — sets agentRunning=false when stream stalls
+          // Always reconnect when agent is running. Replay closes the small
+          // gap between reading the file and registering the live listener;
+          // message_end handling is idempotent against the file baseline.
+          agentRunningRef.current = true;
+          setAgentRunning(true);
+          setAgentPhase({ kind: "waiting_model" });
+          dispatch({ type: "start" });
+          connectEvents(session.id, { replay: true });
           streamErrorUnregisterRef.current?.();
           streamErrorUnregisterRef.current = registerStreamErrorCallback(session.id, () => {
             if (sessionIdRef.current === session.id) {
-              setAgentRunning(false);
-              setAgentPhase(null);
+              void reconcileAgentStateRef.current?.(session.id, "stream_watchdog");
             }
           });
+        } else if (existingSnapshot?.phase === "active") {
+          agentRunningRef.current = false;
+          setAgentRunning(false);
+          setAgentPhase(null);
+          dispatch({ type: "end" });
+          clearStreamSnapshot(session.id);
         }
         if (agentState?.state) {
           if (agentState.state.isCompacting !== undefined) setIsCompacting(agentState.state.isCompacting);
@@ -1294,6 +1374,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       })();
     }
     return () => {
+      // Promoting a newly-created session changes the session prop. Keep the
+      // stream opened by handleSend alive until the next effect owns it.
+      if (selfCreatedSessionIdRef.current && sessionIdRef.current === selfCreatedSessionIdRef.current) return;
+      if (completionSyncTimerRef.current) clearTimeout(completionSyncTimerRef.current);
+      completionSyncTimerRef.current = null;
       sseReaderRef.current?.close();
       sseReaderRef.current = null;
       streamErrorUnregisterRef.current?.();
@@ -1301,9 +1386,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     };
   }, [connectEvents, loadSession, loadTools, onBranchDataChange, onPlanModeState, session]);
 
-  // Mobile browsers can suspend network connections while backgrounded. When returning
-  // to the foreground, reconcile against server truth so missed agent_end events
-  // do not leave agentRunningRef stuck true forever.
+  // Mobile browsers can suspend network connections while backgrounded. Reconcile
+  // against server truth on foreground/online and at a fixed cadence while running.
+  // Heartbeats prove only that the new connection is alive; they do not prove that
+  // terminal events from the previous connection were delivered.
   useEffect(() => {
     const check = () => {
       const sid = sessionIdRef.current;
@@ -1314,38 +1400,62 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     };
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("focus", check);
+    window.addEventListener("online", check);
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("focus", check);
+      window.removeEventListener("online", check);
     };
   }, [reconcileAgentState]);
 
-  // Auto-refresh session messages every 15 seconds when agent is idle.
-  // Also detects stale SSE connections: if the agent appears to be running
-  // but no SSE event (including heartbeats) has arrived for 45s, forces a
-  // reload from the session file. This prevents the UI from being stuck in
-  // "waiting for model" when the SSE stream silently disconnects.
+  // A second tab can start this session after our per-session SSE was closed.
+  // Follow the process-wide running feed so this tab reconnects immediately,
+  // and force a file refresh when the remotely-started run stops.
   useEffect(() => {
     const sid = sessionIdRef.current;
     if (!sid) return;
-    const timer = window.setInterval(() => {
-      if (!agentRunningRef.current) {
-        loadSession(sid);
-      } else if (lastSseEventAtRef.current > 0 && Date.now() - lastSseEventAtRef.current > 45_000) {
-        // SSE stream is stale — tear down running state and recover from file.
-        agentRunningRef.current = false;
-        setAgentRunning(false);
-        setAgentPhase(null);
-        setRetryInfo(null);
-        dispatch({ type: "end" });
-        sseReaderRef.current?.close();
-        sseReaderRef.current = null;
-        clearStreamSnapshot(sid);
-        loadSession(sid);
+    remoteRunningObservedRef.current = false;
+    const source = new EventSource("/api/agent/running/events");
+    source.onmessage = (message) => {
+      try {
+        const event = JSON.parse(message.data) as { type?: string; runningSessionIds?: string[] };
+        if (event.type !== "running") return;
+        const isRunningRemotely = (event.runningSessionIds ?? []).includes(sid);
+        const wasRunningRemotely = remoteRunningObservedRef.current;
+        remoteRunningObservedRef.current = isRunningRemotely;
+        if (isRunningRemotely && !agentRunningRef.current) {
+          invalidateCachedSession(sid);
+          void reconcileAgentState(sid, "running_feed_start");
+        } else if (!isRunningRemotely && wasRunningRemotely && !agentRunningRef.current) {
+          invalidateCachedSession(sid);
+          void loadSession(sid, false, false, true);
+        }
+      } catch {
+        // Ignore malformed running-status frames; EventSource will keep listening.
       }
-    }, 15_000);
+    };
+    return () => source.close();
+  }, [loadSession, reconcileAgentState, session?.id]);
+
+  // Ask the runtime directly while active so a missed agent_end converges even
+  // when heartbeats arrive. While idle, force a network-backed file check every
+  // 30 seconds so CLI/other-device updates cannot remain hidden by the local cache.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const sid = sessionIdRef.current;
+      if (!sid) return;
+      if (agentRunningRef.current) {
+        void reconcileAgentState(sid, "interval");
+      } else if (Date.now() - lastForcedIdleSyncAtRef.current >= 30_000) {
+        lastForcedIdleSyncAtRef.current = Date.now();
+        invalidateCachedSession(sid);
+        void loadSession(sid, false, false, true);
+      } else {
+        void loadSession(sid);
+      }
+    }, AGENT_STATE_RECONCILE_MS);
     return () => window.clearInterval(timer);
-  }, [loadSession]);
+  }, [loadSession, reconcileAgentState]);
 
   useEffect(() => {
     if (!onBranchDataChange) return;

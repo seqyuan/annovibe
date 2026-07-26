@@ -1,4 +1,15 @@
 # Changelog
+## v0.8.119 — 2026-07-26
+
+- 修复活跃 session 消息回复推送与最终状态一致性
+  - prompt 在 SSE 确认连接后发送，失败时回滚乐观消息并清理流状态
+  - 完成、abort、分支切换和远端更新时正确失效消息缓存，持久化 session 文件作为最终消息基线
+  - 增加固定周期 runtime 对账、跨标签页 running 状态订阅和空闲 session 网络校准
+  - SSE 支持 stream epoch、递增事件 ID、`Last-Event-ID` 断点续传和 replay gap 检测
+  - `message_end` 附加持久化 entry ID，避免文件基线与 replay 重复追加
+  - 修复新 session 晋升时 effect cleanup 提前关闭 SSE 的连接所有权竞态
+  - 增加 SSE/replay 单元测试和跨标签页远端完成浏览器 smoke 测试
+
 ## v0.8.118 — 2026-07-26
 
 - 修复打开旧 session 时连续滚动/刷新抖动问题

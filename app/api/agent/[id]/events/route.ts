@@ -19,7 +19,10 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const replay = new URL(req.url).searchParams.get("replay") === "1";
+  const replayRequested = new URL(req.url).searchParams.get("replay") === "1";
+  const lastEventIdHeader = req.headers.get("last-event-id");
+  const afterEventId = lastEventIdHeader?.trim() || undefined;
+  const replay = replayRequested || afterEventId !== undefined;
 
   // Fast path: already-running session
   let session = getRpcSession(id);
@@ -53,9 +56,10 @@ export async function GET(
         try { controller.close(); } catch { /* already closed */ }
       };
 
-      const encode = (data: unknown) => {
+      const encode = (data: unknown, eventId?: string) => {
         if (closed) return;
-        const text = `data: ${JSON.stringify(data)}\n\n`;
+        const idLine = eventId !== undefined ? `id: ${eventId}\n` : "";
+        const text = `${idLine}data: ${JSON.stringify(data)}\n\n`;
         try {
           controller.enqueue(new TextEncoder().encode(text));
         } catch {
@@ -64,14 +68,15 @@ export async function GET(
       };
 
       unsubscribe = session.onEvent((event) => {
-        encode(event);
-      }, { replay });
+        const eventId = typeof event.__eventId === "string" ? event.__eventId : undefined;
+        encode(event, eventId);
+      }, { replay, afterEventId });
 
       // Send connected after listener registration
       encode({ type: "connected", sessionId: id });
 
-      // If session has no active turn AND client is reconnecting (replay=1),
-      // immediately send agent_end so the client-side idle watchdog doesn't
+      // If session has no active turn and the client requested replay (explicitly
+      // or with Last-Event-ID), immediately send agent_end so the client doesn't
       // wait for events that will never arrive.
       // Do NOT send this on first connection — the client may be about to
       // send a prompt via a separate API call and needs the SSE to stay open.
@@ -103,6 +108,7 @@ export async function GET(
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache",
       Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
     },
   });
 }
