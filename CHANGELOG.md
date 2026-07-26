@@ -1,4 +1,12 @@
 # Changelog
+## v0.8.115 — 2026-07-26
+
+- 修复切换到运行中 session 时的消息闪烁问题
+  - `loadSession` 在 agent 运行中跳过 `setMessages`/`setEntryIds`，让 SSE stream 独家管理消息状态
+  - 避免 mount 时 fast path SSE replay 与 async loadSession 竞态导致的消息被覆盖再恢复
+- 新 session 创建后 SSE 连接失败时自动清理孤儿 session 文件
+  - `handleSend` catch 块中检测 `isNew && sessionIdRef.current`，发送 DELETE 请求删除空 .jsonl
+
 ## v0.8.114 — 2026-07-25
 
 - Session 元数据从中心化 JSON 改为 per-session 文件存储

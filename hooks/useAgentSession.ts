@@ -363,12 +363,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         }
       }
       persistedUserConfirmCountsRef.current = fileConfirmCounts;
-      const fileEntryIds = d.context.entryIds ?? [];
-      const pendingForDisplay = [...pendingLocalMessagesRef.current.values()]
-        .filter((p) => pendingBelongsToContext(p, sid, fileEntryIds))
-        .map((p) => p.message);
-      setMessages(pendingForDisplay.length > 0 ? [...fileMessages, ...pendingForDisplay] : fileMessages);
-      setEntryIds(d.context.entryIds ?? []);
+      // When the agent is actively running, skip overwriting messages from the file —
+      // the SSE stream manages live message state. Loading from the file mid-stream
+      // would wipe streaming content and cause a visible flicker on mount.
+      if (!agentRunningRef.current) {
+        const fileEntryIds = d.context.entryIds ?? [];
+        const pendingForDisplay = [...pendingLocalMessagesRef.current.values()]
+          .filter((p) => pendingBelongsToContext(p, sid, fileEntryIds))
+          .map((p) => p.message);
+        setMessages(pendingForDisplay.length > 0 ? [...fileMessages, ...pendingForDisplay] : fileMessages);
+        setEntryIds(fileEntryIds);
+      }
       setCurrentModelOverride((selected) => {
         if (!selected) return null;
         const loaded = d.context.model;
@@ -843,6 +848,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } catch (e) {
       pendingLocalMessagesRef.current.delete(localId);
       console.error("Failed to send message:", e);
+      // Clean up orphan session when new-session creation succeeded but SSE/prompt failed.
+      // The .jsonl file was already created by POST /api/agent/new (deferPrompt=true) —
+      // without cleanup it shows as an empty session in the sidebar.
+      if (isNew && sessionIdRef.current) {
+        const orphanId = sessionIdRef.current;
+        sessionIdRef.current = null;
+        selfCreatedSessionIdRef.current = null;
+        fetch(`/api/sessions/${encodeURIComponent(orphanId)}`, { method: "DELETE" }).catch(() => {});
+      }
       setAgentError(e instanceof Error ? e.message : String(e));
       agentRunningRef.current = false;
       setAgentRunning(false);
