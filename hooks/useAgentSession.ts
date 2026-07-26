@@ -702,16 +702,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setAgentPhase(null);
         setRetryInfo(null);
         dispatch({ type: "end" });
+        // Fetch agent state for context-usage / compaction — no need to
+        // reload messages from file; the SSE stream already delivered them
+        // via message_end.  The auto-refresh interval will sync if needed.
         if (sessionIdRef.current) {
-          loadSession(sessionIdRef.current);
           fetch(`/api/agent/${encodeURIComponent(sessionIdRef.current)}`)
             .then((r) => r.json())
             .then((d: { running?: boolean; state?: { contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null; systemPrompt?: string; isCompacting?: boolean } }) => {
-              if (d.running === false) {
-                setAgentRunning(false);
-                setAgentPhase(null);
-                dispatch({ type: "end" });
-              }
               if (d.state?.contextUsage !== undefined) setContextUsage(d.state.contextUsage ?? null);
               if (d.state?.systemPrompt !== undefined) setSystemPrompt(d.state.systemPrompt ?? null);
               if (d.state?.isCompacting !== undefined) setIsCompacting(d.state.isCompacting);

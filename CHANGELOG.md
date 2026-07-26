@@ -1,4 +1,11 @@
 # Changelog
+## v0.8.117 — 2026-07-26
+
+- 修复 agent 回复完成后 session 连续刷新/滚动抖动问题
+  - 删除 `agent_end` 中多余的 `loadSession`（SSE 已通过 message_end 传递消息，不需要再从文件读）
+  - 删除 fetch 回调中冗余的 `setAgentRunning(false)` / `setAgentPhase(null)` / `dispatch`
+  - 渲染次数从 ≈9 次降至 ≈4 次
+
 ## v0.8.116 — 2026-07-26
 
 - 修复 SSE 流式输出失效：connectEvents 改为 fire-and-forget 不再阻塞等待 connected 事件
