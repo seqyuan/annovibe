@@ -1,4 +1,13 @@
 # Changelog
+## v0.8.118 — 2026-07-26
+
+- 修复打开旧 session 时连续滚动/刷新抖动问题
+  - 根因：15s 自动刷新（limit=50）截断 mount 时加载的全量消息列表，触发 messages.length 变化导致滚动
+  - 根因：backgroundPreloadAll 每批 setMessages 触发滚动
+  - 根因：每次 loadSession 都重新触发 backgroundPreloadAll
+  - 修复：fullMessageCountRef 防止截断、suppressScrollRef 抑制后台加载滚动、backgroundPreloadDoneRef 防止重复触发
+  - 后台预加载触发移至 loadSession 缓存命中路径和 mount effect
+
 ## v0.8.117 — 2026-07-26
 
 - 修复 agent 回复完成后 session 连续刷新/滚动抖动问题
