@@ -16,6 +16,12 @@ import {
   clearStreamSnapshot,
   getStreamSnapshot,
 } from "@/lib/stream-session-manager";
+import {
+  getCachedSession,
+  setCachedSession,
+  prependCachedMessages,
+  invalidateCachedSession,
+} from "@/lib/session-message-cache";
 import type { ToolEntry } from "@/components/ToolPanel";
 import {
   getMemoryToolSelectionFromEntries,
@@ -257,6 +263,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // Monotonically increasing run id — guards against stale SSE events
   // and reconciliation responses from a previous run after a new one started.
   const promptRunIdRef = useRef(0);
+  // Timestamp of the last SSE event (any type, including heartbeat).
+  // Used by the auto-refresh interval to detect stale connections where
+  // agentRunningRef is still true but no events have arrived for >45s.
+  const lastSseEventAtRef = useRef<number>(0);
 
   // Keep activeLeafIdRef in sync so callbacks always read the latest leafId
   useEffect(() => {
@@ -312,9 +322,70 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     return total > 0 ? { tokens, cost } : null;
   })();
 
+  const backgroundPreloadRef = useRef(false);
+
+  const backgroundPreloadAll = useCallback(async () => {
+    const sid = sessionIdRef.current;
+    if (!sid || backgroundPreloadRef.current) return;
+    backgroundPreloadRef.current = true;
+
+    let offset = 0;
+    // Read current loadedMessagesCount from cache so we pick up where
+    // the initial load left off.
+    const cached = getCachedSession(sid);
+    if (cached) offset = cached.loadedMessagesCount;
+    else offset = 50; // initial load always fetches 50
+
+    while (true) {
+      const limit = 100;
+      try {
+        const res = await fetch(`/api/sessions/${encodeURIComponent(sid)}?limit=${limit}&offset=${offset}`);
+        if (!res.ok) break;
+        const d = await res.json() as {
+          context: { messages: AgentMessage[]; entryIds: string[] };
+          totalMessages?: number;
+          hasMore?: boolean;
+        };
+        if (sessionIdRef.current !== sid) break;
+        const olderMessages = d.context.messages;
+        const olderEntryIds = d.context.entryIds ?? [];
+        if (olderMessages.length === 0) break;
+        setMessages((prev) => [...olderMessages, ...prev]);
+        setEntryIds((prev) => [...olderEntryIds, ...prev]);
+        setLoadedMessagesCount((prev) => prev + olderMessages.length);
+        setHasMoreMessages(d.hasMore ?? false);
+        prependCachedMessages(sid, olderMessages, olderEntryIds, d.hasMore ?? false, offset + olderMessages.length);
+        offset += olderMessages.length;
+        if (!d.hasMore) break;
+        // Throttle between batches to avoid overwhelming the server
+        await new Promise((r) => setTimeout(r, 800));
+      } catch {
+        break;
+      }
+    }
+    backgroundPreloadRef.current = false;
+  }, []);
+
   const loadSession = useCallback(async (sid: string, showLoading = false, includeState = false) => {
     try {
       if (showLoading) setLoading(true);
+
+      // Fast path: restore from in-memory cache for non-state loads.
+      // This gives instant display when switching back to a recently-viewed session.
+      if (!includeState && !agentRunningRef.current) {
+        const cached = getCachedSession(sid);
+        if (cached) {
+          setTotalMessages(cached.totalMessages);
+          setHasMoreMessages(cached.hasMore);
+          setLoadedMessagesCount(cached.loadedMessagesCount);
+          setMessages(cached.messages);
+          setEntryIds(cached.entryIds);
+          setActiveLeafId(cached.leafId);
+          if (showLoading) setLoading(false);
+          return null;
+        }
+      }
+
       const url = includeState
         ? `/api/sessions/${encodeURIComponent(sid)}?includeState`
         : `/api/sessions/${encodeURIComponent(sid)}?limit=50&offset=0`;
@@ -371,8 +442,27 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         const pendingForDisplay = [...pendingLocalMessagesRef.current.values()]
           .filter((p) => pendingBelongsToContext(p, sid, fileEntryIds))
           .map((p) => p.message);
-        setMessages(pendingForDisplay.length > 0 ? [...fileMessages, ...pendingForDisplay] : fileMessages);
-        setEntryIds(fileEntryIds);
+        const finalMessages = pendingForDisplay.length > 0 ? [...fileMessages, ...pendingForDisplay] : fileMessages;
+        const finalEntryIds = fileEntryIds;
+        setMessages(finalMessages);
+        setEntryIds(finalEntryIds);
+
+        // Cache for fast restore on session switch-back
+        if (!includeState) {
+          setCachedSession(sid, {
+            sessionId: sid,
+            leafId: d.leafId,
+            messages: finalMessages,
+            entryIds: finalEntryIds,
+            totalMessages: d.totalMessages ?? d.context.messages.length,
+            hasMore: d.hasMore ?? false,
+            loadedMessagesCount: d.context.messages.length,
+          });
+          // Kick off background preload of older messages
+          if (d.hasMore) {
+            setTimeout(() => { void backgroundPreloadAll(); }, 1500);
+          }
+        }
       }
       setCurrentModelOverride((selected) => {
         if (!selected) return null;
@@ -394,7 +484,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } finally {
       if (showLoading) setLoading(false);
     }
-  }, [onPlanModeState]);
+  }, [onPlanModeState, backgroundPreloadAll]);
 
   const loadMoreLockRef = useRef(false);
   const loadMoreMessages = useCallback(async () => {
@@ -411,10 +501,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         totalMessages?: number;
         hasMore?: boolean;
       };
-      setMessages((prev) => [...d.context.messages, ...prev]);
-      setEntryIds((prev) => [...(d.context.entryIds ?? []), ...prev]);
-      setLoadedMessagesCount((prev) => prev + d.context.messages.length);
+      const olderMessages = d.context.messages;
+      const olderEntryIds = d.context.entryIds ?? [];
+      setMessages((prev) => [...olderMessages, ...prev]);
+      setEntryIds((prev) => [...olderEntryIds, ...prev]);
+      setLoadedMessagesCount((prev) => prev + olderMessages.length);
       setHasMoreMessages(d.hasMore ?? false);
+      // Update cache with the newly loaded older messages
+      prependCachedMessages(sid, olderMessages, olderEntryIds, d.hasMore ?? false, offset + olderMessages.length);
     } catch {
       // silently retry on next scroll
     } finally {
@@ -588,6 +682,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, [agentRunning]);
 
   const handleAgentEvent = useCallback((event: AgentEvent) => {
+    lastSseEventAtRef.current = Date.now();
     const sid = sessionIdRef.current;
     if (sid) applyAgentEvent(sid, event);
 
@@ -806,7 +901,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           }
         });
         selfCreatedSessionIdRef.current = realId;
-        await connectEvents(realId, { requireConnected: true });
+        lastSseEventAtRef.current = Date.now();
+        // Start SSE in parallel with the prompt — don't block on the
+        // 'connected' event. If SSE is slow, the auto-refresh interval
+        // will recover by loading from the session file.
+        void connectEvents(realId);
         await sendAgentCommand(realId, {
           type: "prompt",
           message: fullMessage,
@@ -826,8 +925,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         });
       } else if (session) {
         const toolNames = overrideToolNames ?? getPromptToolNames();
-        // Warm up the session before connecting SSE so the events route
-        // doesn't block on startRpcSession and trigger a timeout.
+        // Warm up the session before SSE so the events route doesn't
+        // block on startRpcSession.
         await prepareAgentSession(session.id);
         streamErrorUnregisterRef.current?.();
         streamErrorUnregisterRef.current = registerStreamErrorCallback(session.id, () => {
@@ -836,7 +935,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             setAgentPhase(null);
           }
         });
-        await connectEvents(session.id, { requireConnected: true });
+        lastSseEventAtRef.current = Date.now();
+        // Start SSE in parallel with the prompt — don't block on the
+        // 'connected' event. If SSE is slow, the auto-refresh interval
+        // will recover by loading from the session file.
+        void connectEvents(session.id);
         await sendAgentCommand(session.id, {
           type: "prompt",
           message: fullMessage,
@@ -1188,13 +1291,26 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, [reconcileAgentState]);
 
   // Auto-refresh session messages every 15 seconds when agent is idle.
-  // This keeps the current device in sync when another browser tab or device
-  // modifies the same .jsonl session file.
+  // Also detects stale SSE connections: if the agent appears to be running
+  // but no SSE event (including heartbeats) has arrived for 45s, forces a
+  // reload from the session file. This prevents the UI from being stuck in
+  // "waiting for model" when the SSE stream silently disconnects.
   useEffect(() => {
     const sid = sessionIdRef.current;
     if (!sid) return;
     const timer = window.setInterval(() => {
       if (!agentRunningRef.current) {
+        loadSession(sid);
+      } else if (lastSseEventAtRef.current > 0 && Date.now() - lastSseEventAtRef.current > 45_000) {
+        // SSE stream is stale — tear down running state and recover from file.
+        agentRunningRef.current = false;
+        setAgentRunning(false);
+        setAgentPhase(null);
+        setRetryInfo(null);
+        dispatch({ type: "end" });
+        sseReaderRef.current?.close();
+        sseReaderRef.current = null;
+        clearStreamSnapshot(sid);
         loadSession(sid);
       }
     }, 15_000);

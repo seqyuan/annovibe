@@ -1,0 +1,130 @@
+/**
+ * In-memory session message cache — survives React remounts and session
+ * switches via globalThis.  Enables:
+ *   - Instant restore when switching back to a recently-viewed session
+ *   - Background preloading of older messages after initial display
+ *
+ * Entries expire after CACHE_TTL_MS of inactivity, with a periodic
+ * cleanup sweep every CLEANUP_INTERVAL_MS.
+ */
+
+import type { AgentMessage } from "./types";
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Types
+// ═══════════════════════════════════════════════════════════════════════════
+
+export interface CachedSessionEntry {
+  sessionId: string;
+  leafId: string | null;
+  messages: AgentMessage[];
+  entryIds: string[];
+  totalMessages: number;
+  hasMore: boolean;
+  loadedMessagesCount: number;
+  loadedAt: number;       // Date.now() when last written
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Config
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Entry is considered stale after 2 hours without being accessed. */
+const CACHE_TTL_MS = 2 * 60 * 60_000;
+/** Cleanup sweep interval. */
+const CLEANUP_INTERVAL_MS = 60_000;
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Global state
+// ═══════════════════════════════════════════════════════════════════════════
+
+const GLOBAL_KEY = "__annovibeSessionMessageCache__" as const;
+
+interface CacheStore {
+  entries: Map<string, CachedSessionEntry>;
+  cleanupTimer: ReturnType<typeof setInterval> | null;
+}
+
+function getStore(): CacheStore {
+  const g = globalThis as Record<string, unknown>;
+  if (!g[GLOBAL_KEY]) {
+    const store: CacheStore = { entries: new Map(), cleanupTimer: null };
+    g[GLOBAL_KEY] = store;
+    startCleanupTimer(store);
+  }
+  return g[GLOBAL_KEY] as CacheStore;
+}
+
+function startCleanupTimer(store: CacheStore): void {
+  if (store.cleanupTimer) return;
+  store.cleanupTimer = setInterval(() => {
+    const now = Date.now();
+    for (const [key, entry] of store.entries) {
+      if (now - entry.loadedAt > CACHE_TTL_MS) {
+        store.entries.delete(key);
+      }
+    }
+  }, CLEANUP_INTERVAL_MS);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Public API
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Get a cached session entry.  Updates loadedAt to refresh TTL on hit. */
+export function getCachedSession(sessionId: string): CachedSessionEntry | null {
+  const store = getStore();
+  const entry = store.entries.get(sessionId);
+  if (!entry) return null;
+  if (Date.now() - entry.loadedAt > CACHE_TTL_MS) {
+    store.entries.delete(sessionId);
+    return null;
+  }
+  // Refresh TTL on access
+  entry.loadedAt = Date.now();
+  return { ...entry, messages: [...entry.messages], entryIds: [...entry.entryIds] };
+}
+
+/** Store a session snapshot in the cache. */
+export function setCachedSession(sessionId: string, data: Omit<CachedSessionEntry, "loadedAt">): void {
+  const store = getStore();
+  store.entries.set(sessionId, { ...data, loadedAt: Date.now() });
+}
+
+/** Merge additional older messages into an existing cache entry (prepend). */
+export function prependCachedMessages(
+  sessionId: string,
+  olderMessages: AgentMessage[],
+  olderEntryIds: string[],
+  newHasMore: boolean,
+  newLoadedCount: number,
+): void {
+  const store = getStore();
+  const entry = store.entries.get(sessionId);
+  if (!entry) return;
+  // Deduplicate by entryId — only prepend messages whose entryIds aren't already present
+  const existingIds = new Set(entry.entryIds);
+  const newMessages: AgentMessage[] = [];
+  const newEntryIds: string[] = [];
+  for (let i = 0; i < olderMessages.length; i++) {
+    const eid = olderEntryIds[i];
+    if (eid && !existingIds.has(eid)) {
+      newMessages.push(olderMessages[i]);
+      newEntryIds.push(eid);
+    }
+  }
+  if (newMessages.length === 0) return;
+  store.entries.set(sessionId, {
+    ...entry,
+    messages: [...newMessages, ...entry.messages],
+    entryIds: [...newEntryIds, ...entry.entryIds],
+    hasMore: newHasMore,
+    loadedMessagesCount: newLoadedCount,
+    loadedAt: Date.now(),
+  });
+}
+
+/** Remove a session from the cache (e.g. on fork). */
+export function invalidateCachedSession(sessionId: string): void {
+  getStore().entries.delete(sessionId);
+}

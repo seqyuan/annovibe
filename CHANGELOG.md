@@ -1,4 +1,20 @@
 # Changelog
+## v0.8.116 — 2026-07-26
+
+- 修复 SSE 流式输出失效：connectEvents 改为 fire-and-forget 不再阻塞等待 connected 事件
+  - 流式输出回到 v0.8.89 的并行模式：SSE 连接和 prompt 发送同时进行
+  - 新增 `lastSseEventAtRef` 追踪最后 SSE 事件时间戳
+  - 自动刷新间隔增加 SSE 活性检测：45 秒无事件则强制从文件加载恢复
+  - 解决 "waiting for model" 卡死、消息一次性跳出、Timed out waiting for event stream connection 问题
+- 延长侧边栏加载超时：SIDEBAR_FETCH_TIMEOUT_MS 从 30s 提高到 60s
+- Session 消息内存缓存：切换 session 再切回时即时恢复，无需重新从服务端加载
+  - `lib/session-message-cache.ts`：globalThis Map 缓存，5 分钟 TTL
+  - loadSession 非 includeState 路径优先查缓存，命中则即时恢复
+  - loadMoreMessages / backgroundPreloadAll 自动更新缓存
+- Session 消息后台预加载：初始加载完成后自动在后台分批拉取更早的消息
+  - backgroundPreloadAll 每次拉取 100 条，800ms 间隔，直到加载完毕
+- 侧边栏 project 列表改为非阻塞后台加载，不再显示全局 Loading spinner
+
 ## v0.8.115 — 2026-07-26
 
 - 修复切换到运行中 session 时的消息闪烁问题

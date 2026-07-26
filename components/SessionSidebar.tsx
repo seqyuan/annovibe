@@ -23,7 +23,7 @@ type NewSessionKind = "agent" | "workbench";
 type FolderPickerMode = "project" | "agent" | "workbench";
 
 const SESSION_TRUNCATE_LIMIT = 10;
-const SIDEBAR_FETCH_TIMEOUT_MS = 30_000;
+const SIDEBAR_FETCH_TIMEOUT_MS = 60_000;
 const COLLAPSED_PROJECTS_KEY = "annovibe:sidebar:collapsed-projects";
 const LEGACY_COLLAPSED_PROJECTS_KEY = "pidex:sidebar:collapsed-projects";
 const COLLAPSED_PROJECTS_INITIALIZED_KEY = "annovibe:sidebar:collapsed-projects:init-v3";
@@ -276,7 +276,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const [sessionsByCwd, setSessionsByCwd] = useState<Record<string, ProjectSessionsState>>({});
   const [runningSessionIds, setRunningSessionIds] = useState<Set<string>>(() => new Set());
   const sseAuthoritativeRef = useRef(false);
-  const [loading, setLoading] = useState(true);
+  const [initialLoading, setInitialLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedCwd, setSelectedCwd] = useState<string | null>(null);
@@ -300,10 +300,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const inflightSessionLoadsRef = useRef<Map<string, Promise<void>>>(new Map());
   const loadProjects = useCallback(async (showLoading = false) => {
     try {
-      if (showLoading) {
-        setError(null);
-        setLoading(true);
-      }
+      if (showLoading) setInitialLoading(true);
       const controller = new AbortController();
       let timeoutId: ReturnType<typeof setTimeout> | undefined;
       try {
@@ -323,7 +320,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
       const message = sidebarFetchError(e, "Loading projects timed out. Codex may still be starting; click Refresh to retry.");
       setError(message);
     } finally {
-      if (showLoading) setLoading(false);
+      if (showLoading) setInitialLoading(false);
     }
   }, []);
 
@@ -346,7 +343,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         },
       }));
       try {
-        if (showLoading) setLoading(true);
+        if (showLoading) setInitialLoading(true);
         const controller = new AbortController();
         let timeoutId: ReturnType<typeof setTimeout> | undefined;
         try {
@@ -390,7 +387,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
           },
         }));
       } finally {
-        if (showLoading) setLoading(false);
+        if (showLoading) setInitialLoading(false);
         inflightSessionLoadsRef.current.delete(cwd);
       }
     })();
@@ -403,6 +400,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   useEffect(() => {
     const isFirst = !initialLoadDone.current;
     initialLoadDone.current = true;
+    // Always load in background — never block the sidebar with a spinner.
     loadProjects(isFirst);
   }, [loadProjects, refreshKey]);
 
@@ -1127,9 +1125,9 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
 
       {/* Project/session list */}
       <div style={{ flex: "1 1 auto", overflowY: "auto", padding: "6px 8px 8px", minHeight: 80, scrollbarWidth: "thin", overscrollBehavior: "contain" }}>
-        {loading && (
+        {initialLoading && projects.length === 0 && (
           <div style={{ padding: "16px 14px", color: "var(--text-muted)", fontSize: 12 }}>
-            Loading...
+            Loading…
           </div>
         )}
         {error && (
@@ -1137,12 +1135,12 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
             {error}
           </div>
         )}
-        {!loading && !error && projectGroups.length === 0 && (
+        {!initialLoading && !error && projectGroups.length === 0 && (
           <div style={{ padding: "16px 14px", color: "var(--text-muted)", fontSize: 12 }}>
             Open or create a project to start chatting.
           </div>
         )}
-        {!loading && !error && projectGroups.map((group) => {
+        {!initialLoading && !error && projectGroups.map((group) => {
           const isCollapsed = collapsedProjects.has(group.cwd);
           const isCurrentProject = group.cwd === effectiveCwd;
           const isExpandedSessions = expandedSessionGroups.has(group.cwd);
