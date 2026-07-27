@@ -47,20 +47,22 @@ export async function* runImTurn(
   let activeTools = 0;
   let phase: ImTurnPhase = "waiting_model";
   let finished = false;
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  let unsubscribe: (() => void) | undefined;
+  const cleanup: {
+    timeout?: ReturnType<typeof setTimeout>;
+    unsubscribe?: () => void;
+  } = {};
   const queue = new AsyncQueue<ImTurnEvent>();
 
   const finish = (event: ImTurnEvent): void => {
     if (finished) return;
     finished = true;
-    if (timeout) clearTimeout(timeout);
-    unsubscribe?.();
+    if (cleanup.timeout) clearTimeout(cleanup.timeout);
+    cleanup.unsubscribe?.();
     queue.push(event);
     queue.close();
   };
 
-  unsubscribe = session.onEvent((event) => {
+  cleanup.unsubscribe = session.onEvent((event) => {
     if (finished) return;
 
     switch (event.type) {
@@ -99,6 +101,13 @@ export async function* runImTurn(
         break;
 
       case "agent_end": {
+        if (event.willRetry === true) {
+          accumulatedText = "";
+          activeTools = 0;
+          phase = "waiting_model";
+          queue.push({ type: "status", phase });
+          break;
+        }
         const error = (event as { error?: string }).error;
         if (error) {
           finish({ type: "done", ok: false, reply: error, sessionId: session.sessionId });
@@ -115,7 +124,7 @@ export async function* runImTurn(
     }
   });
 
-  timeout = setTimeout(() => {
+  cleanup.timeout = setTimeout(() => {
     finish({ type: "done", ok: false, reply: "IM turn timed out.", sessionId: session.sessionId });
   }, IM_TURN_TIMEOUT_MS);
 

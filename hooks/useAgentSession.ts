@@ -3,6 +3,11 @@
 import { useState, useCallback, useRef, useEffect, useReducer } from "react";
 import type { AgentMessage, SessionInfo, SessionTreeNode } from "@/lib/types";
 import type { PlanModeSnapshot } from "@/lib/plan-mode";
+import {
+  agentPhaseFromRuntimeState,
+  type AgentPhase,
+  type AgentRuntimeState,
+} from "@/lib/agent-runtime-phase";
 import { normalizeToolCalls } from "@/lib/normalize";
 import { sendAgentCommand } from "@/lib/agent-client";
 import { uploadChatImages, imageContentFromUpload } from "@/lib/image-upload-client";
@@ -86,10 +91,7 @@ interface AgentEvent {
   [key: string]: unknown;
 }
 
-export type AgentPhase =
-  | { kind: "waiting_model" }
-  | { kind: "running_tools"; tools: { id: string; name: string; args?: string }[] }
-  | null;
+export type { AgentPhase } from "@/lib/agent-runtime-phase";
 
 interface PendingLocalMessage {
   localId: string;
@@ -106,6 +108,18 @@ interface PendingLocalMessage {
 const PENDING_MAX_AGE_MS = 120_000;
 const EVENT_STREAM_CONNECT_TIMEOUT_MS = 10_000;
 const AGENT_STATE_RECONCILE_MS = 15_000;
+const SESSION_LOAD_TIMEOUT_MS = 30_000;
+
+function sessionLoadAbortReason(message: string, name: "AbortError" | "TimeoutError"): DOMException {
+  return new DOMException(message, name);
+}
+
+function isExpectedSessionLoadAbort(error: unknown): boolean {
+  if (error instanceof DOMException && (error.name === "AbortError" || error.name === "TimeoutError")) {
+    return true;
+  }
+  return error instanceof Error && /aborted without reason|AbortError|Session load (?:timed out|superseded)/i.test(error.message);
+}
 
 /** Generate a locally-unique ID. Falls back when crypto.randomUUID is not available (HTTP). */
 function generateLocalId(): string {
@@ -290,6 +304,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const remoteRunningObservedRef = useRef(false);
   const lastForcedIdleSyncAtRef = useRef(0);
   const completionSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sessionLoadRef = useRef<{ sid: string; controller: AbortController } | null>(null);
 
   // Keep activeLeafIdRef in sync so callbacks always read the latest leafId
   useEffect(() => {
@@ -402,6 +417,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, []);
 
   const loadSession = useCallback(async (sid: string, showLoading = false, includeState = false, bypassCache = false) => {
+    let ownedLoadController: AbortController | null = null;
     try {
       if (showLoading) setLoading(true);
 
@@ -432,8 +448,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         : `/api/sessions/${encodeURIComponent(sid)}?limit=50&offset=0`;
       // Guard against server hang: abort after 30s so the loading spinner
       // doesn't stay on screen forever when the server is under heavy I/O.
+      const activeLoad = sessionLoadRef.current;
+      if (activeLoad?.sid === sid && !showLoading) return null;
+      activeLoad?.controller.abort(sessionLoadAbortReason("Session load superseded", "AbortError"));
+
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 30_000);
+      ownedLoadController = controller;
+      sessionLoadRef.current = { sid, controller };
+      const timeout = setTimeout(() => {
+        controller.abort(sessionLoadAbortReason("Session load timed out after 30 seconds", "TimeoutError"));
+      }, SESSION_LOAD_TIMEOUT_MS);
       const res = await fetch(url, { signal: controller.signal }).finally(() => clearTimeout(timeout));
       if (sessionIdRef.current && sessionIdRef.current !== sid) return null;
       if (res.status === 404) {
@@ -446,7 +470,20 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         return null;
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const d = await res.json() as SessionData & { agentState?: { running: boolean; state?: { isStreaming?: boolean; isCompacting?: boolean; contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null; systemPrompt?: string; thinkingLevel?: string; planMode?: PlanModeSnapshot } }; totalMessages?: number; hasMore?: boolean };
+      const d = await res.json() as SessionData & {
+        agentState?: {
+          running: boolean;
+          state?: AgentRuntimeState & {
+            isCompacting?: boolean;
+            contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null;
+            systemPrompt?: string;
+            thinkingLevel?: string;
+            planMode?: PlanModeSnapshot;
+          };
+        };
+        totalMessages?: number;
+        hasMore?: boolean;
+      };
       if (!includeState) {
         setTotalMessages(d.totalMessages ?? d.context.messages.length);
         setHasMoreMessages(d.hasMore ?? false);
@@ -529,9 +566,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (d.agentState?.state?.planMode) onPlanModeState?.(d.agentState.state.planMode);
       return d.agentState ?? null;
     } catch (e) {
+      // Session switches, superseded polls, and timeouts are recoverable. A later
+      // state reconciliation will retry without replacing the whole chat with an error.
+      if (isExpectedSessionLoadAbort(e)) return null;
       setError(String(e));
       return null;
     } finally {
+      if (ownedLoadController && sessionLoadRef.current?.controller === ownedLoadController) {
+        sessionLoadRef.current = null;
+      }
       if (showLoading) setLoading(false);
     }
   }, [onPlanModeState, backgroundPreloadAll]);
@@ -692,7 +735,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const res = await fetch(`/api/agent/${encodeURIComponent(sid)}`);
       const d = await res.json().catch(() => ({})) as {
         running?: boolean;
-        state?: {
+        state?: AgentRuntimeState & {
           contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null;
           systemPrompt?: string;
           isCompacting?: boolean;
@@ -707,7 +750,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (d.running) {
         agentRunningRef.current = true;
         setAgentRunning(true);
-        setAgentPhase((prev) => prev ?? { kind: "waiting_model" });
+        setAgentPhase(agentPhaseFromRuntimeState(d.state));
         if (!sseReaderRef.current || sseReaderRef.current.state === "closed" || sseReaderRef.current.state === "error") {
           markStreamReconnect(sid);
           connectEvents(sid, { replay: true });
@@ -756,6 +799,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         dispatch({ type: "start" });
         break;
       case "agent_end": {
+        if (event.willRetry === true) {
+          agentRunningRef.current = true;
+          setAgentRunning(true);
+          setAgentPhase({ kind: "waiting_model" });
+          break;
+        }
         agentRunningRef.current = false;
         sseReaderRef.current?.close();
         sseReaderRef.current = null;
@@ -807,6 +856,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         const completed = event.message as AgentMessage | undefined;
         const completedEntryId = typeof event.__entryId === "string" ? event.__entryId : null;
         if (completed && completed.role !== "user") {
+          if (completed.role === "assistant" && completed.stopReason === "error" && completed.errorMessage?.trim()) {
+            setAgentError(`Model response failed: ${completed.errorMessage.trim()}`);
+          }
           const normalized = normalizeToolCalls(completed);
           const alreadyPresent = completedEntryId
             ? entryIdsRef.current.includes(completedEntryId)
@@ -840,6 +892,31 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         if (!agentRunningRef.current) break;
         void reconcileAgentState(sessionIdRef.current ?? "", "prompt_done");
         break;
+      case "prompt_error": {
+        const message = typeof event.error === "string" && event.error.trim()
+          ? event.error.trim()
+          : "The model request failed before producing a response.";
+        agentRunningRef.current = false;
+        setAgentRunning(false);
+        setAgentPhase(null);
+        setRetryInfo(null);
+        dispatch({ type: "end" });
+        sseReaderRef.current?.close();
+        sseReaderRef.current = null;
+        if (sid) {
+          clearStreamSnapshot(sid);
+          for (const [localId, pending] of pendingLocalMessagesRef.current) {
+            if (pending.sessionId === sid && pending.kind === "prompt") {
+              pendingLocalMessagesRef.current.delete(localId);
+            }
+          }
+          invalidateCachedSession(sid);
+          void loadSession(sid, false, false, true);
+        }
+        setAgentError(`Model request failed: ${message}`);
+        onAgentEnd?.();
+        break;
+      }
       case "tool_execution_start": {
         const id = event.toolCallId as string;
         const name = event.toolName as string;
@@ -865,10 +942,19 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         break;
       }
       case "auto_retry_start":
+        setAgentError(null);
+        agentRunningRef.current = true;
+        setAgentRunning(true);
+        setAgentPhase({ kind: "waiting_model" });
         setRetryInfo({ attempt: event.attempt as number, maxAttempts: event.maxAttempts as number, errorMessage: event.errorMessage as string | undefined });
         break;
       case "auto_retry_end":
         setRetryInfo(null);
+        if (event.success === false && typeof event.finalError === "string" && event.finalError.trim()) {
+          setAgentError(`Model response failed after retries: ${event.finalError.trim()}`);
+        } else if (event.success === true) {
+          setAgentError(null);
+        }
         break;
       case "auto_compaction_start":
       case "compaction_start":
@@ -1348,7 +1434,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           // message_end handling is idempotent against the file baseline.
           agentRunningRef.current = true;
           setAgentRunning(true);
-          setAgentPhase({ kind: "waiting_model" });
+          setAgentPhase(agentPhaseFromRuntimeState(agentState.state));
           dispatch({ type: "start" });
           connectEvents(session.id, { replay: true });
           streamErrorUnregisterRef.current?.();
@@ -1357,12 +1443,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
               void reconcileAgentStateRef.current?.(session.id, "stream_watchdog");
             }
           });
-        } else if (existingSnapshot?.phase === "active") {
+        } else if (agentState && existingSnapshot?.phase === "active") {
+          // Only clear a restored active snapshot when the server explicitly says
+          // the session is idle. A timed-out state load returns null and is retried.
           agentRunningRef.current = false;
           setAgentRunning(false);
           setAgentPhase(null);
           dispatch({ type: "end" });
           clearStreamSnapshot(session.id);
+        } else if (!agentState && existingSnapshot?.phase === "active") {
+          void reconcileAgentStateRef.current?.(session.id, "mount_state_load_failed");
         }
         if (agentState?.state) {
           if (agentState.state.isCompacting !== undefined) setIsCompacting(agentState.state.isCompacting);
@@ -1379,6 +1469,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (selfCreatedSessionIdRef.current && sessionIdRef.current === selfCreatedSessionIdRef.current) return;
       if (completionSyncTimerRef.current) clearTimeout(completionSyncTimerRef.current);
       completionSyncTimerRef.current = null;
+      sessionLoadRef.current?.controller.abort(sessionLoadAbortReason("Session changed", "AbortError"));
+      sessionLoadRef.current = null;
       sseReaderRef.current?.close();
       sseReaderRef.current = null;
       streamErrorUnregisterRef.current?.();

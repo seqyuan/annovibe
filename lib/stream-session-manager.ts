@@ -478,9 +478,31 @@ export function applyAgentEvent(
     case "agent_end": {
       flushTextThrottle(stream);
       clearToolProgressTimer(stream);
+      stream.activeToolId = null;
+
+      if (event.willRetry === true) {
+        stream.accumulatedText = "";
+        stream.toolCalls.clear();
+        stream.toolResults.clear();
+        stream.snapshot = {
+          ...stream.snapshot,
+          phase: "active",
+          lastEventAt: now,
+          accumulatedText: "",
+          toolCalls: [],
+          toolResults: [],
+          statusText: null,
+          streamingMessage: null,
+          isStreaming: true,
+          error: null,
+        };
+        startIdleWatchdog(stream);
+        emit(sessionId, { type: "snapshot-updated", snapshot: stream.snapshot });
+        return stream.snapshot;
+      }
+
       stopIdleWatchdog(stream);
       const error = typeof event.error === "string" ? event.error : null;
-      stream.activeToolId = null;
       stream.snapshot = {
         ...stream.snapshot,
         phase: error ? "error" : "completed",

@@ -1,4 +1,14 @@
 # Changelog
+## v0.8.120 — 2026-07-27
+
+- 修复 session 加载超时和 Agent 运行状态不同步
+  - session 加载请求支持去重、切换取消和可识别的超时原因，不再显示无原因 `AbortError`
+  - 服务端显式跟踪 waiting、streaming、tool execution、compaction 和 idle phase，切回运行中 session 时恢复真实状态
+  - prompt 启动阶段异常不再被吞掉，前端会退出 Waiting 并显示模型请求失败原因
+  - 修复自动重试期间过早结束 running 状态，并为 `stream_read_error` 接入 Pi 现有重试预算
+  - 最终模型错误在消息和 IM 通道中正确呈现
+  - 增加 runtime phase、retry、prompt failure 和 session 切换浏览器回归测试
+
 ## v0.8.119 — 2026-07-26
 
 - 修复活跃 session 消息回复推送与最终状态一致性

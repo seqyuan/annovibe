@@ -34,6 +34,7 @@ import { clearExplicitPlanMode, setExplicitPlanMode } from "./plan-mode-state";
 import { getLatestPlanModeSnapshot } from "./plan-mode";
 import { parseWorkbenchKernelState, buildKernelStateSummary } from "./workbench-kernel-state";
 import { planEventReplay } from "./sse-replay";
+import { installStreamReadErrorRetryCompat } from "./agent-retry-compat";
 
 const localRequire = createRequire(import.meta.url);
 
@@ -92,6 +93,10 @@ export class AgentSessionWrapper {
   private onDestroyCallback: (() => void) | null = null;
   private busyOperations = new Set<BusyOperation>();
   private activeTools = new Map<string, string>();
+  private currentRuntimePhase: RuntimePhase = "idle";
+  private phaseStartedAtMs: number | null = null;
+  private promptRunId = 0;
+  private abortedPromptRunId = 0;
   private runStartedAtMs: number | null = null;
   private firstModelEventAtMs: number | null = null;
   private lastEventAtMs: number | null = null;
@@ -105,7 +110,9 @@ export class AgentSessionWrapper {
     public readonly inner: AgentSessionLike,
     private readonly modelRegistry: ModelRegistryLike,
     private readonly options: { systemPromptDisabled?: boolean } = {},
-  ) {}
+  ) {
+    installStreamReadErrorRetryCompat(inner);
+  }
 
   get sessionId(): string {
     return this.inner.sessionId;
@@ -143,8 +150,8 @@ export class AgentSessionWrapper {
       lastEventAt: formatRuntimeTime(this.lastEventAtMs),
       lastEventType: this.lastEventType,
       uptimeMs: this.runStartedAtMs ? Math.max(0, now - this.runStartedAtMs) : null,
-      waitingForModelMs: phase === "waiting_model" && this.runStartedAtMs
-        ? Math.max(0, (this.firstModelEventAtMs ?? now) - this.runStartedAtMs)
+      waitingForModelMs: phase === "waiting_model" && this.phaseStartedAtMs
+        ? Math.max(0, now - this.phaseStartedAtMs)
         : null,
       pendingMessageCount: typeof this.inner.pendingMessageCount === "number" ? this.inner.pendingMessageCount : null,
       errorMessage: this.lastErrorMessage,
@@ -281,17 +288,27 @@ export class AgentSessionWrapper {
         const modelInput = (this.inner.model as { input?: string[] } | null)?.input;
         const modelSupportsImages = !modelInput || modelInput.length === 0 || modelInput.includes("image");
         const safeImages = modelSupportsImages ? promptImages : undefined;
+        if (!Number.isSafeInteger(this.promptRunId)) this.promptRunId = 0;
+        const promptRunId = ++this.promptRunId;
         notifyRunningChange();
         this.trackBusy("prompt", this.inner.prompt(command.message as string, safeImages?.length ? { images: safeImages } : undefined))
           .then(() => {
             this.emit({ type: "prompt_done" });
             notifyRunningChange();
           })
-          .catch(() => {});
+          .catch((error: unknown) => {
+            if (this.abortedPromptRunId === promptRunId) return;
+            this.emit({
+              type: "prompt_error",
+              error: error instanceof Error ? error.message : String(error),
+            });
+            notifyRunningChange();
+          });
         return null;
       }
 
       case "abort":
+        this.abortedPromptRunId = this.promptRunId;
         await this.inner.abort();
         return null;
 
@@ -301,6 +318,7 @@ export class AgentSessionWrapper {
         const systemPrompt = this.inner.agent.state?.systemPrompt ?? "";
         const settings = readAnnoVibeSettings();
         const sessionMeta = getSessionMeta(this.inner.sessionId);
+        const runtimeStatus = this.getRuntimeStatus();
         return {
           sessionId: this.inner.sessionId,
           sessionFile: this.inner.sessionFile ?? "",
@@ -311,6 +329,11 @@ export class AgentSessionWrapper {
           model: model ? { id: model.id, provider: model.provider } : undefined,
           messageCount: 0,
           pendingMessageCount: 0,
+          phase: runtimeStatus.phase,
+          activeTools: runtimeStatus.activeTools,
+          lastEventAt: runtimeStatus.lastEventAt,
+          lastEventType: runtimeStatus.lastEventType,
+          errorMessage: runtimeStatus.errorMessage,
           goal: sessionMeta?.goal ?? null,
           planMode: getLatestPlanModeSnapshot(this.inner.sessionManager.getEntries() as never),
           contextUsage: contextUsage
@@ -509,22 +532,31 @@ export class AgentSessionWrapper {
 
   private async trackBusy<T>(operation: BusyOperation, promise: Promise<T>): Promise<T> {
     this.busyOperations.add(operation);
+    this.setRuntimePhase(operation === "compact" ? "compacting" : "waiting_model");
     this.resetIdleTimer();
     notifyRunningChange();
     try {
       return await promise;
     } finally {
       this.busyOperations.delete(operation);
+      if (!this.isBusy()) this.setRuntimePhase("idle");
       this.resetIdleTimer();
       notifyRunningChange();
     }
   }
 
+  private setRuntimePhase(phase: RuntimePhase, now = Date.now()): void {
+    if (this.currentRuntimePhase === phase) return;
+    this.currentRuntimePhase = phase;
+    this.phaseStartedAtMs = phase === "idle" ? null : now;
+  }
+
   private getPhase(): RuntimePhase {
     if (this.inner.isCompacting || this.busyOperations.has("compact")) return "compacting";
     if (this.activeTools.size > 0) return "running_tools";
-    if (this.inner.isStreaming || this.busyOperations.has("prompt") || this.busyOperations.has("steer") || this.busyOperations.has("follow_up")) {
-      return this.firstModelEventAtMs ? "streaming" : "waiting_model";
+    if (this.isBusy()) {
+      const trackedPhase = this.currentRuntimePhase;
+      return trackedPhase && trackedPhase !== "idle" ? trackedPhase : "waiting_model";
     }
     return "idle";
   }
@@ -546,6 +578,7 @@ export class AgentSessionWrapper {
         this.firstModelEventAtMs = null;
         this.lastErrorMessage = null;
         this.activeTools.clear();
+        this.setRuntimePhase("waiting_model", now);
         break;
 
       case "message_start":
@@ -554,6 +587,9 @@ export class AgentSessionWrapper {
         if (message?.role === "assistant") {
           if (!this.firstModelEventAtMs) this.firstModelEventAtMs = now;
           if (typeof message.errorMessage === "string") this.lastErrorMessage = message.errorMessage;
+          this.setRuntimePhase("streaming", now);
+        } else if (message?.role === "user") {
+          this.setRuntimePhase("waiting_model", now);
         }
         break;
       }
@@ -563,6 +599,7 @@ export class AgentSessionWrapper {
         if (message?.role === "assistant" && typeof message.errorMessage === "string") {
           this.lastErrorMessage = message.errorMessage;
         }
+        this.setRuntimePhase("waiting_model", now);
         break;
       }
 
@@ -570,19 +607,40 @@ export class AgentSessionWrapper {
         const id = typeof event.toolCallId === "string" ? event.toolCallId : "";
         const name = typeof event.toolName === "string" ? event.toolName : "tool";
         if (id) this.activeTools.set(id, name);
+        this.setRuntimePhase("running_tools", now);
         break;
       }
 
       case "tool_execution_end": {
         const id = typeof event.toolCallId === "string" ? event.toolCallId : "";
         if (id) this.activeTools.delete(id);
+        this.setRuntimePhase(this.activeTools.size > 0 ? "running_tools" : "waiting_model", now);
         break;
       }
 
+      case "auto_retry_start":
+        this.setRuntimePhase("waiting_model", now);
+        break;
+
+      case "compaction_start":
+      case "auto_compaction_start":
+        this.setRuntimePhase("compacting", now);
+        break;
+
+      case "compaction_end":
+      case "auto_compaction_end":
+        this.setRuntimePhase(this.isBusy() ? "waiting_model" : "idle", now);
+        break;
+
       case "agent_end":
         this.activeTools.clear();
-        this.runStartedAtMs = null;
-        this.firstModelEventAtMs = null;
+        if (event.willRetry === true) {
+          this.setRuntimePhase("waiting_model", now);
+        } else {
+          this.setRuntimePhase("idle", now);
+          this.runStartedAtMs = null;
+          this.firstModelEventAtMs = null;
+        }
         break;
     }
   }

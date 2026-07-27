@@ -429,6 +429,26 @@ function AssistantMessageView({
       />
 
       <AssistantMessageBody>
+        {!isStreaming && message.stopReason === "error" && message.errorMessage?.trim() && (
+          <div
+            role="alert"
+            data-message-surface="assistant-error"
+            style={{
+              border: "1px solid rgba(248,113,113,0.35)",
+              borderRadius: 6,
+              background: "rgba(248,113,113,0.07)",
+              padding: "8px 10px",
+              color: "#f87171",
+              fontSize: 12,
+              lineHeight: 1.5,
+              overflowWrap: "anywhere",
+            }}
+          >
+            <strong style={{ display: "block", marginBottom: 2, fontWeight: 600 }}>Model response failed</strong>
+            {message.errorMessage.trim()}
+          </div>
+        )}
+
         {(processData.tools.length > 0 || processData.thinkingBlocks.length > 0) && (
           <ProcessPanel
             tools={processData.tools}

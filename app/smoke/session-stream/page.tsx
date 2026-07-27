@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useAgentSession } from "@/hooks/useAgentSession";
+import { MessageView } from "@/components/MessageView";
 import type { AgentMessage, SessionInfo } from "@/lib/types";
 
 const SESSION_ID = "session-stream-smoke";
@@ -12,6 +13,15 @@ const FINAL_ASSISTANT: AgentMessage = {
   content: [{ type: "text", text: "remote completion" }],
   provider: "smoke",
   model: "smoke-model",
+  timestamp: 2,
+};
+const ERROR_ASSISTANT: AgentMessage = {
+  role: "assistant",
+  content: [],
+  provider: "smoke",
+  model: "smoke-model",
+  stopReason: "error",
+  errorMessage: "stream_read_error",
   timestamp: 2,
 };
 const SESSION_INFO: SessionInfo = {
@@ -26,7 +36,10 @@ const SESSION_INFO: SessionInfo = {
 
 interface SmokeControls {
   remoteStart: () => void;
+  remoteToolStart: () => void;
   remoteFinish: () => void;
+  remoteFail: () => void;
+  remotePromptError: () => void;
 }
 
 declare global {
@@ -45,6 +58,7 @@ function jsonResponse(body: unknown): Response {
 function SessionStreamFixture() {
   const state = useAgentSession({ session: SESSION_INFO, newSessionCwd: null });
   const assistantCount = state.messages.filter((message) => message.role === "assistant").length;
+  const phase = state.agentPhase?.kind ?? "idle";
 
   return (
     <main style={{ padding: 24, fontFamily: "sans-serif" }}>
@@ -53,19 +67,31 @@ function SessionStreamFixture() {
       <div data-smoke-message-count={state.messages.length}>{state.messages.length}</div>
       <div data-smoke-assistant-count={assistantCount}>{assistantCount}</div>
       <div data-smoke-error={state.agentError ?? "none"}>{state.agentError ?? "none"}</div>
+      <div data-smoke-phase={phase}>{phase}</div>
       <button type="button" onClick={() => window.__sessionStreamSmoke?.remoteStart()}>Remote start</button>
+      <button type="button" onClick={() => window.__sessionStreamSmoke?.remoteToolStart()}>Remote tool start</button>
       <button type="button" onClick={() => window.__sessionStreamSmoke?.remoteFinish()}>Remote finish</button>
+      <button type="button" onClick={() => window.__sessionStreamSmoke?.remoteFail()}>Remote fail</button>
+      <button type="button" onClick={() => window.__sessionStreamSmoke?.remotePromptError()}>Prompt error</button>
+      <section style={{ marginTop: 24, maxWidth: 760 }}>
+        {state.messages.map((message, index) => (
+          <MessageView key={index} message={message} />
+        ))}
+      </section>
     </main>
   );
 }
 
 export default function SessionStreamSmokePage() {
   const [ready, setReady] = useState(false);
+  const [fixtureMounted, setFixtureMounted] = useState(true);
 
   useEffect(() => {
     const originalFetch = window.fetch.bind(window);
     const OriginalEventSource = window.EventSource;
     let runtimeRunning = false;
+    let runtimePhase: "idle" | "waiting_model" | "streaming" | "running_tools" = "idle";
+    let activeTools: Array<{ id: string; name: string }> = [];
     let fileMessages: AgentMessage[] = [BASE_USER];
     let fileEntryIds = ["entry-user"];
     const streamControllers = new Set<ReadableStreamDefaultController<Uint8Array>>();
@@ -156,8 +182,10 @@ export default function SessionStreamSmokePage() {
           agentState: {
             running: runtimeRunning,
             state: {
-              isStreaming: runtimeRunning,
+              isStreaming: runtimePhase === "streaming",
               isCompacting: false,
+              phase: runtimePhase,
+              activeTools,
               thinkingLevel: "off",
               contextUsage: null,
             },
@@ -168,8 +196,10 @@ export default function SessionStreamSmokePage() {
         return jsonResponse({
           running: runtimeRunning,
           state: {
-            isStreaming: runtimeRunning,
+            isStreaming: runtimePhase === "streaming",
             isCompacting: false,
+            phase: runtimePhase,
+            activeTools,
             thinkingLevel: "off",
             contextUsage: null,
           },
@@ -198,18 +228,52 @@ export default function SessionStreamSmokePage() {
     window.__sessionStreamSmoke = {
       remoteStart() {
         runtimeRunning = true;
+        runtimePhase = "waiting_model";
+        activeTools = [];
+        emitRunning();
+      },
+      remoteToolStart() {
+        runtimeRunning = true;
+        runtimePhase = "running_tools";
+        activeTools = [{ id: "tool-background", name: "bash" }];
         emitRunning();
       },
       remoteFinish() {
         fileMessages = [BASE_USER, FINAL_ASSISTANT];
         fileEntryIds = ["entry-user", "entry-assistant"];
         runtimeRunning = false;
+        runtimePhase = "idle";
+        activeTools = [];
         emitAgentEvent("smoke-epoch:1", {
           type: "message_end",
           message: FINAL_ASSISTANT,
           __entryId: "entry-assistant",
         });
         emitAgentEvent("smoke-epoch:2", { type: "agent_end" });
+        emitRunning();
+      },
+      remoteFail() {
+        fileMessages = [BASE_USER, ERROR_ASSISTANT];
+        fileEntryIds = ["entry-user", "entry-assistant-error"];
+        runtimeRunning = false;
+        runtimePhase = "idle";
+        activeTools = [];
+        emitAgentEvent("smoke-epoch:error:1", {
+          type: "message_end",
+          message: ERROR_ASSISTANT,
+          __entryId: "entry-assistant-error",
+        });
+        emitAgentEvent("smoke-epoch:error:2", { type: "agent_end" });
+        emitRunning();
+      },
+      remotePromptError() {
+        runtimeRunning = false;
+        runtimePhase = "idle";
+        activeTools = [];
+        emitAgentEvent("smoke-epoch:prompt-error", {
+          type: "prompt_error",
+          error: "No API key configured for smoke provider",
+        });
         emitRunning();
       },
     };
@@ -230,5 +294,12 @@ export default function SessionStreamSmokePage() {
     };
   }, []);
 
-  return ready ? <SessionStreamFixture /> : null;
+  return ready ? (
+    <>
+      <button type="button" onClick={() => setFixtureMounted((mounted) => !mounted)}>
+        {fixtureMounted ? "Switch away" : "Switch back"}
+      </button>
+      {fixtureMounted ? <SessionStreamFixture /> : <div data-smoke-switched-away>away</div>}
+    </>
+  ) : null;
 }

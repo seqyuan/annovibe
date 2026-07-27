@@ -271,13 +271,13 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
         planTurnHadToolRef.current = true;
         setPlanTasks(advancePlanTasks);
       }
-      if (event.type === "agent_end") {
+      if (event.type === "agent_end" && event.willRetry !== true) {
         setRunStartedAt(null);
         if (planExecuting && !planTurnHadToolRef.current) {
           setPlanTasks(advancePlanTasks);
         }
       }
-      if (event.type === "agent_end" && soundEnabledRef.current) {
+      if (event.type === "agent_end" && event.willRetry !== true && soundEnabledRef.current) {
         playDoneSoundRef.current();
       }
       origHandler?.(event);
