@@ -15,6 +15,13 @@ const FINAL_ASSISTANT: AgentMessage = {
   model: "smoke-model",
   timestamp: 2,
 };
+const CONFLICT_ASSISTANT: AgentMessage = {
+  role: "assistant",
+  content: [{ type: "text", text: "remote progress before conflict" }],
+  provider: "smoke",
+  model: "smoke-model",
+  timestamp: 3,
+};
 const ERROR_ASSISTANT: AgentMessage = {
   role: "assistant",
   content: [],
@@ -40,6 +47,9 @@ interface SmokeControls {
   remoteFinish: () => void;
   remoteFail: () => void;
   remotePromptError: () => void;
+  prepareConcurrentPrompt: () => void;
+  streamCount: () => number;
+  lastPromptModel: () => string | null;
 }
 
 declare global {
@@ -48,9 +58,9 @@ declare global {
   }
 }
 
-function jsonResponse(body: unknown): Response {
+function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
-    status: 200,
+    status,
     headers: { "Content-Type": "application/json" },
   });
 }
@@ -58,6 +68,9 @@ function jsonResponse(body: unknown): Response {
 function SessionStreamFixture() {
   const state = useAgentSession({ session: SESSION_INFO, newSessionCwd: null });
   const assistantCount = state.messages.filter((message) => message.role === "assistant").length;
+  const conflictOptimisticCount = state.messages.filter((message) =>
+    message.role === "user" && message.content === "concurrent prompt",
+  ).length;
   const phase = state.agentPhase?.kind ?? "idle";
 
   return (
@@ -66,6 +79,7 @@ function SessionStreamFixture() {
       <div data-smoke-running={state.agentRunning ? "true" : "false"}>{state.agentRunning ? "running" : "idle"}</div>
       <div data-smoke-message-count={state.messages.length}>{state.messages.length}</div>
       <div data-smoke-assistant-count={assistantCount}>{assistantCount}</div>
+      <div data-smoke-conflict-optimistic-count={conflictOptimisticCount}>{conflictOptimisticCount}</div>
       <div data-smoke-error={state.agentError ?? "none"}>{state.agentError ?? "none"}</div>
       <div data-smoke-phase={phase}>{phase}</div>
       <button type="button" onClick={() => window.__sessionStreamSmoke?.remoteStart()}>Remote start</button>
@@ -73,6 +87,10 @@ function SessionStreamFixture() {
       <button type="button" onClick={() => window.__sessionStreamSmoke?.remoteFinish()}>Remote finish</button>
       <button type="button" onClick={() => window.__sessionStreamSmoke?.remoteFail()}>Remote fail</button>
       <button type="button" onClick={() => window.__sessionStreamSmoke?.remotePromptError()}>Prompt error</button>
+      <button type="button" onClick={() => {
+        window.__sessionStreamSmoke?.prepareConcurrentPrompt();
+        void state.handleSend("concurrent prompt");
+      }}>Concurrent prompt</button>
       <section style={{ marginTop: 24, maxWidth: 760 }}>
         {state.messages.map((message, index) => (
           <MessageView key={index} message={message} />
@@ -90,10 +108,13 @@ export default function SessionStreamSmokePage() {
     const originalFetch = window.fetch.bind(window);
     const OriginalEventSource = window.EventSource;
     let runtimeRunning = false;
+    let rejectNextPromptAsBusy = false;
+    let lastPromptCommand: { provider?: string; modelId?: string } | null = null;
     let runtimePhase: "idle" | "waiting_model" | "streaming" | "running_tools" = "idle";
     let activeTools: Array<{ id: string; name: string }> = [];
     let fileMessages: AgentMessage[] = [BASE_USER];
     let fileEntryIds = ["entry-user"];
+    const runningListeners = new Set<(ids: string[]) => void>();
     const streamControllers = new Set<ReadableStreamDefaultController<Uint8Array>>();
     const encoder = new TextEncoder();
 
@@ -142,6 +163,8 @@ export default function SessionStreamSmokePage() {
     }
 
     const emitRunning = () => {
+      const ids = runtimeRunning ? [SESSION_ID] : [];
+      for (const listener of runningListeners) listener(ids);
       for (const source of MockEventSource.instances) source.emitRunning();
     };
     const emitAgentEvent = (eventId: string, event: Record<string, unknown>) => {
@@ -153,13 +176,16 @@ export default function SessionStreamSmokePage() {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       const method = init?.method ?? "GET";
       if (url.includes(`/api/agent/${SESSION_ID}/events`)) {
+        let streamController: ReadableStreamDefaultController<Uint8Array> | null = null;
         const body = new ReadableStream<Uint8Array>({
           start(controller) {
+            streamController = controller;
             streamControllers.add(controller);
             controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "connected", sessionId: SESSION_ID })}\n\n`));
           },
           cancel() {
-            // AbortController closes the reader after agent_end/session cleanup.
+            if (streamController) streamControllers.delete(streamController);
+            streamController = null;
           },
         });
         return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
@@ -205,8 +231,23 @@ export default function SessionStreamSmokePage() {
           },
         });
       }
+      if (url.endsWith(`/api/agent/${SESSION_ID}/prepare`) && method === "POST") {
+        return jsonResponse({ ok: true, sessionId: SESSION_ID });
+      }
       if (url.endsWith(`/api/agent/${SESSION_ID}`) && method === "POST") {
-        const command = JSON.parse(String(init?.body ?? "{}")) as { type?: string };
+        const command = JSON.parse(String(init?.body ?? "{}")) as { type?: string; provider?: string; modelId?: string };
+        if (command.type === "prompt") lastPromptCommand = command;
+        if (command.type === "prompt" && rejectNextPromptAsBusy) {
+          rejectNextPromptAsBusy = false;
+          fileMessages = [...fileMessages, CONFLICT_ASSISTANT];
+          fileEntryIds = [...fileEntryIds, "entry-assistant-conflict"];
+          emitAgentEvent("smoke-epoch:conflict", {
+            type: "message_end",
+            message: CONFLICT_ASSISTANT,
+            __entryId: "entry-assistant-conflict",
+          });
+          return jsonResponse({ error: "Session is already processing", code: "SESSION_BUSY" }, 409);
+        }
         return jsonResponse({ success: true, data: command.type === "get_tools" ? [] : null });
       }
       if (url === "/api/models" || url.endsWith("/api/models")) {
@@ -224,6 +265,12 @@ export default function SessionStreamSmokePage() {
       writable: true,
       value: MockEventSource as unknown as typeof EventSource,
     });
+
+    window.__annovibeRunningSessionSubscribe = (listener) => {
+      runningListeners.add(listener);
+      listener(runtimeRunning ? [SESSION_ID] : []);
+      return () => runningListeners.delete(listener);
+    };
 
     window.__sessionStreamSmoke = {
       remoteStart() {
@@ -276,11 +323,27 @@ export default function SessionStreamSmokePage() {
         });
         emitRunning();
       },
+      prepareConcurrentPrompt() {
+        runtimeRunning = true;
+        runtimePhase = "waiting_model";
+        activeTools = [];
+        rejectNextPromptAsBusy = true;
+      },
+      streamCount() {
+        return streamControllers.size;
+      },
+      lastPromptModel() {
+        return lastPromptCommand?.provider && lastPromptCommand.modelId
+          ? `${lastPromptCommand.provider}/${lastPromptCommand.modelId}`
+          : null;
+      },
     };
 
     setReady(true);
     return () => {
       delete window.__sessionStreamSmoke;
+      delete window.__annovibeRunningSessionSubscribe;
+      runningListeners.clear();
       window.fetch = originalFetch;
       Object.defineProperty(window, "EventSource", {
         configurable: true,

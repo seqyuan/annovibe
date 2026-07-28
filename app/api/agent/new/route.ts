@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { existsSync } from "fs";
 import { randomUUID } from "crypto";
-import { startRpcSession } from "@/lib/rpc-manager";
+import { startRpcSession, isSessionBusyError } from "@/lib/rpc-manager";
 import { resolveSessionPath } from "@/lib/session-reader";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { setSessionMeta } from "@/lib/session-meta-store";
@@ -92,6 +92,9 @@ export async function POST(req: Request) {
     invalidateSessionListCache(cwd);
     return NextResponse.json({ success: true, sessionId: realSessionId, data: result });
   } catch (error) {
+    if (isSessionBusyError(error)) {
+      return NextResponse.json({ error: error.message, code: error.code }, { status: 409 });
+    }
     return NextResponse.json({ error: String(error) }, { status: 500 });
   }
 }

@@ -187,7 +187,11 @@ export function createSSEReader(options: SSEReaderOptions): SSEReaderHandle {
 
       await consumeSSEStream(reader, handleEvent, abortController.signal);
 
-      // Stream ended cleanly
+      // Explicitly cancel on close so mocked streams and non-standard fetch
+      // implementations release their underlying connection immediately.
+      if (abortController.signal.aborted) {
+        try { await reader.cancel(); } catch { /* stream already closed */ }
+      }
       reader.releaseLock();
       setState("closed");
 

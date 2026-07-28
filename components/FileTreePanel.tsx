@@ -9,9 +9,10 @@ interface Props {
   onOpenFile: (filePath: string, fileName: string) => void;
   onExploreFile?: (filePath: string, fileName: string) => void;
   onAtMention?: (relativePath: string) => void;
+  watchEnabled?: boolean;
 }
 
-export function FileTreePanel({ cwd, refreshKey = 0, onOpenFile, onExploreFile, onAtMention }: Props) {
+export function FileTreePanel({ cwd, refreshKey = 0, onOpenFile, onExploreFile, onAtMention, watchEnabled = true }: Props) {
   const [searchQuery, setSearchQuery] = useState("");
 
   return (
@@ -109,6 +110,7 @@ export function FileTreePanel({ cwd, refreshKey = 0, onOpenFile, onExploreFile, 
             refreshKey={refreshKey}
             onAtMention={onAtMention}
             searchQuery={searchQuery}
+            watchEnabled={watchEnabled}
           />
         ) : (
           <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", padding: 18, textAlign: "center", color: "var(--text-dim)", fontSize: 12 }}>

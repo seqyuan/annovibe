@@ -5,6 +5,7 @@ import type { ProjectInfo, SessionInfo } from "@/lib/types";
 import { ConversationSearch } from "./ConversationSearch";
 import { ProjectFolderPicker } from "./ProjectFolderPicker";
 import { APP_NAME } from "@/lib/brand";
+import { subscribeRunningSessionIds } from "@/lib/running-session-feed";
 
 interface Props {
   selectedSessionId: string | null;
@@ -510,24 +511,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   // Live running status via SSE — no polling needed for busy badges.
   // The server pushes the current set of running session ids whenever
   // any session starts/stops working.
-  useEffect(() => {
-    const source = new EventSource("/api/agent/running/events");
-
-    source.onmessage = (e) => {
-      try {
-        const data = JSON.parse(e.data) as { type?: string; runningSessionIds?: string[] };
-        if (data.type === "running") {
-          sseAuthoritativeRef.current = true;
-          setRunningSessionIds(new Set(data.runningSessionIds ?? []));
-        }
-      } catch {
-        // ignore malformed frames
-      }
-    };
-
-    // On error EventSource auto-reconnects; keep the last known state meanwhile.
-    return () => source.close();
-  }, []);
+  useEffect(() => subscribeRunningSessionIds((ids) => {
+    sseAuthoritativeRef.current = true;
+    setRunningSessionIds(new Set(ids));
+  }), []);
 
   // Auto-refresh sessions for the current project every 30 seconds
   // (handles external changes from CLI sessions, metadata updates, etc.).

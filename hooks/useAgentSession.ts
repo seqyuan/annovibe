@@ -9,9 +9,10 @@ import {
   type AgentRuntimeState,
 } from "@/lib/agent-runtime-phase";
 import { normalizeToolCalls } from "@/lib/normalize";
-import { sendAgentCommand } from "@/lib/agent-client";
+import { AgentCommandError, sendAgentCommand } from "@/lib/agent-client";
 import { uploadChatImages, imageContentFromUpload } from "@/lib/image-upload-client";
 import { createSSEReader, type SSEReaderHandle } from "@/lib/sse-reader";
+import { subscribeRunningSessionIds } from "@/lib/running-session-feed";
 import {
   applyAgentEvent,
   ensureStreamActive,
@@ -109,6 +110,11 @@ const PENDING_MAX_AGE_MS = 120_000;
 const EVENT_STREAM_CONNECT_TIMEOUT_MS = 10_000;
 const AGENT_STATE_RECONCILE_MS = 15_000;
 const SESSION_LOAD_TIMEOUT_MS = 30_000;
+const BACKGROUND_STREAM_GRACE_MS = 1_000;
+
+function canMaintainLiveStream(): boolean {
+  return typeof document === "undefined" || document.visibilityState !== "hidden";
+}
 
 function sessionLoadAbortReason(message: string, name: "AbortError" | "TimeoutError"): DOMException {
   return new DOMException(message, name);
@@ -305,6 +311,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const lastForcedIdleSyncAtRef = useRef(0);
   const completionSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sessionLoadRef = useRef<{ sid: string; controller: AbortController } | null>(null);
+  const backgroundStreamTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const promptSubmissionRef = useRef(false);
 
   // Keep activeLeafIdRef in sync so callbacks always read the latest leafId
   useEffect(() => {
@@ -432,6 +440,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           setMessages(cached.messages);
           entryIdsRef.current = cached.entryIds;
           setEntryIds(cached.entryIds);
+          activeLeafIdRef.current = cached.leafId;
           setActiveLeafId(cached.leafId);
           fullMessageCountRef.current = cached.loadedMessagesCount;
           if (showLoading) setLoading(false);
@@ -463,6 +472,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (res.status === 404) {
         if (showLoading) {
           setData(null);
+          activeLeafIdRef.current = null;
           setActiveLeafId(null);
           setMessages([]);
           setError(null);
@@ -494,6 +504,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setLoadedMessagesCount(d.context.messages.length);
       }
       setData(d);
+      activeLeafIdRef.current = d.leafId;
       setActiveLeafId(d.leafId);
       // Merge pending local messages that haven't been confirmed in the file yet.
       const fileMessages = d.context.messages;
@@ -751,7 +762,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         agentRunningRef.current = true;
         setAgentRunning(true);
         setAgentPhase(agentPhaseFromRuntimeState(d.state));
-        if (!sseReaderRef.current || sseReaderRef.current.state === "closed" || sseReaderRef.current.state === "error") {
+        if (canMaintainLiveStream() && (!sseReaderRef.current || sseReaderRef.current.state === "closed" || sseReaderRef.current.state === "error")) {
           markStreamReconnect(sid);
           connectEvents(sid, { replay: true });
         }
@@ -791,6 +802,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (sid) applyAgentEvent(sid, event);
 
     switch (event.type) {
+      case "prompt_admitted":
       case "agent_start":
         setAgentError(null);
         agentRunningRef.current = true;
@@ -1039,6 +1051,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       ? images?.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }))
       : undefined;
 
+    promptSubmissionRef.current = true;
     try {
       if (isNew && newSessionCwd) {
         const selectedModel = newSessionModel;
@@ -1120,13 +1133,31 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           message: fullMessage,
           toolNames,
           planMode,
+          leafId: currentLeafId,
+          ...(currentModel ? { provider: currentModel.provider, modelId: currentModel.modelId } : {}),
+          ...(thinkingLevel !== "auto" ? { thinkingLevel } : {}),
           ...(piImages?.length ? { images: piImages } : {}),
         });
       }
     } catch (e) {
       const failedSid = sessionIdRef.current;
       pendingLocalMessagesRef.current.delete(localId);
-      setMessages((prev) => prev[prev.length - 1] === userMsg ? prev.slice(0, -1) : prev);
+      setMessages((prev) => prev.filter((candidate) => candidate !== userMsg));
+      if (e instanceof AgentCommandError && (e.status === 409 || e.code === "SESSION_BUSY")) {
+        setAgentError("This session is already running in another tab. Showing that active run instead.");
+        agentRunningRef.current = true;
+        setAgentRunning(true);
+        setAgentPhase({ kind: "waiting_model" });
+        dispatch({ type: "start" });
+        if (failedSid) {
+          sseReaderRef.current?.close();
+          sseReaderRef.current = null;
+          markStreamReconnect(failedSid);
+          void connectEvents(failedSid, { replay: true });
+          void reconcileAgentStateRef.current?.(failedSid, "prompt_conflict");
+        }
+        return;
+      }
       console.error("Failed to send message:", e);
       // Clean up orphan session when new-session creation succeeded but SSE/prompt failed.
       // The .jsonl file was already created by POST /api/agent/new (deferPrompt=true) —
@@ -1145,6 +1176,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setAgentRunning(false);
       setAgentPhase(null);
       dispatch({ type: "end" });
+    } finally {
+      promptSubmissionRef.current = false;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden" && !backgroundStreamTimerRef.current) {
+        backgroundStreamTimerRef.current = setTimeout(() => {
+          backgroundStreamTimerRef.current = null;
+          if (document.visibilityState !== "hidden" || promptSubmissionRef.current) return;
+          sseReaderRef.current?.close();
+          sseReaderRef.current = null;
+        }, BACKGROUND_STREAM_GRACE_MS);
+      }
     }
   }, [isNew, newSessionCwd, newSessionModel, getPromptToolNames, thinkingLevel, session, data?.info?.cwd, agentRunning, connectEvents, onSessionCreated, buildDocumentAppendix, planMode, modelList, currentModel, prepareAgentSession]);
 
@@ -1193,20 +1234,18 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const sid = sessionIdRef.current;
     if (!sid) return;
     invalidateCachedSession(sid);
-    sendAgentCommand(sid, { type: "navigate_tree", targetId: entryId }).catch(() => {});
+    activeLeafIdRef.current = entryId;
     setActiveLeafId(entryId);
     await loadContext(sid, entryId);
   }, [loadContext]);
 
   const handleLeafChange = useCallback(async (leafId: string | null) => {
+    activeLeafIdRef.current = leafId;
     setActiveLeafId(leafId);
     const sid = sessionIdRef.current;
     if (!sid) return;
     invalidateCachedSession(sid);
     await loadContext(sid, leafId);
-    if (leafId) {
-      sendAgentCommand(sid, { type: "navigate_tree", targetId: leafId }).catch(() => {});
-    }
   }, [loadContext]);
 
   const handleModelChange = useCallback(async (provider: string, modelId: string) => {
@@ -1436,7 +1475,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           setAgentRunning(true);
           setAgentPhase(agentPhaseFromRuntimeState(agentState.state));
           dispatch({ type: "start" });
-          connectEvents(session.id, { replay: true });
+          if (canMaintainLiveStream()) connectEvents(session.id, { replay: true });
           streamErrorUnregisterRef.current?.();
           streamErrorUnregisterRef.current = registerStreamErrorCallback(session.id, () => {
             if (sessionIdRef.current === session.id) {
@@ -1478,22 +1517,38 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     };
   }, [connectEvents, loadSession, loadTools, onBranchDataChange, onPlanModeState, session]);
 
-  // Mobile browsers can suspend network connections while backgrounded. Reconcile
-  // against server truth on foreground/online and at a fixed cadence while running.
-  // Heartbeats prove only that the new connection is alive; they do not prove that
-  // terminal events from the previous connection were delivered.
+  // Hidden tabs release their per-session stream while the server-side run keeps
+  // going. Foreground reconciliation reconnects with replay or reloads final state.
   useEffect(() => {
+    const clearBackgroundTimer = () => {
+      if (!backgroundStreamTimerRef.current) return;
+      clearTimeout(backgroundStreamTimerRef.current);
+      backgroundStreamTimerRef.current = null;
+    };
     const check = () => {
+      clearBackgroundTimer();
       const sid = sessionIdRef.current;
       if (sid) void reconcileAgentState(sid, "foreground");
     };
+    const releaseBackgroundStream = () => {
+      clearBackgroundTimer();
+      backgroundStreamTimerRef.current = setTimeout(() => {
+        backgroundStreamTimerRef.current = null;
+        if (document.visibilityState !== "hidden" || promptSubmissionRef.current) return;
+        sseReaderRef.current?.close();
+        sseReaderRef.current = null;
+      }, BACKGROUND_STREAM_GRACE_MS);
+    };
     const onVisibility = () => {
       if (document.visibilityState === "visible") check();
+      else releaseBackgroundStream();
     };
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("focus", check);
     window.addEventListener("online", check);
+    if (document.visibilityState === "hidden") releaseBackgroundStream();
     return () => {
+      clearBackgroundTimer();
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("focus", check);
       window.removeEventListener("online", check);
@@ -1507,26 +1562,19 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const sid = sessionIdRef.current;
     if (!sid) return;
     remoteRunningObservedRef.current = false;
-    const source = new EventSource("/api/agent/running/events");
-    source.onmessage = (message) => {
-      try {
-        const event = JSON.parse(message.data) as { type?: string; runningSessionIds?: string[] };
-        if (event.type !== "running") return;
-        const isRunningRemotely = (event.runningSessionIds ?? []).includes(sid);
-        const wasRunningRemotely = remoteRunningObservedRef.current;
-        remoteRunningObservedRef.current = isRunningRemotely;
-        if (isRunningRemotely && !agentRunningRef.current) {
-          invalidateCachedSession(sid);
-          void reconcileAgentState(sid, "running_feed_start");
-        } else if (!isRunningRemotely && wasRunningRemotely && !agentRunningRef.current) {
-          invalidateCachedSession(sid);
-          void loadSession(sid, false, false, true);
-        }
-      } catch {
-        // Ignore malformed running-status frames; EventSource will keep listening.
+    return subscribeRunningSessionIds((runningSessionIds) => {
+      const isRunningRemotely = runningSessionIds.includes(sid);
+      const wasRunningRemotely = remoteRunningObservedRef.current;
+      remoteRunningObservedRef.current = isRunningRemotely;
+      if (isRunningRemotely && !agentRunningRef.current) {
+        invalidateCachedSession(sid);
+        void reconcileAgentState(sid, "running_feed_start");
+      } else if (!isRunningRemotely && wasRunningRemotely) {
+        invalidateCachedSession(sid);
+        if (agentRunningRef.current) void reconcileAgentState(sid, "running_feed_stop");
+        else void loadSession(sid, false, false, true);
       }
-    };
-    return () => source.close();
+    });
   }, [loadSession, reconcileAgentState, session?.id]);
 
   // Ask the runtime directly while active so a missed agent_end converges even

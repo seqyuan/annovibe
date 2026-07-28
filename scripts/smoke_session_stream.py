@@ -14,7 +14,15 @@ def main() -> int:
     base_url = os.environ.get("ANNOVIBE_SMOKE_URL", "http://localhost:30141")
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
-        page = browser.new_page(viewport={"width": 1000, "height": 700})
+        auth_token = os.environ.get("ANNOVIBE_SMOKE_AUTH_TOKEN")
+        context = browser.new_context(viewport={"width": 1000, "height": 700})
+        if auth_token:
+            context.add_cookies([{
+                "name": os.environ.get("ANNOVIBE_SMOKE_AUTH_COOKIE", "annovibe-auth-30141"),
+                "value": auth_token,
+                "url": base_url,
+            }])
+        page = context.new_page()
         errors: list[str] = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto(f"{base_url}/smoke/session-stream", wait_until="networkidle", timeout=60000)
@@ -46,11 +54,36 @@ def main() -> int:
 
         page.get_by_role("button", name="Remote tool start").click()
         page.wait_for_function("document.querySelector('[data-smoke-phase]')?.dataset.smokePhase === 'running_tools'")
+        page.wait_for_function("window.__sessionStreamSmoke?.streamCount() > 0")
+
+        page.evaluate("""
+            Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+            document.dispatchEvent(new Event('visibilitychange'));
+        """)
+        page.wait_for_timeout(6_000)
+        expect(page.evaluate("window.__sessionStreamSmoke?.streamCount()") == 0, "hidden tab should release its agent SSE")
+        page.evaluate("""
+            Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+            document.dispatchEvent(new Event('visibilitychange'));
+        """)
+        page.wait_for_function("window.__sessionStreamSmoke?.streamCount() > 0")
+
         page.get_by_role("button", name="Switch away").click()
         page.locator("[data-smoke-switched-away]").wait_for(state="visible")
         page.get_by_role("button", name="Switch back").click()
         page.wait_for_function("document.querySelector('[data-smoke-running]')?.dataset.smokeRunning === 'true'")
         page.wait_for_function("document.querySelector('[data-smoke-phase]')?.dataset.smokePhase === 'running_tools'")
+        page.get_by_role("button", name="Remote finish").click()
+        page.wait_for_function("document.querySelector('[data-smoke-running]')?.dataset.smokeRunning === 'false'")
+
+        page.get_by_role("button", name="Concurrent prompt").click()
+        page.wait_for_function("document.querySelector('[data-smoke-running]')?.dataset.smokeRunning === 'true'")
+        page.wait_for_function("document.querySelector('[data-smoke-error]')?.dataset.smokeError?.includes('another tab')")
+        expect(
+            page.locator("[data-smoke-conflict-optimistic-count]").get_attribute("data-smoke-conflict-optimistic-count") == "0",
+            "409 conflict must remove its optimistic user message even after a remote message_end",
+        )
+        expect(page.evaluate("window.__sessionStreamSmoke?.lastPromptModel()") == "smoke/smoke-model", "prompt must carry the displayed model")
         page.get_by_role("button", name="Remote finish").click()
         page.wait_for_function("document.querySelector('[data-smoke-running]')?.dataset.smokeRunning === 'false'")
 

@@ -1,4 +1,13 @@
 # Changelog
+## v0.8.121 — 2026-07-28
+
+- 支持大量浏览器标签页并行运行不同 session
+  - 使用 SharedWorker 在同源标签页间复用唯一的 running-status SSE，不支持时回退到短轮询
+  - 后台标签页释放 agent SSE，重新可见时通过状态对账和 replay 恢复；文件 watch 仅在 Files 面板可见时连接
+  - prompt 在服务端原子取得 admission，并绑定提交标签页的 branch、model、thinking level 和 tools；并发 prompt 返回 HTTP 409，不再干扰已运行任务
+  - 修复 409 期间远端消息到达时 optimistic user message 残留，以及 branch leaf ref 短暂不同步
+  - 增加 prompt admission、后台流恢复和 10-tab 单连接浏览器 smoke 测试
+
 ## v0.8.120 — 2026-07-27
 
 - 修复 session 加载超时和 Agent 运行状态不同步

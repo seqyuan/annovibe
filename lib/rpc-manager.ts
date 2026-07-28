@@ -1,6 +1,6 @@
 import { createAgentSessionFromServices, createAgentSessionServices, getAgentDir, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { cacheSessionPath } from "./session-reader";
-import type { AgentSessionLike, ModelRegistryLike, ToolInfo } from "./pi-types";
+import type { AgentSessionLike, ModelLike, ModelRegistryLike, ToolInfo } from "./pi-types";
 import { readAnnoVibeSettings } from "./annovibe-settings";
 import { registerAnnoVibePlotKernelExtension } from "./plot-kernel-extension";
 import { registerAnnoVibeMemoryExtension } from "./memory-extension";
@@ -49,6 +49,20 @@ export interface AgentEvent {
 
 type EventListener = (event: AgentEvent) => void;
 type BusyOperation = "prompt" | "steer" | "follow_up" | "compact";
+
+export class SessionBusyError extends Error {
+  readonly code = "SESSION_BUSY";
+
+  constructor(sessionId: string) {
+    super(`Session ${sessionId} is already processing another command`);
+    this.name = "SessionBusyError";
+  }
+}
+
+export function isSessionBusyError(error: unknown): error is SessionBusyError {
+  return error instanceof SessionBusyError
+    || (!!error && typeof error === "object" && (error as { code?: unknown }).code === "SESSION_BUSY");
+}
 type RuntimePhase = "idle" | "waiting_model" | "streaming" | "running_tools" | "compacting";
 const DEFAULT_ACTIVE_TOOL_NAMES = PRESET_FULL;
 
@@ -96,6 +110,7 @@ export class AgentSessionWrapper {
   private currentRuntimePhase: RuntimePhase = "idle";
   private phaseStartedAtMs: number | null = null;
   private promptRunId = 0;
+  private activePromptRunId: number | null = null;
   private abortedPromptRunId = 0;
   private runStartedAtMs: number | null = null;
   private firstModelEventAtMs: number | null = null;
@@ -173,8 +188,11 @@ export class AgentSessionWrapper {
   }
 
   private forwardEvent(event: AgentEvent): void {
-    this.recordRuntimeEvent(event);
-    const sequencedEvent = this.sequenceEvent(event);
+    const runEvent = this.activePromptRunId !== null && event.__runId === undefined
+      ? { ...event, __runId: this.activePromptRunId }
+      : event;
+    this.recordRuntimeEvent(runEvent);
+    const sequencedEvent = this.sequenceEvent(runEvent);
     this.bufferReplayEvent(sequencedEvent);
     this.resetIdleTimer();
     if (event.type === "agent_end" || event.type === "agent_start") notifyRunningChange();
@@ -274,37 +292,71 @@ export class AgentSessionWrapper {
 
     switch (type) {
       case "prompt": {
-        if (typeof command.planMode === "boolean") {
-          this.setPlanModeState(command.planMode);
+        // Reserve the run before any async navigation or extension hooks. This is
+        // the session-level admission boundary for concurrent browser tabs.
+        if (this.activePromptRunId !== null || this.isBusy()) {
+          throw new SessionBusyError(this.sessionId);
         }
-        if (Array.isArray(command.toolNames)) {
-          const toolNames = this.filterAvailableToolNames(command.toolNames);
-          this.inner.setActiveToolsByName(toolNames);
-        }
-        this.preparePromptContext(command.message as string);
-        // Fire and forget — events come via subscribe
-        const promptImages = command.images as Array<{ type: "image"; data: string; mimeType: string }> | undefined;
-        // Filter images for models that explicitly declare text-only input (e.g. DeepSeek).
-        const modelInput = (this.inner.model as { input?: string[] } | null)?.input;
-        const modelSupportsImages = !modelInput || modelInput.length === 0 || modelInput.includes("image");
-        const safeImages = modelSupportsImages ? promptImages : undefined;
         if (!Number.isSafeInteger(this.promptRunId)) this.promptRunId = 0;
         const promptRunId = ++this.promptRunId;
+        this.activePromptRunId = promptRunId;
+        this.busyOperations.add("prompt");
+        this.setRuntimePhase("waiting_model");
+        this.resetIdleTimer();
+        this.replayEvents = [];
+        this.emit({ type: "prompt_admitted", __runId: promptRunId });
         notifyRunningChange();
-        this.trackBusy("prompt", this.inner.prompt(command.message as string, safeImages?.length ? { images: safeImages } : undefined))
-          .then(() => {
-            this.emit({ type: "prompt_done" });
-            notifyRunningChange();
-          })
-          .catch((error: unknown) => {
-            if (this.abortedPromptRunId === promptRunId) return;
-            this.emit({
-              type: "prompt_error",
-              error: error instanceof Error ? error.message : String(error),
-            });
-            notifyRunningChange();
+
+        try {
+          const leafId = typeof command.leafId === "string" && command.leafId.trim()
+            ? command.leafId
+            : null;
+          if (leafId && this.inner.sessionManager.getLeafId() !== leafId) {
+            const navigation = await this.inner.navigateTree(leafId, {});
+            if (navigation.cancelled) throw new Error(`Failed to navigate session to leaf ${leafId}`);
+          }
+          if (typeof command.provider === "string" && typeof command.modelId === "string") {
+            await this.applyModelSelection(command.provider, command.modelId);
+          }
+          if (typeof command.thinkingLevel === "string") {
+            this.applyThinkingLevel(command.thinkingLevel);
+          }
+          if (typeof command.planMode === "boolean") {
+            this.setPlanModeState(command.planMode);
+          }
+          if (Array.isArray(command.toolNames)) {
+            const toolNames = this.filterAvailableToolNames(command.toolNames);
+            this.inner.setActiveToolsByName(toolNames);
+          }
+          this.preparePromptContext(command.message as string);
+
+          const promptImages = command.images as Array<{ type: "image"; data: string; mimeType: string }> | undefined;
+          const modelInput = (this.inner.model as { input?: string[] } | null)?.input;
+          const modelSupportsImages = !modelInput || modelInput.length === 0 || modelInput.includes("image");
+          const safeImages = modelSupportsImages ? promptImages : undefined;
+          void this.inner.prompt(command.message as string, safeImages?.length ? { images: safeImages } : undefined)
+            .then(() => {
+              this.emit({ type: "prompt_done", __runId: promptRunId });
+            })
+            .catch((error: unknown) => {
+              if (this.abortedPromptRunId === promptRunId) return;
+              this.emit({
+                type: "prompt_error",
+                __runId: promptRunId,
+                error: error instanceof Error ? error.message : String(error),
+              });
+            })
+            .finally(() => this.finishPromptRun(promptRunId));
+          return { runId: promptRunId };
+        } catch (error) {
+          this.emit({
+            type: "prompt_error",
+            __runId: promptRunId,
+            error: error instanceof Error ? error.message : String(error),
           });
-        return null;
+          this.finishPromptRun(promptRunId);
+          throw error;
+        }
       }
 
       case "abort":
@@ -345,19 +397,9 @@ export class AgentSessionWrapper {
       }
 
       case "set_model": {
+        if (this.isBusy()) throw new SessionBusyError(this.sessionId);
         const { provider, modelId } = command as { provider: string; modelId: string };
-        let model = this.modelRegistry.find(provider, modelId);
-        // Defense-in-depth: models.json may use hyphenated provider names
-        // (e.g. "moonshot-ai") while the SDK registry uses unhyphenated
-        // (e.g. "moonshotai").  Try normalized fallback before giving up.
-        if (!model) {
-          const normalized = provider.toLowerCase().replace(/-/g, "");
-          if (normalized !== provider) {
-            model = this.modelRegistry.find(normalized, modelId);
-          }
-        }
-        if (!model) throw new Error(`Model not found: ${provider}/${modelId}`);
-        await this.inner.setModel(model);
+        const model = await this.applyModelSelection(provider, modelId);
         return {
           id: model.id,
           provider: model.provider,
@@ -366,6 +408,7 @@ export class AgentSessionWrapper {
       }
 
       case "fork": {
+        if (this.isBusy()) throw new SessionBusyError(this.sessionId);
         const entryId = command.entryId as string;
         const sessionManager = this.inner.sessionManager;
         const currentSessionFile = this.inner.sessionFile;
@@ -407,23 +450,19 @@ export class AgentSessionWrapper {
       }
 
       case "navigate_tree": {
+        if (this.isBusy()) throw new SessionBusyError(this.sessionId);
         const result = await this.inner.navigateTree(command.targetId as string, {});
         return { cancelled: result.cancelled };
       }
 
       case "set_thinking_level": {
-        const level = command.level as string;
-        this.inner.setThinkingLevel(level);
-        // setThinkingLevel clamps xhigh→high for models where supportsXhigh()===false.
-        // If the model has DeepSeek thinking compat (reasoningEffortMap maps xhigh→max),
-        // force the state back so the compat layer can use it correctly.
-        if (level === "xhigh" && (this.inner.model as { compat?: { thinkingFormat?: string } } | null)?.compat?.thinkingFormat === "deepseek" && this.inner.agent?.state) {
-          this.inner.agent.state.thinkingLevel = "xhigh";
-        }
+        if (this.isBusy()) throw new SessionBusyError(this.sessionId);
+        this.applyThinkingLevel(command.level as string);
         return null;
       }
 
       case "compact": {
+        if (this.isBusy()) throw new SessionBusyError(this.sessionId);
         // pi's compact() does not guard against empty messagesToSummarize — use findCutPoint
         // to pre-check and throw a clean error instead of generating a useless empty summary.
         const { findCutPoint, DEFAULT_COMPACTION_SETTINGS } = await import("@earendil-works/pi-coding-agent");
@@ -479,6 +518,7 @@ export class AgentSessionWrapper {
       }
 
       case "set_tools": {
+        if (this.isBusy()) throw new SessionBusyError(this.sessionId);
         if (typeof command.planMode === "boolean") {
           this.setPlanModeState(command.planMode, true);
         }
@@ -515,6 +555,26 @@ export class AgentSessionWrapper {
     notifyRunningChange();
   }
 
+  private async applyModelSelection(provider: string, modelId: string): Promise<ModelLike> {
+    let model = this.modelRegistry.find(provider, modelId);
+    if (!model) {
+      const normalized = provider.toLowerCase().replace(/-/g, "");
+      if (normalized !== provider) model = this.modelRegistry.find(normalized, modelId);
+    }
+    if (!model) throw new Error(`Model not found: ${provider}/${modelId}`);
+    await this.inner.setModel(model);
+    return model;
+  }
+
+  private applyThinkingLevel(level: string): void {
+    this.inner.setThinkingLevel(level);
+    // DeepSeek exposes xhigh through its reasoning-effort compatibility map even
+    // when the generic capability check would otherwise clamp it to high.
+    if (level === "xhigh" && (this.inner.model as { compat?: { thinkingFormat?: string } } | null)?.compat?.thinkingFormat === "deepseek" && this.inner.agent?.state) {
+      this.inner.agent.state.thinkingLevel = "xhigh";
+    }
+  }
+
   private preparePromptContext(message: string): void {
     this.applyRuntimePrompts(message);
   }
@@ -528,6 +588,15 @@ export class AgentSessionWrapper {
         executing: false,
       });
     }
+  }
+
+  private finishPromptRun(promptRunId: number): void {
+    if (this.activePromptRunId !== promptRunId) return;
+    this.activePromptRunId = null;
+    this.busyOperations.delete("prompt");
+    if (!this.isBusy()) this.setRuntimePhase("idle");
+    this.resetIdleTimer();
+    notifyRunningChange();
   }
 
   private async trackBusy<T>(operation: BusyOperation, promise: Promise<T>): Promise<T> {
@@ -903,6 +972,10 @@ export function subscribeRunningSessions(listener: (ids: string[]) => void): () 
   const listeners = getRunningListeners();
   listeners.add(listener);
   return () => { listeners.delete(listener); };
+}
+
+export function getRunningSessionSubscriberCount(): number {
+  return getRunningListeners().size;
 }
 
 let lastRunningSnapshot = "";

@@ -54,6 +54,7 @@ interface Props {
   refreshKey?: number;
   onAtMention?: (relativePath: string) => void;
   searchQuery?: string;
+  watchEnabled?: boolean;
 }
 
 // --- Constants ---
@@ -127,6 +128,7 @@ export function FileExplorer({
   refreshKey,
   onAtMention,
   searchQuery = "",
+  watchEnabled = true,
 }: Props) {
   const store = useTreeStore();
   const fileOps = useFileOps(cwd);
@@ -148,8 +150,16 @@ export function FileExplorer({
   } | null>(null);
   const [focusIndex, setFocusIndex] = useState(-1);
   const [notification, setNotification] = useState<string | null>(null);
+  const [documentVisible, setDocumentVisible] = useState(false);
 
   const searching = searchQuery.trim().length > 0;
+
+  useEffect(() => {
+    const syncVisibility = () => setDocumentVisible(document.visibilityState !== "hidden");
+    syncVisibility();
+    document.addEventListener("visibilitychange", syncVisibility);
+    return () => document.removeEventListener("visibilitychange", syncVisibility);
+  }, []);
 
   // Initialize load
   useEffect(() => {
@@ -179,7 +189,7 @@ export function FileExplorer({
 
   // SSE: real-time file watcher connection
   useEffect(() => {
-    if (!cwd) return;
+    if (!cwd || !watchEnabled || !documentVisible) return;
 
     const es = new EventSource(`/api/file-watch?cwd=${encodeURIComponent(cwd)}`);
 
@@ -203,7 +213,7 @@ export function FileExplorer({
     return () => {
       es.close();
     };
-  }, [cwd, store.applyWatcherEvent]);
+  }, [cwd, documentVisible, store.applyWatcherEvent, watchEnabled]);
 
   // Auto-hide notification
   useEffect(() => {

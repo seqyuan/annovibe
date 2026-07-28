@@ -1441,6 +1441,7 @@ export function AppShell() {
               onOpenFile={handleOpenFile}
               onExploreFile={handleExploreFile}
               onAtMention={handleAtMention}
+              watchEnabled={rightPanelOpen && activeRightTabId === "files"}
             />
           ) : activeRightTabId === "tools" ? (
             <ToolsPanel
