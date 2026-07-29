@@ -1,4 +1,11 @@
 # Changelog
+## v0.8.122 — 2026-07-29
+
+- 后台 Tab 保持 session SSE 常驻，不再隐藏后释放
+  - 移除 `canMaintainLiveStream` visibility gating 和 1 秒后台关闭定时器
+  - 恢复前台/focus/online 时仍执行状态对账；replay、reconcile、SharedWorker running feed 全部保留
+  - 增加隐藏期间接收 agent_end 和最终回复的 smoke 覆盖
+
 ## v0.8.121 — 2026-07-28
 
 - 支持大量浏览器标签页并行运行不同 session

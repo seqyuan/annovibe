@@ -60,14 +60,19 @@ def main() -> int:
             Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
             document.dispatchEvent(new Event('visibilitychange'));
         """)
-        page.wait_for_timeout(6_000)
-        expect(page.evaluate("window.__sessionStreamSmoke?.streamCount()") == 0, "hidden tab should release its agent SSE")
+        page.wait_for_timeout(2_000)
+        expect(page.evaluate("window.__sessionStreamSmoke?.streamCount()") > 0, "hidden tab should keep its agent SSE")
+        page.get_by_role("button", name="Remote finish").click()
+        page.wait_for_function("document.querySelector('[data-smoke-running]')?.dataset.smokeRunning === 'false'")
+        page.wait_for_function("document.querySelector('[data-smoke-assistant-count]')?.dataset.smokeAssistantCount === '1'")
         page.evaluate("""
             Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
             document.dispatchEvent(new Event('visibilitychange'));
         """)
-        page.wait_for_function("window.__sessionStreamSmoke?.streamCount() > 0")
 
+        page.get_by_role("button", name="Remote tool start").click()
+        page.wait_for_function("document.querySelector('[data-smoke-running]')?.dataset.smokeRunning === 'true'")
+        page.wait_for_function("document.querySelector('[data-smoke-phase]')?.dataset.smokePhase === 'running_tools'")
         page.get_by_role("button", name="Switch away").click()
         page.locator("[data-smoke-switched-away]").wait_for(state="visible")
         page.get_by_role("button", name="Switch back").click()

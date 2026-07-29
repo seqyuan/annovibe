@@ -110,11 +110,6 @@ const PENDING_MAX_AGE_MS = 120_000;
 const EVENT_STREAM_CONNECT_TIMEOUT_MS = 10_000;
 const AGENT_STATE_RECONCILE_MS = 15_000;
 const SESSION_LOAD_TIMEOUT_MS = 30_000;
-const BACKGROUND_STREAM_GRACE_MS = 1_000;
-
-function canMaintainLiveStream(): boolean {
-  return typeof document === "undefined" || document.visibilityState !== "hidden";
-}
 
 function sessionLoadAbortReason(message: string, name: "AbortError" | "TimeoutError"): DOMException {
   return new DOMException(message, name);
@@ -311,8 +306,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const lastForcedIdleSyncAtRef = useRef(0);
   const completionSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sessionLoadRef = useRef<{ sid: string; controller: AbortController } | null>(null);
-  const backgroundStreamTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const promptSubmissionRef = useRef(false);
 
   // Keep activeLeafIdRef in sync so callbacks always read the latest leafId
   useEffect(() => {
@@ -762,7 +755,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         agentRunningRef.current = true;
         setAgentRunning(true);
         setAgentPhase(agentPhaseFromRuntimeState(d.state));
-        if (canMaintainLiveStream() && (!sseReaderRef.current || sseReaderRef.current.state === "closed" || sseReaderRef.current.state === "error")) {
+        if (!sseReaderRef.current || sseReaderRef.current.state === "closed" || sseReaderRef.current.state === "error") {
           markStreamReconnect(sid);
           connectEvents(sid, { replay: true });
         }
@@ -1051,7 +1044,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       ? images?.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }))
       : undefined;
 
-    promptSubmissionRef.current = true;
     try {
       if (isNew && newSessionCwd) {
         const selectedModel = newSessionModel;
@@ -1176,16 +1168,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setAgentRunning(false);
       setAgentPhase(null);
       dispatch({ type: "end" });
-    } finally {
-      promptSubmissionRef.current = false;
-      if (typeof document !== "undefined" && document.visibilityState === "hidden" && !backgroundStreamTimerRef.current) {
-        backgroundStreamTimerRef.current = setTimeout(() => {
-          backgroundStreamTimerRef.current = null;
-          if (document.visibilityState !== "hidden" || promptSubmissionRef.current) return;
-          sseReaderRef.current?.close();
-          sseReaderRef.current = null;
-        }, BACKGROUND_STREAM_GRACE_MS);
-      }
     }
   }, [isNew, newSessionCwd, newSessionModel, getPromptToolNames, thinkingLevel, session, data?.info?.cwd, agentRunning, connectEvents, onSessionCreated, buildDocumentAppendix, planMode, modelList, currentModel, prepareAgentSession]);
 
@@ -1475,7 +1457,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           setAgentRunning(true);
           setAgentPhase(agentPhaseFromRuntimeState(agentState.state));
           dispatch({ type: "start" });
-          if (canMaintainLiveStream()) connectEvents(session.id, { replay: true });
+          connectEvents(session.id, { replay: true });
           streamErrorUnregisterRef.current?.();
           streamErrorUnregisterRef.current = registerStreamErrorCallback(session.id, () => {
             if (sessionIdRef.current === session.id) {
@@ -1517,38 +1499,20 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     };
   }, [connectEvents, loadSession, loadTools, onBranchDataChange, onPlanModeState, session]);
 
-  // Hidden tabs release their per-session stream while the server-side run keeps
-  // going. Foreground reconciliation reconnects with replay or reloads final state.
+  // Keep the per-session stream alive while hidden. Foreground, focus, and
+  // network restoration still reconcile runtime state as an additional safety net.
   useEffect(() => {
-    const clearBackgroundTimer = () => {
-      if (!backgroundStreamTimerRef.current) return;
-      clearTimeout(backgroundStreamTimerRef.current);
-      backgroundStreamTimerRef.current = null;
-    };
     const check = () => {
-      clearBackgroundTimer();
       const sid = sessionIdRef.current;
       if (sid) void reconcileAgentState(sid, "foreground");
     };
-    const releaseBackgroundStream = () => {
-      clearBackgroundTimer();
-      backgroundStreamTimerRef.current = setTimeout(() => {
-        backgroundStreamTimerRef.current = null;
-        if (document.visibilityState !== "hidden" || promptSubmissionRef.current) return;
-        sseReaderRef.current?.close();
-        sseReaderRef.current = null;
-      }, BACKGROUND_STREAM_GRACE_MS);
-    };
     const onVisibility = () => {
       if (document.visibilityState === "visible") check();
-      else releaseBackgroundStream();
     };
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("focus", check);
     window.addEventListener("online", check);
-    if (document.visibilityState === "hidden") releaseBackgroundStream();
     return () => {
-      clearBackgroundTimer();
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("focus", check);
       window.removeEventListener("online", check);
