@@ -190,6 +190,17 @@ function messagesMatch(left: AgentMessage, right: AgentMessage): boolean {
   }
 }
 
+function reuseMatchingMessages(current: AgentMessage[], incoming: AgentMessage[]): AgentMessage[] {
+  if (current.length !== incoming.length) return incoming;
+  let changed = false;
+  const next = incoming.map((message, index) => {
+    if (messagesMatch(current[index], message)) return current[index];
+    changed = true;
+    return message;
+  });
+  return changed ? next : current;
+}
+
 export interface UseAgentSessionOptions {
   session: SessionInfo | null;
   newSessionCwd: string | null;
@@ -287,6 +298,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const pendingLocalMessagesRef = useRef<Map<string, PendingLocalMessage>>(new Map());
   const persistedUserConfirmCountsRef = useRef<Map<string, number>>(new Map());
+  const liveCompletedEntryIdsRef = useRef<Map<string, Map<string, number>>>(new Map());
   const activeLeafIdRef = useRef<string | null>(null);
   const entryIdsRef = useRef<string[]>([]);
   // Tracks session ids created by this component's handleSend — prevents
@@ -529,15 +541,34 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const finalMessages = pendingForDisplay.length > 0 ? [...fileMessages, ...pendingForDisplay] : fileMessages;
       const finalEntryIds = fileEntryIds;
 
+      // A message_end event can render a persisted response before a concurrent
+      // session read observes that entry. Never replace an already-visible live
+      // response with a file baseline that does not contain its entry yet.
+      const liveEntries = liveCompletedEntryIdsRef.current.get(sid);
+      if (liveEntries) {
+        for (const [entryId, observedAt] of liveEntries) {
+          if (now - observedAt > PENDING_MAX_AGE_MS) liveEntries.delete(entryId);
+        }
+        if (liveEntries.size === 0) liveCompletedEntryIdsRef.current.delete(sid);
+      }
+      const activeLiveEntries = liveEntries?.size ? liveEntries : null;
+      const fileEntryIdSet = activeLiveEntries ? new Set(fileEntryIds) : null;
+      const missingLiveEntry = !!activeLiveEntries && !!fileEntryIdSet
+        && [...activeLiveEntries.keys()].some((entryId) => !fileEntryIdSet.has(entryId));
+      if (activeLiveEntries && fileEntryIdSet && !missingLiveEntry) {
+        liveCompletedEntryIdsRef.current.delete(sid);
+      }
+
       // Guard against the 15s auto-refresh (limit=50) truncating a full
-      // message list that was already loaded via includeState on mount.
+      // message list that was already loaded via includeState on mount, and
+      // against a temporarily stale file baseline removing a live response.
       const newCount = finalMessages.length;
-      if (!includeState && fullMessageCountRef.current > newCount) {
+      if (!includeState && (fullMessageCountRef.current > newCount || missingLiveEntry)) {
         // We already have more messages — keep them, just update metadata.
         setTotalMessages(d.totalMessages ?? d.context.messages.length);
         setHasMoreMessages(d.hasMore ?? false);
       } else {
-        setMessages(finalMessages);
+        setMessages((current) => reuseMatchingMessages(current, finalMessages));
         entryIdsRef.current = finalEntryIds;
         setEntryIds(finalEntryIds);
         if (includeState) {
@@ -869,6 +900,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             ? entryIdsRef.current.includes(completedEntryId)
             : false;
           if (!alreadyPresent) {
+            if (sid && completedEntryId) {
+              const liveEntries = liveCompletedEntryIdsRef.current.get(sid) ?? new Map<string, number>();
+              liveEntries.set(completedEntryId, Date.now());
+              liveCompletedEntryIdsRef.current.set(sid, liveEntries);
+            }
             setMessages((prev) => prev.some((message) => messagesMatch(message, normalized))
               ? prev
               : [...prev, normalized]);
@@ -1215,6 +1251,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const handleNavigate = useCallback(async (entryId: string) => {
     const sid = sessionIdRef.current;
     if (!sid) return;
+    liveCompletedEntryIdsRef.current.delete(sid);
     invalidateCachedSession(sid);
     activeLeafIdRef.current = entryId;
     setActiveLeafId(entryId);
@@ -1226,6 +1263,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setActiveLeafId(leafId);
     const sid = sessionIdRef.current;
     if (!sid) return;
+    liveCompletedEntryIdsRef.current.delete(sid);
     invalidateCachedSession(sid);
     await loadContext(sid, leafId);
   }, [loadContext]);

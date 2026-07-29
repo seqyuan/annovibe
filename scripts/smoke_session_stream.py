@@ -37,13 +37,17 @@ def main() -> int:
         page.get_by_role("button", name="Remote start").click()
         page.wait_for_function("document.querySelector('[data-smoke-running]')?.dataset.smokeRunning === 'true'")
 
-        page.get_by_role("button", name="Remote finish").click()
+        page.get_by_role("button", name="Remote finish with stale read").click()
         page.wait_for_function("document.querySelector('[data-smoke-running]')?.dataset.smokeRunning === 'false'")
         page.wait_for_function("document.querySelector('[data-smoke-assistant-count]')?.dataset.smokeAssistantCount === '1'")
         page.wait_for_timeout(800)
 
         expect(message_count.get_attribute("data-smoke-message-count") == "2", "final file baseline should contain two messages")
         expect(assistant_count.get_attribute("data-smoke-assistant-count") == "1", "message_end and file refresh must not duplicate assistant output")
+        expect(
+            page.locator("[data-smoke-assistant-regressed]").get_attribute("data-smoke-assistant-regressed") == "false",
+            "an assistant response must not disappear while the file baseline catches up",
+        )
         expect(page.locator("[data-smoke-error]").get_attribute("data-smoke-error") == "none", "hook should not report an agent error")
 
         page.get_by_role("button", name="Remote start").click()
@@ -62,7 +66,7 @@ def main() -> int:
         """)
         page.wait_for_timeout(2_000)
         expect(page.evaluate("window.__sessionStreamSmoke?.streamCount()") > 0, "hidden tab should keep its agent SSE")
-        page.get_by_role("button", name="Remote finish").click()
+        page.get_by_role("button", name="Remote finish", exact=True).click()
         page.wait_for_function("document.querySelector('[data-smoke-running]')?.dataset.smokeRunning === 'false'")
         page.wait_for_function("document.querySelector('[data-smoke-assistant-count]')?.dataset.smokeAssistantCount === '1'")
         page.evaluate("""
@@ -78,7 +82,7 @@ def main() -> int:
         page.get_by_role("button", name="Switch back").click()
         page.wait_for_function("document.querySelector('[data-smoke-running]')?.dataset.smokeRunning === 'true'")
         page.wait_for_function("document.querySelector('[data-smoke-phase]')?.dataset.smokePhase === 'running_tools'")
-        page.get_by_role("button", name="Remote finish").click()
+        page.get_by_role("button", name="Remote finish", exact=True).click()
         page.wait_for_function("document.querySelector('[data-smoke-running]')?.dataset.smokeRunning === 'false'")
 
         page.get_by_role("button", name="Concurrent prompt").click()
@@ -89,7 +93,7 @@ def main() -> int:
             "409 conflict must remove its optimistic user message even after a remote message_end",
         )
         expect(page.evaluate("window.__sessionStreamSmoke?.lastPromptModel()") == "smoke/smoke-model", "prompt must carry the displayed model")
-        page.get_by_role("button", name="Remote finish").click()
+        page.get_by_role("button", name="Remote finish", exact=True).click()
         page.wait_for_function("document.querySelector('[data-smoke-running]')?.dataset.smokeRunning === 'false'")
 
         expect(not errors, f"page errors: {errors}")

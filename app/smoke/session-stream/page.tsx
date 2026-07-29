@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAgentSession } from "@/hooks/useAgentSession";
 import { MessageView } from "@/components/MessageView";
 import type { AgentMessage, SessionInfo } from "@/lib/types";
@@ -45,6 +45,7 @@ interface SmokeControls {
   remoteStart: () => void;
   remoteToolStart: () => void;
   remoteFinish: () => void;
+  remoteFinishWithStaleRead: () => void;
   remoteFail: () => void;
   remotePromptError: () => void;
   prepareConcurrentPrompt: () => void;
@@ -68,10 +69,20 @@ function jsonResponse(body: unknown, status = 200): Response {
 function SessionStreamFixture() {
   const state = useAgentSession({ session: SESSION_INFO, newSessionCwd: null });
   const assistantCount = state.messages.filter((message) => message.role === "assistant").length;
+  const maxAssistantCountRef = useRef(0);
+  const [assistantCountRegressed, setAssistantCountRegressed] = useState(false);
   const conflictOptimisticCount = state.messages.filter((message) =>
     message.role === "user" && message.content === "concurrent prompt",
   ).length;
   const phase = state.agentPhase?.kind ?? "idle";
+
+  useEffect(() => {
+    if (assistantCount < maxAssistantCountRef.current) {
+      setAssistantCountRegressed(true);
+      return;
+    }
+    maxAssistantCountRef.current = assistantCount;
+  }, [assistantCount]);
 
   return (
     <main style={{ padding: 24, fontFamily: "sans-serif" }}>
@@ -79,12 +90,16 @@ function SessionStreamFixture() {
       <div data-smoke-running={state.agentRunning ? "true" : "false"}>{state.agentRunning ? "running" : "idle"}</div>
       <div data-smoke-message-count={state.messages.length}>{state.messages.length}</div>
       <div data-smoke-assistant-count={assistantCount}>{assistantCount}</div>
+      <div data-smoke-assistant-regressed={assistantCountRegressed ? "true" : "false"}>
+        {assistantCountRegressed ? "regressed" : "stable"}
+      </div>
       <div data-smoke-conflict-optimistic-count={conflictOptimisticCount}>{conflictOptimisticCount}</div>
       <div data-smoke-error={state.agentError ?? "none"}>{state.agentError ?? "none"}</div>
       <div data-smoke-phase={phase}>{phase}</div>
       <button type="button" onClick={() => window.__sessionStreamSmoke?.remoteStart()}>Remote start</button>
       <button type="button" onClick={() => window.__sessionStreamSmoke?.remoteToolStart()}>Remote tool start</button>
       <button type="button" onClick={() => window.__sessionStreamSmoke?.remoteFinish()}>Remote finish</button>
+      <button type="button" onClick={() => window.__sessionStreamSmoke?.remoteFinishWithStaleRead()}>Remote finish with stale read</button>
       <button type="button" onClick={() => window.__sessionStreamSmoke?.remoteFail()}>Remote fail</button>
       <button type="button" onClick={() => window.__sessionStreamSmoke?.remotePromptError()}>Prompt error</button>
       <button type="button" onClick={() => {
@@ -114,6 +129,7 @@ export default function SessionStreamSmokePage() {
     let activeTools: Array<{ id: string; name: string }> = [];
     let fileMessages: AgentMessage[] = [BASE_USER];
     let fileEntryIds = ["entry-user"];
+    let staleSessionReadCount = 0;
     const runningListeners = new Set<(ids: string[]) => void>();
     const streamControllers = new Set<ReadableStreamDefaultController<Uint8Array>>();
     const encoder = new TextEncoder();
@@ -191,19 +207,26 @@ export default function SessionStreamSmokePage() {
         return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
       }
       if (url.includes(`/api/sessions/${SESSION_ID}`)) {
+        const useStaleBaseline = staleSessionReadCount > 0;
+        if (useStaleBaseline) staleSessionReadCount -= 1;
+        const responseMessages = useStaleBaseline ? [BASE_USER] : fileMessages;
+        const responseEntryIds = useStaleBaseline ? ["entry-user"] : fileEntryIds;
+        if (useStaleBaseline) {
+          await new Promise((resolve) => window.setTimeout(resolve, 75));
+        }
         return jsonResponse({
           sessionId: SESSION_ID,
           filePath: SESSION_INFO.path,
           info: SESSION_INFO,
           tree: [],
-          leafId: fileEntryIds[fileEntryIds.length - 1] ?? null,
+          leafId: responseEntryIds[responseEntryIds.length - 1] ?? null,
           context: {
-            messages: fileMessages,
-            entryIds: fileEntryIds,
+            messages: responseMessages,
+            entryIds: responseEntryIds,
             thinkingLevel: "off",
             model: { provider: "smoke", modelId: "smoke-model" },
           },
-          totalMessages: fileMessages.length,
+          totalMessages: responseMessages.length,
           hasMore: false,
           agentState: {
             running: runtimeRunning,
@@ -297,6 +320,21 @@ export default function SessionStreamSmokePage() {
           __entryId: "entry-assistant",
         });
         emitAgentEvent("smoke-epoch:2", { type: "agent_end" });
+        emitRunning();
+      },
+      remoteFinishWithStaleRead() {
+        fileMessages = [BASE_USER, FINAL_ASSISTANT];
+        fileEntryIds = ["entry-user", "entry-assistant"];
+        staleSessionReadCount = 1;
+        runtimeRunning = false;
+        runtimePhase = "idle";
+        activeTools = [];
+        emitAgentEvent("smoke-epoch:stale:1", {
+          type: "message_end",
+          message: FINAL_ASSISTANT,
+          __entryId: "entry-assistant",
+        });
+        emitAgentEvent("smoke-epoch:stale:2", { type: "agent_end" });
         emitRunning();
       },
       remoteFail() {

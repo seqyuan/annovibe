@@ -1,4 +1,13 @@
 # Changelog
+## v0.8.123 — 2026-07-30
+
+- 修复 agent 回复完成后消息短暂消失
+  - SSE 已通过 message_end 展示的持久化 entry 不再被 agent_end 触发的旧文件基线覆盖
+  - 文件基线追上后自动清理保护标记并正常收敛；相同消息复用对象避免无意义重渲染
+  - 120s TTL 兜底，防止异常 replay 或外部重写永久阻止同步
+  - 分支切换时清除保护，不影响 branch navigation
+  - 增加 smoke：文件基线暂时落后的场景下 assistant 数量不回归
+
 ## v0.8.122 — 2026-07-29
 
 - 后台 Tab 保持 session SSE 常驻，不再隐藏后释放
