@@ -15,6 +15,16 @@ When a \`<widget-guidelines>\` block is present, follow it. It contains the modu
 
 Required rules:
 1. \`widget_code\` is a JSON string: escape quotes and newlines. Always close the JSON object and fence.
+   - ✅ Correct: {"title":"T","widget_code":"<div>\\n  <p>hi</p>\\n</div>"}
+   - ❌ Wrong — raw newlines inside the string are invalid JSON (write \\n instead):
+     {"title":"T","widget_code":"<div>
+       <p>hi</p>
+     </div>"}
+   - ❌ Wrong — bare quotes inside HTML/SVG text must be escaped as \\":
+     {"title":"T","widget_code":"<svg><text>say \"hi\"</text></svg>"}
+   - ❌ Wrong — only the keys \`title\` and \`widget_code\` are allowed; never add extra keys like \`widget_code2\`, and always put a comma between members:
+     {"title":"T","widget_code":"<svg/>" "widget_code2":""}
+   - The entire object must be valid JSON, ending with a closing \`}\` before the closing fence. If the widget is large, write compact one-line JSON rather than pretty-printing with raw newlines.
 2. Do not include DOCTYPE, html, head, body, iframe, object, embed, form, link, base, or meta tags.
 3. Keep outer backgrounds transparent. The host supplies theme variables.
 4. Use a single concise widget per fence. For multiple widgets, interleave prose and use a separate \`show-widget\` fence for each widget.

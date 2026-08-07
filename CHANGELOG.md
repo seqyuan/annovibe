@@ -1,4 +1,12 @@
 # Changelog
+## v0.8.125 — 2026-08-07
+
+- 修复部分 session 中 show-widget 显示为源代码而非渲染的问题
+  - 解析器宽容化：LLM 输出的坏 JSON 自动修复（widget_code 未转义换行、漏逗号、HTML/SVG 文本内裸引号），历史坏数据在渲染时即修复，无需迁移
+  - marker 正则改为必须行首，正文行内代码 `show-widget` 不再被误认为 fence 而吞掉真实 fence 开头
+  - 非 JSON 的 HTML 代码块识别从固定白名单放宽为任意常见标签开头
+  - widget system prompt 规则 1 增加具体正/反例，从源头减少坏 JSON 输出
+
 ## v0.8.123 — 2026-07-30
 
 - 修复 agent 回复完成后消息短暂消失

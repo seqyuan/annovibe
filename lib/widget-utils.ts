@@ -20,7 +20,10 @@ export type ContentSegment = TextSegment | WidgetSegment;
  */
 export function parseShowWidgets(text: string): ContentSegment[] {
   const segments: ContentSegment[] = [];
-  const markerRegex = /`{1,3}show-widget`{0,3}\s*(?:\n\s*`{3}(?:json|html)?\s*)?\n?/g;
+  // Markers must start on their own line — otherwise inline-code mentions like
+  // `show-widget` in prose are mistaken for fences and swallow the real fence
+  // opener via the fenceClose lookup.
+  const markerRegex = /(^|\n)\s*`{1,3}show-widget`{0,3}\s*(?:\n\s*`{3}(?:json|html)?\s*)?\n?/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let sawMarker = false;
@@ -106,15 +109,188 @@ function parseWidgetContent(raw: string): { title?: string; code: string } | nul
         return { title: obj.title, code };
       }
     } catch {
-      return null;
+      // fall through to lenient repair
     }
+    const repaired = repairMalformedJson(raw);
+    if (repaired) {
+      const code = repaired.widget_code ?? repaired.code;
+      if (typeof code === "string" && code.trim()) {
+        return {
+          title: typeof repaired.title === "string" ? repaired.title : undefined,
+          code,
+        };
+      }
+    }
+    return null;
   }
 
-  if (/<(!DOCTYPE|html|svg|canvas|script|style|div)/i.test(raw)) {
+  // Accept HTML whose first tag is any common element (not just the whitelist),
+  // or that contains a whitelisted tag anywhere.
+  if (/^\s*<[a-zA-Z!][^>]*>/.test(raw) || /<(!DOCTYPE|html|svg|canvas|script|style|div)/i.test(raw)) {
     return { code: raw };
   }
 
   return null;
+}
+
+/**
+ * Repair common LLM-produced JSON mistakes inside show-widget fences:
+ *  - raw control characters (newline/tab/CR) inside string literals
+ *    (e.g. `"widget_code":"<style>\n*{...}"` with a literal newline)
+ *  - missing commas between object members / array elements
+ *    (e.g. `"a":1 "b":2`)
+ * Returns the parsed object on success, null if the repair also fails.
+ */
+function repairMalformedJson(raw: string): Record<string, unknown> | null {
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return parsed;
+  } catch {
+    // fall through to repair
+  }
+
+  let out = "";
+  let inString = false;
+  let escaped = false;
+  let isKeyString = false; // current string literal is an object key
+  let expectKey = false; // next string literal will be an object key
+  const stack: boolean[] = []; // true = inside object, false = inside array
+  let afterValue = false; // just completed a value; next must be ',' or '}' / ']'
+
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+
+    if (inString) {
+      if (escaped) {
+        out += ch;
+        escaped = false;
+        continue;
+      }
+      if (ch === "\\") {
+        out += ch;
+        escaped = true;
+        continue;
+      }
+      if (ch === '"') {
+        // Decide whether this quote terminates the string or is a bare quote
+        // the model forgot to escape (e.g. HTML text content with quotes).
+        const rest = raw.slice(i + 1);
+        const ws = /^\s*/.exec(rest)?.[0] ?? "";
+        const nextChar = rest[ws.length] ?? "";
+        const afterWs = rest.slice(ws.length);
+        if (isKeyString) {
+          // Key strings end at a quote followed by ':'. Anything else is a
+          // bare quote inside the key.
+          if (nextChar === ":") {
+            out += ch;
+            inString = false;
+            afterValue = false;
+            expectKey = false;
+          } else {
+            out += "\\\"";
+          }
+        } else if (nextChar === "" || nextChar === "," || nextChar === "}" || nextChar === "]") {
+          // True terminator: followed by ',', '}', ']' or end of input.
+          out += ch;
+          inString = false;
+          afterValue = true;
+          expectKey = false;
+        } else if (/^"[\s\S]{0,100}?"\s*:/.test(afterWs)) {
+          // Missing comma before the next key/value pair.
+          out += ch + ",";
+          inString = false;
+          afterValue = false;
+          expectKey = stack[stack.length - 1] === true;
+        } else {
+          // Bare quote inside the string value: escape it and keep going.
+          out += "\\\"";
+        }
+        continue;
+      }
+      if (ch === "\n" || ch === "\r") {
+        out += "\\n";
+        continue;
+      }
+      if (ch === "\t") {
+        out += "\\t";
+        continue;
+      }
+      if (ch.charCodeAt(0) < 0x20) {
+        out += "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0");
+        continue;
+      }
+      out += ch;
+      continue;
+    }
+
+    if (escaped) {
+      out += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\") {
+      out += ch;
+      escaped = true;
+      continue;
+    }
+
+    if (ch === '"') {
+      // A string starting right after a completed value means a missing comma.
+      if (afterValue) {
+        out += ",";
+        afterValue = false;
+        expectKey = stack[stack.length - 1] === true;
+      }
+      isKeyString = expectKey;
+      expectKey = false;
+      inString = true;
+      out += ch;
+      continue;
+    }
+    if (ch === "{" || ch === "[") {
+      if (afterValue) out += ",";
+      stack.push(ch === "{");
+      expectKey = ch === "{";
+      afterValue = false;
+      out += ch;
+      continue;
+    }
+    if (ch === "}" || ch === "]") {
+      stack.pop();
+      expectKey = false;
+      afterValue = true;
+      out += ch;
+      continue;
+    }
+    if (ch === ",") {
+      expectKey = stack[stack.length - 1] === true;
+      afterValue = false;
+      out += ch;
+      continue;
+    }
+    if (ch === ":") {
+      afterValue = false; // a value is expected next; no comma needed
+      expectKey = false;
+      out += ch;
+      continue;
+    }
+
+    // Scalar values (numbers / true / false / null).
+    if (/[0-9tfn-]/.test(ch)) {
+      if (afterValue) out += ",";
+      out += ch;
+      const next = raw[i + 1] ?? "";
+      afterValue = /[\s,}\]"'\\]/.test(next);
+      continue;
+    }
+    out += ch;
+  }
+
+  try {
+    return JSON.parse(out) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
 }
 
 function findJsonEnd(text: string, start: number): number {
