@@ -52,11 +52,7 @@ interface Props {
   availableThinkingLevels?: string[] | null;
   thinkingLevelMap?: Record<string, string | null> | null;
   retryInfo?: { attempt: number; maxAttempts: number; errorMessage?: string } | null;
-  soundEnabled?: boolean;
-  onSoundToggle?: () => void;
   cornerBadge?: React.ReactNode;
-  planMode?: boolean;
-  onPlanModeChange?: (mode: boolean) => void;
   promptHistory?: string[];
   sessionHistoryKey?: string | null;
   activeFilePath?: string | null;
@@ -330,8 +326,6 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   memoryTools, onMemoryToolsChange,
   thinkingLevel, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
   retryInfo,
-  soundEnabled, onSoundToggle,
-  planMode, onPlanModeChange,
   cornerBadge,
   promptHistory,
   sessionHistoryKey,
@@ -340,11 +334,11 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
 }: Props, ref) {
   const [value, setValue] = useState("");
   const [modelDropdownOpen, setModelDropdownOpen] = useState(false);
+  const [modelMenuPane, setModelMenuPane] = useState<"root" | "model" | "effort">("root");
   const [modelDropdownRect, setModelDropdownRect] = useState<{ top: number; left: number; width: number } | null>(null);
   const [slashDropdownOpen, setSlashDropdownOpen] = useState(false);
   const [memoryDropdownOpen, setMemoryDropdownOpen] = useState(false);
   const [toolDropdownOpen, setToolDropdownOpen] = useState(false);
-  const [thinkingDropdownOpen, setThinkingDropdownOpen] = useState(false);
   const [mobileOverflowOpen, setMobileOverflowOpen] = useState(false);
   const [subagentsReady, setSubagentsReady] = useState<boolean | null>(null);
   const [attachedImages, setAttachedImages] = useState<AttachedImage[]>([]);
@@ -353,7 +347,6 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const mobileSecondaryLabelStyle = isMobile ? { display: "none" as const } : undefined;
   const mobileCompactButtonSize = isMobile ? 28 : 32;
   const mobileCompactButtonPadding = isMobile ? "6px 8px" : "8px 12px";
-  const mobileCompactMenuMinWidth = isMobile ? 160 : 180;
   const showMobileSecondaryMenu = isMobile && !isStreaming;
   const mobileOverflowIconColor = mobileOverflowOpen ? "var(--text)" : "var(--text-muted)";
   const mobileCardButtonStyle: React.CSSProperties = {
@@ -388,7 +381,6 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const slashDropdownRef = useRef<HTMLDivElement>(null);
   const memoryDropdownRef = useRef<HTMLDivElement>(null);
   const toolDropdownRef = useRef<HTMLDivElement>(null);
-  const thinkingDropdownRef = useRef<HTMLDivElement>(null);
   const mobileOverflowRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const docInputRef = useRef<HTMLInputElement>(null);
@@ -560,17 +552,20 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const activeMemoryTools = memoryTools ?? [];
   const displayMemoryLabel = activeMemoryTools.length > 0 ? `${activeMemoryTools.length} enabled` : "off";
   const canSelectModel = modelOptions.length > 0 && !!currentName && !!onModelChange;
-  const canAdjustThinking = !!onThinkingLevelChange;
   const isWorkbenchSession = sessionKind === "workbench";
   const canAdjustTools = !!onToolPresetChange && !isWorkbenchSession;
   const canAdjustMemory = !!onMemoryToolsChange;
-  const mobileModelSummary = currentName ?? "Default";
-  const mobileThinkingSummary = (() => {
+  // dsh-style combined model · effort label
+  const supportsThinking = !!onThinkingLevelChange && !!availableThinkingLevels && availableThinkingLevels.some((l) => l !== "off");
+  const effortLabel = (() => {
     const lvl = thinkingLevel ?? "auto";
-    if (lvl === "auto" || !thinkingLevelMap) return lvl;
+    if (lvl === "auto") return "Default";
+    if (!thinkingLevelMap) return lvl;
     const mapped = thinkingLevelMap[lvl];
     return mapped != null ? mapped : lvl;
   })();
+  const mobileModelSummary = currentName ?? "Default";
+  const mobileModelEffortSummary = supportsThinking ? `${mobileModelSummary} · ${effortLabel}` : mobileModelSummary;
   const mobileToolSummary = (toolPreset ?? "full") === "workbench"
     ? "workbench"
     : Object.entries(TOOL_PRESET_MAP).find(([, v]) => v === (toolPreset ?? "full"))?.[0] ?? "full";
@@ -603,7 +598,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   };
 
   const anyMobileSheetOpen = isMobile && (
-    modelDropdownOpen || slashDropdownOpen || memoryDropdownOpen || toolDropdownOpen || thinkingDropdownOpen || mobileOverflowOpen
+    modelDropdownOpen || slashDropdownOpen || memoryDropdownOpen || toolDropdownOpen || mobileOverflowOpen
   );
 
 
@@ -750,7 +745,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
 
   // Close dropdowns on outside click / tap
   useEffect(() => {
-    if (!modelDropdownOpen && !slashDropdownOpen && !memoryDropdownOpen && !toolDropdownOpen && !thinkingDropdownOpen && !mobileOverflowOpen) return;
+    if (!modelDropdownOpen && !slashDropdownOpen && !memoryDropdownOpen && !toolDropdownOpen && !mobileOverflowOpen) return;
 
     const handler = (event: PointerEvent) => {
       const target = event.target;
@@ -763,7 +758,6 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       if (!slashDropdownRef.current?.contains(target)) setSlashDropdownOpen(false);
       if (!memoryDropdownRef.current?.contains(target)) setMemoryDropdownOpen(false);
       if (!toolDropdownRef.current?.contains(target)) setToolDropdownOpen(false);
-      if (!thinkingDropdownRef.current?.contains(target)) setThinkingDropdownOpen(false);
       if (!mobileOverflowRef.current?.contains(target)) setMobileOverflowOpen(false);
     };
 
@@ -771,7 +765,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     return () => {
       document.removeEventListener("pointerdown", handler, true);
     };
-  }, [modelDropdownOpen, slashDropdownOpen, memoryDropdownOpen, toolDropdownOpen, thinkingDropdownOpen, mobileOverflowOpen]);
+  }, [modelDropdownOpen, slashDropdownOpen, memoryDropdownOpen, toolDropdownOpen, mobileOverflowOpen]);
 
   useEffect(() => {
     if (!onToolPresetChange) return;
@@ -787,6 +781,243 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     return () => { cancelled = true; };
   }, [onToolPresetChange]);
 
+  // dsh-style combined model · effort seat: Esc steps back pane-by-pane
+  useEffect(() => {
+    if (!modelDropdownOpen) return;
+    const handler = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (modelMenuPane !== "root") setModelMenuPane("root");
+        else setModelDropdownOpen(false);
+      }
+    };
+    document.addEventListener("keydown", handler);
+    return () => document.removeEventListener("keydown", handler);
+  }, [modelDropdownOpen, modelMenuPane]);
+
+  const checkIcon = (size: number) => (
+    <svg width={size} height={size} viewBox="0 0 10 10" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><polyline points="1.5 5 4 7.5 8.5 2.5" /></svg>
+  );
+  const chevronIcon = (size: number, extra?: React.CSSProperties) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={{ flexShrink: 0, ...extra }}><path d="M9 6l6 6-6 6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+  );
+
+  const renderModelSeat = () => {
+    const openMenu = (e: React.MouseEvent<HTMLElement>) => {
+      if (!isMobile) {
+        const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        setModelDropdownRect({ top: rect.top, left: rect.left, width: rect.width });
+      }
+      setSlashDropdownOpen(false);
+      setMemoryDropdownOpen(false);
+      setToolDropdownOpen(false);
+      setMobileOverflowOpen(false);
+      setModelMenuPane("root");
+      setModelDropdownOpen((v) => !v);
+    };
+    const closeMenu = () => { setModelDropdownOpen(false); setModelMenuPane("root"); };
+
+    const filteredLevels = THINKING_LEVELS.filter((lvl) => {
+      if (!availableThinkingLevels) return true;
+      if (lvl === "auto") return true;
+      return availableThinkingLevels.includes(lvl);
+    });
+
+    const panes = (
+      <>
+        {modelMenuPane === "root" && (
+          <>
+            <button
+              onClick={() => setModelMenuPane("model")}
+              style={{
+                display: "flex", alignItems: "center", gap: 8, width: "100%", height: 40, padding: "0 10px",
+                border: "none", borderRadius: 10, background: "transparent", color: "var(--text)",
+                fontSize: 14, lineHeight: "22px", cursor: "pointer", textAlign: "left", fontFamily: "inherit",
+              }}
+              onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
+              onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
+            >
+              <span style={{ flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>模型</span>
+              <span style={{ flex: "0 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--text-dim)", fontSize: 13 }}>{mobileModelSummary}</span>
+              {chevronIcon(14, { color: "var(--text-dim)" })}
+            </button>
+            {supportsThinking && (
+              <button
+                onClick={() => setModelMenuPane("effort")}
+                style={{
+                  display: "flex", alignItems: "center", gap: 8, width: "100%", height: 40, padding: "0 10px",
+                  border: "none", borderRadius: 10, background: "transparent", color: "var(--text)",
+                  fontSize: 14, lineHeight: "22px", cursor: "pointer", textAlign: "left", fontFamily: "inherit",
+                }}
+                onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
+                onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
+              >
+                <span style={{ flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>推理等级</span>
+                <span style={{ flex: "0 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--text-dim)", fontSize: 13 }}>{effortLabel}</span>
+                {chevronIcon(14, { color: "var(--text-dim)" })}
+              </button>
+            )}
+          </>
+        )}
+        {modelMenuPane === "model" && (
+          <div style={{ minHeight: 0, overflowY: "auto" }}>
+            {modelsByProvider.map((group) => (
+              <div key={group.provider}>
+                {(modelsByProvider.length > 1) && (
+                  <div style={{
+                    position: "sticky", top: 0, zIndex: 1, padding: "5px 8px 3px",
+                    background: "var(--bg)", color: "var(--text-dim)",
+                    fontSize: 12, lineHeight: "18px", fontWeight: 500,
+                  }}>
+                    {group.provider}
+                  </div>
+                )}
+                {group.options.map((opt) => {
+                  const isActive = opt.modelId === model?.modelId && opt.provider === model?.provider;
+                  return (
+                    <button
+                      key={`${opt.provider}:${opt.modelId}`}
+                      onClick={() => { closeMenu(); if (!isActive) onModelChange!(opt.provider, opt.modelId); }}
+                      style={{
+                        display: "flex", alignItems: "center", gap: 8, width: "100%", minHeight: 38, padding: "6px 8px",
+                        border: "none", borderRadius: 10, background: "transparent", color: "var(--text)",
+                        textAlign: "left", cursor: "pointer", fontFamily: "inherit",
+                      }}
+                      onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
+                      onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
+                    >
+                      {isActive ? checkIcon(12) : <span style={{ width: 12, flexShrink: 0 }} />}
+                      <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 14, lineHeight: "20px", fontWeight: 500 }}>{opt.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        )}
+        {modelMenuPane === "effort" && supportsThinking && (
+          <div style={{ minHeight: 0, overflowY: "auto" }}>
+            {filteredLevels.map((lvl) => {
+              const isActive = (thinkingLevel ?? "auto") === lvl;
+              const desc = THINKING_LEVEL_DESC[lvl];
+              const mappedVal = (lvl !== "auto" && thinkingLevelMap) ? thinkingLevelMap[lvl] : undefined;
+              const displayLabel = lvl === "auto" ? "Default" : (mappedVal != null && mappedVal !== lvl) ? mappedVal : lvl;
+              return (
+                <button
+                  key={lvl}
+                  onClick={() => { closeMenu(); if (!isActive) onThinkingLevelChange!(lvl); }}
+                  style={{
+                    display: "flex", alignItems: "center", gap: 8, width: "100%", minHeight: 38, padding: "6px 8px",
+                    border: "none", borderRadius: 10, background: "transparent", color: "var(--text)",
+                    textAlign: "left", cursor: "pointer", fontFamily: "inherit",
+                  }}
+                  onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
+                >
+                  {isActive ? checkIcon(12) : <span style={{ width: 12, flexShrink: 0 }} />}
+                  <span style={{ display: "flex", flex: 1, flexDirection: "column", minWidth: 0 }}>
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 14, lineHeight: "20px", fontWeight: 500 }}>{displayLabel}</span>
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 12, lineHeight: "18px", color: "var(--text-dim)" }}>{desc}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </>
+    );
+
+    const vw = typeof window !== "undefined" ? (window.visualViewport?.width ?? window.innerWidth) : 0;
+    const vh = typeof window !== "undefined" ? (window.visualViewport?.height ?? window.innerHeight) : 0;
+    const bottom = modelDropdownRect ? vh - modelDropdownRect.top + 6 : 0;
+    const maxH = modelDropdownRect ? Math.max(120, Math.min(modelDropdownRect.top - 8, vh * 0.6)) : 240;
+    const menuRight = modelDropdownRect ? Math.max(8, vw - (modelDropdownRect.left + modelDropdownRect.width)) : 0;
+
+    return (
+      <div ref={dropdownRef} style={{ position: "relative", flex: isMobile ? "1 1 160px" : undefined, minWidth: 0 }}>
+        <button
+          onClick={openMenu}
+          disabled={isStreaming}
+          title="选择模型与推理强度"
+          style={{
+            display: "flex", alignItems: "center", gap: 4,
+            height: isMobile ? mobileCompactButtonSize : 28,
+            padding: isMobile ? mobileCompactButtonPadding : "0 4px 0 8px",
+            width: isMobile ? "100%" : undefined,
+            maxWidth: isMobile ? "100%" : 220,
+            overflow: "hidden",
+            background: modelDropdownOpen ? "var(--bg-hover)" : "none",
+            border: "none",
+            borderRadius: isMobile ? 8 : 24,
+            color: "var(--text-muted)",
+            cursor: isStreaming ? "not-allowed" : "pointer",
+            fontSize: isMobile ? 11 : 13,
+            lineHeight: isMobile ? undefined : "20px",
+            fontWeight: isMobile ? undefined : 500,
+            opacity: isStreaming ? 0.5 : 1,
+            transition: "background 0.12s, color 0.12s",
+          }}
+          onMouseEnter={(e) => {
+            if (isStreaming) return;
+            e.currentTarget.style.background = "var(--bg-hover)";
+            e.currentTarget.style.color = "var(--text)";
+          }}
+          onMouseLeave={(e) => {
+            e.currentTarget.style.background = modelDropdownOpen ? "var(--bg-hover)" : "none";
+            e.currentTarget.style.color = "var(--text-muted)";
+          }}
+        >
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>{currentName}</span>
+          {supportsThinking && (
+            <span style={{ flex: "0 0 auto", color: "var(--text-dim)" }}> · {effortLabel}</span>
+          )}
+          <svg
+            width="12" height="12" viewBox="0 0 12 12" fill="none" style={{ flex: "0 0 auto", color: "var(--text-dim)", transform: modelDropdownOpen ? "rotate(180deg)" : "none", transition: "transform 120ms ease" }}
+          >
+            <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+        {modelDropdownOpen && (isMobile ? (
+          <div ref={modelDropdownPanelRef} style={{ ...mobileSheetStyle, display: "flex", flexDirection: "column" }}>
+            <div style={{ padding: "8px 12px 6px", borderBottom: "1px solid var(--border)", background: "var(--bg-panel)" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                {modelMenuPane !== "root" && (
+                  <button
+                    onClick={() => setModelMenuPane("root")}
+                    aria-label="返回"
+                    style={{
+                      display: "flex", alignItems: "center", justifyContent: "center",
+                      width: 24, height: 24, padding: 0, flexShrink: 0,
+                      background: "none", border: "none", borderRadius: 6, color: "var(--text-muted)",
+                      cursor: "pointer",
+                    }}
+                    onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.background = "none"; }}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M15 6l-6 6 6 6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                  </button>
+                )}
+                <div style={{ fontSize: 10, fontWeight: 600, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.07em" }}>
+                  {modelMenuPane === "model" ? "Models" : modelMenuPane === "effort" ? "推理等级" : "模型 · 推理"}
+                </div>
+              </div>
+              <div style={{ fontSize: 12, color: "var(--text)", marginTop: 2 }}>{mobileModelEffortSummary}</div>
+            </div>
+            {panes}
+          </div>
+        ) : modelDropdownRect && (
+          <div ref={modelDropdownPanelRef} style={{
+            position: "fixed", bottom, right: menuRight,
+            zIndex: 500, background: "var(--bg)", border: "1px solid var(--border)",
+            borderRadius: 12, boxShadow: "0 8px 24px -8px rgba(0,0,0,0.18)",
+            width: "min(240px, calc(100vw - 32px))", maxHeight: maxH,
+            overflow: "hidden", display: "flex", flexDirection: "column", padding: 4,
+          }}>
+            {panes}
+          </div>
+        ))}
+      </div>
+    );
+  };
 
 
   return (
@@ -801,7 +1032,6 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             setSlashDropdownOpen(false);
             setMemoryDropdownOpen(false);
             setToolDropdownOpen(false);
-            setThinkingDropdownOpen(false);
             setMobileOverflowOpen(false);
           }}
           style={mobileSheetBackdropStyle}
@@ -1149,7 +1379,6 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   setMemoryDropdownOpen(false);
                   setModelDropdownOpen(false);
                   setToolDropdownOpen(false);
-                  setThinkingDropdownOpen(false);
                   setMobileOverflowOpen(false);
                 }}
                 disabled={isStreaming}
@@ -1382,7 +1611,6 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                     setSlashDropdownOpen(false);
                     setModelDropdownOpen(false);
                     setToolDropdownOpen(false);
-                    setThinkingDropdownOpen(false);
                     setMobileOverflowOpen(false);
                   }}
                   disabled={isStreaming}
@@ -1500,188 +1728,11 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 )}
               </div>
             )}
-            {/* Model selector — visible always, disabled during streaming */}
-            {canSelectModel && (
-                <div ref={dropdownRef} style={{ position: "relative", flex: isMobile ? "1 1 160px" : undefined, minWidth: 0 }}>
-                  <button
-                    onClick={(e) => {
-                      if (!isMobile) {
-                        const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                        setModelDropdownRect({ top: rect.top, left: rect.left, width: rect.width });
-                      }
-                      setSlashDropdownOpen(false);
-                      setMemoryDropdownOpen(false);
-                      setToolDropdownOpen(false);
-                      setThinkingDropdownOpen(false);
-                      setMobileOverflowOpen(false);
-                      setModelDropdownOpen((v) => !v);
-                    }}
-                    disabled={isStreaming}
-                    style={{
-                      display: "flex", alignItems: "center", gap: 6,
-                      padding: mobileCompactButtonPadding,
-                      height: mobileCompactButtonSize,
-                      width: isMobile ? "100%" : undefined,
-                      maxWidth: isMobile ? "100%" : 220, overflow: "hidden",
-                      background: modelDropdownOpen ? "var(--bg-hover)" : "none",
-                      border: "none",
-                      borderRadius: isMobile ? 8 : 9,
-                      color: "var(--text-muted)",
-                      cursor: isStreaming ? "not-allowed" : "pointer",
-                      fontSize: isMobile ? 11 : 12,
-                      opacity: isStreaming ? 0.5 : 1,
-                      transition: "background 0.12s, color 0.12s",
-                    }}
-                    onMouseEnter={(e) => {
-                      if (isStreaming) return;
-                      e.currentTarget.style.background = "var(--bg-hover)";
-                      e.currentTarget.style.color = "var(--text)";
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.background = modelDropdownOpen ? "var(--bg-hover)" : "none";
-                      e.currentTarget.style.color = "var(--text-muted)";
-                    }}
-                  >
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <rect x="4" y="4" width="16" height="16" rx="2" />
-                      <rect x="9" y="9" width="6" height="6" />
-                      <line x1="9" y1="1" x2="9" y2="4" /><line x1="15" y1="1" x2="15" y2="4" />
-                      <line x1="9" y1="20" x2="9" y2="23" /><line x1="15" y1="20" x2="15" y2="23" />
-                      <line x1="20" y1="9" x2="23" y2="9" /><line x1="20" y1="14" x2="23" y2="14" />
-                      <line x1="1" y1="9" x2="4" y2="9" /><line x1="1" y1="14" x2="4" y2="14" />
-                    </svg>
-                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>{currentName}</span>
-                  </button>
-                  {modelDropdownOpen && (isMobile ? (
-                    <div
-                      ref={modelDropdownPanelRef}
-                      style={{
-                        ...mobileSheetStyle,
-                        display: "flex",
-                        flexDirection: "column",
-                      }}
-                    >
-                      <div
-                        style={{
-                          padding: "8px 12px 6px",
-                          borderBottom: "1px solid var(--border)",
-                          background: "var(--bg-panel)",
-                        }}
-                      >
-                        <div style={{ fontSize: 10, fontWeight: 600, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.07em" }}>Models</div>
-                        <div style={{ fontSize: 12, color: "var(--text)", marginTop: 2 }}>{currentName}</div>
-                      </div>
-                      <div style={{ overflowY: "auto" }}>
-                        {modelsByProvider.map((group, gi) => (
-                          <div key={group.provider}>
-                            {(modelsByProvider.length > 1) && (
-                              <div style={{
-                                padding: "6px 12px 4px",
-                                fontSize: 10, fontWeight: 600, color: "var(--text-dim)",
-                                textTransform: "uppercase", letterSpacing: "0.07em",
-                                borderTop: gi > 0 ? "1px solid var(--border)" : "none",
-                              }}>
-                                {group.provider}
-                              </div>
-                            )}
-                            {group.options.map((opt) => {
-                              const isActive = opt.modelId === model?.modelId && opt.provider === model?.provider;
-                              return (
-                                <button
-                                  key={`${opt.provider}:${opt.modelId}`}
-                                  onClick={() => { setModelDropdownOpen(false); if (!isActive) onModelChange(opt.provider, opt.modelId); }}
-                                  style={{
-                                    display: "flex", alignItems: "center", gap: 8,
-                                    width: "100%", padding: "10px 12px",
-                                    background: isActive ? "var(--bg-selected)" : "none",
-                                    border: "none",
-                                    color: isActive ? "var(--text)" : "var(--text-muted)",
-                                    cursor: "pointer", fontSize: 12, textAlign: "left",
-                                    fontWeight: isActive ? 600 : 400,
-                                  }}
-                                  onMouseEnter={(e) => { if (!isActive) e.currentTarget.style.background = "var(--bg-hover)"; }}
-                                  onMouseLeave={(e) => { if (!isActive) e.currentTarget.style.background = "none"; }}
-                                >
-                                  {isActive
-                                    ? <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><polyline points="1.5 5 4 7.5 8.5 2.5" /></svg>
-                                    : <span style={{ width: 10, flexShrink: 0 }} />}
-                                  <span style={{ flex: 1, minWidth: 0, whiteSpace: "normal", lineHeight: 1.35 }}>{opt.name}</span>
-                                  {opt.input?.includes("image") && (
-                                    <span style={{ fontSize: 10, color: "var(--accent)", fontFamily: "var(--font-mono)", marginLeft: 8 }}>
-                                      image
-                                    </span>
-                                  )}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  ) : modelDropdownRect && (() => {
-                    const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
-                    const bottom = viewportHeight - modelDropdownRect.top + 6;
-                    const maxH = Math.max(120, Math.min(modelDropdownRect.top - 8, viewportHeight * 0.6));
-                    return (
-                    <div ref={modelDropdownPanelRef} style={{
-                      position: "fixed",
-                      bottom, left: modelDropdownRect.left,
-                      zIndex: 500, background: "var(--bg)", border: "1px solid var(--border)",
-                      borderRadius: 8, boxShadow: "0 -4px 16px rgba(0,0,0,0.10)",
-                      overflow: "hidden", width: "max-content", minWidth: modelDropdownRect.width, maxHeight: maxH, overflowY: "auto",
-                    }}>
-                      {modelsByProvider.map((group, gi) => (
-                        <div key={group.provider}>
-                          {(modelsByProvider.length > 1) && (
-                            <div style={{
-                              padding: "6px 12px 4px",
-                              fontSize: 10, fontWeight: 600, color: "var(--text-dim)",
-                              textTransform: "uppercase", letterSpacing: "0.07em",
-                              borderTop: gi > 0 ? "1px solid var(--border)" : "none",
-                            }}>
-                              {group.provider}
-                            </div>
-                          )}
-                          {group.options.map((opt) => {
-                            const isActive = opt.modelId === model?.modelId && opt.provider === model?.provider;
-                            return (
-                              <button
-                                key={`${opt.provider}:${opt.modelId}`}
-                                onClick={() => { setModelDropdownOpen(false); if (!isActive) onModelChange(opt.provider, opt.modelId); }}
-                                style={{
-                                  display: "flex", alignItems: "center", gap: 8,
-                                  width: "100%", padding: "7px 12px",
-                                  background: isActive ? "var(--bg-selected)" : "none",
-                                  border: "none",
-                                  color: isActive ? "var(--text)" : "var(--text-muted)",
-                                  cursor: "pointer", fontSize: 12, textAlign: "left",
-                                  fontWeight: isActive ? 600 : 400,
-                                  whiteSpace: "nowrap",
-                                }}
-                                onMouseEnter={(e) => { if (!isActive) e.currentTarget.style.background = "var(--bg-hover)"; }}
-                                onMouseLeave={(e) => { if (!isActive) e.currentTarget.style.background = "none"; }}
-                              >
-                                {isActive
-                                  ? <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><polyline points="1.5 5 4 7.5 8.5 2.5" /></svg>
-                                  : <span style={{ width: 10, flexShrink: 0 }} />}
-                                <span style={{ flex: 1, minWidth: 0 }}>{opt.name}</span>
-                                {opt.input?.includes("image") && (
-                                  <span style={{ fontSize: 10, color: "var(--accent)", fontFamily: "var(--font-mono)", marginLeft: 12 }}>
-                                    image
-                                  </span>
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      ))}
-                    </div>
-                    );
-                  })())}
-                </div>
-            )}
+            {/* Model seat (combined model · effort) — mobile: full-width first row */}
+            {canSelectModel && isMobile && renderModelSeat()}
 
-            {/* Mobile: three dots + sound after model selector */}
+
+            {/* Mobile: three dots after model seat */}
             {isMobile && !isStreaming && (
               <>
                 <div ref={mobileOverflowRef} style={{ position: "relative", flexShrink: 0 }}>
@@ -1691,7 +1742,6 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                       setMemoryDropdownOpen(false);
                       setModelDropdownOpen(false);
                       setToolDropdownOpen(false);
-                      setThinkingDropdownOpen(false);
                       setMobileOverflowOpen((v) => !v);
                     }}
                     title="更多设置"
@@ -1736,55 +1786,29 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                       <div style={{ display: "grid", gap: 4 }}>
                         {canSelectModel && (
                           <button
-                            onClick={() => { setMobileOverflowOpen(false); setThinkingDropdownOpen(false); setToolDropdownOpen(false); setMemoryDropdownOpen(false); setModelDropdownOpen(true); }}
+                            onClick={() => { setMobileOverflowOpen(false); setToolDropdownOpen(false); setMemoryDropdownOpen(false); setModelDropdownOpen(true); setModelMenuPane("root"); }}
                             style={mobileCardButtonStyle}
                           >
                             <div style={{ fontSize: "10px", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Model</div>
-                            <div style={{ fontSize: 12, color: "var(--text)", marginTop: 2, wordBreak: "break-word", lineHeight: 1.35 }}>{mobileModelSummary}</div>
+                            <div style={{ fontSize: 12, color: "var(--text)", marginTop: 2, wordBreak: "break-word", lineHeight: 1.35 }}>{mobileModelEffortSummary}</div>
                           </button>
                         )}
-                        {(canAdjustThinking || canAdjustTools) && (
-                          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4 }}>
-                            {canAdjustThinking && (
-                              <button
-                                onClick={() => { setMobileOverflowOpen(false); setModelDropdownOpen(false); setToolDropdownOpen(false); setMemoryDropdownOpen(false); setThinkingDropdownOpen(true); }}
-                                style={mobileCardButtonStyle}
-                              >
-                                <div style={{ fontSize: "10px", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Thinking</div>
-                                <div style={{ fontSize: 12, color: "var(--text)", marginTop: 2 }}>{mobileThinkingSummary}</div>
-                              </button>
-                            )}
-                            {canAdjustTools && (
-                              <button
-                                onClick={() => { setMobileOverflowOpen(false); setModelDropdownOpen(false); setThinkingDropdownOpen(false); setMemoryDropdownOpen(false); setToolDropdownOpen(true); }}
-                                style={mobileCardButtonStyle}
-                              >
-                                <div style={{ fontSize: "10px", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Tools</div>
-                                <div style={{ fontSize: 12, color: "var(--text)", marginTop: 2 }}>{mobileToolSummary}</div>
-                              </button>
-                            )}
-                          </div>
+                        {canAdjustTools && (
+                          <button
+                            onClick={() => { setMobileOverflowOpen(false); setModelDropdownOpen(false); setMemoryDropdownOpen(false); setToolDropdownOpen(true); }}
+                            style={mobileCardButtonStyle}
+                          >
+                            <div style={{ fontSize: "10px", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Tools</div>
+                            <div style={{ fontSize: 12, color: "var(--text)", marginTop: 2 }}>{mobileToolSummary}</div>
+                          </button>
                         )}
                         {canAdjustMemory && (
                           <button
-                            onClick={() => { setMobileOverflowOpen(false); setModelDropdownOpen(false); setThinkingDropdownOpen(false); setToolDropdownOpen(false); setMemoryDropdownOpen(true); }}
+                            onClick={() => { setMobileOverflowOpen(false); setModelDropdownOpen(false); setToolDropdownOpen(false); setMemoryDropdownOpen(true); }}
                             style={mobileCardButtonStyle}
                           >
                             <div style={{ fontSize: "10px", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Memory</div>
                             <div style={{ fontSize: 12, color: activeMemoryTools.length > 0 ? "var(--accent)" : "var(--text)", marginTop: 2 }}>{displayMemoryLabel}</div>
-                          </button>
-                        )}
-                        {onPlanModeChange !== undefined && (
-                          <button
-                            onClick={() => { setMobileOverflowOpen(false); onPlanModeChange(!planMode); }}
-                            style={{
-                              ...mobileCardButtonStyle,
-                              border: planMode ? "1px solid rgba(59,130,246,0.24)" : "none",
-                              background: planMode ? "rgba(59,130,246,0.06)" : "none",
-                            }}
-                          >
-                            <div style={{ fontSize: "10px", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Mode</div>
-                            <div style={{ fontSize: 12, color: planMode ? "#3b82f6" : "var(--text)", marginTop: 2 }}>{planMode ? "Plan（只读规划）" : "Code（可执行）"}</div>
                           </button>
                         )}
                       </div>
@@ -1792,45 +1816,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   )}
                 </div>
 
-                <button
-                  onClick={onSoundToggle}
-                  title={soundEnabled ? "关闭完成提示音" : "开启完成提示音"}
-                  style={{
-                    display: "flex", alignItems: "center", justifyContent: "center",
-                    width: 28, height: 28, padding: 0,
-                    background: "none",
-                    border: "none",
-                    borderRadius: 8,
-                    color: soundEnabled ? "var(--text-muted)" : "var(--text-dim)",
-                    cursor: "pointer",
-                    opacity: soundEnabled ? 1 : 0.55,
-                    transition: "background 0.12s, color 0.12s, opacity 0.12s",
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.background = "var(--bg-hover)";
-                    e.currentTarget.style.color = "var(--text)";
-                    e.currentTarget.style.opacity = "1";
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = "none";
-                    e.currentTarget.style.color = soundEnabled ? "var(--text-muted)" : "var(--text-dim)";
-                    e.currentTarget.style.opacity = soundEnabled ? "1" : "0.55";
-                  }}
-                >
-                  {soundEnabled ? (
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                      <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                      <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-                    </svg>
-                  ) : (
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                      <line x1="23" y1="9" x2="17" y2="15" />
-                      <line x1="17" y1="9" x2="23" y2="15" />
-                    </svg>
-                  )}
-                </button>
+
               </>
             )}
           </div>
@@ -1840,207 +1826,6 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
 
           {/* RIGHT: thinking + tools preset + sound (idle) | Stop + sound (streaming) */}
           <div className="chat-input-toolbar-right" style={{ flex: isMobile ? "0 0 auto" : "0 0 auto", width: isMobile ? "auto" : undefined, display: "flex", alignItems: "center", gap: isMobile ? 4 : 2, marginLeft: isMobile ? 0 : "auto", marginTop: 0 }}>
-            {/* Three dots — hidden on mobile (moved up to first row) */}
-            {showMobileSecondaryMenu && !isMobile && (
-              <div ref={mobileOverflowRef} style={{ position: "relative" }}>
-                <button
-                  onClick={() => {
-                    setSlashDropdownOpen(false);
-                    setMemoryDropdownOpen(false);
-                    setModelDropdownOpen(false);
-                    setToolDropdownOpen(false);
-                    setThinkingDropdownOpen(false);
-                    setMobileOverflowOpen((v) => !v);
-                  }}
-                  title="更多设置"
-                  style={{
-                    display: "flex", alignItems: "center", justifyContent: "center",
-                    width: 28, height: 28, padding: 0,
-                    background: mobileOverflowOpen ? "var(--bg-hover)" : "none",
-                    border: "none",
-                    borderRadius: 8,
-                    color: mobileOverflowIconColor,
-                    cursor: "pointer",
-                    transition: "background 0.12s, color 0.12s",
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.background = "var(--bg-hover)";
-                    e.currentTarget.style.color = "var(--text)";
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = mobileOverflowOpen ? "var(--bg-hover)" : "none";
-                    e.currentTarget.style.color = mobileOverflowOpen ? "var(--text)" : "var(--text-muted)";
-                  }}
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                    <circle cx="5" cy="12" r="1.5" />
-                    <circle cx="12" cy="12" r="1.5" />
-                    <circle cx="19" cy="12" r="1.5" />
-                  </svg>
-                </button>
-                {mobileOverflowOpen && (
-                  <div
-                    style={{
-                      ...mobileSheetStyle,
-                      zIndex: 510,
-                      padding: "6px",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 4,
-                    }}
-                  >
-                    <div style={{ padding: "4px 6px 2px", fontSize: 10, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.07em" }}>More</div>
-                    <div style={{ fontSize: 11, color: "var(--text-dim)", padding: "0 6px 4px" }}>模型、推理、工具等设置已收进这里。</div>
-                    <div style={{ display: "grid", gap: 4 }}>
-                      {canSelectModel && (
-                        <button
-                          onClick={() => { setMobileOverflowOpen(false); setThinkingDropdownOpen(false); setToolDropdownOpen(false); setMemoryDropdownOpen(false); setModelDropdownOpen(true); }}
-                          style={mobileCardButtonStyle}
-                        >
-                          <div style={{ fontSize: "10px", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Model</div>
-                          <div style={{ fontSize: 12, color: "var(--text)", marginTop: 2, wordBreak: "break-word", lineHeight: 1.35 }}>{mobileModelSummary}</div>
-                        </button>
-                      )}
-                      {(canAdjustThinking || canAdjustTools) && (
-                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4 }}>
-                          {canAdjustThinking && (
-                            <button
-                              onClick={() => { setMobileOverflowOpen(false); setModelDropdownOpen(false); setToolDropdownOpen(false); setMemoryDropdownOpen(false); setThinkingDropdownOpen(true); }}
-                              style={mobileCardButtonStyle}
-                            >
-                              <div style={{ fontSize: "10px", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Thinking</div>
-                              <div style={{ fontSize: 12, color: "var(--text)", marginTop: 2 }}>{mobileThinkingSummary}</div>
-                            </button>
-                          )}
-                          {canAdjustTools && (
-                            <button
-                              onClick={() => { setMobileOverflowOpen(false); setModelDropdownOpen(false); setThinkingDropdownOpen(false); setMemoryDropdownOpen(false); setToolDropdownOpen(true); }}
-                              style={mobileCardButtonStyle}
-                            >
-                              <div style={{ fontSize: "10px", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Tools</div>
-                              <div style={{ fontSize: 12, color: "var(--text)", marginTop: 2 }}>{mobileToolSummary}</div>
-                            </button>
-                          )}
-                        </div>
-                      )}
-                      {canAdjustMemory && (
-                        <button
-                          onClick={() => { setMobileOverflowOpen(false); setModelDropdownOpen(false); setThinkingDropdownOpen(false); setToolDropdownOpen(false); setMemoryDropdownOpen(true); }}
-                          style={mobileCardButtonStyle}
-                        >
-                          <div style={{ fontSize: "10px", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Memory</div>
-                          <div style={{ fontSize: 12, color: activeMemoryTools.length > 0 ? "var(--accent)" : "var(--text)", marginTop: 2 }}>{displayMemoryLabel}</div>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {((!showMobileSecondaryMenu && !isStreaming) || (isMobile && thinkingDropdownOpen)) && onThinkingLevelChange && (
-              <div ref={thinkingDropdownRef} style={{ position: "relative" }}>
-                {!showMobileSecondaryMenu && !isStreaming && (
-                  <button
-                    onClick={() => {
-                      if (isStreaming) return;
-                      setSlashDropdownOpen(false);
-                      setMemoryDropdownOpen(false);
-                      setModelDropdownOpen(false);
-                      setToolDropdownOpen(false);
-                      setMobileOverflowOpen(false);
-                      setThinkingDropdownOpen((v) => !v);
-                    }}
-                    disabled={isStreaming}
-                    title="切换推理强度"
-                    style={{
-                      display: "flex", alignItems: "center", gap: isMobile ? 3 : 5,
-                      padding: mobileCompactButtonPadding,
-                      height: mobileCompactButtonSize,
-                      background: thinkingDropdownOpen ? "var(--bg-hover)" : "none",
-                      border: "none",
-                      borderRadius: isMobile ? 8 : 9,
-                      color: "var(--text-muted)",
-                      cursor: isStreaming ? "not-allowed" : "pointer",
-                      fontSize: isMobile ? 11 : 12,
-                      opacity: isStreaming ? 0.5 : 1,
-                      transition: "background 0.12s, color 0.12s",
-                    }}
-                    onMouseEnter={(e) => {
-                      if (isStreaming) return;
-                      e.currentTarget.style.background = "var(--bg-hover)";
-                      e.currentTarget.style.color = "var(--text)";
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.background = thinkingDropdownOpen ? "var(--bg-hover)" : "none";
-                      e.currentTarget.style.color = "var(--text-muted)";
-                    }}
-                  >
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M9.5 2A5.5 5.5 0 0 0 4 7.5c0 1.7.78 3.21 2 4.21V14a1 1 0 0 0 1 1h5a1 1 0 0 0 1-1v-2.29c1.22-1 2-2.51 2-4.21A5.5 5.5 0 0 0 9.5 2z" />
-                      <line x1="7" y1="18" x2="12" y2="18" />
-                      <line x1="8" y1="21" x2="11" y2="21" />
-                    </svg>
-                    <span style={mobileSecondaryLabelStyle}>{(() => {
-                      const lvl = thinkingLevel ?? "auto";
-                      if (lvl === "auto" || !thinkingLevelMap) return lvl;
-                      const mapped = thinkingLevelMap[lvl];
-                      return mapped != null ? mapped : lvl;
-                    })()}</span>
-                  </button>
-                )}
-                {thinkingDropdownOpen && (
-                  <div style={{
-                    ...(isMobile ? mobileSheetStyle : {
-                      position: "absolute" as const, bottom: "calc(100% + 6px)", right: 0,
-                      zIndex: 100, background: "var(--bg)", border: "1px solid var(--border)",
-                      borderRadius: 8, boxShadow: "0 -4px 16px rgba(0,0,0,0.10)",
-                      minWidth: mobileCompactMenuMinWidth,
-                    }),
-                    overflow: "hidden",
-                  }}>
-                    {THINKING_LEVELS.filter((lvl) => {
-                      if (!availableThinkingLevels) return true;
-                      if (lvl === "auto") return true;
-                      return availableThinkingLevels.includes(lvl);
-                    }).map((lvl) => {
-                      const isActive = (thinkingLevel ?? "auto") === lvl;
-                      const desc = THINKING_LEVEL_DESC[lvl];
-                      const mappedVal = (lvl !== "auto" && thinkingLevelMap) ? thinkingLevelMap[lvl] : undefined;
-                      const displayLabel = (mappedVal != null && mappedVal !== lvl) ? mappedVal : lvl;
-                      const showOriginal = mappedVal != null && mappedVal !== lvl;
-                      return (
-                        <button
-                          key={lvl}
-                          onClick={() => { setThinkingDropdownOpen(false); if (!isActive) onThinkingLevelChange(lvl); }}
-                          style={{
-                            display: "flex", alignItems: "center", gap: 8,
-                            width: "100%", padding: "7px 12px",
-                            background: isActive ? "var(--bg-selected)" : "none",
-                            border: "none",
-                            color: isActive ? "var(--text)" : "var(--text-muted)",
-                            cursor: "pointer", fontSize: isMobile ? 11 : 12, textAlign: "left",
-                            fontWeight: isActive ? 600 : 400,
-                            whiteSpace: "nowrap",
-                          }}
-                          onMouseEnter={(e) => { if (!isActive) e.currentTarget.style.background = "var(--bg-hover)"; }}
-                          onMouseLeave={(e) => { if (!isActive) e.currentTarget.style.background = "none"; }}
-                        >
-                          {isActive
-                            ? <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><polyline points="1.5 5 4 7.5 8.5 2.5" /></svg>
-                            : <span style={{ width: 10, flexShrink: 0 }} />}
-                          <span style={{ flex: 1 }}>
-                            {displayLabel}
-                            {showOriginal && <span style={{ fontSize: 10, color: "var(--text-dim)", fontFamily: "var(--font-mono)", marginLeft: 5 }}>({lvl})</span>}
-                          </span>
-                          <span style={{ fontSize: 11, color: "var(--text-dim)", marginLeft: 8 }}>{desc}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
             {((!showMobileSecondaryMenu && !isStreaming) || (isMobile && toolDropdownOpen)) && canAdjustTools && (
               <div ref={toolDropdownRef} style={{ position: "relative" }}>
                 {!showMobileSecondaryMenu && !isStreaming && (
@@ -2050,7 +1835,6 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                       setSlashDropdownOpen(false);
                       setMemoryDropdownOpen(false);
                       setModelDropdownOpen(false);
-                      setThinkingDropdownOpen(false);
                       setMobileOverflowOpen(false);
                       setToolDropdownOpen((v) => !v);
                     }}
@@ -2137,6 +1921,9 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
               </div>
             )}
 
+            {/* Model seat — desktop: right bar (dsh-style, next to send) */}
+            {canSelectModel && !isMobile && renderModelSeat()}
+
             {isStreaming && (
               <button
                 onClick={onAbort}
@@ -2164,88 +1951,9 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
               </button>
             )}
 
-            {/* Plan Mode Toggle */}
-            {!showMobileSecondaryMenu && onPlanModeChange !== undefined && (
-              <button
-                onClick={() => {
-                  if (isStreaming) return;
-                  onPlanModeChange(!planMode);
-                }}
-                disabled={isStreaming}
-                title={planMode ? "切换到 Code 模式（可执行代码）" : "切换到 Plan 模式（只读规划）"}
-                style={{
-                  display: "flex", alignItems: "center", gap: 6,
-                  padding: mobileCompactButtonPadding,
-                  height: mobileCompactButtonSize,
-                  background: planMode ? "rgba(59,130,246,0.08)" : "none",
-                  border: planMode ? "1px solid rgba(59,130,246,0.24)" : "none",
-                  borderRadius: isMobile ? 8 : 9,
-                  color: planMode ? "#3b82f6" : "var(--text-muted)",
-                  cursor: isStreaming ? "not-allowed" : "pointer",
-                  fontSize: isMobile ? 11 : 12,
-                  opacity: isStreaming ? 0.5 : 1,
-                  transition: "background 0.12s, color 0.12s, border-color 0.12s",
-                }}
-                onMouseEnter={(e) => {
-                  if (isStreaming) return;
-                  e.currentTarget.style.background = planMode ? "rgba(59,130,246,0.14)" : "var(--bg-hover)";
-                  e.currentTarget.style.color = planMode ? "#3b82f6" : "var(--text)";
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background = planMode ? "rgba(59,130,246,0.08)" : "none";
-                  e.currentTarget.style.color = planMode ? "#3b82f6" : "var(--text-muted)";
-                }}
-              >
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M9 11l3 3L22 4" />
-                  <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
-                </svg>
-                <span style={mobileSecondaryLabelStyle}>{planMode ? "Plan" : "Code"}</span>
-              </button>
-            )}
 
-            {/* Sound toggle — hidden on mobile (moved up to first row) */}
-            {!isMobile && onSoundToggle !== undefined && (
-              <button
-                onClick={onSoundToggle}
-                title={soundEnabled ? "关闭完成提示音" : "开启完成提示音"}
-                style={{
-                  display: "flex", alignItems: "center", justifyContent: "center",
-                  width: isMobile ? 28 : 32, height: isMobile ? 28 : 32, padding: 0,
-                  background: "none",
-                  border: "none",
-                  borderRadius: isMobile ? 8 : 9,
-                  color: soundEnabled ? "var(--text-muted)" : "var(--text-dim)",
-                  cursor: "pointer",
-                  opacity: soundEnabled ? 1 : 0.55,
-                  transition: "background 0.12s, color 0.12s, opacity 0.12s",
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.background = "var(--bg-hover)";
-                  e.currentTarget.style.color = "var(--text)";
-                  e.currentTarget.style.opacity = "1";
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background = "none";
-                  e.currentTarget.style.color = soundEnabled ? "var(--text-muted)" : "var(--text-dim)";
-                  e.currentTarget.style.opacity = soundEnabled ? "1" : "0.55";
-                }}
-              >
-                {soundEnabled ? (
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                    <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-                  </svg>
-                ) : (
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                    <line x1="23" y1="9" x2="17" y2="15" />
-                    <line x1="17" y1="9" x2="23" y2="15" />
-                  </svg>
-                )}
-              </button>
-            )}
+
+
           </div>
 
         </div>

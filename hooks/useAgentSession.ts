@@ -2,7 +2,6 @@
 
 import { useState, useCallback, useRef, useEffect, useReducer } from "react";
 import type { AgentMessage, SessionInfo, SessionTreeNode, CompactionShadowMeta } from "@/lib/types";
-import type { PlanModeSnapshot } from "@/lib/plan-mode";
 import {
   agentPhaseFromRuntimeState,
   type AgentPhase,
@@ -134,8 +133,6 @@ function generateLocalId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 11)}-${Math.random().toString(36).slice(2, 11)}`;
 }
 
-const PLAN_MODE_TOOL_NAMES = ["read", "bash", "grep", "find", "ls"];
-
 function buildUserContentConfirmKey(text: string, imageCount: number): string | null {
   if (!text.trim() && imageCount === 0) return null;
   return `text:${text}|images:${imageCount}`;
@@ -207,7 +204,6 @@ function reuseMatchingMessages(current: AgentMessage[], incoming: AgentMessage[]
 export interface UseAgentSessionOptions {
   session: SessionInfo | null;
   newSessionCwd: string | null;
-  planMode?: boolean;
   onAgentEnd?: () => void;
   onSessionCreated?: (session: SessionInfo) => void;
   onSessionForked?: (newSessionId: string) => void;
@@ -217,7 +213,6 @@ export interface UseAgentSessionOptions {
   setNewSessionModel?: (model: { provider: string; modelId: string } | null) => void;
   setToolPreset?: (preset: ToolPreset) => void;
   setMemoryTools?: (tools: MemoryToolName[]) => void;
-  onPlanModeState?: (snapshot: PlanModeSnapshot) => void;
 }
 
 export type ThinkingLevelOption = "auto" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
@@ -252,8 +247,8 @@ export interface AttachedDocument {
 
 export function useAgentSession(opts: UseAgentSessionOptions) {
   const {
-    session, newSessionCwd, planMode = false, onAgentEnd, onSessionCreated, onSessionForked,
-    modelsRefreshKey, onBranchDataChange, onPlanModeState,
+    session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked,
+    modelsRefreshKey, onBranchDataChange,
   } = opts;
 
   const isNew = session === null && newSessionCwd !== null;
@@ -346,8 +341,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const displayModel = isNew ? newSessionModel : currentModel;
 
   const getPromptToolNames = useCallback(() => (
-    planMode ? PLAN_MODE_TOOL_NAMES : mergePresetAndMemoryTools(toolPreset, memoryTools)
-  ), [memoryTools, planMode, toolPreset]);
+    mergePresetAndMemoryTools(toolPreset, memoryTools)
+  ), [memoryTools, toolPreset]);
 
   const buildDocumentAppendix = useCallback((documents?: AttachedDocument[]) => {
     if (!documents?.length) return "";
@@ -507,7 +502,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null;
             systemPrompt?: string;
             thinkingLevel?: string;
-            planMode?: PlanModeSnapshot;
           };
         };
         totalMessages?: number;
@@ -612,7 +606,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (!d.agentState?.state?.thinkingLevel && d.context.thinkingLevel && d.context.thinkingLevel !== "off") {
         setThinkingLevel(d.context.thinkingLevel as ThinkingLevelOption);
       }
-      if (d.agentState?.state?.planMode) onPlanModeState?.(d.agentState.state.planMode);
       return d.agentState ?? null;
     } catch (e) {
       // Session switches, superseded polls, and timeouts are recoverable. A later
@@ -626,7 +619,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       if (showLoading) setLoading(false);
     }
-  }, [onPlanModeState, backgroundPreloadAll]);
+  }, [backgroundPreloadAll]);
 
   const loadMoreLockRef = useRef(false);
   const loadMoreMessages = useCallback(async () => {
@@ -805,7 +798,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           systemPrompt?: string;
           isCompacting?: boolean;
           thinkingLevel?: string;
-          planMode?: PlanModeSnapshot;
         };
       };
       if (sessionIdRef.current !== sid) return;
@@ -837,11 +829,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (d.state?.systemPrompt !== undefined) setSystemPrompt(d.state.systemPrompt ?? null);
       if (d.state?.isCompacting !== undefined) setIsCompacting(d.state.isCompacting);
       if (d.state?.thinkingLevel !== undefined) setThinkingLevel((d.state.thinkingLevel as ThinkingLevelOption) ?? "auto");
-      if (d.state?.planMode !== undefined) onPlanModeState?.(d.state.planMode);
     } catch {
       // Keep local state; a later focus/interval/event reconnect will retry.
     }
-  }, [connectEvents, loadSession, onPlanModeState]);
+  }, [connectEvents, loadSession]);
 
   useEffect(() => {
     reconcileAgentStateRef.current = reconcileAgentState;
@@ -1135,7 +1126,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             type: "prompt",
             message: fullMessage,
             toolNames,
-            planMode,
             deferPrompt: true,
             ...(piImages?.length ? { images: piImages } : {}),
             ...(selectedModel ? { provider: selectedModel.provider, modelId: selectedModel.modelId } : {}),
@@ -1169,7 +1159,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           type: "prompt",
           message: fullMessage,
           toolNames,
-          planMode,
           ...(piImages?.length ? { images: piImages } : {}),
         });
         onSessionCreated?.({
@@ -1202,7 +1191,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           type: "prompt",
           message: fullMessage,
           toolNames,
-          planMode,
           leafId: currentLeafId,
           ...(currentModel ? { provider: currentModel.provider, modelId: currentModel.modelId } : {}),
           ...(thinkingLevel !== "auto" ? { thinkingLevel } : {}),
@@ -1247,7 +1235,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setAgentPhase(null);
       dispatch({ type: "end" });
     }
-  }, [isNew, newSessionCwd, newSessionModel, getPromptToolNames, thinkingLevel, session, data?.info?.cwd, agentRunning, connectEvents, onSessionCreated, buildDocumentAppendix, planMode, modelList, currentModel, prepareAgentSession]);
+  }, [isNew, newSessionCwd, newSessionModel, getPromptToolNames, thinkingLevel, session, data?.info?.cwd, agentRunning, connectEvents, onSessionCreated, buildDocumentAppendix, modelList, currentModel, prepareAgentSession]);
 
   const handleAbort = useCallback(async () => {
     const sid = sessionIdRef.current;
@@ -1623,7 +1611,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           if (agentState.state.contextUsage !== undefined) setContextUsage(agentState.state.contextUsage ?? null);
           if (agentState.state.systemPrompt !== undefined) setSystemPrompt(agentState.state.systemPrompt ?? null);
           if (agentState.state.thinkingLevel !== undefined) setThinkingLevel((agentState.state.thinkingLevel as ThinkingLevelOption) ?? "auto");
-          if (agentState.state.planMode !== undefined) onPlanModeState?.(agentState.state.planMode);
         }
         // Cold wrapper: the includeState route only reports contextUsage/thinking
         // when the in-process rpc session is alive. Refresh via the agent route
@@ -1647,7 +1634,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       streamErrorUnregisterRef.current?.();
       streamErrorUnregisterRef.current = null;
     };
-  }, [connectEvents, loadSession, loadTools, onBranchDataChange, onPlanModeState, session]);
+  }, [connectEvents, loadSession, loadTools, onBranchDataChange, session]);
 
   // Keep the per-session stream alive while hidden. Foreground, focus, and
   // network restoration still reconcile runtime state as an additional safety net.

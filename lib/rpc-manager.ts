@@ -4,7 +4,6 @@ import type { AgentSessionLike, ModelLike, ModelRegistryLike, ToolInfo } from ".
 import { readAnnoVibeSettings } from "./annovibe-settings";
 import { registerAnnoVibePlotKernelExtension } from "./plot-kernel-extension";
 import { registerAnnoVibeMemoryExtension } from "./memory-extension";
-import { registerAnnoVibePlanModeExtension } from "./plan-mode-extension";
 import { registerAnnoVibeGoalModeExtension } from "./goal-mode-extension";
 import {
   isVisualizationHarness,
@@ -30,8 +29,6 @@ import { getPiSubagentsStatus } from "./subagents";
 import { PRESET_FULL, SUBAGENT_TOOL_NAME } from "./tool-presets";
 import { getSessionMeta, setSessionMeta, updateSessionMeta } from "./session-meta-store";
 import { injectImChannelPrompt } from "./im/system-prompt";
-import { clearExplicitPlanMode, setExplicitPlanMode } from "./plan-mode-state";
-import { getLatestPlanModeSnapshot } from "./plan-mode";
 import { parseWorkbenchKernelState, buildKernelStateSummary } from "./workbench-kernel-state";
 import { planEventReplay } from "./sse-replay";
 import { installStreamReadErrorRetryCompat } from "./agent-retry-compat";
@@ -357,9 +354,6 @@ export class AgentSessionWrapper {
           if (typeof command.thinkingLevel === "string") {
             this.applyThinkingLevel(command.thinkingLevel);
           }
-          if (typeof command.planMode === "boolean") {
-            this.setPlanModeState(command.planMode);
-          }
           if (Array.isArray(command.toolNames)) {
             const toolNames = this.filterAvailableToolNames(command.toolNames);
             this.inner.setActiveToolsByName(toolNames);
@@ -423,7 +417,6 @@ export class AgentSessionWrapper {
           lastEventType: runtimeStatus.lastEventType,
           errorMessage: runtimeStatus.errorMessage,
           goal: sessionMeta?.goal ?? null,
-          planMode: getLatestPlanModeSnapshot(this.inner.sessionManager.getEntries() as never),
           contextUsage: contextUsage
             ? { percent: contextUsage.percent, contextWindow: contextUsage.contextWindow, tokens: contextUsage.tokens }
             : null,
@@ -568,9 +561,6 @@ export class AgentSessionWrapper {
 
       case "set_tools": {
         if (this.isBusy()) throw new SessionBusyError(this.sessionId);
-        if (typeof command.planMode === "boolean") {
-          this.setPlanModeState(command.planMode, true);
-        }
         const toolNames = this.filterAvailableToolNames(command.toolNames);
         this.inner.setActiveToolsByName(toolNames);
         this.applyRuntimePrompts();
@@ -621,7 +611,6 @@ export class AgentSessionWrapper {
     if (!this._alive) return;
     this._alive = false;
     if (this.idleTimer) clearTimeout(this.idleTimer);
-    clearExplicitPlanMode(this.sessionId);
     this.unsubscribe?.();
     this.onDestroyCallback?.();
     notifyRunningChange();
@@ -649,17 +638,6 @@ export class AgentSessionWrapper {
 
   private preparePromptContext(message: string): void {
     this.applyRuntimePrompts(message);
-  }
-
-  private setPlanModeState(enabled: boolean, persist = false): void {
-    setExplicitPlanMode(this.sessionId, enabled);
-    if (persist) {
-      this.inner.sessionManager.appendCustomEntry("plan-mode", {
-        enabled,
-        todos: [],
-        executing: false,
-      });
-    }
   }
 
   private finishPromptRun(promptRunId: number): void {
@@ -1111,7 +1089,7 @@ export async function startRpcSession(
       settingsManager,
       resourceLoaderOptions: {
         additionalSkillPaths: plotPackageRoot ? [join(plotPackageRoot, "skills")] : [],
-        extensionFactories: [registerAnnoVibePlotKernelExtension, registerAnnoVibeMemoryExtension, registerAnnoVibePlanModeExtension, registerAnnoVibeGoalModeExtension],
+        extensionFactories: [registerAnnoVibePlotKernelExtension, registerAnnoVibeMemoryExtension, registerAnnoVibeGoalModeExtension],
       },
     });
     const metaToolNames = !toolNames && sessionId ? getSessionMeta(sessionId)?.lastToolNames : undefined;
