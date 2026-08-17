@@ -9,7 +9,7 @@ export async function GET() {
 
 export async function PUT(req: Request) {
   try {
-    const body = await req.json() as { settings?: { generativeUI?: unknown; plotIdleTimeoutMs?: unknown; saveFormat?: unknown; saveDpi?: unknown; saveWidth?: unknown; saveHeight?: unknown } };
+    const body = await req.json() as { settings?: { generativeUI?: unknown; plotIdleTimeoutMs?: unknown; saveFormat?: unknown; saveDpi?: unknown; saveWidth?: unknown; saveHeight?: unknown; forkEnabled?: unknown; forkSuggestTokens?: unknown; forkAutoTokens?: unknown; forkMinMessages?: unknown } };
     const settings = body.settings;
     if (!settings || typeof settings !== "object") {
       return NextResponse.json({ error: "Invalid settings data" }, { status: 400 });
@@ -21,6 +21,10 @@ export async function PUT(req: Request) {
       ...(typeof settings.saveDpi === "number" ? { saveDpi: settings.saveDpi } : {}),
       ...(typeof settings.saveWidth === "number" ? { saveWidth: settings.saveWidth } : {}),
       ...(typeof settings.saveHeight === "number" ? { saveHeight: settings.saveHeight } : {}),
+      ...(typeof settings.forkEnabled === "boolean" ? { forkEnabled: settings.forkEnabled } : {}),
+      ...(typeof settings.forkSuggestTokens === "number" ? { forkSuggestTokens: settings.forkSuggestTokens } : {}),
+      ...(typeof settings.forkAutoTokens === "number" ? { forkAutoTokens: settings.forkAutoTokens } : {}),
+      ...(typeof settings.forkMinMessages === "number" ? { forkMinMessages: settings.forkMinMessages } : {}),
     });
     return NextResponse.json({ success: true, settings: next });
   } catch (error) {

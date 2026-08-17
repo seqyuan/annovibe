@@ -9,6 +9,14 @@ export interface AnnoVibeSettings {
   saveDpi: number;
   saveWidth: number;
   saveHeight: number;
+  /** Periodic-fork guard: suggest/auto-fork when context grows too large. */
+  forkEnabled: boolean;
+  /** Banner threshold (input tokens) — show a fork suggestion banner. */
+  forkSuggestTokens: number;
+  /** Hard threshold (input tokens) — auto-fork once when crossed (session idle). */
+  forkAutoTokens: number;
+  /** Minimum displayed messages before the fork guard engages. */
+  forkMinMessages: number;
 }
 
 export const DEFAULT_PLOT_IDLE_TIMEOUT_MS = 48 * 60 * 60 * 1000;
@@ -20,6 +28,10 @@ const DEFAULT_SETTINGS: AnnoVibeSettings = {
   saveDpi: 300,
   saveWidth: 800,
   saveHeight: 600,
+  forkEnabled: true,
+  forkSuggestTokens: 180_000,
+  forkAutoTokens: 400_000,
+  forkMinMessages: 20,
 };
 
 function getSettingsPath(): string {
@@ -48,6 +60,18 @@ function normalizeSettings(raw: unknown): AnnoVibeSettings {
       ? data.saveWidth : DEFAULT_SETTINGS.saveWidth,
     saveHeight: typeof data.saveHeight === "number" && Number.isFinite(data.saveHeight) && data.saveHeight >= 100 && data.saveHeight <= 8000
       ? data.saveHeight : DEFAULT_SETTINGS.saveHeight,
+    forkEnabled: typeof data.forkEnabled === "boolean"
+      ? data.forkEnabled
+      : DEFAULT_SETTINGS.forkEnabled,
+    forkSuggestTokens: typeof data.forkSuggestTokens === "number" && Number.isFinite(data.forkSuggestTokens) && data.forkSuggestTokens >= 10_000
+      ? Math.min(Math.round(data.forkSuggestTokens), 900_000)
+      : DEFAULT_SETTINGS.forkSuggestTokens,
+    forkAutoTokens: typeof data.forkAutoTokens === "number" && Number.isFinite(data.forkAutoTokens) && data.forkAutoTokens >= 20_000
+      ? Math.min(Math.round(data.forkAutoTokens), 2_000_000)
+      : DEFAULT_SETTINGS.forkAutoTokens,
+    forkMinMessages: typeof data.forkMinMessages === "number" && Number.isFinite(data.forkMinMessages) && data.forkMinMessages >= 5
+      ? Math.min(Math.round(data.forkMinMessages), 500)
+      : DEFAULT_SETTINGS.forkMinMessages,
   };
 }
 

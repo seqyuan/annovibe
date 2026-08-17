@@ -38,6 +38,12 @@ interface Props {
   onContextUsageChange?: (usage: { percent: number | null; contextWindow: number; tokens: number | null } | null) => void;
   onToolPresetActive?: (isWorkbench: boolean) => void;
   generativeUI?: boolean;
+  forkSettings?: {
+    enabled: boolean;
+    suggestTokens: number;
+    autoTokens: number;
+    minMessages: number;
+  };
   activeFilePath?: string | null;
   onOpenFileAtLine?: (filePath: string, fileName: string, line?: number) => void;
 }
@@ -196,7 +202,7 @@ function VersionBadge({ status }: { status: VersionStatus | null }) {
   );
 }
 
-export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked, modelsRefreshKey, chatInputRef, onBranchDataChange, onSessionStatsChange, onContextUsageChange, onToolPresetActive, generativeUI, activeFilePath, onOpenFileAtLine }: Props) {
+export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked, modelsRefreshKey, chatInputRef, onBranchDataChange, onSessionStatsChange, onContextUsageChange, onToolPresetActive, generativeUI, forkSettings, activeFilePath, onOpenFileAtLine }: Props) {
   // Streaming status tracking
   const [runStartedAt, setRunStartedAt] = useState<number | null>(null);
 
@@ -231,19 +237,117 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     data, loading, error, messages, entryIds, streamState,
     agentRunning, modelNames, modelList, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, memoryTools, thinkingLevel,
     retryInfo, contextUsage, forkingEntryId,
-    isCompacting, compactError, displayModel: displayModelValue, sessionStats,
+    isCompacting, compactError, compactInfo, displayModel: displayModelValue, sessionStats,
     agentPhase, agentError,
     isNew,
     loadMoreMessages, hasMoreMessages, totalMessages, loadedMessagesCount,
+    loadShadowedMessages,
     messagesEndRef, scrollContainerRef,
     lastUserMsgRef,
     handleSend, handleAbort, handleFork, handleNavigate, handleModelChange,
     handleCompact, handleSteer, handleFollowUp, handleAbortCompaction,
     handleToolPresetChange, handleMemoryToolsChange, handleThinkingLevelChange, handleAgentEventRef,
+    forkToNewSession,
   } = useAgentSession({
     session, newSessionCwd, planMode, onAgentEnd, onSessionCreated, onSessionForked,
     modelsRefreshKey, onBranchDataChange, onPlanModeState: handlePlanModeState,
   });
+
+  // Map compaction entry id → folded-away message count, so the render loop can
+  // attach an "expand" affordance to compaction summary messages.
+  const compactionShadowCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const c of data?.context.compactions ?? []) {
+      map.set(c.entryId, c.shadowedCount);
+    }
+    return map;
+  }, [data?.context.compactions]);
+
+  // ── Periodic-fork guard ────────────────────────────────────────────────
+  // Long sessions with unbounded history make every model call pay a slow
+  // prefill (measured: 400KB history ≈ 7s to first token). When context grows
+  // past the thresholds, suggest / auto-fork a fresh child session carrying a
+  // summary handoff, so prefill stays fast.
+  const [forkBannerDismissed, setForkBannerDismissed] = useState(false);
+  const [forkingFresh, setForkingFresh] = useState(false);
+  const [forkError, setForkError] = useState<string | null>(null);
+  const autoForkTriggeredRef = useRef(false);
+
+  const forkConfig = forkSettings ?? { enabled: true, suggestTokens: 180_000, autoTokens: 400_000, minMessages: 20 };
+
+  useEffect(() => {
+    setForkBannerDismissed(false);
+    setForkError(null);
+    autoForkTriggeredRef.current = false;
+  }, [session?.id]);
+
+  const buildHandoff = useCallback((): string => {
+    const cwd = data?.info?.cwd ?? session?.cwd ?? newSessionCwd ?? null;
+    const visible = messages.filter((m) => m.role === "user" || m.role === "assistant");
+    const userMsgs = visible.filter((m) => m.role === "user");
+    const assistantMsgs = visible.filter((m) => m.role === "assistant");
+    const firstUser = userMsgs[0];
+    const lastUser = userMsgs[userMsgs.length - 1];
+    const lastAssistant = assistantMsgs[assistantMsgs.length - 1];
+    const truncate = (text: string, max: number) => {
+      const t = text.replace(/\s+/g, " ").trim();
+      return t.length > max ? `${t.slice(0, max)}…` : t;
+    };
+    const parts = [
+      "以下是从父会话 fork 出的新会话。工作仍在原项目目录中进行，但本会话只携带精简摘要，完整历史不再重发（避免模型 prefill 变慢）。",
+      cwd ? `工作目录: ${cwd}` : "",
+      firstUser ? `最初目标: ${truncate(messageTextForHistory(firstUser), 500)}` : "",
+      lastUser ? `最近一次请求: ${truncate(messageTextForHistory(lastUser), 500)}` : "",
+      lastAssistant ? `最近回复要点: ${truncate(messageTextForHistory(lastAssistant), 900)}` : "",
+      `父会话共 ${totalMessages || visible.length} 条消息。若需要更早的细节，请说明是哪个任务，我会让你查看父会话文件或重新提供。`,
+    ];
+    return parts.filter(Boolean).join("\n\n");
+  }, [data?.info?.cwd, session?.cwd, newSessionCwd, messages, totalMessages]);
+
+  const runForkFresh = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    if (agentRunning || forkingFresh) return { ok: false, error: "Session is busy" };
+    setForkingFresh(true);
+    setForkError(null);
+    try {
+      const res = await forkToNewSession(buildHandoff());
+      if (!res.ok) setForkError(res.error ?? "Fork failed");
+      return res;
+    } finally {
+      setForkingFresh(false);
+    }
+  }, [agentRunning, forkingFresh, forkToNewSession, buildHandoff]);
+
+  const contextTokens = contextUsage?.tokens ?? null;
+  const forkVisibleCount = messages.filter((m) => m.role === "user" || m.role === "assistant").length;
+  const showForkSuggestBanner = !isNew && !agentRunning && forkConfig.enabled
+    && contextTokens != null && contextTokens >= forkConfig.suggestTokens
+    && forkVisibleCount >= forkConfig.minMessages
+    && !forkBannerDismissed;
+  const contextPercent = contextUsage?.percent != null ? Math.round(contextUsage.percent) : null;
+
+  // Auto-fork once per session when context crosses the hard threshold while idle.
+  useEffect(() => {
+    if (!forkConfig.enabled || isNew || agentRunning) return;
+    const tokens = contextUsage?.tokens;
+    if (tokens == null || tokens < forkConfig.autoTokens) return;
+    if (forkVisibleCount < forkConfig.minMessages) return;
+    if (autoForkTriggeredRef.current) return;
+    const sid = session?.id;
+    if (!sid) return;
+    try {
+      if (localStorage.getItem(`annovibe.autoFork.dismiss.${sid}`)) return;
+    } catch { /* storage unavailable */ }
+    autoForkTriggeredRef.current = true;
+    void (async () => {
+      const res = await forkToNewSession(buildHandoff());
+      if (res.ok) {
+        try { localStorage.setItem(`annovibe.autoFork.dismiss.${sid}`, String(Date.now())); } catch { /* ignore */ }
+      } else {
+        autoForkTriggeredRef.current = false;
+        setForkError(res.error ?? "Auto-fork failed");
+      }
+    })();
+  }, [forkConfig.enabled, forkConfig.autoTokens, forkConfig.minMessages, isNew, agentRunning, contextUsage?.tokens, forkVisibleCount, session?.id, forkToNewSession, buildHandoff]);
 
   const { soundEnabled, onSoundToggle, playDoneSound } = useAudio();
   const playDoneSoundRef = useRef(playDoneSound);
@@ -458,6 +562,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       onAbortCompaction={handleAbortCompaction}
       isCompacting={isCompacting}
       compactError={compactError}
+      compactInfo={compactInfo}
       toolPreset={toolPreset}
       sessionKind={currentSessionKind}
       onToolPresetChange={session || isNew ? handleToolPresetChange : undefined}
@@ -787,6 +892,8 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
                     toolResults={toolResultsMap}
                     modelNames={modelNames}
                     entryId={entryIds[idx]}
+                    compactionShadowCount={compactionShadowCounts.get(entryIds[idx] ?? "")}
+                    onLoadShadowed={loadShadowedMessages}
                     onFork={agentRunning || isNew || (idx === 0 && msg.role === "user") ? undefined : handleFork}
                     forking={forkingEntryId === entryIds[idx]}
                     onNavigate={agentRunning ? undefined : handleNavigate}
@@ -939,6 +1046,65 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       </div>
 
       <div className="relative">
+        {(showForkSuggestBanner || forkError) && (
+          <div style={{
+            margin: "0 12px 8px",
+            borderRadius: 9,
+            border: "1px solid var(--border)",
+            background: "var(--bg-panel)",
+            padding: "9px 12px",
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            flexWrap: "wrap",
+          }}>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+              <circle cx="12" cy="12" r="10" />
+              <path d="M12 8v4" /><path d="M12 16h.01" />
+            </svg>
+            {forkError ? (
+              <span style={{ flex: 1, fontSize: 12.5, color: "#f87171", lineHeight: 1.5 }}>{forkError}</span>
+            ) : (
+              <>
+                <span style={{ flex: 1, fontSize: 12.5, color: "var(--text)", lineHeight: 1.5 }}>
+                  上下文已使用 {contextTokens?.toLocaleString() ?? "?"} tokens{contextPercent != null ? `（${contextPercent}%）` : ""}。
+                  建议 fork 新会话，避免每次提问都等待模型 prefill 变慢。
+                </span>
+                <button
+                  onClick={() => void runForkFresh()}
+                  disabled={forkingFresh}
+                  style={{
+                    background: "var(--accent)",
+                    color: "#fff",
+                    border: "none",
+                    borderRadius: 6,
+                    padding: "5px 12px",
+                    fontSize: 12.5,
+                    fontWeight: 500,
+                    cursor: forkingFresh ? "wait" : "pointer",
+                    opacity: forkingFresh ? 0.6 : 1,
+                  }}
+                >
+                  {forkingFresh ? "Forking…" : "Fork 新会话"}
+                </button>
+                <button
+                  onClick={() => setForkBannerDismissed(true)}
+                  style={{
+                    background: "transparent",
+                    color: "var(--text-dim)",
+                    border: "1px solid var(--border)",
+                    borderRadius: 6,
+                    padding: "5px 10px",
+                    fontSize: 12,
+                    cursor: "pointer",
+                  }}
+                >
+                  稍后
+                </button>
+              </>
+            )}
+          </div>
+        )}
         {chatInputElement}
       </div>
       </>

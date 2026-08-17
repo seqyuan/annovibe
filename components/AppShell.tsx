@@ -30,6 +30,10 @@ import type { ChatInputHandle } from "./ChatInput";
 interface AppSettings {
   generativeUI: boolean;
   plotIdleTimeoutMs: number;
+  forkEnabled: boolean;
+  forkSuggestTokens: number;
+  forkAutoTokens: number;
+  forkMinMessages: number;
 }
 
 interface VersionStatus {
@@ -197,7 +201,7 @@ export function AppShell() {
   const [modelsRefreshKey, setModelsRefreshKey] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("projects");
-  const [settings, setSettings] = useState<AppSettings>({ generativeUI: true, plotIdleTimeoutMs: DEFAULT_PLOT_IDLE_TIMEOUT_MS });
+  const [settings, setSettings] = useState<AppSettings>({ generativeUI: true, plotIdleTimeoutMs: DEFAULT_PLOT_IDLE_TIMEOUT_MS, forkEnabled: true, forkSuggestTokens: 180_000, forkAutoTokens: 400_000, forkMinMessages: 20 });
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
   // Resizable panels
@@ -292,6 +296,10 @@ export function AppShell() {
         setSettings((cur) => ({
           generativeUI: typeof data?.settings?.generativeUI === "boolean" ? data.settings.generativeUI : cur.generativeUI,
           plotIdleTimeoutMs: typeof data?.settings?.plotIdleTimeoutMs === "number" ? data.settings.plotIdleTimeoutMs : cur.plotIdleTimeoutMs,
+          forkEnabled: typeof data?.settings?.forkEnabled === "boolean" ? data.settings.forkEnabled : cur.forkEnabled,
+          forkSuggestTokens: typeof data?.settings?.forkSuggestTokens === "number" ? data.settings.forkSuggestTokens : cur.forkSuggestTokens,
+          forkAutoTokens: typeof data?.settings?.forkAutoTokens === "number" ? data.settings.forkAutoTokens : cur.forkAutoTokens,
+          forkMinMessages: typeof data?.settings?.forkMinMessages === "number" ? data.settings.forkMinMessages : cur.forkMinMessages,
         }));
       })
       .catch(() => {});
@@ -1338,6 +1346,12 @@ export function AppShell() {
               onContextUsageChange={handleContextUsageChange}
               onToolPresetActive={setToolPresetIsWorkbench}
               generativeUI={settings.generativeUI}
+              forkSettings={{
+                enabled: settings.forkEnabled,
+                suggestTokens: settings.forkSuggestTokens,
+                autoTokens: settings.forkAutoTokens,
+                minMessages: settings.forkMinMessages,
+              }}
               activeFilePath={activeFileTab?.filePath ?? null}
               onOpenFileAtLine={handleOpenFileAtLine}
             />

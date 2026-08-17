@@ -229,6 +229,24 @@ export interface SessionContext {
   entryIds: string[]; // parallel to messages — the session entry id for each message
   thinkingLevel: string;
   model: { provider: string; modelId: string } | null;
+  /** Compaction summaries present in the rendered context, with folded-away counts. */
+  compactions?: CompactionShadowMeta[];
+}
+
+/** Metadata for one compaction summary rendered in the context. */
+export interface CompactionShadowMeta {
+  /** The compaction entry id (== the entryIds value of the rendered summary message). */
+  entryId: string;
+  /** Number of message entries folded away before firstKeptEntryId. */
+  shadowedCount: number;
+}
+
+/** One compaction's folded-away history, returned lazily by /api/sessions/[id]/shadowed. */
+export interface ShadowedMessageGroup {
+  compactionEntryId: string;
+  firstKeptEntryId: string;
+  messages: AgentMessage[];
+  entryIds: string[];
 }
 
 // RPC types

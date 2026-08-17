@@ -62,6 +62,10 @@ interface Props {
   onRunCode?: (code: string, language: string) => void;
   onOpenFileAtLine?: (filePath: string, fileName: string, line?: number) => void;
   onAcceptDiff?: (code: string, filePath: string | null) => void;
+  /** Number of messages folded away by a compaction, when this message is a compaction summary. */
+  compactionShadowCount?: number;
+  /** Lazily fetch the folded-away history for a compaction summary entry. */
+  onLoadShadowed?: (compactionEntryId: string) => Promise<AgentMessage[]>;
 }
 
 const EMPTY_ASSISTANT_BLOCKS: AssistantContentBlock[] = [];
@@ -111,6 +115,8 @@ export function MessageView({
   onRunCode,
   onOpenFileAtLine,
   onAcceptDiff,
+  compactionShadowCount,
+  onLoadShadowed,
 }: Props) {
   if (message.role === "user") {
     return (
@@ -123,6 +129,8 @@ export function MessageView({
         prevAssistantEntryId={prevAssistantEntryId}
         onEditContent={onEditContent}
         onOpenImage={onOpenImage}
+        compactionShadowCount={compactionShadowCount}
+        onLoadShadowed={onLoadShadowed}
       />
     );
   }
@@ -160,6 +168,19 @@ export function MessageView({
   return null;
 }
 
+function plainMessageText(msg: AgentMessage): string {
+  const content = (msg as { content?: unknown }).content;
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .filter((block): block is { type: "text"; text: string } =>
+        !!block && typeof block === "object" && (block as { type?: unknown }).type === "text" && typeof (block as { text?: unknown }).text === "string")
+      .map((block) => block.text)
+      .join("\n");
+  }
+  return "";
+}
+
 function UserMessageView({
   message,
   entryId,
@@ -169,6 +190,8 @@ function UserMessageView({
   prevAssistantEntryId,
   onEditContent,
   onOpenImage,
+  compactionShadowCount,
+  onLoadShadowed,
 }: {
   message: UserMessage;
   entryId?: string;
@@ -178,8 +201,24 @@ function UserMessageView({
   prevAssistantEntryId?: string;
   onEditContent?: (content: string) => void;
   onOpenImage?: (src: string, title?: string, gallery?: Array<{ src: string; title?: string }>) => void;
+  compactionShadowCount?: number;
+  onLoadShadowed?: (compactionEntryId: string) => Promise<AgentMessage[]>;
 }) {
   const [hovered, setHovered] = useState(false);
+  const [shadowedMessages, setShadowedMessages] = useState<AgentMessage[] | null>(null);
+  const [loadingShadowed, setLoadingShadowed] = useState(false);
+
+  const handleExpandShadowed = () => {
+    if (loadingShadowed || shadowedMessages !== null) return;
+    setLoadingShadowed(true);
+    const load = entryId && onLoadShadowed
+      ? onLoadShadowed(entryId)
+      : Promise.resolve([] as AgentMessage[]);
+    load
+      .then((msgs) => setShadowedMessages(msgs))
+      .catch(() => setShadowedMessages([]))
+      .finally(() => setLoadingShadowed(false));
+  };
 
   const content = typeof message.content === "string"
     ? message.content
@@ -248,6 +287,64 @@ function UserMessageView({
         )}
         {content}
       </UserMessageBubble>
+
+      {compactionShadowCount != null && compactionShadowCount > 0 && (
+        <div style={{ marginTop: 4, textAlign: "left" }}>
+          {shadowedMessages === null ? (
+            <button
+              onClick={handleExpandShadowed}
+              disabled={loadingShadowed}
+              style={{
+                padding: "5px 12px",
+                fontSize: 12,
+                color: "var(--accent)",
+                background: "var(--bg-panel)",
+                border: "1px solid var(--border)",
+                borderRadius: 6,
+                cursor: loadingShadowed ? "wait" : "pointer",
+              }}
+            >
+              {loadingShadowed ? "Loading…" : `Show ${compactionShadowCount} compacted message${compactionShadowCount === 1 ? "" : "s"}`}
+            </button>
+          ) : (
+            <div style={{ border: "1px solid var(--border)", borderRadius: 7, background: "var(--bg-panel)", padding: "8px 10px", maxHeight: 360, overflowY: "auto" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                <span style={{ fontSize: 11, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                  Compacted history
+                </span>
+                <button
+                  onClick={() => setShadowedMessages(null)}
+                  style={{
+                    padding: "2px 8px",
+                    fontSize: 11,
+                    color: "var(--text-dim)",
+                    background: "transparent",
+                    border: "1px solid var(--border)",
+                    borderRadius: 5,
+                    cursor: "pointer",
+                  }}
+                >
+                  Hide
+                </button>
+              </div>
+              {shadowedMessages.length === 0 && (
+                <div style={{ fontSize: 12, color: "var(--text-muted)" }}>No earlier messages to show.</div>
+              )}
+              {shadowedMessages.map((shadowed, i) => {
+                const text = plainMessageText(shadowed);
+                if (!text.trim()) return null;
+                const label = shadowed.role === "user" ? "User" : shadowed.role === "assistant" ? "Assistant" : "Tool";
+                return (
+                  <div key={i} style={{ marginBottom: 8, paddingBottom: 8, borderBottom: i === shadowedMessages.length - 1 ? "none" : "1px solid var(--border)" }}>
+                    <div style={{ fontSize: 10, color: "var(--text-dim)", marginBottom: 2 }}>{label}</div>
+                    <MarkdownRenderer content={text} style={{ fontSize: 12.5 }} />
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       <MessageFooter justify="flex-end" style={{ marginTop: 3 }}>
         <MessageHoverReveal visible={hovered}>

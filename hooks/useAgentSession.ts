@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useCallback, useRef, useEffect, useReducer } from "react";
-import type { AgentMessage, SessionInfo, SessionTreeNode } from "@/lib/types";
+import type { AgentMessage, SessionInfo, SessionTreeNode, CompactionShadowMeta } from "@/lib/types";
 import type { PlanModeSnapshot } from "@/lib/plan-mode";
 import {
   agentPhaseFromRuntimeState,
@@ -51,6 +51,7 @@ export interface SessionData {
     entryIds: string[];
     thinkingLevel: string;
     model: { provider: string; modelId: string } | null;
+    compactions?: CompactionShadowMeta[];
   };
 }
 
@@ -110,6 +111,8 @@ const PENDING_MAX_AGE_MS = 120_000;
 const EVENT_STREAM_CONNECT_TIMEOUT_MS = 10_000;
 const AGENT_STATE_RECONCILE_MS = 15_000;
 const SESSION_LOAD_TIMEOUT_MS = 30_000;
+/** How long a live text stream may stay silent before we reload from the file. */
+const STREAM_STALL_THRESHOLD_MS = 25_000;
 
 function sessionLoadAbortReason(message: string, name: "AbortError" | "TimeoutError"): DOMException {
   return new DOMException(message, name);
@@ -282,6 +285,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [pendingModel, setPendingModel] = useState<{ provider: string; modelId: string } | null>(null);
   const [isCompacting, setIsCompacting] = useState(false);
   const [compactError, setCompactError] = useState<string | null>(null);
+  const [compactInfo, setCompactInfo] = useState<string | null>(null);
   const [agentPhase, setAgentPhase] = useState<AgentPhase>(null);
   const [agentError, setAgentError] = useState<string | null>(null);
 
@@ -318,11 +322,21 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const lastForcedIdleSyncAtRef = useRef(0);
   const completionSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sessionLoadRef = useRef<{ sid: string; controller: AbortController } | null>(null);
+  // Timestamp of the last stream-progress event (message/tool/agent transitions).
+  // Heartbeats are excluded so a live-but-silent stream can be detected.
+  const lastStreamActivityAtRef = useRef(0);
+  // Mirrors streamState.isStreaming so the interval watchdog can read it without
+  // re-subscribing to every reducer change.
+  const streamIsStreamingRef = useRef(false);
 
   // Keep activeLeafIdRef in sync so callbacks always read the latest leafId
   useEffect(() => {
     activeLeafIdRef.current = activeLeafId;
   }, [activeLeafId]);
+
+  useEffect(() => {
+    streamIsStreamingRef.current = streamState.isStreaming;
+  }, [streamState.isStreaming]);
 
   const setNewSessionModel = opts.setNewSessionModel ?? setNewSessionModelState;
   const setToolPresetState = opts.setToolPreset ?? setToolPreset;
@@ -648,6 +662,22 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, [loadedMessagesCount]);
 
+  const loadShadowedMessages = useCallback(async (compactionEntryId: string): Promise<AgentMessage[]> => {
+    const sid = sessionIdRef.current;
+    if (!sid) return [];
+    const leafId = activeLeafIdRef.current;
+    const query = leafId ? `?leafId=${encodeURIComponent(leafId)}` : "";
+    try {
+      const res = await fetch(`/api/sessions/${encodeURIComponent(sid)}/shadowed${query}`);
+      if (!res.ok) return [];
+      const d = await res.json() as { groups?: Array<{ compactionEntryId: string; messages: AgentMessage[] }> };
+      const group = d.groups?.find((g) => g.compactionEntryId === compactionEntryId);
+      return group?.messages ?? [];
+    } catch {
+      return [];
+    }
+  }, []);
+
   const loadContext = useCallback(async (sid: string, leafId: string | null) => {
     try {
       const url = leafId
@@ -824,6 +854,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const handleAgentEvent = useCallback((event: AgentEvent) => {
     const sid = sessionIdRef.current;
     if (sid) applyAgentEvent(sid, event);
+    if (event.type !== "heartbeat") lastStreamActivityAtRef.current = Date.now();
 
     switch (event.type) {
       case "prompt_admitted":
@@ -874,11 +905,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       case "message_start":
       case "message_update": {
-        // Ignore streaming events arriving after this run already finished
-        // (e.g. SSE data buffered while the tab was frozen).
-        if (!agentRunningRef.current) break;
         const msg = event.message as Partial<AgentMessage> | undefined;
         if (msg?.role === "user") break;
+        // A message_update arriving while the client believes the agent is idle
+        // means the running flag desynced (e.g. a stale reconcile response). The
+        // live event is authoritative — re-mark running instead of dropping the
+        // stream tail (the "half reply" bug).
+        if (!agentRunningRef.current) {
+          agentRunningRef.current = true;
+          setAgentRunning(true);
+          setAgentPhase({ kind: "waiting_model" });
+        }
         if (msg) {
           dispatch({ type: "update", message: normalizeToolCalls(msg as AgentMessage) });
         }
@@ -886,11 +923,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         break;
       }
       case "message_end": {
-        // Same late-event guard: after reconciliation finished this run,
-        // loadSession already loaded this message — appending again would duplicate.
-        if (!agentRunningRef.current) break;
         const completed = event.message as AgentMessage | undefined;
         const completedEntryId = typeof event.__entryId === "string" ? event.__entryId : null;
+        // Append idempotently regardless of the running flag: dropping this event
+        // loses the completed message (the "half reply" bug). Dedup via
+        // __entryId / messagesMatch already handles stale duplicates.
+        const wasRunning = agentRunningRef.current;
         if (completed && completed.role !== "user") {
           if (completed.role === "assistant" && completed.stopReason === "error" && completed.errorMessage?.trim()) {
             setAgentError(`Model response failed: ${completed.errorMessage.trim()}`);
@@ -918,8 +956,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             }
           }
         }
-        dispatch({ type: "reset" });
-        setAgentPhase({ kind: "waiting_model" });
+        // Only reset the live streaming bubble when the run is still active. A
+        // stale message_end after the run finished must not re-open a spinner.
+        if (wasRunning) {
+          dispatch({ type: "reset" });
+          setAgentPhase({ kind: "waiting_model" });
+        }
         break;
       }
       case "replay_gap":
@@ -1248,6 +1290,65 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, [onSessionForked]);
 
+  /**
+   * Fork-fresh: create a NEW child session (parentSession header links it in the
+   * sidebar tree) carrying a handoff summary as a context note, without copying
+   * the full history. The new session's context starts small, so model prefill
+   * stays fast. Switches the active tab to the new session.
+   */
+  const forkToNewSession = useCallback(async (handoffText: string): Promise<{ ok: boolean; error?: string }> => {
+    const sid = sessionIdRef.current;
+    const cwd = data?.info?.cwd ?? session?.cwd ?? newSessionCwd ?? null;
+    if (!sid || !cwd) return { ok: false, error: "No active session to fork" };
+    if (agentRunningRef.current) return { ok: false, error: "Agent is still running" };
+    try {
+      const toolNames = getPromptToolNames();
+      const res = await fetch("/api/agent/new", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          cwd,
+          type: "prompt",
+          parentSessionId: sid,
+          deferPrompt: true,
+          toolNames,
+          ...(currentModel ? { provider: currentModel.provider, modelId: currentModel.modelId } : {}),
+          ...(thinkingLevel !== "auto" ? { thinkingLevel } : {}),
+        }),
+      });
+      const result = await res.json().catch(() => ({})) as { sessionId?: string; error?: string };
+      if (!res.ok || result.error || !result.sessionId) {
+        return { ok: false, error: result.error ?? `HTTP ${res.status}` };
+      }
+      const realId = result.sessionId;
+      // Append the handoff as a context note (visible in chat, included in the
+      // LLM context on the next prompt, but does NOT trigger an agent turn).
+      try {
+        await sendAgentCommand(realId, {
+          type: "append_message",
+          message: handoffText,
+          customType: "fork_handoff",
+          display: true,
+        });
+      } catch {
+        // Best-effort — the note is not critical to the fork itself.
+      }
+      onSessionCreated?.({
+        id: realId,
+        path: "",
+        cwd,
+        created: new Date().toISOString(),
+        modified: new Date().toISOString(),
+        messageCount: 1,
+        firstMessage: handoffText.slice(0, 120),
+        parentSessionId: sid,
+      });
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
+  }, [data?.info?.cwd, session?.cwd, newSessionCwd, currentModel, thinkingLevel, getPromptToolNames, onSessionCreated]);
+
   const handleNavigate = useCallback(async (entryId: string) => {
     const sid = sessionIdRef.current;
     if (!sid) return;
@@ -1299,8 +1400,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (!sid || isCompacting) return;
     setIsCompacting(true);
     setCompactError(null);
+    setCompactInfo(null);
     try {
-      await sendAgentCommand(sid, { type: "compact" });
+      const result = await sendAgentCommand<{ tokensBefore?: number | null; tokensAfter?: number | null; reducedBy?: number | null }>(sid, { type: "compact" });
+      if (result?.reducedBy != null) {
+        setCompactInfo(`Compacted ~${result.tokensBefore ?? "?"} → ~${result.tokensAfter ?? "?"} tokens (−${result.reducedBy})`);
+      }
       await loadSession(sid, true);
     } catch (e) {
       setCompactError(e instanceof Error ? e.message : String(e));
@@ -1520,6 +1625,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           if (agentState.state.thinkingLevel !== undefined) setThinkingLevel((agentState.state.thinkingLevel as ThinkingLevelOption) ?? "auto");
           if (agentState.state.planMode !== undefined) onPlanModeState?.(agentState.state.planMode);
         }
+        // Cold wrapper: the includeState route only reports contextUsage/thinking
+        // when the in-process rpc session is alive. Refresh via the agent route
+        // (which lazily starts it) so context-usage-driven features work on mount.
+        if (agentState && !agentRunningRef.current
+            && (agentState.state as { contextUsage?: unknown } | undefined)?.contextUsage === undefined) {
+          void reconcileAgentStateRef.current?.(session.id, "mount_context_usage");
+        }
       })();
     }
     return () => {
@@ -1588,6 +1700,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (!sid) return;
       if (agentRunningRef.current) {
         void reconcileAgentState(sid, "interval");
+        // Stream-stall self-heal: if text is streaming but no progress event has
+        // arrived for a while, the SSE tail was likely dropped (the "half reply"
+        // bug). Reload from the session file, which is the durable authority.
+        if (
+          streamIsStreamingRef.current
+          && Date.now() - lastStreamActivityAtRef.current > STREAM_STALL_THRESHOLD_MS
+        ) {
+          lastStreamActivityAtRef.current = Date.now();
+          invalidateCachedSession(sid);
+          void loadSession(sid, false, false, true);
+        }
       } else if (Date.now() - lastForcedIdleSyncAtRef.current >= 30_000) {
         lastForcedIdleSyncAtRef.current = Date.now();
         invalidateCachedSession(sid);
@@ -1646,12 +1769,19 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     return () => clearTimeout(t);
   }, [compactError]);
 
+  // Compact success feedback auto-dismiss (longer — it carries useful numbers)
+  useEffect(() => {
+    if (!compactInfo) return;
+    const t = setTimeout(() => setCompactInfo(null), 6000);
+    return () => clearTimeout(t);
+  }, [compactInfo]);
+
   return {
     // State
     data, loading, error, activeLeafId, messages, entryIds, streamState,
     agentRunning, modelNames, modelList, modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, toolPreset, memoryTools, thinkingLevel,
     retryInfo, contextUsage, systemPrompt, forkingEntryId,
-    isCompacting, compactError, currentModel, displayModel, sessionStats,
+    isCompacting, compactError, compactInfo, currentModel, displayModel, sessionStats,
     agentPhase, agentError,
     isNew,
     // Refs
@@ -1662,7 +1792,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     handleCompact, handleSteer, handleFollowUp, handleAbortCompaction,
     handleToolPresetChange, handleMemoryToolsChange, handleThinkingLevelChange, loadTools, setActiveLeafId, setData, setMessages,
     dispatch, setAgentRunning, setForkingEntryId,
+    forkToNewSession,
     loadMoreMessages, hasMoreMessages, totalMessages, loadedMessagesCount,
+    loadShadowedMessages,
     // Subscriptions
     handleAgentEventRef,
   };

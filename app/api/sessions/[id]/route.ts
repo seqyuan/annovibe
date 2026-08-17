@@ -15,6 +15,7 @@ import { getRpcSession } from "@/lib/rpc-manager";
 import { getSessionMeta, removeSessionMeta } from "@/lib/session-meta-store";
 import { getLatestPlanModeSnapshot } from "@/lib/plan-mode";
 import { invalidateSessionListCache } from "@/lib/session-list-cache";
+import { invalidateProjection } from "@/lib/session-projection-cache";
 
 export const dynamic = "force-dynamic";
 
@@ -240,6 +241,7 @@ export async function DELETE(
     getRpcSession(id)?.destroy();
     unlinkSync(filePath);
     invalidateSessionPathCache(id);
+    invalidateProjection(filePath);
     await removeSessionMeta(id);
     invalidateCachedSessionContext(id);
     if (sessionCwd) invalidateSessionListCache(sessionCwd);

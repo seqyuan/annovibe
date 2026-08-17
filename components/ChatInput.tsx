@@ -41,6 +41,7 @@ interface Props {
   onAbortCompaction?: () => void;
   isCompacting?: boolean;
   compactError?: string | null;
+  compactInfo?: string | null;
   toolPreset?: ToolPreset;
   sessionKind?: "workbench" | "chat" | null;
   onToolPresetChange?: (preset: ToolPreset) => void;
@@ -325,7 +326,7 @@ function useIsMobile(breakpoint = 768): boolean {
 
 export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   onSend, onAbort, onSteer, onFollowUp, isStreaming, model, modelNames, modelList, onModelChange,
-  onCompact, onAbortCompaction, isCompacting, compactError, toolPreset, sessionKind, onToolPresetChange,
+  onCompact, onAbortCompaction, isCompacting, compactError, compactInfo, toolPreset, sessionKind, onToolPresetChange,
   memoryTools, onMemoryToolsChange,
   thinkingLevel, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
   retryInfo,
@@ -1236,6 +1237,20 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                       }}
                     >
                       {compactError}
+                    </div>
+                  )}
+                  {compactInfo && (
+                    <div
+                      style={{
+                        padding: "7px 10px",
+                        fontSize: 11,
+                        color: "#34d399",
+                        background: "rgba(52,211,153,0.06)",
+                        borderBottom: "1px solid var(--border)",
+                        lineHeight: 1.45,
+                      }}
+                    >
+                      {compactInfo}
                     </div>
                   )}
                   {nativeSlashItems.length > 0 && (

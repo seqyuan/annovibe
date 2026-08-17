@@ -1,8 +1,9 @@
 import { SessionManager, buildSessionContext as piBuildSessionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
-import type { SessionEntry, SessionInfo, SessionContext, SessionTreeNode, AssistantMessage } from "./types";
+import type { SessionEntry, SessionInfo, SessionContext, SessionTreeNode, AssistantMessage, CompactionShadowMeta } from "./types";
 import type { SessionEntry as PiSessionEntry } from "@earendil-works/pi-coding-agent";
 import { normalizeToolCalls } from "./normalize";
 import { loadAllSessionMeta, type SessionMeta } from "./session-meta-store";
+import { getCachedProjection, setCachedProjection, findProjectionPathById } from "./session-projection-cache";
 import { existsSync, readdirSync, statSync, openSync, readSync, closeSync } from "fs";
 import { resolve, join } from "path";
 
@@ -122,12 +123,41 @@ function listSessionsFast(dirs: string[]): SessionInfo[] {
   for (const filePath of files) {
     try {
       const stat = statSync(filePath);
-      const headText = readFileHead(filePath, SESSION_LIST_HEAD_BYTES);
-      const header = parseSessionListHeader(headText);
-      if (!header) continue;
+      const mtimeMs = stat.mtimeMs;
+      const cached = getCachedProjection(filePath, mtimeMs, stat.size);
 
-      const messageCount = countMessageMarkers(headText);
-      const firstMessage = extractFirstUserMessage(headText) || "(no messages)";
+      let header: ParsedSessionHeader | null;
+      let messageCount: number;
+      let firstMessage: string;
+      if (cached) {
+        header = {
+          id: cached.id,
+          cwd: cached.cwd,
+          timestamp: cached.created,
+          parentSession: cached.parentSession,
+          title: cached.title,
+        };
+        messageCount = cached.messageCount;
+        firstMessage = cached.firstMessage;
+      } else {
+        const headText = readFileHead(filePath, SESSION_LIST_HEAD_BYTES);
+        header = parseSessionListHeader(headText);
+        if (!header) continue;
+        messageCount = countMessageMarkers(headText);
+        firstMessage = extractFirstUserMessage(headText) || "(no messages)";
+        setCachedProjection(filePath, {
+          mtimeMs,
+          size: stat.size,
+          id: header.id,
+          cwd: header.cwd,
+          created: header.timestamp,
+          parentSession: header.parentSession,
+          title: header.title,
+          messageCount,
+          firstMessage,
+        });
+      }
+
       const sessionMeta = metaBySessionId[header.id] ?? null;
 
       pathCache.set(header.id, filePath);
@@ -210,6 +240,14 @@ function getPathCache(): Map<string, string> {
 export async function resolveSessionPath(sessionId: string): Promise<string | null> {
   const cached = getPathCache().get(sessionId);
   if (cached) return cached;
+
+  // Cold-start fast path: resolve from the persistent projection index (path →
+  // session id) without a full directory scan. Verify the file still exists.
+  const projectedPath = findProjectionPathById(sessionId);
+  if (projectedPath && existsSync(projectedPath)) {
+    getPathCache().set(sessionId, projectedPath);
+    return projectedPath;
+  }
 
   // Cache miss: scan all sessions to populate cache, then retry
   await listAllSessions();
@@ -303,6 +341,7 @@ export function buildSessionContext(entries: SessionEntry[], leafId?: string | n
   }
 
   const entryIds: string[] = [];
+  const compactions: CompactionShadowMeta[] = [];
   if (compactionId) {
     // The first message in piCtx.messages is the synthetic compaction summary — map to compaction entry id
     entryIds.push(compactionId);
@@ -317,6 +356,12 @@ export function buildSessionContext(entries: SessionEntry[], leafId?: string | n
     for (let i = compactionIdx + 1; i < path.length; i++) {
       if (path[i].type === "message") entryIds.push(path[i].id);
     }
+    // Count the messages folded away by this compaction (before firstKeptEntryId).
+    let shadowedCount = 0;
+    for (let i = 0; i < startIdx; i++) {
+      if (path[i].type === "message") shadowedCount++;
+    }
+    if (shadowedCount > 0) compactions.push({ entryId: compactionId, shadowedCount });
   } else {
     for (const e of path) {
       if (e.type === "message") entryIds.push(e.id);
@@ -342,8 +387,15 @@ export function buildSessionContext(entries: SessionEntry[], leafId?: string | n
     entryIds,
     thinkingLevel: piCtx.thinkingLevel,
     model: piCtx.model,
+    compactions: compactions.length > 0 ? compactions : undefined,
   };
 }
+
+/**
+ * Re-exported from a dependency-free module so the pure fold-away logic is
+ * unit-testable under `node --test`.
+ */
+export { buildShadowedGroups } from "./session-shadowed";
 
 export function getLeafId(entries: SessionEntry[]): string | null {
   if (entries.length === 0) return null;

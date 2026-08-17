@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { existsSync } from "fs";
+import { existsSync, mkdirSync, writeFileSync } from "fs";
+import { dirname } from "path";
 import { randomUUID } from "crypto";
 import { startRpcSession, isSessionBusyError } from "@/lib/rpc-manager";
 import { resolveSessionPath } from "@/lib/session-reader";
@@ -45,6 +46,17 @@ export async function POST(req: Request) {
       }
       const newManager = SessionManager.create(cwd, undefined);
       sessionFile = newManager.newSession({ parentSession: parentPath }) ?? "";
+      // pi defers persisting a fresh session until the first assistant reply.
+      // Write the header now so the child session is durable/browsable before
+      // then, and so startRpcSession's open() keeps the same session id instead
+      // of regenerating one for the not-yet-existing file.
+      if (sessionFile) {
+        const header = newManager.getHeader();
+        if (header) {
+          mkdirSync(dirname(sessionFile), { recursive: true });
+          writeFileSync(sessionFile, `${JSON.stringify(header)}\n`, "utf8");
+        }
+      }
     }
 
     const tempKey = `__new__${randomUUID()}`;

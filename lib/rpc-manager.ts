@@ -63,6 +63,33 @@ export function isSessionBusyError(error: unknown): error is SessionBusyError {
   return error instanceof SessionBusyError
     || (!!error && typeof error === "object" && (error as { code?: unknown }).code === "SESSION_BUSY");
 }
+
+/** Classified compaction failure surfaced to the client for a clean message. */
+export class CompactionError extends Error {
+  readonly code = "COMPACTION_ERROR";
+
+  constructor(readonly reason: "too-short" | "already-compacted" | "cancelled" | "failed", message: string) {
+    super(message);
+    this.name = "CompactionError";
+  }
+}
+
+/** Map pi's compaction failures to stable, user-friendly classifications. */
+export function classifyCompactionError(error: unknown): CompactionError {
+  const message = error instanceof Error ? error.message : String(error);
+  const lower = message.toLowerCase();
+  if (lower.includes("already compacted")) {
+    return new CompactionError("already-compacted", "This session has already been compacted");
+  }
+  if (lower.includes("too small") || lower.includes("nothing to compact") || lower.includes("too short")) {
+    return new CompactionError("too-short", "Conversation is too short to compact");
+  }
+  if (lower.includes("cancelled") || lower.includes("abort")) {
+    return new CompactionError("cancelled", "Compaction was cancelled");
+  }
+  return new CompactionError("failed", message || "Compaction failed");
+}
+
 type RuntimePhase = "idle" | "waiting_model" | "streaming" | "running_tools" | "compacting";
 const DEFAULT_ACTIVE_TOOL_NAMES = PRESET_FULL;
 
@@ -179,6 +206,15 @@ export class AgentSessionWrapper {
         // AgentSession persists message_end after notifying subscribers. Defer
         // forwarding one microtask so the generated session entry id exists.
         queueMicrotask(() => this.forwardEvent(this.withLatestEntryId(event)));
+        return;
+      }
+      if (event.type === "agent_end") {
+        // Defer agent_end one microtask as well, so a just-persisted message_end
+        // (deferred above, emitted earlier) is forwarded FIRST. This keeps the
+        // client event order (message_end → agent_end) so the streaming bubble
+        // resets and the completed message is appended before the file-backed
+        // reload in the agent_end handler.
+        queueMicrotask(() => this.forwardEvent(event));
         return;
       }
       this.forwardEvent(event);
@@ -476,10 +512,23 @@ export class AgentSessionWrapper {
         const cutPoint = findCutPoint(pathEntries as never, boundaryStart, pathEntries.length, settings.keepRecentTokens);
         const historyEnd = cutPoint.isSplitTurn ? cutPoint.turnStartIndex : cutPoint.firstKeptEntryIndex;
         if (historyEnd <= boundaryStart) {
-          throw new Error("Conversation too short to compact");
+          throw new CompactionError("too-short", "Conversation is too short to compact");
         }
-        const result = await this.trackBusy("compact", this.inner.compact(command.customInstructions as string | undefined));
-        return result;
+        let result: unknown;
+        try {
+          result = await this.trackBusy("compact", this.inner.compact(command.customInstructions as string | undefined));
+        } catch (error) {
+          throw classifyCompactionError(error);
+        }
+        // Surface token feedback so the client can report "compacted N → M tokens".
+        const compactResult = result as { tokensBefore?: number; estimatedTokensAfter?: number } | undefined;
+        return {
+          tokensBefore: typeof compactResult?.tokensBefore === "number" ? compactResult.tokensBefore : null,
+          tokensAfter: typeof compactResult?.estimatedTokensAfter === "number" ? compactResult.estimatedTokensAfter : null,
+          reducedBy: typeof compactResult?.tokensBefore === "number" && typeof compactResult?.estimatedTokensAfter === "number"
+            ? Math.max(0, compactResult.tokensBefore - compactResult.estimatedTokensAfter)
+            : null,
+        };
       }
 
       case "set_auto_compaction": {
@@ -532,6 +581,29 @@ export class AgentSessionWrapper {
 
       case "abort_compaction": {
         this.inner.abortCompaction();
+        return null;
+      }
+
+      case "append_message": {
+        // Append a context note (e.g. a fork handoff summary) as a custom message
+        // without triggering an LLM turn. It is visible in chat and included in
+        // the LLM context on the next prompt (see convertToLlm custom case).
+        if (this.isBusy()) throw new SessionBusyError(this.sessionId);
+        const text = command.message;
+        if (typeof text !== "string" || !text.trim()) return null;
+        if (!this.inner.sendCustomMessage) {
+          throw new Error("Session does not support append_message");
+        }
+        await this.inner.sendCustomMessage(
+          {
+            customType: typeof command.customType === "string" && command.customType
+              ? command.customType
+              : "context-note",
+            content: text,
+            display: typeof command.display === "boolean" ? command.display : true,
+          },
+          { triggerTurn: false },
+        );
         return null;
       }
 

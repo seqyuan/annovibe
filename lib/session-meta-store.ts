@@ -33,6 +33,10 @@ export interface SessionMeta {
 const LEGACY_META_PATH = join(getAgentDir(), "annovibe-session-meta.json");
 const META_DIR = join(getAgentDir(), "session-meta");
 
+// In-memory cache of the full meta scan, invalidated on every write/delete.
+// Eliminates the per-listing `readdirSync + readFileSync` scan of every meta file.
+let cachedAllMeta: Record<string, SessionMeta> | null = null;
+
 function metaPath(sessionId: string): string {
   return join(META_DIR, `${sessionId}.json`);
 }
@@ -48,6 +52,7 @@ function atomicWriteMeta(sessionId: string, meta: SessionMeta): void {
   const tmp = `${target}.${randomUUID().slice(0, 8)}.tmp`;
   writeFileSync(tmp, JSON.stringify(meta));
   renameSync(tmp, target);
+  cachedAllMeta = null;
 }
 
 // ---- one-time migration from old single-file to per-session files ----
@@ -83,7 +88,11 @@ migrateIfNeeded();
  * Only used by session-listing paths (listAllSessions, listSessionsByCwds).
  */
 export function loadAllSessionMeta(): Record<string, SessionMeta> {
-  if (!existsSync(META_DIR)) return {};
+  if (cachedAllMeta) return cachedAllMeta;
+  if (!existsSync(META_DIR)) {
+    cachedAllMeta = {};
+    return cachedAllMeta;
+  }
   const result: Record<string, SessionMeta> = {};
   try {
     const files = readdirSync(META_DIR);
@@ -101,6 +110,7 @@ export function loadAllSessionMeta(): Record<string, SessionMeta> {
   } catch {
     // dir unreadable
   }
+  cachedAllMeta = result;
   return result;
 }
 
@@ -134,6 +144,7 @@ export async function removeSessionMeta(sessionId: string): Promise<void> {
   if (!existsSync(mp)) return;
   try {
     unlinkSync(mp);
+    cachedAllMeta = null;
   } catch {
     // already gone
   }

@@ -1,4 +1,21 @@
 # Changelog
+## v0.8.126 — 2026-08-17
+
+- 修复流式回复中断（「吐一半」）问题
+  - 流停滞自愈：流式输出 25s 无进度时自动从会话文件追平，不再需要手动刷新
+  - message_update / message_end 不再被 running 守卫丢弃，流尾完整落定
+  - agent_end 延后一个 microtask，保证 message_end → agent_end 事件顺序
+- 压缩历史可展开查看原文
+  - 压缩摘要消息新增「Show N compacted messages」按钮，点击按需加载被折叠的原始消息（新增 /api/sessions/[id]/shadowed 接口）
+- 手动压缩改进
+  - 失败分类（会话过短 / 已压缩 / 已取消），错误信息友好化
+  - 成功显示「Compacted ~N → ~M tokens (−K)」token 反馈
+- 会话列表冷启动优化
+  - 持久化投影缓存（~/.pi/agent/session-projections/），未变化的会话跳过头部重读
+  - session meta 内存缓存，列表刷新不再全量扫描 meta 目录
+- 新会话 header 立即落盘：fork / 新建的子会话立即可浏览、会话 id 稳定
+- periodic-fork guard：大上下文会话出现 fork 建议 banner，超过阈值且空闲时自动 fork 新会话（阈值可在设置中调整）
+
 ## v0.8.125 — 2026-08-07
 
 - 修复部分 session 中 show-widget 显示为源代码而非渲染的问题
