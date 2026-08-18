@@ -223,7 +223,6 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
   // prefill (measured: 400KB history ≈ 7s to first token). When context grows
   // past the thresholds, suggest / auto-fork a fresh child session carrying a
   // summary handoff, so prefill stays fast.
-  const [forkBannerDismissed, setForkBannerDismissed] = useState(false);
   const [forkingFresh, setForkingFresh] = useState(false);
   const [forkError, setForkError] = useState<string | null>(null);
   const autoForkTriggeredRef = useRef(false);
@@ -231,7 +230,6 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
   const forkConfig = forkSettings ?? { enabled: true, suggestTokens: 180_000, autoTokens: 400_000, minMessages: 20 };
 
   useEffect(() => {
-    setForkBannerDismissed(false);
     setForkError(null);
     autoForkTriggeredRef.current = false;
   }, [session?.id]);
@@ -276,9 +274,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
   const forkVisibleCount = messages.filter((m) => m.role === "user" || m.role === "assistant").length;
   const showForkSuggestBanner = !isNew && !agentRunning && forkConfig.enabled
     && contextTokens != null && contextTokens >= forkConfig.suggestTokens
-    && forkVisibleCount >= forkConfig.minMessages
-    && !forkBannerDismissed;
-  const contextPercent = contextUsage?.percent != null ? Math.round(contextUsage.percent) : null;
+    && forkVisibleCount >= forkConfig.minMessages;
 
   // Auto-fork once per session when context crosses the hard threshold while idle.
   useEffect(() => {
@@ -695,6 +691,10 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
               for (let i = messages.length - 1; i >= 0; i--) {
                 if (messages[i].role === "user") { lastUserIdx = i; break; }
               }
+              let lastAssistantIdx = -1;
+              for (let i = messages.length - 1; i >= 0; i--) {
+                if (messages[i].role === "assistant") { lastAssistantIdx = i; break; }
+              }
               let refIdx = 0;
               return (
                 <>
@@ -765,6 +765,11 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
                     onRunCode={handleRunCode}
                     onOpenFileAtLine={onOpenFileAtLine}
                     onAcceptDiff={handleAcceptDiff}
+                    forkFresh={
+                      showForkSuggestBanner && idx === lastAssistantIdx
+                        ? { show: true, busy: forkingFresh, error: forkError, onFork: () => void runForkFresh() }
+                        : undefined
+                    }
                   />
                 );
                 if (!isVisible) return view;
@@ -900,65 +905,6 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       </div>
 
       <div className="relative">
-        {(showForkSuggestBanner || forkError) && (
-          <div style={{
-            margin: "0 12px 8px",
-            borderRadius: 9,
-            border: "1px solid var(--border)",
-            background: "var(--bg-panel)",
-            padding: "9px 12px",
-            display: "flex",
-            alignItems: "center",
-            gap: 10,
-            flexWrap: "wrap",
-          }}>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-              <circle cx="12" cy="12" r="10" />
-              <path d="M12 8v4" /><path d="M12 16h.01" />
-            </svg>
-            {forkError ? (
-              <span style={{ flex: 1, fontSize: 12.5, color: "#f87171", lineHeight: 1.5 }}>{forkError}</span>
-            ) : (
-              <>
-                <span style={{ flex: 1, fontSize: 12.5, color: "var(--text)", lineHeight: 1.5 }}>
-                  上下文已使用 {contextTokens?.toLocaleString() ?? "?"} tokens{contextPercent != null ? `（${contextPercent}%）` : ""}。
-                  建议 fork 新会话，避免每次提问都等待模型 prefill 变慢。
-                </span>
-                <button
-                  onClick={() => void runForkFresh()}
-                  disabled={forkingFresh}
-                  style={{
-                    background: "var(--accent)",
-                    color: "#fff",
-                    border: "none",
-                    borderRadius: 6,
-                    padding: "5px 12px",
-                    fontSize: 12.5,
-                    fontWeight: 500,
-                    cursor: forkingFresh ? "wait" : "pointer",
-                    opacity: forkingFresh ? 0.6 : 1,
-                  }}
-                >
-                  {forkingFresh ? "Forking…" : "Fork 新会话"}
-                </button>
-                <button
-                  onClick={() => setForkBannerDismissed(true)}
-                  style={{
-                    background: "transparent",
-                    color: "var(--text-dim)",
-                    border: "1px solid var(--border)",
-                    borderRadius: 6,
-                    padding: "5px 10px",
-                    fontSize: 12,
-                    cursor: "pointer",
-                  }}
-                >
-                  稍后
-                </button>
-              </>
-            )}
-          </div>
-        )}
         {chatInputElement}
       </div>
       </>

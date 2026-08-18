@@ -66,6 +66,15 @@ interface Props {
   compactionShadowCount?: number;
   /** Lazily fetch the folded-away history for a compaction summary entry. */
   onLoadShadowed?: (compactionEntryId: string) => Promise<AgentMessage[]>;
+  /** Inline fork-fresh suggestion (large context): rendered in the assistant footer. */
+  forkFresh?: ForkFreshSuggestion;
+}
+
+interface ForkFreshSuggestion {
+  show?: boolean;
+  busy?: boolean;
+  error?: string | null;
+  onFork?: () => void;
 }
 
 const EMPTY_ASSISTANT_BLOCKS: AssistantContentBlock[] = [];
@@ -117,6 +126,7 @@ export function MessageView({
   onAcceptDiff,
   compactionShadowCount,
   onLoadShadowed,
+  forkFresh,
 }: Props) {
   if (message.role === "user") {
     return (
@@ -153,6 +163,7 @@ export function MessageView({
         onRunCode={onRunCode}
         onOpenFileAtLine={onOpenFileAtLine}
         onAcceptDiff={onAcceptDiff}
+        forkFresh={forkFresh}
       />
     );
   }
@@ -413,6 +424,7 @@ function AssistantMessageView({
   onRunCode,
   onOpenFileAtLine,
   onAcceptDiff,
+  forkFresh,
 }: {
   message: AssistantMessage;
   isStreaming?: boolean;
@@ -429,6 +441,7 @@ function AssistantMessageView({
   onRunCode?: (code: string, language: string) => void;
   onOpenFileAtLine?: (filePath: string, fileName: string, line?: number) => void;
   onAcceptDiff?: (code: string, filePath: string | null) => void;
+  forkFresh?: ForkFreshSuggestion;
 }) {
   const time = showTimestamp ? formatTime(message.timestamp) : null;
   const blocks = message.content ?? EMPTY_ASSISTANT_BLOCKS;
@@ -588,6 +601,27 @@ function AssistantMessageView({
           <MessageHoverReveal visible={hovered}>
             <MessageCopyButton text={textContent} />
           </MessageHoverReveal>
+        )}
+
+        {forkFresh?.show && !isStreaming && (
+          <>
+            {forkFresh.error && (
+              <span style={{ fontSize: 11, color: "#f87171" }}>{forkFresh.error}</span>
+            )}
+            <MessageActionButton
+              onClick={forkFresh.onFork}
+              disabled={forkFresh.busy}
+              title="Fork 新会话 — 携带精简摘要，避免每次提问都等待模型 prefill 变慢"
+            >
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="6" y1="3" x2="6" y2="15" />
+                <circle cx="18" cy="6" r="3" />
+                <circle cx="6" cy="18" r="3" />
+                <path d="M18 9a9 9 0 0 1-9 9" />
+              </svg>
+              {forkFresh.busy ? "Forking…" : "Fork 新会话"}
+            </MessageActionButton>
+          </>
         )}
 
         {time && (

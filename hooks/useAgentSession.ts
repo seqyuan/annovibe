@@ -8,6 +8,11 @@ import {
   type AgentRuntimeState,
 } from "@/lib/agent-runtime-phase";
 import { normalizeToolCalls } from "@/lib/normalize";
+import {
+  applyCompletionOverlay,
+  completionOverlayKey,
+  type CompletionOverlayEntry,
+} from "@/lib/completion-overlay";
 import { AgentCommandError, sendAgentCommand } from "@/lib/agent-client";
 import { uploadChatImages, imageContentFromUpload } from "@/lib/image-upload-client";
 import { createSSEReader, type SSEReaderHandle } from "@/lib/sse-reader";
@@ -298,6 +303,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const pendingLocalMessagesRef = useRef<Map<string, PendingLocalMessage>>(new Map());
   const persistedUserConfirmCountsRef = useRef<Map<string, number>>(new Map());
   const liveCompletedEntryIdsRef = useRef<Map<string, Map<string, number>>>(new Map());
+  // Complete assistant messages delivered via SSE `message_end`, keyed by
+  // `completionOverlayKey`. Lets a file reload prefer the complete SSE version
+  // over a momentarily-partial file copy during the grace window.
+  const recentCompletedRef = useRef<Map<string, CompletionOverlayEntry>>(new Map());
   const activeLeafIdRef = useRef<string | null>(null);
   const entryIdsRef = useRef<string[]>([]);
   // Tracks session ids created by this component's handleSend — prevents
@@ -332,6 +341,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   useEffect(() => {
     streamIsStreamingRef.current = streamState.isStreaming;
   }, [streamState.isStreaming]);
+
+  // The completion overlay is scoped to one active session; drop stale entries
+  // when the session changes so it never grows unbounded across sessions.
+  useEffect(() => {
+    recentCompletedRef.current.clear();
+  }, [session?.id]);
 
   const setNewSessionModel = opts.setNewSessionModel ?? setNewSessionModelState;
   const setToolPresetState = opts.setToolPreset ?? setToolPreset;
@@ -548,6 +563,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         .map((p) => p.message);
       const finalMessages = pendingForDisplay.length > 0 ? [...fileMessages, ...pendingForDisplay] : fileMessages;
       const finalEntryIds = fileEntryIds;
+      // Completion overlay: prefer a just-SSE-delivered complete assistant
+      // message over a momentarily-partial file copy during the grace window.
+      const baselineMessages = applyCompletionOverlay(finalMessages, recentCompletedRef.current, Date.now());
 
       // A message_end event can render a persisted response before a concurrent
       // session read observes that entry. Never replace an already-visible live
@@ -570,13 +588,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // Guard against the 15s auto-refresh (limit=50) truncating a full
       // message list that was already loaded via includeState on mount, and
       // against a temporarily stale file baseline removing a live response.
-      const newCount = finalMessages.length;
+      const newCount = baselineMessages.length;
       if (!includeState && (fullMessageCountRef.current > newCount || missingLiveEntry)) {
         // We already have more messages — keep them, just update metadata.
         setTotalMessages(d.totalMessages ?? d.context.messages.length);
         setHasMoreMessages(d.hasMore ?? false);
       } else {
-        setMessages((current) => reuseMatchingMessages(current, finalMessages));
+        setMessages((current) => reuseMatchingMessages(current, baselineMessages));
         entryIdsRef.current = finalEntryIds;
         setEntryIds(finalEntryIds);
         if (includeState) {
@@ -587,7 +605,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setCachedSession(sid, {
           sessionId: sid,
           leafId: d.leafId,
-          messages: finalMessages,
+          messages: baselineMessages,
           entryIds: finalEntryIds,
           totalMessages: d.totalMessages ?? d.context.messages.length,
           hasMore: includeState ? false : (d.hasMore ?? false),
@@ -925,6 +943,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             setAgentError(`Model response failed: ${completed.errorMessage.trim()}`);
           }
           const normalized = normalizeToolCalls(completed);
+          const overlayKey = completionOverlayKey(normalized);
+          if (overlayKey) {
+            recentCompletedRef.current.set(overlayKey, { observedAt: Date.now(), message: normalized });
+          }
           const alreadyPresent = completedEntryId
             ? entryIdsRef.current.includes(completedEntryId)
             : false;

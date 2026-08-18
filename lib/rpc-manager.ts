@@ -44,6 +44,28 @@ export interface AgentEvent {
   [key: string]: unknown;
 }
 
+/**
+ * Stable fallback id for a just-completed message when the persisted session
+ * entry can't be matched (the file may still hold a partial copy). Derived from
+ * role + timestamp + content hash; used only for client-side dedup/tracking of
+ * a single delivery — the file reload later replaces it with the real entry id.
+ */
+function syntheticEntryId(message: { role?: unknown; timestamp?: unknown; content?: unknown }): string | null {
+  const role = typeof message.role === "string" ? message.role : null;
+  if (!role) return null;
+  const ts = typeof message.timestamp === "number" ? message.timestamp : 0;
+  let hash = 0;
+  try {
+    const s = JSON.stringify(message.content ?? "");
+    for (let i = 0; i < s.length; i++) {
+      hash = ((hash << 5) - hash + s.charCodeAt(i)) | 0;
+    }
+  } catch {
+    // Non-serializable content — hash over the empty string.
+  }
+  return `synth:${role}:${ts}:${(hash >>> 0).toString(36)}`;
+}
+
 type EventListener = (event: AgentEvent) => void;
 type BusyOperation = "prompt" | "steer" | "follow_up" | "compact";
 
@@ -233,7 +255,7 @@ export class AgentSessionWrapper {
   }
 
   private withLatestEntryId(event: AgentEvent): AgentEvent {
-    const message = event.message as { role?: unknown } | undefined;
+    const message = event.message as { role?: unknown; timestamp?: unknown; content?: unknown } | undefined;
     if (!message || (message.role !== "user" && message.role !== "assistant" && message.role !== "toolResult")) {
       return event;
     }
@@ -247,8 +269,14 @@ export class AgentSessionWrapper {
         }
       }
     } catch {
-      // Content/timestamp fallback remains available client-side.
+      // Fall through to the synthetic-id fallback below.
     }
+    // Fallback: the persisted entry may not be visible yet (or the file copy is
+    // still partial), which makes an exact match impossible. Synthesize a stable
+    // id from role+timestamp+content so the client can still dedup and track
+    // this completion without depending on the file id.
+    const synthId = syntheticEntryId(message);
+    if (synthId) return { ...event, __entryId: synthId };
     return event;
   }
 

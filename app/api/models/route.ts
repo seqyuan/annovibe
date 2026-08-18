@@ -2,6 +2,7 @@ import { readFileSync, existsSync } from "fs";
 import { join } from "path";
 import { AuthStorage, ModelRegistry, SettingsManager, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+import type { ThinkingLevelMap } from "@earendil-works/pi-ai";
 import { getModels, getProviders } from "@earendil-works/pi-ai/compat";
 
 export const dynamic = "force-dynamic";
@@ -39,6 +40,34 @@ function parseThinkingLevelMap(value: unknown): Record<string, string | null> | 
     if (typeof mapped === "string" || mapped === null) result[level] = mapped;
   }
   return Object.keys(result).length > 0 ? result : undefined;
+}
+
+/**
+ * Catalog backfill lookup for `thinkingLevelMap` / `reasoning`, keyed by
+ * "normalizedProvider:id".
+ *
+ * models.json `models[]` entries REPLACE a built-in catalog model wholesale
+ * rather than merging, so a redeclared model loses the catalog's
+ * `thinkingLevelMap` (and its `compat`), while the registry defaults an
+ * omitted `reasoning` to `false`. `modelOverrides` is the intended deep-merge
+ * mechanism; this lookup lets `/api/models` repair the metadata a `models[]`
+ * redeclaration drops, so the UI still offers the model's real thinking
+ * levels. Provider keys are normalized so "moonshot-ai" matches the
+ * unhyphenated "moonshotai" catalog id.
+ */
+function buildCatalogThinkingLevelLookup(): Map<string, { thinkingLevelMap?: ThinkingLevelMap; reasoning?: boolean }> {
+  const lookup = new Map<string, { thinkingLevelMap?: ThinkingLevelMap; reasoning?: boolean }>();
+  try {
+    for (const provider of getProviders()) {
+      for (const m of getModels(provider)) {
+        lookup.set(`${normalizeProvider(provider)}:${m.id}`, {
+          reasoning: m.reasoning,
+          ...(m.thinkingLevelMap ? { thinkingLevelMap: { ...m.thinkingLevelMap } } : {}),
+        });
+      }
+    }
+  } catch { /* catalog unavailable — no backfill */ }
+  return lookup;
 }
 
 export async function GET() {
@@ -98,11 +127,25 @@ export async function GET() {
       provider: m.provider,
       ...(Array.isArray(m.input) ? { input: [...m.input] } : {}),
     }));
+    const catalogLookup = buildCatalogThinkingLevelLookup();
+    const userModels = readUserConfiguredModels();
     for (const m of available) {
       const key = `${m.provider}:${m.id}`;
       nameMap.set(key, m.name);
-      thinkingLevels[key] = getSupportedThinkingLevels(m);
-      if (m.thinkingLevelMap) thinkingLevelMaps[key] = m.thinkingLevelMap;
+      const catalog = catalogLookup.get(`${normalizeProvider(m.provider)}:${m.id}`);
+      const userDeclared = userModels.get(`${m.provider}:${m.id}`);
+      // Repair metadata a `models[]` redeclaration drops (see helper doc),
+      // while respecting an explicit user-declared value.
+      const thinkingLevelMap = (m.thinkingLevelMap ?? catalog?.thinkingLevelMap) as typeof m.thinkingLevelMap;
+      let effective: typeof m = m;
+      if (thinkingLevelMap && thinkingLevelMap !== m.thinkingLevelMap) {
+        effective = { ...m, thinkingLevelMap };
+      }
+      if (effective.reasoning === false && userDeclared?.reasoning === undefined && catalog?.reasoning === true) {
+        effective = { ...effective, reasoning: true };
+      }
+      thinkingLevels[key] = getSupportedThinkingLevels(effective);
+      if (thinkingLevelMap) thinkingLevelMaps[key] = thinkingLevelMap;
     }
 
     const settings = SettingsManager.create(process.cwd(), agentDir);

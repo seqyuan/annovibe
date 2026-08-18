@@ -1,4 +1,12 @@
 # Changelog
+## v0.8.128 — 2026-08-18
+
+- 修复回复完成后「闪半截 / 回复不全需刷新」问题
+  - 完成消息覆盖层：SSE `message_end` 交付的完整回复在 5s 宽限期内不回退到半截文件版（`role:timestamp` 关联，不依赖文件 entryId）
+  - `__entryId` 反查失败时合成稳定 id 兑底，幂等去重不再全押在文件反查上
+- fork 建议从整条 banner 改为 AI 回复 footer 内的低调按钮（与 usage/copy 并列，仅最后一条回复显示），不再打扰
+- 修复 `models[]` 重声明导致的思考强度档位丢失：`/api/models` 对缺失的 `thinkingLevelMap`/`reasoning` 做 SDK 目录回填，DeepSeek 等模型恢复 off/high/max 档位
+
 ## v0.8.127 — 2026-08-17
 
 - 模型选择器重构为 dsh 风格：模型与推理强度合并为一个胶囊按钮（触发按钮显示「模型名 · 推理等级」，两级级联菜单：模型按 provider 分组 + 推理等级列表），桌面端移至输入栏右侧，移动端保持第一行全宽并支持子页返回按钮
