@@ -6,7 +6,7 @@ import { startRpcSession, isSessionBusyError } from "@/lib/rpc-manager";
 import { resolveSessionPath } from "@/lib/session-reader";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { setSessionMeta } from "@/lib/session-meta-store";
-import { invalidateSessionListCache } from "@/lib/session-list-cache";
+import { bumpSessionIndex, bumpProjectIndex } from "@/lib/session-index-watch";
 
 // POST /api/agent/new  body: { cwd: string; type: string; message: string; ... }
 // Spawns a brand-new pi session. By default it also sends the first command;
@@ -92,16 +92,20 @@ export async function POST(req: Request) {
         initialKernel: workbenchMeta?.kernel === "python" ? "python" : "r",
         initialKernelId: typeof workbenchMeta?.kernelId === "string" && workbenchMeta.kernelId ? workbenchMeta.kernelId : undefined,
         initialKernelDisplayName: typeof workbenchMeta?.kernelDisplayName === "string" && workbenchMeta.kernelDisplayName ? workbenchMeta.kernelDisplayName : undefined,
-      });
+      }, { cwd });
     }
 
+    // New session file is now visible: invalidate the cwd list + project index.
+    bumpSessionIndex(cwd);
+    bumpProjectIndex();
+
     if (deferPrompt === true) {
-      invalidateSessionListCache(cwd);
       return NextResponse.json({ success: true, sessionId: realSessionId, data: null });
     }
 
     const result = await session.send(promptCommand);
-    invalidateSessionListCache(cwd);
+    // First prompt completed: the session's message count/content changed.
+    bumpSessionIndex(cwd);
     return NextResponse.json({ success: true, sessionId: realSessionId, data: result });
   } catch (error) {
     if (isSessionBusyError(error)) {

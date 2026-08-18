@@ -13,7 +13,7 @@ import {
 } from "@/lib/session-reader";
 import { getRpcSession } from "@/lib/rpc-manager";
 import { getSessionMeta, removeSessionMeta } from "@/lib/session-meta-store";
-import { invalidateSessionListCache } from "@/lib/session-list-cache";
+import { bumpSessionIndex, bumpProjectIndex } from "@/lib/session-index-watch";
 import { invalidateProjection } from "@/lib/session-projection-cache";
 
 export const dynamic = "force-dynamic";
@@ -186,8 +186,10 @@ export async function PATCH(
       return NextResponse.json({ error: "Session not found" }, { status: 404 });
     }
     const sm = SessionManager.open(filePath);
+    const sessionCwd = sm.getCwd();
     sm.appendSessionInfo(name.trim());
     invalidateCachedSessionContext(id);
+    if (sessionCwd) bumpSessionIndex(sessionCwd);
     return NextResponse.json({ ok: true });
   } catch (error) {
     return NextResponse.json({ error: String(error) }, { status: 500 });
@@ -241,9 +243,12 @@ export async function DELETE(
     unlinkSync(filePath);
     invalidateSessionPathCache(id);
     invalidateProjection(filePath);
-    await removeSessionMeta(id);
+    await removeSessionMeta(id, sessionCwd ? { cwd: sessionCwd } : {});
     invalidateCachedSessionContext(id);
-    if (sessionCwd) invalidateSessionListCache(sessionCwd);
+    if (sessionCwd) {
+      bumpSessionIndex(sessionCwd);
+      bumpProjectIndex();
+    }
     return NextResponse.json({ ok: true });
   } catch (error) {
     return NextResponse.json({ error: String(error) }, { status: 500 });

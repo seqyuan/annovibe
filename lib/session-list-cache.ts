@@ -1,62 +1,97 @@
 import type { SessionInfo } from "./types";
+import {
+  currentGeneration,
+  getLatestStable,
+  subscribeIndexChanges,
+  type IndexTarget,
+} from "./session-index-watch";
 
 /**
- * Server-side session list cache for per-project session listings.
+ * Server-side per-cwd session list cache, keyed by *canonical* cwd and guarded
+ * by a stable `(revision, generation)` pair.
  *
- * Caches listSessionsByCwds results in globalThis to survive hot-reload.
- * Short TTL (10s) ensures data is fresh enough while avoiding repeated
- * directory scans when the user rapidly expands/collapses projects or
- * switches between them.
- *
- * Invalidation: explicit on session create/fork/delete, or after TTL.
+ * - Hits require both the revision and generation to match the before snapshot
+ *   the caller is about to install.
+ * - Writes are CAS (compare-and-swap): a candidate is only stored if the index
+ *   is still at the same generation AND the latest stable revision matches.
+ * - The cache self-clears on index invalidation (subscription), so an explicit
+ *   bump never leaves a stale entry addressable.
  */
 
-declare global {
-  // eslint-disable-next-line no-var
-  var __piSessionListCache: Map<
-    string,
-    { sessions: SessionInfo[]; cachedAt: number }
-  > | undefined;
+interface SessionListCacheEntry {
+  revision: string;
+  generation: string;
+  sessions: SessionInfo[];
+  cachedAt: number;
 }
 
-const LIST_CACHE_TTL_MS = 10_000;
+declare global {
+  var __piSessionListCache: Map<string, SessionListCacheEntry> | undefined;
+}
 
-function getListCache(): Map<string, { sessions: SessionInfo[]; cachedAt: number }> {
+function getCache(): Map<string, SessionListCacheEntry> {
   if (!globalThis.__piSessionListCache) {
     globalThis.__piSessionListCache = new Map();
   }
   return globalThis.__piSessionListCache;
 }
 
+let subscribed = false;
+function ensureSubscription(): void {
+  if (subscribed) return;
+  subscribed = true;
+  subscribeIndexChanges((event) => {
+    const cache = getCache();
+    if (event.scope === "all-cwds") {
+      cache.clear();
+    } else if (event.scope === "cwd" && event.cwd) {
+      cache.delete(event.cwd);
+    }
+    // project-scope invalidation does not affect per-cwd session lists
+  });
+}
+ensureSubscription();
+
+export interface SessionListSnapshot {
+  revision: string;
+  generation: string;
+}
+
 /**
- * Get cached session list for a cwd, or null if expired/missing.
+ * Get a cached session list for a canonical cwd, hit only when both the
+ * revision and generation match the caller's stable before snapshot.
  */
-export function getCachedSessionList(cwd: string): SessionInfo[] | null {
-  const cache = getListCache();
-  const entry = cache.get(cwd);
+export function getCachedSessionList(cwd: string, snapshot: SessionListSnapshot): SessionInfo[] | null {
+  const entry = getCache().get(cwd);
   if (!entry) return null;
-  if (Date.now() - entry.cachedAt > LIST_CACHE_TTL_MS) {
-    cache.delete(cwd);
-    return null;
-  }
+  if (entry.revision !== snapshot.revision || entry.generation !== snapshot.generation) return null;
   return entry.sessions;
 }
 
 /**
- * Store session list for a cwd in cache.
+ * CAS write. Returns true only when the candidate was committed. An older
+ * request resuming after a newer one can never overwrite the newer cache.
  */
-export function setCachedSessionList(cwd: string, sessions: SessionInfo[]): void {
-  getListCache().set(cwd, { sessions, cachedAt: Date.now() });
+export function setCachedSessionListIfCurrent(
+  cwd: string,
+  candidate: SessionListSnapshot,
+  sessions: SessionInfo[],
+): boolean {
+  const target: IndexTarget = { kind: "cwd", cwd };
+  if (currentGeneration(target) !== candidate.generation) return false;
+  const latest = getLatestStable(target);
+  if (!latest || latest.revision !== candidate.revision) return false;
+  getCache().set(cwd, { revision: candidate.revision, generation: candidate.generation, sessions, cachedAt: Date.now() });
+  return true;
 }
 
-/**
- * Invalidate cache for one or all cwds.
- */
+export function clearSessionListCache(cwd?: string): void {
+  const cache = getCache();
+  if (cwd) cache.delete(cwd);
+  else cache.clear();
+}
+
+/** Legacy alias kept for remaining call sites (clears cache only — no bump). */
 export function invalidateSessionListCache(cwd?: string): void {
-  const cache = getListCache();
-  if (cwd) {
-    cache.delete(cwd);
-  } else {
-    cache.clear();
-  }
+  clearSessionListCache(cwd);
 }

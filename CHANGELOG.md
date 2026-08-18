@@ -1,4 +1,13 @@
 # Changelog
+## v0.8.129 — 2026-08-18
+
+- 会话/项目列表实时刷新（session-list-live-refresh-design-v7 落地）：CLI 新建/修改/fork/删除 session 与项目 registry 变更自动收敛到侧栏
+  - 新增文件身份索引 `lib/file-identity.ts`（ns/ms 时间戳 + size/ino/dev，unknown 哨兵）与 generation-safe probe（single-flight + nonJoinable after 语义，无 attempt/barrier）；cwd/project manifest 以 SHA-256 产生 opaque revision，作为唯一稳定快照真值
+  - 新增 SSE `GET /api/session-index/events`（初始 invalidate + 30s heartbeat + watch hint）；`/api/sessions`、`/api/projects` 升级为 fingerprint/stable 协议：revision、stale/retry、force；mutation 只返回 ack，客户端 probe 后重拉；项目列表 cache 采用 revision+generation CAS 写入
+  - 侧栏接入 revision 状态、SSE/轮询（cwd 10s / project 30s ±20% jitter）、指数退避重试、requestSeq 防竞态、stale 保留旧数据；已加载项目 chatCount/lastAccessed 改为两个稳定快照合并派生（maxIso）
+  - 写路径全面接入显式失效：session 创建/fork/删除/重命名、message_end/compaction、session metadata 写（未知 cwd 走 validated projection 查找，失败兜底 all-cwds）、项目 registry 结构写（仅 lastAccessed 的 touch 不 bump）
+  - 项目 registry 改为 strict 读取 + temp/rename 原子写入 + 结构 digest 对比，malformed 拒绝覆盖；投影缓存升级 v2（FileIdentity 完全匹配才命中，reverse lookup 需验证）；目录编码碰撞目录 full list 精确过滤；遗留 `cwds` 批量接口返回 410
+
 ## v0.8.128 — 2026-08-18
 
 - 修复回复完成后「闪半截 / 回复不全需刷新」问题

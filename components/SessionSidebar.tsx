@@ -108,8 +108,21 @@ function projectNameFromCwd(cwd: string, homeDir?: string): string {
   return name || shortenCwd(cwd, homeDir);
 }
 
-function projectLastAccessed(project: ProjectInfo): string {
-  return project.lastAccessed ?? project.created ?? "";
+function jitterMs(ms: number): number {
+  const range = ms * 0.2;
+  return ms + (Math.random() * 2 - 1) * range;
+}
+
+function backoffMs(attempt: number): number {
+  const base = [250, 500, 1000, 2000][Math.min(Math.max(attempt, 0), 3)] ?? 2000;
+  return Math.random() * base;
+}
+
+function maxIso(a: string | null | undefined, b: string | null | undefined): string | null {
+  const av = a ? new Date(a).getTime() : Number.NEGATIVE_INFINITY;
+  const bv = b ? new Date(b).getTime() : Number.NEGATIVE_INFINITY;
+  if (!Number.isFinite(av) && !Number.isFinite(bv)) return null;
+  return av >= bv ? (a ?? null) : (b ?? null);
 }
 
 interface ProjectGroup {
@@ -118,6 +131,7 @@ interface ProjectGroup {
   displayName: string;
   sessions: SessionInfo[];
   sessionsState?: ProjectSessionsState;
+  chatCount: number;
   lastAccessed: string;
 }
 
@@ -299,7 +313,45 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const projectSelectSyncRef = useRef(false);
   const projectCollapseInitializedRef = useRef(false);
   const inflightSessionLoadsRef = useRef<Map<string, Promise<void>>>(new Map());
-  const loadProjects = useCallback(async (showLoading = false) => {
+
+  // ── Live-refresh data layer ──────────────────────────────────────────────
+  const projectLiveRef = useRef({ revision: null as string | null, seq: 0, retry: 0, inFlight: false });
+  const cwdLiveRef = useRef<Record<string, { revision: string | null; seq: number; retry: number; inFlight: boolean }>>({});
+  const retryTimersRef = useRef<Record<string, ReturnType<typeof setTimeout> | null>>({});
+  const probeTimersRef = useRef<Record<string, ReturnType<typeof setTimeout> | null>>({});
+  const loadedCwdsRef = useRef<Set<string>>(new Set());
+
+  function getCwdLive(cwd: string) {
+    let entry = cwdLiveRef.current[cwd];
+    if (!entry) {
+      entry = { revision: null, seq: 0, retry: 0, inFlight: false };
+      cwdLiveRef.current[cwd] = entry;
+    }
+    return entry;
+  }
+
+  const scheduleRetry = useCallback((key: string, attempt: number, fn: () => void) => {
+    const existing = retryTimersRef.current[key];
+    if (existing) clearTimeout(existing);
+    retryTimersRef.current[key] = setTimeout(() => {
+      retryTimersRef.current[key] = null;
+      fn();
+    }, backoffMs(attempt));
+  }, []);
+
+  const scheduleProbe = useCallback((key: string, fn: () => void) => {
+    const existing = probeTimersRef.current[key];
+    if (existing) clearTimeout(existing);
+    probeTimersRef.current[key] = setTimeout(() => {
+      probeTimersRef.current[key] = null;
+      fn();
+    }, 120);
+  }, []);
+
+  const loadProjects = useCallback(async (showLoading = false, opts: { force?: boolean } = {}) => {
+    const live = projectLiveRef.current;
+    const seq = ++live.seq;
+    live.inFlight = true;
     try {
       if (showLoading) setInitialLoading(true);
       const controller = new AbortController();
@@ -309,30 +361,44 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
           () => controller.abort(abortTimeoutError("Project loading timed out")),
           SIDEBAR_FETCH_TIMEOUT_MS,
         );
-        const projectsRes = await fetch("/api/projects?sessions=false", { signal: controller.signal });
+        const url = opts.force ? "/api/projects?force=1" : "/api/projects";
+        const projectsRes = await fetch(url, { signal: controller.signal });
         if (!projectsRes.ok) throw new Error(await getResponseError("projects", projectsRes));
-        const projectsData = await projectsRes.json() as { projects: ProjectInfo[] };
+        const projectsData = await projectsRes.json() as { projects: ProjectInfo[]; revision?: string | null; stale?: boolean };
+        if (seq !== live.seq) return;
+        if (projectsData.stale) {
+          scheduleRetry("projects", live.retry++, () => void loadProjects(false));
+          return;
+        }
+        live.retry = 0;
+        if (projectsData.revision) live.revision = projectsData.revision;
         setProjects(projectsData.projects);
         setError(null);
       } finally {
         clearTimeout(timeoutId);
       }
     } catch (e) {
+      if (seq !== live.seq) return;
       const message = sidebarFetchError(e, "Loading projects timed out. Codex may still be starting; click Refresh to retry.");
       setError(message);
+      scheduleRetry("projects", live.retry++, () => void loadProjects(false));
     } finally {
+      if (seq === live.seq) live.inFlight = false;
       if (showLoading) setInitialLoading(false);
     }
-  }, []);
+  }, [scheduleRetry]);
 
-  const loadSessionsForCwd = useCallback(async (cwd: string | null, showLoading = false) => {
+  const loadSessionsForCwd = useCallback(async (cwd: string | null, showLoading = false, opts: { force?: boolean } = {}) => {
     if (!cwd) return;
-    
+
     // Deduplicate concurrent loads for the same CWD
     const existing = inflightSessionLoadsRef.current.get(cwd);
     if (existing) return existing;
-    
+
     const promise = (async () => {
+      const live = getCwdLive(cwd);
+      const seq = ++live.seq;
+      live.inFlight = true;
       setSessionsByCwd((prev) => ({
         ...prev,
         [cwd]: {
@@ -352,13 +418,34 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
             () => controller.abort(abortTimeoutError("Chat loading timed out")),
             SIDEBAR_FETCH_TIMEOUT_MS,
           );
-          const sessionsRes = await fetch(`/api/sessions?cwd=${encodeURIComponent(cwd)}`, { signal: controller.signal });
+          const url = opts.force
+            ? `/api/sessions?cwd=${encodeURIComponent(cwd)}&force=1`
+            : `/api/sessions?cwd=${encodeURIComponent(cwd)}`;
+          const sessionsRes = await fetch(url, { signal: controller.signal });
           if (!sessionsRes.ok) throw new Error(await getResponseError("sessions", sessionsRes));
-          const sessionsData = await sessionsRes.json() as { sessions: SessionInfo[]; runningSessionIds?: string[] };
+          const sessionsData = await sessionsRes.json() as { sessions: SessionInfo[]; runningSessionIds?: string[]; revision?: string | null; stale?: boolean };
+          if (seq !== live.seq) return;
           // Use fetched running IDs as initial fallback before SSE connects
           if (sessionsData.runningSessionIds && !sseAuthoritativeRef.current) {
             setRunningSessionIds(new Set(sessionsData.runningSessionIds));
           }
+          if (sessionsData.stale) {
+            setSessionsByCwd((prev) => ({
+              ...prev,
+              [cwd]: {
+                sessions: prev[cwd]?.sessions ?? [],
+                loaded: prev[cwd]?.loaded ?? false,
+                loading: false,
+                error: null,
+                stale: (prev[cwd]?.sessions?.length ?? 0) > 0,
+              },
+            }));
+            scheduleRetry(`cwd:${cwd}`, live.retry++, () => void loadSessionsForCwd(cwd, false));
+            return;
+          }
+          live.retry = 0;
+          if (sessionsData.revision) live.revision = sessionsData.revision;
+          loadedCwdsRef.current.add(cwd);
           setSessionsByCwd((prev) => ({
             ...prev,
             [cwd]: {
@@ -373,6 +460,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
           clearTimeout(timeoutId);
         }
       } catch (e) {
+        if (seq !== live.seq) return;
         const nextError = sidebarFetchError(
           e,
           "Loading chats timed out. Codex may still be starting; click Refresh to retry.",
@@ -387,15 +475,53 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
             stale: (prev[cwd]?.sessions?.length ?? 0) > 0,
           },
         }));
+        scheduleRetry(`cwd:${cwd}`, live.retry++, () => void loadSessionsForCwd(cwd, false));
       } finally {
+        if (seq === live.seq) live.inFlight = false;
         if (showLoading) setInitialLoading(false);
         inflightSessionLoadsRef.current.delete(cwd);
       }
     })();
-    
+
     inflightSessionLoadsRef.current.set(cwd, promise);
     return promise;
-  }, []);
+  }, [scheduleRetry]);
+
+  const probeProject = useCallback(async () => {
+    const live = projectLiveRef.current;
+    if (live.inFlight) return;
+    const url = live.revision
+      ? `/api/projects?fingerprint=1&revision=${encodeURIComponent(live.revision)}`
+      : "/api/projects?fingerprint=1";
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(await getResponseError("projects", res));
+      const data = await res.json() as { unchanged?: boolean; stale?: boolean };
+      if (data.stale) { scheduleRetry("projects", live.retry++, () => void probeProject()); return; }
+      if (data.unchanged === true) return;
+      void loadProjects(false);
+    } catch {
+      scheduleRetry("projects", live.retry++, () => void probeProject());
+    }
+  }, [loadProjects, scheduleRetry]);
+
+  const probeCwd = useCallback(async (cwd: string) => {
+    const live = getCwdLive(cwd);
+    if (live.inFlight) return;
+    const url = live.revision
+      ? `/api/sessions?cwd=${encodeURIComponent(cwd)}&fingerprint=1&revision=${encodeURIComponent(live.revision)}`
+      : `/api/sessions?cwd=${encodeURIComponent(cwd)}&fingerprint=1`;
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(await getResponseError("sessions", res));
+      const data = await res.json() as { unchanged?: boolean; stale?: boolean };
+      if (data.stale) { scheduleRetry(`cwd:${cwd}`, live.retry++, () => void probeCwd(cwd)); return; }
+      if (data.unchanged === true) return;
+      void loadSessionsForCwd(cwd, false);
+    } catch {
+      scheduleRetry(`cwd:${cwd}`, live.retry++, () => void probeCwd(cwd));
+    }
+  }, [loadSessionsForCwd, scheduleRetry]);
 
   const initialLoadDone = useRef(false);
   useEffect(() => {
@@ -425,23 +551,23 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     onCwdChange?.(selectedCwd);
   }, [selectedCwd, onCwdChange]);
 
-  const registerProject = useCallback(async (cwd: string, create = false): Promise<boolean> => {
+  const registerProject = useCallback(async (cwd: string, create = false): Promise<string | null> => {
     try {
       const res = await fetch("/api/projects", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ cwd, create }),
       });
-      const data = await res.json() as { error?: string };
+      const data = await res.json() as { error?: string; ok?: boolean; project?: { cwd?: string } };
       if (!res.ok || data.error) {
         setCustomPathError(data.error ?? `HTTP ${res.status}`);
-        return false;
+        return null;
       }
       void loadProjects(false);
-      return true;
+      return data.project?.cwd ?? cwd;
     } catch (error) {
       setCustomPathError(error instanceof Error ? error.message : String(error));
-      return false;
+      return null;
     }
   }, [loadProjects]);
 
@@ -516,15 +642,72 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     setRunningSessionIds(new Set(ids));
   }), []);
 
-  // Auto-refresh sessions for the current project every 30 seconds
-  // (handles external changes from CLI sessions, metadata updates, etc.).
+  // ── Live-refresh: SSE hints, jittered polling, retry, visibility ──────────
+  const effectiveCwdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!effectiveCwd) return;
-    const timer = window.setInterval(() => {
-      loadSessionsForCwd(effectiveCwd, false);
-    }, 30_000);
+    effectiveCwdRef.current = effectiveCwd;
+  }, [effectiveCwd]);
+
+  // SSE invalidation hints → debounced probe (fingerprint check first).
+  useEffect(() => {
+    const es = new EventSource("/api/session-index/events");
+    es.onmessage = (event) => {
+      let msg: { type?: string; scope?: string; cwd?: string } | null = null;
+      try {
+        msg = JSON.parse(String(event.data));
+      } catch {
+        return;
+      }
+      if (!msg || msg.type !== "index-invalidated" || !msg.scope) return;
+      if (msg.scope === "projects" || msg.scope === "all-cwds") {
+        scheduleProbe("projects", () => void probeProject());
+      }
+      if (msg.scope === "cwd" && msg.cwd) {
+        const cwd = msg.cwd;
+        scheduleProbe(`cwd:${cwd}`, () => void probeCwd(cwd));
+      }
+      if (msg.scope === "all-cwds") {
+        for (const cwd of loadedCwdsRef.current) {
+          scheduleProbe(`cwd:${cwd}`, () => void probeCwd(cwd));
+        }
+      }
+    };
+    es.onerror = () => {
+      // EventSource auto-reconnects; correctness falls back to polling.
+    };
+    return () => es.close();
+  }, [probeProject, probeCwd, scheduleProbe]);
+
+  // Project polling (~30s ±20% jitter).
+  useEffect(() => {
+    const timer = window.setInterval(() => { void probeProject(); }, jitterMs(30_000));
     return () => window.clearInterval(timer);
-  }, [effectiveCwd, loadSessionsForCwd]);
+  }, [probeProject]);
+
+  // Cwd polling (~10s ±20% jitter) for the current + loaded cwds.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const cwds = new Set<string>();
+      if (effectiveCwdRef.current) cwds.add(effectiveCwdRef.current);
+      for (const cwd of loadedCwdsRef.current) cwds.add(cwd);
+      for (const cwd of cwds) void probeCwd(cwd);
+    }, jitterMs(10_000));
+    return () => window.clearInterval(timer);
+  }, [probeCwd]);
+
+  // Resume probing immediately when the tab becomes visible again.
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState !== "visible") return;
+      void probeProject();
+      const cwds = new Set<string>();
+      if (effectiveCwdRef.current) cwds.add(effectiveCwdRef.current);
+      for (const cwd of loadedCwdsRef.current) cwds.add(cwd);
+      for (const cwd of cwds) void probeCwd(cwd);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [probeProject, probeCwd]);
 
   // Listen for session-created events (dispatched by AppShell on new session)
   useEffect(() => {
@@ -559,13 +742,13 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   }, [onNewWorkbench]);
 
   const handleFolderPickerSelect = useCallback(async (path: string) => {
-    const ok = await registerProject(path, true);
-    if (!ok) return;
-    chooseProject(path);
+    const canonical = await registerProject(path, true);
+    if (!canonical) return;
+    chooseProject(canonical);
     setFolderPickerOpen(false);
     setCustomPathError(null);
-    if (folderPickerMode === "agent") createAgentSessionInCwd(path);
-    if (folderPickerMode === "workbench") createWorkbenchSessionInCwd(path);
+    if (folderPickerMode === "agent") createAgentSessionInCwd(canonical);
+    if (folderPickerMode === "workbench") createWorkbenchSessionInCwd(canonical);
   }, [chooseProject, createAgentSessionInCwd, createWorkbenchSessionInCwd, folderPickerMode, registerProject]);
 
   const openNewSessionChooser = useCallback((cwd: string | null) => {
@@ -625,13 +808,21 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
       const state = sessionsByCwd[project.cwd];
       const sessions = [...(state?.sessions ?? [])]
         .sort((a, b) => (b.modified || "").localeCompare(a.modified || ""));
+      // Loaded cwd: chatCount is the live session count; lastAccessed is the
+      // newer of the registry value and the newest loaded session.
+      const chatCount = state?.loaded ? state.sessions.length : project.chatCount;
+      const lastAccessed = maxIso(
+        project.lastAccessed,
+        state?.loaded ? state.sessions[0]?.modified : null,
+      );
       return {
         project,
         cwd: project.cwd,
         displayName: project.displayName || projectNameFromCwd(project.cwd, homeDir),
         sessions,
         sessionsState: state,
-        lastAccessed: projectLastAccessed(project) || sessions[0]?.modified || "",
+        chatCount: chatCount ?? 0,
+        lastAccessed: lastAccessed ?? "",
       };
     };
 
@@ -727,10 +918,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ order }),
       });
-      const data = await res.json() as { projects?: ProjectInfo[]; error?: string };
+      const data = await res.json() as { ok?: boolean; error?: string };
       if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
-      setProjects(data.projects ?? []);
       setError(null);
+      void loadProjects(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       void loadProjects(false);
@@ -747,10 +938,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ cwd, pinned }),
       });
-      const data = await res.json() as { projects?: ProjectInfo[]; error?: string };
+      const data = await res.json() as { ok?: boolean; error?: string };
       if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
-      setProjects(data.projects ?? []);
       setError(null);
+      void loadProjects(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       void loadProjects(false);
@@ -775,12 +966,12 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const handleRefreshProject = useCallback(async () => {
     setIsRefreshing(true);
     try {
-      await loadProjects(false);
+      await loadProjects(false, { force: true });
       const cwds = new Set<string>([
         ...Object.entries(sessionsByCwd).filter(([, state]) => state.loaded || state.loading).map(([cwd]) => cwd),
         ...(effectiveCwd ? [effectiveCwd] : []),
       ]);
-      await Promise.all([...cwds].map((cwd) => loadSessionsForCwd(cwd, false)));
+      await Promise.all([...cwds].map((cwd) => loadSessionsForCwd(cwd, false, { force: true })));
     } finally {
       setIsRefreshing(false);
     }
@@ -1504,7 +1695,7 @@ function ProjectGroupHeader({
 }) {
   const [hovered, setHovered] = useState(false);
   const last = group.lastAccessed;
-  const chatCount = Math.max(0, group.project.chatCount ?? group.sessions.length ?? 0);
+  const chatCount = Math.max(0, group.chatCount ?? 0);
   const isPinned = group.project.pinned === true;
 
   const handleClick = useCallback(() => {

@@ -2,6 +2,8 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSyn
 import { randomUUID } from "crypto";
 import { join } from "path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { getSessionMetaDir, getSessionMetaPath } from "./session-paths";
+import { bumpSessionIndex, bumpSessionIndexBySessionId } from "./session-index-watch";
 
 export type SessionKind = "workbench" | "chat";
 export type SessionCreatedBy = "launcher" | "fork" | "manual";
@@ -29,16 +31,20 @@ export interface SessionMeta {
   goal?: SessionGoalState;
 }
 
+export interface SessionMetaWriteOptions {
+  /** Known canonical cwd — enables a targeted (cheap) index bump. */
+  cwd?: string;
+}
+
 // per-session meta files stored in `~/.pi/agent/session-meta/<sessionId>.json`
 const LEGACY_META_PATH = join(getAgentDir(), "annovibe-session-meta.json");
-const META_DIR = join(getAgentDir(), "session-meta");
+const META_DIR = getSessionMetaDir();
 
 // In-memory cache of the full meta scan, invalidated on every write/delete.
-// Eliminates the per-listing `readdirSync + readFileSync` scan of every meta file.
 let cachedAllMeta: Record<string, SessionMeta> | null = null;
 
 function metaPath(sessionId: string): string {
-  return join(META_DIR, `${sessionId}.json`);
+  return getSessionMetaPath(sessionId);
 }
 
 function ensureMetaDir(): void {
@@ -81,14 +87,26 @@ function migrateIfNeeded(): void {
 // Run at import time — reads one file, O(1) after migration
 migrateIfNeeded();
 
+// ---- index bump helper (post-write invalidation) ----
+
+function bumpAfterWrite(cwd: string | undefined, sessionId: string): void {
+  if (cwd) {
+    bumpSessionIndex(cwd);
+  } else {
+    // Unknown cwd → validated lookup via projection, falling back to all-cwds.
+    // fire-and-forget by contract: any failure degrades to a full invalidation.
+    void bumpSessionIndexBySessionId(sessionId);
+  }
+}
+
 // ---- public API ----
 
 /**
  * Load metadata for ALL sessions by scanning the per-session directory.
- * Only used by session-listing paths (listAllSessions, listSessionsByCwds).
+ * Used by session-listing paths. Pass `force` to bypass the aggregate cache.
  */
-export function loadAllSessionMeta(): Record<string, SessionMeta> {
-  if (cachedAllMeta) return cachedAllMeta;
+export function loadAllSessionMeta(options: { force?: boolean } = {}): Record<string, SessionMeta> {
+  if (!options.force && cachedAllMeta) return cachedAllMeta;
   if (!existsSync(META_DIR)) {
     cachedAllMeta = {};
     return cachedAllMeta;
@@ -126,31 +144,34 @@ export function getSessionMeta(sessionId: string): SessionMeta | null {
   }
 }
 
-/** Atomic write — writes exactly one per-session file. */
-export async function setSessionMeta(sessionId: string, meta: SessionMeta): Promise<void> {
+/** Atomic write — writes exactly one per-session file, then bumps the index. */
+export async function setSessionMeta(sessionId: string, meta: SessionMeta, options: SessionMetaWriteOptions = {}): Promise<void> {
   atomicWriteMeta(sessionId, meta);
+  bumpAfterWrite(options.cwd, sessionId);
 }
 
 /** Read-modify-write on one per-session file. Last-write-wins under contention. */
-export async function updateSessionMeta(sessionId: string, patch: Partial<SessionMeta>): Promise<void> {
+export async function updateSessionMeta(sessionId: string, patch: Partial<SessionMeta>, options: SessionMetaWriteOptions = {}): Promise<void> {
   const existing = getSessionMeta(sessionId);
   if (!existing) return;
   atomicWriteMeta(sessionId, { ...existing, ...patch });
+  bumpAfterWrite(options.cwd, sessionId);
 }
 
-/** Delete one per-session file. */
-export async function removeSessionMeta(sessionId: string): Promise<void> {
+/** Delete one per-session file, then bumps the index. */
+export async function removeSessionMeta(sessionId: string, options: SessionMetaWriteOptions = {}): Promise<void> {
   const mp = metaPath(sessionId);
   if (!existsSync(mp)) return;
   try {
     unlinkSync(mp);
     cachedAllMeta = null;
+    bumpAfterWrite(options.cwd, sessionId);
   } catch {
     // already gone
   }
 }
 
-export async function setSessionGoal(sessionId: string, goal: SessionGoalState | undefined): Promise<void> {
+export async function setSessionGoal(sessionId: string, goal: SessionGoalState | undefined, options: SessionMetaWriteOptions = {}): Promise<void> {
   const existing = getSessionMeta(sessionId);
   if (!existing) {
     if (!goal) return;
@@ -160,9 +181,9 @@ export async function setSessionGoal(sessionId: string, goal: SessionGoalState |
       createdBy: "manual",
       createdAt: new Date().toISOString(),
       goal,
-    });
+    }, options);
   } else {
-    await setSessionMeta(sessionId, { ...existing, goal });
+    await setSessionMeta(sessionId, { ...existing, goal }, options);
   }
 }
 

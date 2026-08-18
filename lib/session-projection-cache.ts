@@ -1,29 +1,27 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from "fs";
 import { join } from "path";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { randomUUID } from "crypto";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import type { FileIdentity } from "./file-identity";
 
 /**
- * Persistent per-session listing projection cache.
+ * Persistent per-session listing projection cache (schema v2).
  *
- * The session LISTING path only needs a handful of fields per session (id, cwd,
- * title, first message, message count). Extracting them from the raw `.jsonl`
- * requires an open + read + parse of every file's head. This sidecar caches
- * that derivation keyed by `(path, mtimeMs, size)` so unchanged sessions are
- * served from one index read instead of N head reads.
+ * Stores the handful of fields the session LISTING path derives from a raw
+ * `.jsonl` head (id, cwd, title, first message, message count) keyed by path,
+ * together with the full {@link FileIdentity} at the time of derivation.
  *
- * Never authoritative: a `(mtimeMs, size)` mismatch recomputes; a missing or
- * corrupt index just falls back to the full head read. Writes are debounced
- * and best-effort (a lost write only costs a longer next listing).
- *
- * Stored under `~/.pi/agent/session-projections/index.json`.
+ * A projection is only ever authoritative when its stored identity exactly
+ * matches the current on-disk file identity. A v1 entry, a missing identity or
+ * any identity mismatch is a MISS (the caller re-reads the head and rewrites).
+ * Reverse id lookups return candidates only — callers must still verify the
+ * file exists and its identity matches before trusting the path.
  */
 
-export interface SessionProjection {
-  mtimeMs: number;
-  size: number;
+export interface SessionProjectionV2 {
+  identity: FileIdentity;
   id: string;
-  cwd: string;
+  cwd: string; // canonical
   created: string;
   parentSession?: string;
   title?: string;
@@ -31,44 +29,67 @@ export interface SessionProjection {
   firstMessage: string;
 }
 
-interface ProjectionIndex {
-  entries: Record<string, SessionProjection>;
+interface ProjectionIndexV2 {
+  version: 2;
+  entries: Record<string, SessionProjectionV2>;
 }
 
 const PROJ_DIR = join(getAgentDir(), "session-projections");
 const INDEX_PATH = join(PROJ_DIR, "index.json");
 const WRITE_DEBOUNCE_MS = 2000;
 
-let cachedIndex: ProjectionIndex | null = null;
+let cachedIndex: ProjectionIndexV2 | null = null;
 let dirty = false;
 let writeTimer: ReturnType<typeof setTimeout> | null = null;
 
-function loadIndex(): ProjectionIndex {
+function loadIndex(): ProjectionIndexV2 {
   if (cachedIndex) return cachedIndex;
   try {
     if (existsSync(INDEX_PATH)) {
-      const raw = JSON.parse(readFileSync(INDEX_PATH, "utf-8")) as Partial<ProjectionIndex>;
-      if (raw && typeof raw.entries === "object" && raw.entries !== null) {
-        cachedIndex = { entries: raw.entries as Record<string, SessionProjection> };
+      const raw = JSON.parse(readFileSync(INDEX_PATH, "utf-8")) as Partial<ProjectionIndexV2> & { entries?: unknown };
+      if (raw && raw.version === 2 && typeof raw.entries === "object" && raw.entries !== null) {
+        cachedIndex = { version: 2, entries: raw.entries as Record<string, SessionProjectionV2> };
         return cachedIndex;
       }
     }
   } catch {
-    // Corrupt index — start empty; a later write repairs it.
+    // Corrupt or legacy (v1) index — start empty; a later write repairs it.
   }
-  cachedIndex = { entries: {} };
+  cachedIndex = { version: 2, entries: {} };
   return cachedIndex;
 }
 
-/** Return a cached projection only when the on-disk file is unchanged. */
-export function getCachedProjection(filePath: string, mtimeMs: number, size: number): SessionProjection | null {
+function identityEqual(a: FileIdentity | undefined, b: FileIdentity): boolean {
+  return !!a
+    && a.size === b.size
+    && a.mtime === b.mtime
+    && a.ctime === b.ctime
+    && a.ino === b.ino
+    && a.dev === b.dev;
+}
+
+function isUsableEntry(entry: Partial<SessionProjectionV2> | undefined): entry is SessionProjectionV2 {
+  if (!entry) return false;
+  const identity = entry.identity as Partial<FileIdentity> | undefined;
+  if (!identity) return false;
+  return typeof identity.size === "string"
+    && typeof identity.mtime === "string"
+    && typeof identity.ctime === "string"
+    && typeof identity.ino === "string"
+    && typeof identity.dev === "string"
+    && typeof entry.id === "string"
+    && typeof entry.cwd === "string";
+}
+
+/** Return a cached projection only when its identity matches the current file. */
+export function getCachedProjection(filePath: string, identity: FileIdentity): SessionProjectionV2 | null {
   const entry = loadIndex().entries[filePath];
-  if (entry && entry.mtimeMs === mtimeMs && entry.size === size) return entry;
+  if (isUsableEntry(entry) && identityEqual(entry.identity, identity)) return entry;
   return null;
 }
 
 /** Store (or refresh) one projection. The write is debounced. */
-export function setCachedProjection(filePath: string, projection: SessionProjection): void {
+export function setCachedProjection(filePath: string, projection: SessionProjectionV2): void {
   loadIndex().entries[filePath] = projection;
   scheduleWrite();
 }
@@ -83,16 +104,22 @@ export function invalidateProjection(filePath: string): void {
 }
 
 /**
- * Reverse-lookup a session id → file path from the in-memory projection index.
- * Avoids a full directory scan on cold-start path resolution. O(N) over the
- * index but performs no filesystem I/O (the caller validates the file exists).
+ * Reverse-lookup candidate session-id → file paths. Returns ALL candidates (an
+ * id may appear under multiple paths after forks/migrations); the caller must
+ * verify the file still exists and its identity matches before trusting it.
  */
-export function findProjectionPathById(sessionId: string): string | null {
+export function findProjectionPathsById(sessionId: string): string[] {
   const index = loadIndex();
+  const paths: string[] = [];
   for (const [path, entry] of Object.entries(index.entries)) {
-    if (entry.id === sessionId) return path;
+    if (isUsableEntry(entry) && entry.id === sessionId) paths.push(path);
   }
-  return null;
+  return paths;
+}
+
+/** Single-path convenience for the common case (keeps legacy call sites simple). */
+export function findProjectionPathById(sessionId: string): string | null {
+  return findProjectionPathsById(sessionId)[0] ?? null;
 }
 
 function scheduleWrite(): void {

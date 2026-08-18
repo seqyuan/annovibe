@@ -28,6 +28,7 @@ import { randomUUID } from "crypto";
 import { getPiSubagentsStatus } from "./subagents";
 import { PRESET_FULL, SUBAGENT_TOOL_NAME } from "./tool-presets";
 import { getSessionMeta, setSessionMeta, updateSessionMeta } from "./session-meta-store";
+import { bumpSessionIndex, bumpProjectIndex } from "./session-index-watch";
 import { injectImChannelPrompt } from "./im/system-prompt";
 import { parseWorkbenchKernelState, buildKernelStateSummary } from "./workbench-kernel-state";
 import { planEventReplay } from "./sse-replay";
@@ -247,6 +248,9 @@ export class AgentSessionWrapper {
       ? { ...event, __runId: this.activePromptRunId }
       : event;
     this.recordRuntimeEvent(runEvent);
+    if (event.type === "message_end" || event.type === "compaction_end" || event.type === "auto_compaction_end") {
+      this.bumpSessionCwd();
+    }
     const sequencedEvent = this.sequenceEvent(runEvent);
     this.bufferReplayEvent(sequencedEvent);
     this.resetIdleTimer();
@@ -494,15 +498,20 @@ export class AgentSessionWrapper {
 
         const newSessionId = SessionManager.open(newSessionFile, sessionDir).getSessionId();
         cacheSessionPath(newSessionId, newSessionFile);
+        const forkCwd = getSessionCwd(this.inner);
         const parentMeta = getSessionMeta(this.sessionId);
         if (parentMeta) {
           await setSessionMeta(newSessionId, {
             ...parentMeta,
             createdBy: "fork",
             createdAt: new Date().toISOString(),
-          });
+          }, forkCwd ? { cwd: forkCwd } : {});
         }
         this.destroy();
+        if (forkCwd) {
+          bumpSessionIndex(forkCwd);
+          bumpProjectIndex();
+        }
         return { cancelled: false, newSessionId };
       }
 
@@ -642,6 +651,11 @@ export class AgentSessionWrapper {
     this.unsubscribe?.();
     this.onDestroyCallback?.();
     notifyRunningChange();
+  }
+
+  private bumpSessionCwd(): void {
+    const cwd = getSessionCwd(this.inner);
+    if (cwd) bumpSessionIndex(cwd);
   }
 
   private async applyModelSelection(provider: string, modelId: string): Promise<ModelLike> {

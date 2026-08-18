@@ -1,82 +1,120 @@
 import { NextRequest, NextResponse } from "next/server";
-import { listAllSessions, listSessionsByCwds } from "@/lib/session-reader";
+import { listAllSessions, listSessionsForCwd, canonicalizeCwd } from "@/lib/session-reader";
 import { getRunningRpcSessionIds } from "@/lib/rpc-manager";
-import {
-  getCachedSessionList,
-  setCachedSessionList,
-  invalidateSessionListCache,
-} from "@/lib/session-list-cache";
+import { getCachedSessionList, setCachedSessionListIfCurrent } from "@/lib/session-list-cache";
+import { probeIndex, ensureIndexWatch, type IndexTarget } from "@/lib/session-index-watch";
+import type { SessionInfo } from "@/lib/types";
+
+const NO_STORE = { "Cache-Control": "no-store" };
+
+function retryAfterMs(attempt: number): number {
+  const table = [250, 500, 1000, 2000];
+  return table[Math.min(Math.max(attempt, 0), table.length - 1)] ?? 2000;
+}
+
+interface StableSessionSnapshot {
+  revision: string | null;
+  sessions: SessionInfo[];
+  stale: boolean;
+  retryAfterMs?: number;
+  error?: string;
+}
+
+async function stableSessionSnapshot(cwd: string, force: boolean, attempt = 0): Promise<StableSessionSnapshot> {
+  const target: IndexTarget = { kind: "cwd", cwd };
+  const mode = force ? "force" : "fresh";
+
+  const before = await probeIndex(target, mode);
+  if (before.stale || before.revision === null) {
+    return { revision: null, sessions: [], stale: true, retryAfterMs: retryAfterMs(attempt), error: before.error };
+  }
+
+  const cached = getCachedSessionList(cwd, { revision: before.revision, generation: before.generation });
+  let sessions: SessionInfo[];
+  if (cached) {
+    sessions = cached;
+  } else {
+    try {
+      sessions = await listSessionsForCwd(cwd, { force });
+    } catch (error) {
+      return { revision: null, sessions: [], stale: true, retryAfterMs: retryAfterMs(attempt), error: String(error) };
+    }
+  }
+
+  const after = await probeIndex(target, mode, { nonJoinable: true });
+  if (after.stale || after.revision === null) {
+    return { revision: null, sessions: [], stale: true, retryAfterMs: retryAfterMs(attempt), error: after.error };
+  }
+
+  if (before.revision === after.revision && before.generation === after.generation) {
+    setCachedSessionListIfCurrent(cwd, { revision: before.revision, generation: before.generation }, sessions);
+    return { revision: before.revision, sessions, stale: false };
+  }
+
+  if (attempt < 1) {
+    return stableSessionSnapshot(cwd, force, attempt + 1);
+  }
+  return { revision: null, sessions, stale: true, retryAfterMs: retryAfterMs(attempt) };
+}
 
 export async function GET(request: NextRequest) {
   try {
+    ensureIndexWatch();
+    const url = request.nextUrl;
     const runningSessionIds = getRunningRpcSessionIds();
 
-    // ?cwds=cwd1,cwd2 — batch query for sidebar initial load
-    const cwdsParam = request.nextUrl.searchParams.get("cwds");
-    if (cwdsParam) {
-      const cwds = cwdsParam.split(",").map((c) => decodeURIComponent(c.trim())).filter(Boolean);
-      if (cwds.length > 0) {
-        const sessions = await listSessionsByCwdsCached(cwds);
-        return NextResponse.json({ sessions, runningSessionIds });
-      }
-      const sessions = await listAllSessions();
-      return NextResponse.json({ sessions, runningSessionIds });
+    // Legacy `cwds` batch branch removed (comma encoding cannot express a cwd
+    // containing a comma reliably). Callers must use the single-cwd stable API.
+    if (url.searchParams.get("cwds") !== null) {
+      return NextResponse.json(
+        { error: "cwds batch query removed; use the per-cwd stable API" },
+        { status: 410, headers: NO_STORE },
+      );
     }
 
-    // ?cwd=/path — single project (with cache)
-    const cwdParam = request.nextUrl.searchParams.get("cwd");
-    if (cwdParam) {
-      const cwd = decodeURIComponent(cwdParam);
-      const cached = getCachedSessionList(cwd);
-      if (cached) {
-        return NextResponse.json({ sessions: cached, runningSessionIds });
-      }
-      const sessions = await listSessionsByCwds([cwd]);
-      setCachedSessionList(cwd, sessions);
-      return NextResponse.json({ sessions, runningSessionIds });
+    const cwdParam = url.searchParams.get("cwd");
+    const fingerprint = url.searchParams.get("fingerprint") === "1";
+    const force = url.searchParams.get("force") === "1";
+
+    // No cwd: compatibility/diagnostic global read. Not used by the sidebar and
+    // deliberately NOT backed by the per-cwd cache (no multi-cwd snapshot
+    // guarantee).
+    if (!cwdParam) {
+      const sessions = await listAllSessions({ force });
+      return NextResponse.json({ sessions, runningSessionIds, stale: false }, { headers: NO_STORE });
     }
 
-    // No filter: load all
-    const sessions = await listAllSessions();
-    return NextResponse.json({ sessions, runningSessionIds });
-  } catch (error) {
+    const cwd = canonicalizeCwd(decodeURIComponent(cwdParam));
+    if (!cwd) {
+      return NextResponse.json({ error: "cwd is required" }, { status: 400, headers: NO_STORE });
+    }
+
+    if (fingerprint) {
+      const clientRevision = url.searchParams.get("revision") ?? undefined;
+      const probe = await probeIndex({ kind: "cwd", cwd }, "cached");
+      if (probe.stale) {
+        return NextResponse.json(
+          { revision: null, unchanged: false, stale: true, error: probe.error },
+          { status: 503, headers: NO_STORE },
+        );
+      }
+      const unchanged = clientRevision !== undefined && clientRevision !== null && probe.revision === clientRevision;
+      return NextResponse.json({ revision: probe.revision, unchanged, stale: false }, { headers: NO_STORE });
+    }
+
+    const result = await stableSessionSnapshot(cwd, force);
     return NextResponse.json(
-      { error: String(error) },
-      { status: 500 }
+      {
+        revision: result.revision,
+        sessions: result.sessions,
+        runningSessionIds,
+        stale: result.stale,
+        ...(result.retryAfterMs !== undefined ? { retryAfterMs: result.retryAfterMs } : {}),
+        ...(result.error ? { error: result.error } : {}),
+      },
+      { headers: NO_STORE },
     );
+  } catch (error) {
+    return NextResponse.json({ error: String(error), stale: true }, { status: 500, headers: NO_STORE });
   }
-}
-
-/**
- * Like listSessionsByCwds but tries per-cwd cache first.
- */
-async function listSessionsByCwdsCached(cwds: string[]): Promise<import("@/lib/session-reader").SessionInfo[]> {
-  const missCwds: string[] = [];
-  const results: Map<string, import("@/lib/session-reader").SessionInfo[]> = new Map();
-
-  for (const cwd of cwds) {
-    const cached = getCachedSessionList(cwd);
-    if (cached) {
-      results.set(cwd, cached);
-    } else {
-      missCwds.push(cwd);
-    }
-  }
-
-  if (missCwds.length > 0) {
-    const freshSessions = await listSessionsByCwds(missCwds);
-    // Group by cwd and cache
-    const byCwd = new Map<string, typeof freshSessions>();
-    for (const s of freshSessions) {
-      const list = byCwd.get(s.cwd);
-      if (list) list.push(s);
-      else byCwd.set(s.cwd, [s]);
-    }
-    for (const [cwd, sessions] of byCwd) {
-      setCachedSessionList(cwd, sessions);
-      results.set(cwd, sessions);
-    }
-  }
-
-  return Array.from(results.values()).flat();
 }

@@ -2,14 +2,17 @@ import { SessionManager, buildSessionContext as piBuildSessionContext, getAgentD
 import type { SessionEntry, SessionInfo, SessionContext, SessionTreeNode, AssistantMessage, CompactionShadowMeta } from "./types";
 import type { SessionEntry as PiSessionEntry } from "@earendil-works/pi-coding-agent";
 import { normalizeToolCalls } from "./normalize";
-import { loadAllSessionMeta, type SessionMeta } from "./session-meta-store";
-import { getCachedProjection, setCachedProjection, findProjectionPathById } from "./session-projection-cache";
+import { loadAllSessionMeta } from "./session-meta-store";
+import { getCachedProjection, setCachedProjection, findProjectionPathById, type SessionProjectionV2 } from "./session-projection-cache";
 import { existsSync, readdirSync, statSync, openSync, readSync, closeSync } from "fs";
-import { resolve, join } from "path";
+import { join } from "path";
+import { readFileIdentity, mtimeMillis } from "./file-identity";
+import { getSessionsDir, getSessionDirForCwd, canonicalizeCwd } from "./session-paths";
 
 const SESSION_LIST_HEAD_BYTES = 5120; // 5 KB — enough for header + ~10 messages
 
 export { getAgentDir };
+export { getSessionsDir, getSessionDirForCwd, canonicalizeCwd } from "./session-paths";
 export type { SessionInfo, SessionEntry, SessionContext, SessionTreeNode, AssistantMessage } from "./types";
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -99,11 +102,18 @@ function readFileHead(filePath: string, maxBytes: number): string {
   }
 }
 
+interface ListSessionsOptions {
+  /** Bypass the projection cache and re-read every session head. */
+  force?: boolean;
+  /** Canonical cwd to filter by (handles directory-encoding collisions). */
+  filterCwd?: string;
+}
+
 /**
  * Fast session listing: scan directories, read only the head of each .jsonl.
  * Replaces {@link SessionManager.listAll} which reads and parses every file in full.
  */
-function listSessionsFast(dirs: string[]): SessionInfo[] {
+function listSessionsFast(dirs: string[], opts: ListSessionsOptions = {}): SessionInfo[] {
   const files: string[] = [];
   for (const dir of dirs) {
     if (!existsSync(dir)) continue;
@@ -116,15 +126,14 @@ function listSessionsFast(dirs: string[]): SessionInfo[] {
     }
   }
 
-  const metaBySessionId = loadAllSessionMeta();
+  const metaBySessionId = loadAllSessionMeta({ force: opts.force === true });
   const pathCache = getPathCache();
   const result: SessionInfo[] = [];
 
   for (const filePath of files) {
     try {
-      const stat = statSync(filePath);
-      const mtimeMs = stat.mtimeMs;
-      const cached = getCachedProjection(filePath, mtimeMs, stat.size);
+      const identity = readFileIdentity(filePath);
+      const cached: SessionProjectionV2 | null = opts.force ? null : getCachedProjection(filePath, identity);
 
       let header: ParsedSessionHeader | null;
       let messageCount: number;
@@ -146,10 +155,9 @@ function listSessionsFast(dirs: string[]): SessionInfo[] {
         messageCount = countMessageMarkers(headText);
         firstMessage = extractFirstUserMessage(headText) || "(no messages)";
         setCachedProjection(filePath, {
-          mtimeMs,
-          size: stat.size,
+          identity,
           id: header.id,
-          cwd: header.cwd,
+          cwd: canonicalizeCwd(header.cwd),
           created: header.timestamp,
           parentSession: header.parentSession,
           title: header.title,
@@ -158,6 +166,9 @@ function listSessionsFast(dirs: string[]): SessionInfo[] {
         });
       }
 
+      const canonicalCwd = canonicalizeCwd(header.cwd);
+      if (opts.filterCwd && canonicalCwd !== opts.filterCwd) continue;
+
       const sessionMeta = metaBySessionId[header.id] ?? null;
 
       pathCache.set(header.id, filePath);
@@ -165,10 +176,10 @@ function listSessionsFast(dirs: string[]): SessionInfo[] {
       result.push({
         path: filePath,
         id: header.id,
-        cwd: header.cwd,
+        cwd: canonicalCwd,
         name: header.title,
         created: header.timestamp,
-        modified: stat.mtime.toISOString(),
+        modified: new Date(mtimeMillis(identity)).toISOString(),
         messageCount,
         firstMessage,
         parentSessionId: header.parentSession ? sessionIdFromPath(header.parentSession) : undefined,
@@ -177,7 +188,9 @@ function listSessionsFast(dirs: string[]): SessionInfo[] {
         sessionMeta,
       });
     } catch {
-      // skip broken files
+      // Skip broken files. The manifest probe establishes the strict revision
+      // and flags scan-time changes, so a lenient skip here cannot corrupt a
+      // stable snapshot.
     }
   }
 
@@ -190,17 +203,7 @@ function listSessionsFast(dirs: string[]): SessionInfo[] {
 // Public API
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function getSessionsDir(): string {
-  return `${getAgentDir()}/sessions`;
-}
-
-function getSessionDirForCwd(cwd: string): string {
-  const resolvedCwd = resolve(cwd);
-  const safePath = `--${resolvedCwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
-  return join(getAgentDir(), "sessions", safePath);
-}
-
-export async function listAllSessions(): Promise<SessionInfo[]> {
+export async function listAllSessions(opts: ListSessionsOptions = {}): Promise<SessionInfo[]> {
   const sessionsDir = getSessionsDir();
   // Collect all CWD subdirectories
   const dirs: string[] = [];
@@ -212,12 +215,18 @@ export async function listAllSessions(): Promise<SessionInfo[]> {
       } catch { /* skip */ }
     }
   } catch { /* sessions dir missing */ }
-  return listSessionsFast(dirs);
+  return listSessionsFast(dirs, opts);
 }
 
-/** List sessions only for specific CWDs. */
+/** List sessions for a single canonical cwd, filtered by canonical header cwd. */
+export async function listSessionsForCwd(cwd: string, opts: ListSessionsOptions = {}): Promise<SessionInfo[]> {
+  const canonical = canonicalizeCwd(cwd);
+  return listSessionsFast([getSessionDirForCwd(canonical)], { ...opts, filterCwd: canonical });
+}
+
+/** List sessions only for specific CWDs (legacy batch helper). */
 export async function listSessionsByCwds(cwds: string[]): Promise<SessionInfo[]> {
-  const dirs = cwds.map((cwd) => getSessionDirForCwd(cwd));
+  const dirs = cwds.map((cwd) => getSessionDirForCwd(canonicalizeCwd(cwd)));
   return listSessionsFast(dirs);
 }
 
@@ -242,11 +251,20 @@ export async function resolveSessionPath(sessionId: string): Promise<string | nu
   if (cached) return cached;
 
   // Cold-start fast path: resolve from the persistent projection index (path →
-  // session id) without a full directory scan. Verify the file still exists.
+  // session id) without a full directory scan. Verify the file still exists AND
+  // its identity matches the projection (reverse lookup returns candidates only).
   const projectedPath = findProjectionPathById(sessionId);
-  if (projectedPath && existsSync(projectedPath)) {
-    getPathCache().set(sessionId, projectedPath);
-    return projectedPath;
+  if (projectedPath) {
+    try {
+      const identity = readFileIdentity(projectedPath);
+      const projection = getCachedProjection(projectedPath, identity);
+      if (projection && projection.id === sessionId) {
+        getPathCache().set(sessionId, projectedPath);
+        return projectedPath;
+      }
+    } catch {
+      // vanished or unreadable — fall through to the full scan
+    }
   }
 
   // Cache miss: scan all sessions to populate cache, then retry

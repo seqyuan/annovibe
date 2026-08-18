@@ -1,35 +1,26 @@
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "fs";
-import { dirname, basename, join } from "path";
-import { getAgentDir, listAllSessions } from "./session-reader";
+import { existsSync, mkdirSync, statSync, writeFileSync, renameSync } from "fs";
+import { dirname, basename } from "path";
+import { randomUUID } from "crypto";
+import { listAllSessions } from "./session-reader";
 import type { ProjectInfo, SessionInfo } from "./types";
-
-interface ProjectRecord {
-  cwd: string;
-  name?: string;
-  hidden?: boolean;
-  pinned?: boolean;
-  sortOrder?: number;
-  addedAt?: string;
-  lastAccessed?: string;
-}
-
-interface ProjectRegistry {
-  version: 2;
-  manualOrder?: boolean;
-  projects: Record<string, ProjectRecord>;
-}
+import { canonicalizeCwd } from "./session-paths";
+import {
+  readProjectRegistryStrict,
+  emptyRegistry,
+  structuralRegistryDigest,
+  getProjectsPath,
+  type ProjectRegistry,
+  type ProjectRecord,
+} from "./project-registry";
+import { bumpProjectIndex } from "./session-index-watch";
 
 const projectNameCollator = new Intl.Collator(undefined, {
   numeric: true,
   sensitivity: "base",
 });
 
-function getProjectsPath(): string {
-  return join(getAgentDir(), "annovibe-projects.json");
-}
-
 function normalizeCwd(cwd: string): string {
-  return cwd.trim().replace(/[\\/]+$/, "") || cwd.trim();
+  return canonicalizeCwd(cwd);
 }
 
 function fallbackProjectName(cwd: string): string {
@@ -37,37 +28,40 @@ function fallbackProjectName(cwd: string): string {
   return basename(normalized) || normalized || "No Project";
 }
 
-function readRegistry(): ProjectRegistry {
-  const path = getProjectsPath();
-  try {
-    const raw = JSON.parse(readFileSync(path, "utf8")) as Partial<ProjectRegistry>;
-    const projects: Record<string, ProjectRecord> = {};
-    const rawProjects = raw.projects && typeof raw.projects === "object" ? raw.projects : {};
-    for (const [key, value] of Object.entries(rawProjects)) {
-      if (!value || typeof value !== "object") continue;
-      const record = value as Partial<ProjectRecord>;
-      const cwd = normalizeCwd(typeof record.cwd === "string" ? record.cwd : key);
-      if (!cwd) continue;
-      projects[cwd] = {
-        cwd,
-        ...(typeof record.name === "string" ? { name: record.name } : {}),
-        ...(typeof record.hidden === "boolean" ? { hidden: record.hidden } : {}),
-        ...(typeof record.pinned === "boolean" ? { pinned: record.pinned } : {}),
-        ...(typeof record.sortOrder === "number" && Number.isFinite(record.sortOrder) ? { sortOrder: record.sortOrder } : {}),
-        ...(typeof record.addedAt === "string" ? { addedAt: record.addedAt } : {}),
-        ...(typeof record.lastAccessed === "string" ? { lastAccessed: record.lastAccessed } : {}),
-      };
-    }
-    return { version: 2, manualOrder: raw.manualOrder === true, projects };
-  } catch {
-    return { version: 2, manualOrder: false, projects: {} };
+/**
+ * Strict registry read. Missing → empty (stable sentinel); malformed/invalid →
+ * throws (must NOT be silently downgraded to an empty registry).
+ */
+function readRegistryOrThrow(): { registry: ProjectRegistry; missing: boolean } {
+  const result = readProjectRegistryStrict();
+  if (!result.ok) {
+    if (result.missing) return { registry: emptyRegistry(), missing: true };
+    throw new Error(result.error);
   }
+  return { registry: result.registry, missing: false };
 }
 
-function writeRegistry(registry: ProjectRegistry): void {
+function writeRegistryAtomic(registry: ProjectRegistry): void {
   const path = getProjectsPath();
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify(registry, null, 2), "utf8");
+  const tmp = `${path}.${randomUUID().slice(0, 8)}.tmp`;
+  writeFileSync(tmp, JSON.stringify(registry, null, 2), "utf8");
+  renameSync(tmp, path);
+}
+
+/**
+ * Apply a mutation to a COPY of the registry, write atomically, and bump the
+ * project index only when the normalized structural digest actually changed
+ * (i.e. a `lastAccessed`-only touch does NOT bump).
+ */
+function commitRegistry(next: ProjectRegistry): { changed: boolean } {
+  const { registry: before } = readRegistryOrThrow();
+  const beforeDigest = structuralRegistryDigest(before);
+  const afterDigest = structuralRegistryDigest(next);
+  writeRegistryAtomic(next);
+  const changed = beforeDigest !== afterDigest;
+  if (changed) bumpProjectIndex();
+  return { changed };
 }
 
 function projectExists(cwd: string): boolean {
@@ -171,12 +165,10 @@ function summarizeSessions(sessions: SessionInfo[]): Map<string, { count: number
   return summaries;
 }
 
-export async function listProjects(options: { includeHidden?: boolean; includeSessions?: boolean } = {}): Promise<ProjectInfo[]> {
+export async function listProjects(options: { includeHidden?: boolean; includeSessions?: boolean; force?: boolean } = {}): Promise<ProjectInfo[]> {
   const includeSessions = options.includeSessions !== false;
-  const [sessions, registry] = await Promise.all([
-    includeSessions ? listAllSessions() : Promise.resolve([] as SessionInfo[]),
-    Promise.resolve(readRegistry()),
-  ]);
+  const { registry } = readRegistryOrThrow();
+  const sessions = includeSessions ? await listAllSessions({ force: options.force === true }) : [];
   const sessionSummaries = summarizeSessions(sessions);
   const cwds = new Set<string>([...sessionSummaries.keys(), ...Object.keys(registry.projects)]);
   const projects: ProjectInfo[] = [];
@@ -227,7 +219,7 @@ export async function listProjects(options: { includeHidden?: boolean; includeSe
 export function upsertProject(cwdInput: string, fields: { name?: string | null; hidden?: boolean } = {}): ProjectInfo {
   const cwd = normalizeCwd(cwdInput);
   if (!cwd) throw new Error("cwd is required");
-  const registry = readRegistry();
+  const { registry } = readRegistryOrThrow();
   const now = new Date().toISOString();
   const prev = registry.projects[cwd];
   const next: ProjectRecord = {
@@ -247,7 +239,7 @@ export function upsertProject(cwdInput: string, fields: { name?: string | null; 
     if (name) next.name = name;
   }
   registry.projects[cwd] = next;
-  writeRegistry(registry);
+  commitRegistry(registry);
   return {
     cwd,
     name: next.name,
@@ -267,7 +259,7 @@ export function renameProject(cwdInput: string, nameInput: string): void {
   const cwd = normalizeCwd(cwdInput);
   const name = nameInput.trim();
   if (!cwd) throw new Error("cwd is required");
-  const registry = readRegistry();
+  const { registry } = readRegistryOrThrow();
   const prev = registry.projects[cwd];
   registry.projects[cwd] = {
     cwd,
@@ -278,21 +270,21 @@ export function renameProject(cwdInput: string, nameInput: string): void {
     ...(typeof prev?.sortOrder === "number" && Number.isFinite(prev.sortOrder) ? { sortOrder: prev.sortOrder } : {}),
     hidden: prev?.hidden ?? false,
   };
-  writeRegistry(registry);
+  commitRegistry(registry);
 }
 
 export function removeProject(cwdInput: string): void {
   const cwd = normalizeCwd(cwdInput);
   if (!cwd) throw new Error("cwd is required");
-  const registry = readRegistry();
+  const { registry } = readRegistryOrThrow();
   delete registry.projects[cwd];
-  writeRegistry(registry);
+  commitRegistry(registry);
 }
 
 export function setProjectHidden(cwdInput: string, hidden: boolean): void {
   const cwd = normalizeCwd(cwdInput);
   if (!cwd) throw new Error("cwd is required");
-  const registry = readRegistry();
+  const { registry } = readRegistryOrThrow();
   const record = ensureProjectRecord(registry, cwd);
   record.lastAccessed = new Date().toISOString();
   record.hidden = hidden;
@@ -310,13 +302,13 @@ export function setProjectHidden(cwdInput: string, hidden: boolean): void {
     reindexVisibleProjects(registry, ordered);
   }
 
-  writeRegistry(registry);
+  commitRegistry(registry);
 }
 
 export function touchProject(cwdInput: string): void {
   const cwd = normalizeCwd(cwdInput);
   if (!cwd) return;
-  const registry = readRegistry();
+  const { registry } = readRegistryOrThrow();
   const prev = registry.projects[cwd];
   const next: ProjectRecord = {
     cwd,
@@ -331,13 +323,15 @@ export function touchProject(cwdInput: string): void {
     next.sortOrder = nextSortOrder(registry);
   }
   registry.projects[cwd] = next;
-  writeRegistry(registry);
+  // lastAccessed is excluded from the structural digest, so a touch of an
+  // existing normal record does NOT bump; a new/unhide/sortOrder change does.
+  commitRegistry(registry);
 }
 
 export function setProjectPinned(cwdInput: string, pinned: boolean): void {
   const cwd = normalizeCwd(cwdInput);
   if (!cwd) throw new Error("cwd is required");
-  const registry = readRegistry();
+  const { registry } = readRegistryOrThrow();
   const record = ensureProjectRecord(registry, cwd);
   record.hidden = false;
   record.lastAccessed = new Date().toISOString();
@@ -350,24 +344,18 @@ export function setProjectPinned(cwdInput: string, pinned: boolean): void {
       .map((project) => project.cwd)
       .filter((projectCwd) => projectCwd !== cwd);
 
-    if (pinned) {
-      const firstUnpinnedIndex = ordered.findIndex((projectCwd) => registry.projects[projectCwd]?.pinned !== true);
-      const insertIndex = firstUnpinnedIndex === -1 ? ordered.length : firstUnpinnedIndex;
-      ordered.splice(insertIndex, 0, cwd);
-    } else {
-      const firstUnpinnedIndex = ordered.findIndex((projectCwd) => registry.projects[projectCwd]?.pinned !== true);
-      const insertIndex = firstUnpinnedIndex === -1 ? ordered.length : firstUnpinnedIndex;
-      ordered.splice(insertIndex, 0, cwd);
-    }
+    const firstUnpinnedIndex = ordered.findIndex((projectCwd) => registry.projects[projectCwd]?.pinned !== true);
+    const insertIndex = firstUnpinnedIndex === -1 ? ordered.length : firstUnpinnedIndex;
+    ordered.splice(insertIndex, 0, cwd);
 
     reindexVisibleProjects(registry, ordered);
   }
 
-  writeRegistry(registry);
+  commitRegistry(registry);
 }
 
 export function reorderProjects(cwds: string[]): void {
-  const registry = readRegistry();
+  const { registry } = readRegistryOrThrow();
   reindexVisibleProjects(registry, cwds);
-  writeRegistry(registry);
+  commitRegistry(registry);
 }
