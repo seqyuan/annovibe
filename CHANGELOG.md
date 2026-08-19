@@ -1,4 +1,10 @@
 # Changelog
+## v0.8.131 — 2026-08-19
+
+- chat 会话自动命名（移植自 pi-web）：顶栏新增 Auto title 按钮，用当前会话同款模型生成标题（shadow agent 运行，工具全部禁用，90s 超时，生成/成功/失败三态反馈）；新增 `POST /api/sessions/[id]/auto-name` 与 `lib/session-title.ts`（标题清洗：去围栏/引号/前缀、限长 80 字符）；新增依赖 `@earendil-works/pi-agent-core`
+- rpc-manager 新增 `set_session_name` 命令，agent 可自行改名（写 `session_info` 条目并刷新列表索引）
+- 修复侧栏列表读不到会话名的既有问题：名字写在 .jsonl 文件末尾的 `session_info` 条目中，而列表只扫描文件头 5KB；`listSessionsFast` 增加有界尾部读取（8KB，反向取最后一条 session_info，结果持久化到投影缓存）
+
 ## v0.8.130 — 2026-08-19
 
 - 项目目录选择器重做为 Miller 双列浏览 UI（与 dsh 添加 workspace 同款）：面包屑路径条 + 点击编辑路径（前缀过滤、防抖导航）、双列预览下钻、New folder 嵌套对话框、Show hidden files 切换、浮动加载 pill；后端 `/api/projects/browse` 新增 crumbs/home/hidden 字段与 POST 建目录接口（已存在返回 409）

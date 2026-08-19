@@ -1,5 +1,5 @@
-import { createAgentSessionFromServices, createAgentSessionServices, getAgentDir, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
-import { cacheSessionPath } from "./session-reader";
+import { createAgentSessionFromServices, createAgentSessionServices, getAgentDir, SessionManager, SettingsManager, type AgentSession } from "@earendil-works/pi-coding-agent";
+import { cacheSessionPath, invalidateCachedSessionContext } from "./session-reader";
 import type { AgentSessionLike, ModelLike, ModelRegistryLike, ToolInfo } from "./pi-types";
 import { readAnnoVibeSettings } from "./annovibe-settings";
 import { registerAnnoVibePlotKernelExtension } from "./plot-kernel-extension";
@@ -28,7 +28,7 @@ import { randomUUID } from "crypto";
 import { getPiSubagentsStatus } from "./subagents";
 import { PRESET_FULL, SUBAGENT_TOOL_NAME } from "./tool-presets";
 import { getSessionMeta, setSessionMeta, updateSessionMeta } from "./session-meta-store";
-import { bumpSessionIndex, bumpProjectIndex } from "./session-index-watch";
+import { bumpSessionIndex, bumpProjectIndex, bumpSessionIndexBySessionId } from "./session-index-watch";
 import { injectImChannelPrompt } from "./im/system-prompt";
 import { parseWorkbenchKernelState, buildKernelStateSummary } from "./workbench-kernel-state";
 import { planEventReplay } from "./sse-replay";
@@ -608,6 +608,15 @@ export class AgentSessionWrapper {
 
       case "abort_compaction": {
         this.inner.abortCompaction();
+        return null;
+      }
+
+      case "set_session_name": {
+        const name = (command.name as string | undefined)?.trim();
+        if (!name) throw new Error("Session name cannot be empty");
+        (this.inner as unknown as AgentSession).setSessionName(name);
+        invalidateCachedSessionContext(this.sessionId);
+        void bumpSessionIndexBySessionId(this.sessionId);
         return null;
       }
 

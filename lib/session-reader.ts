@@ -4,12 +4,13 @@ import type { SessionEntry as PiSessionEntry } from "@earendil-works/pi-coding-a
 import { normalizeToolCalls } from "./normalize";
 import { loadAllSessionMeta } from "./session-meta-store";
 import { getCachedProjection, setCachedProjection, findProjectionPathById, type SessionProjectionV2 } from "./session-projection-cache";
-import { existsSync, readdirSync, statSync, openSync, readSync, closeSync } from "fs";
+import { existsSync, readdirSync, statSync, openSync, readSync, closeSync, fstatSync } from "fs";
 import { join } from "path";
 import { readFileIdentity, mtimeMillis } from "./file-identity";
 import { getSessionsDir, getSessionDirForCwd, canonicalizeCwd } from "./session-paths";
 
 const SESSION_LIST_HEAD_BYTES = 5120; // 5 KB — enough for header + ~10 messages
+const SESSION_LIST_TAIL_BYTES = 8192; // 8 KB — enough to cover the latest session_info rename entry
 
 export { getAgentDir };
 export { getSessionsDir, getSessionDirForCwd, canonicalizeCwd } from "./session-paths";
@@ -87,7 +88,49 @@ function extractFirstUserMessage(headText: string): string {
   return "";
 }
 
-/** Read the first `bytes` of a file without loading the entire file into memory. */
+/** Read the last `maxBytes` of a file without loading the entire file into memory. */
+function readFileTail(filePath: string, maxBytes: number): string {
+  let fd: number | undefined;
+  try {
+    fd = openSync(filePath, "r");
+    const size = fstatSync(fd).size;
+    const readBytes = Math.min(size, maxBytes);
+    const buf = Buffer.alloc(readBytes);
+    const bytesRead = readSync(fd, buf, 0, readBytes, size - readBytes);
+    return buf.toString("utf-8", 0, bytesRead);
+  } finally {
+    if (fd !== undefined) {
+      try { closeSync(fd); } catch { /* ignore */ }
+    }
+  }
+}
+
+/**
+ * Extract the latest session name from raw JSONL tail text.
+ * Session names are written as `session_info` entries appended at the end of
+ * the file (pi's `setSessionName`/`appendSessionInfo`), so the head-only fast
+ * scan can never see them. Walk the tail lines backwards and keep the last
+ * `session_info` with a name — mirroring `SessionManager.getSessionName()`'s
+ * "latest wins" semantics. The first line of the tail may be truncated mid-
+ * entry by the byte window; skip it and keep walking backwards.
+ */
+function extractSessionNameFromTail(tailText: string): string | undefined {
+  const lines = tailText.split("\n");
+  for (let i = lines.length - 1; i >= 1; i--) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    try {
+      const entry = JSON.parse(line) as Record<string, unknown>;
+      if (entry.type !== "session_info") continue;
+      const name = entry.name;
+      if (typeof name === "string" && name.trim()) return name.trim();
+    } catch {
+      // skip malformed/truncated lines
+    }
+  }
+  return undefined;
+}
+
 function readFileHead(filePath: string, maxBytes: number): string {
   let fd: number | undefined;
   try {
@@ -148,10 +191,26 @@ function listSessionsFast(dirs: string[], opts: ListSessionsOptions = {}): Sessi
         };
         messageCount = cached.messageCount;
         firstMessage = cached.firstMessage;
+        // Projections seeded before the tail-read existed (or for never-renamed
+        // sessions) carry `title: undefined` while the file may have gained a
+        // session_info entry since. Check the tail once and remember the result
+        // (empty string = checked, no name) so later scans skip the read.
+        if (cached.title === undefined) {
+          const tailName = extractSessionNameFromTail(readFileTail(filePath, SESSION_LIST_TAIL_BYTES));
+          header.title = tailName ?? "";
+          setCachedProjection(filePath, { ...cached, identity, title: header.title });
+        }
       } else {
         const headText = readFileHead(filePath, SESSION_LIST_HEAD_BYTES);
         header = parseSessionListHeader(headText);
         if (!header) continue;
+        // Session names live in `session_info` entries appended at the END of
+        // the file (pi's appendSessionInfo), invisible to the head-only scan.
+        // Fall back to a bounded tail read that mirrors getSessionName()'s
+        // "latest session_info wins" semantics. Empty string = checked, none.
+        if (!header.title) {
+          header.title = extractSessionNameFromTail(readFileTail(filePath, SESSION_LIST_TAIL_BYTES)) ?? "";
+        }
         messageCount = countMessageMarkers(headText);
         firstMessage = extractFirstUserMessage(headText) || "(no messages)";
         setCachedProjection(filePath, {
