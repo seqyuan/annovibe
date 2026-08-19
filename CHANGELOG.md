@@ -1,4 +1,9 @@
 # Changelog
+## v0.8.132 — 2026-08-19
+
+- 恢复输入框下方独立的推理强度选择器：模型按钮只负责模型选择，旁边单独显示当前推理档位（Default/off/high/max 等），点击直接切换，不再藏在模型菜单二级页中
+- 推理选择器只依赖会话可调能力显示，不再因 `availableThinkingLevels` 暂未加载或模型元数据缺失而整个消失；具体档位仍按当前模型的 `thinkingLevels` / `thinkingLevelMap` 过滤和映射，移动端同步加入独立 Thinking 入口
+
 ## v0.8.131 — 2026-08-19
 
 - chat 会话自动命名（移植自 pi-web）：顶栏新增 Auto title 按钮，用当前会话同款模型生成标题（shadow agent 运行，工具全部禁用，90s 超时，生成/成功/失败三态反馈）；新增 `POST /api/sessions/[id]/auto-name` 与 `lib/session-title.ts`（标题清洗：去围栏/引号/前缀、限长 80 字符）；新增依赖 `@earendil-works/pi-agent-core`
