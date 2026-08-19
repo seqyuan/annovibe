@@ -1,6 +1,6 @@
 {
   "name": "@seqyuan/annovibe",
-  "version": "0.8.130",
+  "version": "0.8.131",
   "description": "AI-native bioinformatics workspace by Annoroad",
   "license": "MIT",
   "bin": {
@@ -34,6 +34,7 @@
     "release": "npm version patch --no-git-tag-version && npm run build && npm run pack:check && npm publish --access public"
   },
   "dependencies": {
+    "@earendil-works/pi-agent-core": "0.80.2",
     "@earendil-works/pi-ai": "0.80.2",
     "@earendil-works/pi-coding-agent": "0.80.2",
     "@seqyuan/kernel-lite-core": "^0.2.1",
