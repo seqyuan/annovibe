@@ -37,6 +37,7 @@ const REQUIRED_FILES = [
 ];
 const ALLOWED_RUNTIME_DEPENDENCIES = new Set([
   "@earendil-works/pi-ai",
+  "@earendil-works/pi-agent-core",
   "@earendil-works/pi-coding-agent",
   "@seqyuan/kernel-lite-core",
   "@seqyuan/pi-kernel-plot",

@@ -1,4 +1,8 @@
 # Changelog
+## v0.8.133 — 2026-08-19
+
+- 修复 npm 发布失败：`scripts/check-npm-pack.mjs` 的运行时依赖允许列表缺少 `@earendil-works/pi-agent-core`（v0.8.131 会话自动命名新增依赖），导致 `prepublishOnly` 校验拒绝发布，v0.8.131/v0.8.132 均未推到 npm
+
 ## v0.8.132 — 2026-08-19
 
 - 恢复输入框下方独立的推理强度选择器：模型按钮只负责模型选择，旁边单独显示当前推理档位（Default/off/high/max 等），点击直接切换，不再藏在模型菜单二级页中
