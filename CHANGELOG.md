@@ -1,4 +1,10 @@
 # Changelog
+## v0.8.130 — 2026-08-19
+
+- 项目目录选择器重做为 Miller 双列浏览 UI（与 dsh 添加 workspace 同款）：面包屑路径条 + 点击编辑路径（前缀过滤、防抖导航）、双列预览下钻、New folder 嵌套对话框、Show hidden files 切换、浮动加载 pill；后端 `/api/projects/browse` 新增 crumbs/home/hidden 字段与 POST 建目录接口（已存在返回 409）
+- 侧栏：移除项目切换下拉中的 "Add project…" 入口；+New Project 按钮改为 dsh 风格圆形图标按钮（28×28 无边框，文件夹+加号图标）
+- 移除顶部栏与消息中基于 usage 的会话花费（cost）显示，仅保留 token 统计
+
 ## v0.8.129 — 2026-08-18
 
 - 会话/项目列表实时刷新（session-list-live-refresh-design-v7 落地）：CLI 新建/修改/fork/删除 session 与项目 registry 变更自动收敛到侧栏

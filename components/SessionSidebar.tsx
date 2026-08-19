@@ -1172,33 +1172,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
                 />
               );
             })}
-            <button
-              type="button"
-              onClick={() => {
-                setProjectDropdownOpen(false);
-                handleNewProject();
-              }}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 7,
-                width: "100%",
-                padding: "8px 10px",
-                background: "none",
-                border: "none",
-                borderTop: sortedProjects.length > 0 ? "1px solid var(--border)" : "none",
-                color: "var(--accent)",
-                cursor: "pointer",
-                textAlign: "left",
-                fontSize: 11,
-              }}
-            >
-              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                <line x1="6" y1="1" x2="6" y2="11" />
-                <line x1="1" y1="6" x2="11" y2="6" />
-              </svg>
-              Add project…
-            </button>
           </div>
         )}
       </div>
@@ -1258,38 +1231,33 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
               title="New project"
               aria-label="New project"
               style={{
-                height: 26,
+                width: 28,
+                height: 28,
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                gap: 5,
-                padding: "0 8px",
-                border: "1px solid var(--border)",
-                borderRadius: 6,
-                background: "var(--bg-hover)",
+                padding: 0,
+                border: "none",
+                borderRadius: "50%",
+                background: "transparent",
                 color: "var(--text-muted)",
                 cursor: "pointer",
-                fontSize: 11,
-                fontWeight: 600,
-                transition: "background 0.12s, color 0.12s, border-color 0.12s",
                 flexShrink: 0,
+                transition: "background 0.12s, color 0.12s",
               }}
               onMouseEnter={(event) => {
-                event.currentTarget.style.background = "var(--bg-selected)";
-                event.currentTarget.style.color = "var(--accent)";
-                event.currentTarget.style.borderColor = "rgba(37,99,235,0.35)";
+                event.currentTarget.style.background = "var(--bg-hover)";
+                event.currentTarget.style.color = "var(--text)";
               }}
               onMouseLeave={(event) => {
-                event.currentTarget.style.background = "var(--bg-hover)";
+                event.currentTarget.style.background = "transparent";
                 event.currentTarget.style.color = "var(--text-muted)";
-                event.currentTarget.style.borderColor = "var(--border)";
               }}
             >
-              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-                <path d="M1.5 4.5A1.5 1.5 0 0 1 3 3h3l1.2 1.5H13A1.5 1.5 0 0 1 14.5 6v4.5A1.5 1.5 0 0 1 13 12H3a1.5 1.5 0 0 1-1.5-1.5v-6Z" />
-                <path d="M11 7v3M9.5 8.5h3" />
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0, display: "block" }}>
+                <path transform="translate(9.52 2.52)" d="M3.55246 0L3.55246 2.44252L6 2.44252L6 3.55748L3.55246 3.55748L3.55246 6L2.43834 6L2.43834 3.55748L0 3.55748L0 2.44252L2.43834 2.44252L2.43834 0L3.55246 0Z" fill="currentColor" />
+                <path transform="translate(0.3496 2.35)" d="M4.76367 0C5.36861 1.80598e-05 5.93113 0.310294 6.25488 0.821289L6.78027 1.64941C6.79685 1.67558 6.81791 1.69775 6.83887 1.71973C6.72186 2.15521 6.65702 2.61192 6.65137 3.08301C6.25601 2.96045 5.90909 2.70478 5.68164 2.3457L5.15723 1.5166C5.07183 1.38189 4.92318 1.3008 4.76367 1.30078L2.32422 1.30078C1.7589 1.30078 1.30078 1.7589 1.30078 2.32422L1.30078 10.1338C1.30078 10.6991 1.7589 11.1572 2.32422 11.1572L11.9766 11.1572C12.5419 11.1572 13 10.6991 13 10.1338L13 8.58398C13.4545 8.5135 13.8903 8.38748 14.3008 8.21289L14.3008 10.1338C14.3008 11.4171 13.2598 12.458 11.9766 12.458L2.32422 12.458C1.04093 12.458 0 11.4171 0 10.1338L0 2.32422C0 1.04093 1.04093 0 2.32422 0L4.76367 0Z" fill="currentColor" />
               </svg>
-              New Project
             </button>
 
           </div>
