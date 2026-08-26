@@ -17,7 +17,7 @@ export async function POST(request: NextRequest) {
     const dir = path.dirname(filePath);
     try {
       fs.mkdirSync(dir, { recursive: true });
-    } catch (error) {
+    } catch {
       // Directory may already exist or be inaccessible
       if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
         return NextResponse.json({ error: "Cannot create parent directory" }, { status: 403 });

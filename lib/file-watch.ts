@@ -47,7 +47,6 @@ interface WatcherEntry {
 }
 
 declare global {
-  // eslint-disable-next-line no-var
   var __piFileWatchers: Map<string, WatcherEntry> | undefined;
 }
 

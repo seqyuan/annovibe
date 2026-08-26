@@ -99,6 +99,8 @@ interface SlashMenuItem {
   kind: "native" | "shortcut";
 }
 
+const EMPTY_PROMPT_HISTORY: string[] = [];
+
 const SLASH_MENU_ITEMS: SlashMenuItem[] = [
   { command: "/compact", label: "/compact", description: "压缩当前上下文", kind: "native" },
   { command: "/init", label: "/init", description: "快捷插入，交给模型处理初始化任务", kind: "shortcut" },
@@ -537,9 +539,10 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     else modelsByProvider.push({ provider: opt.provider, options: [opt] });
   }
 
+  // Keep an unset session visibly unset, matching DSH's explicit picker state.
   const currentName = model
     ? (modelOptions.find((o) => o.modelId === model.modelId && o.provider === model.provider)?.name ?? model.modelId)
-    : modelOptions.length > 0 ? modelOptions[0].name : null;
+    : null;
 
   const currentModelOption = model
     ? modelOptions.find((o) => o.modelId === model.modelId && o.provider === model.provider)
@@ -553,7 +556,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const shortcutSlashItems = slashMenuItems.filter((item) => item.kind === "shortcut");
   const activeMemoryTools = memoryTools ?? [];
   const displayMemoryLabel = activeMemoryTools.length > 0 ? `${activeMemoryTools.length} enabled` : "off";
-  const canSelectModel = modelOptions.length > 0 && !!currentName && !!onModelChange;
+  const canSelectModel = modelOptions.length > 0 && !!onModelChange;
   const canAdjustThinking = !!onThinkingLevelChange;
   const isWorkbenchSession = sessionKind === "workbench";
   const canAdjustTools = !!onToolPresetChange && !isWorkbenchSession;
@@ -565,7 +568,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     const mapped = thinkingLevelMap[lvl];
     return mapped != null ? mapped : lvl;
   })();
-  const mobileModelSummary = currentName ?? "Default";
+  const mobileModelSummary = currentName ?? "Select model";
   const mobileToolSummary = (toolPreset ?? "full") === "workbench"
     ? "workbench"
     : Object.entries(TOOL_PRESET_MAP).find(([, v]) => v === (toolPreset ?? "full"))?.[0] ?? "full";
@@ -673,7 +676,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     if (textareaRef.current) textareaRef.current.style.height = "auto";
   }, [value, attachedImages, attachedDocs, currentModelSupportsImages, onSteer, onFollowUp, clearAttachments]);
 
-  const resolvedPromptHistory = promptHistory ?? [];
+  const resolvedPromptHistory = promptHistory ?? EMPTY_PROMPT_HISTORY;
   const resolvedSessionHistoryKey = sessionHistoryKey ?? null;
 
   const handleKeyDown = useCallback(
@@ -832,7 +835,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     };
     const seatGroupTitleStyle: React.CSSProperties = {
       position: "sticky", top: 0, zIndex: 1, padding: "5px 8px 3px",
-      background: "var(--bg)", color: "var(--text-dim)",
+      background: "var(--bg-panel)", color: "var(--text-dim)",
       fontSize: 12, lineHeight: "18px", fontWeight: 500,
     };
     const effortLevels = THINKING_LEVELS.filter((level) => {
@@ -865,7 +868,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
               <span style={{ flex: "0 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--text-dim)", fontSize: 13 }}>{mobileModelSummary}</span>
               {chevronIcon(14, { color: "var(--text-dim)" })}
             </button>
-            {canAdjustThinking && (
+            {canAdjustThinking && currentName && (
               <button
                 onClick={() => setModelMenuPane("effort")}
                 role="menuitem"
@@ -970,9 +973,9 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             width: isMobile ? "100%" : undefined,
             maxWidth: isMobile ? "100%" : 220,
             overflow: "hidden",
-            background: modelDropdownOpen ? "var(--bg-hover)" : "none",
+            background: modelDropdownOpen ? "var(--bg-hover)" : "transparent",
             border: "none",
-            borderRadius: isMobile ? 8 : 24,
+            borderRadius: 24,
             color: "var(--text-muted)",
             cursor: isStreaming ? "not-allowed" : "pointer",
             fontSize: isMobile ? 11 : 13,
@@ -987,13 +990,13 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             e.currentTarget.style.color = "var(--text)";
           }}
           onMouseLeave={(e) => {
-            e.currentTarget.style.background = modelDropdownOpen ? "var(--bg-hover)" : "none";
+            e.currentTarget.style.background = modelDropdownOpen ? "var(--bg-hover)" : "transparent";
             e.currentTarget.style.color = "var(--text-muted)";
           }}
         >
-          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>{currentName ?? "Default"}</span>
-          {canAdjustThinking && (
-            <span style={{ flex: "0 0 auto", color: "var(--text-dim)" }}>· {thinkingLabel}</span>
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>{currentName ?? "Select model"}</span>
+          {canAdjustThinking && currentName && (
+            <span style={{ flex: "0 0 auto", color: "var(--text-dim)" }}>{thinkingLabel}</span>
           )}
           <svg
             width="12" height="12" viewBox="0 0 12 12" fill="none" style={{ flex: "0 0 auto", color: "var(--text-dim)", transform: modelDropdownOpen ? "rotate(180deg)" : "none", transition: "transform 120ms ease" }}
@@ -1042,8 +1045,8 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             }}
             style={{
               position: "fixed", bottom, right: menuRight,
-              zIndex: 500, background: "var(--bg)", border: "1px solid var(--border)",
-              borderRadius: 12, boxShadow: "0 8px 24px -8px rgba(0,0,0,0.18)",
+              zIndex: 500, background: "var(--bg-panel)", border: "1px solid var(--border)",
+              borderRadius: 12, boxShadow: "0 12px 28px -10px rgba(0,0,0,0.28)",
               width: "min(240px, calc(100vw - 32px))", maxHeight: maxH,
               overflow: "hidden", display: "flex", flexDirection: "column", padding: 4,
             }}

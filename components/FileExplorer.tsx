@@ -213,7 +213,7 @@ export function FileExplorer({
     return () => {
       es.close();
     };
-  }, [cwd, documentVisible, store.applyWatcherEvent, watchEnabled]);
+  }, [cwd, documentVisible, store, watchEnabled]);
 
   // Auto-hide notification
   useEffect(() => {

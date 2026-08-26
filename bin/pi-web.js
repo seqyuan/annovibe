@@ -3,27 +3,16 @@
 
 process.title = "annovibe";
 
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { spawn, spawnSync } = require("child_process");
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 const path = require("path");
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 const fs = require("fs");
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 const os = require("os");
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 const http = require("http");
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 const net = require("net");
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 const readline = require("readline");
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { parseArgs } = require("util");
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 const bcrypt = require("bcryptjs");
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 const https = require("https");
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { randomBytes } = require("crypto");
 
 const pkgDir = path.join(__dirname, "..");
@@ -1167,7 +1156,6 @@ function runNextProcess() {
   const nextArgs = ["start", "-p", String(port)];
   if (hostname) nextArgs.push("-H", String(hostname));
   process.argv = [process.execPath, nextBin, ...nextArgs];
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
   require(nextBin);
 }
 

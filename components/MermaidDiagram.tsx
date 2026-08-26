@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useTheme } from "@/hooks/useTheme";
 
 interface Props {
@@ -16,7 +16,7 @@ export function MermaidDiagram({ chart }: Props) {
   const { isDark } = useTheme();
   const [svg, setSvg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const idRef = useRef(`mermaid-${Math.random().toString(36).slice(2)}`);
+  const renderId = `mermaid-${useId().replace(/:/g, "")}`;
 
   useEffect(() => {
     let cancelled = false;
@@ -40,7 +40,7 @@ export function MermaidDiagram({ chart }: Props) {
         });
         return mermaid.parse(source, { suppressErrors: true }).then((parsed) => {
           if (!parsed) throw new Error("Invalid Mermaid syntax");
-          return mermaid.render(`${idRef.current}-${Date.now()}`, source);
+          return mermaid.render(renderId, source);
         });
       })
       .then((result) => {
@@ -53,7 +53,7 @@ export function MermaidDiagram({ chart }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [chart, isDark]);
+  }, [chart, isDark, renderId]);
 
   if (error) {
     return (

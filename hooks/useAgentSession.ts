@@ -117,6 +117,8 @@ const AGENT_STATE_RECONCILE_MS = 15_000;
 const SESSION_LOAD_TIMEOUT_MS = 30_000;
 /** How long a live text stream may stay silent before we reload from the file. */
 const STREAM_STALL_THRESHOLD_MS = 25_000;
+/** Persisted-session convergence retries after a run reports idle. */
+const COMPLETION_SYNC_RETRY_DELAYS_MS = [500, 1_500, 3_000] as const;
 
 function sessionLoadAbortReason(message: string, name: "AbortError" | "TimeoutError"): DOMException {
   return new DOMException(message, name);
@@ -880,8 +882,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           break;
         }
         agentRunningRef.current = false;
-        sseReaderRef.current?.close();
-        sseReaderRef.current = null;
+        // Keep the session stream connected while this view is mounted. Runtime
+        // idle and transport completion are separate facts: a late final
+        // message_end must still be accepted after the Stop affordance clears.
         setAgentRunning(false);
         setAgentPhase(null);
         setRetryInfo(null);
@@ -890,14 +893,23 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // Force a network-backed refresh so a pre-run message cache cannot
         // overwrite the completed turn on the next idle poll.
         if (sid) {
-          invalidateCachedSession(sid);
-          void loadSession(sid, false, false, true);
           if (completionSyncTimerRef.current) clearTimeout(completionSyncTimerRef.current);
-          completionSyncTimerRef.current = setTimeout(() => {
-            if (sessionIdRef.current !== sid || agentRunningRef.current) return;
+          const completedRunId = promptRunIdRef.current;
+          let retryIndex = 0;
+          const syncCompletedSession = async (): Promise<void> => {
+            if (sessionIdRef.current !== sid || agentRunningRef.current
+                || promptRunIdRef.current !== completedRunId) return;
             invalidateCachedSession(sid);
-            void loadSession(sid, false, false, true);
-          }, 500);
+            await loadSession(sid, false, false, true);
+            const delay = COMPLETION_SYNC_RETRY_DELAYS_MS[retryIndex++];
+            if (delay === undefined || sessionIdRef.current !== sid
+                || agentRunningRef.current || promptRunIdRef.current !== completedRunId) return;
+            completionSyncTimerRef.current = setTimeout(() => {
+              completionSyncTimerRef.current = null;
+              void syncCompletedSession();
+            }, delay);
+          };
+          void syncCompletedSession();
           fetch(`/api/agent/${encodeURIComponent(sid)}`)
             .then((r) => r.json())
             .then((d: { running?: boolean; state?: { contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null; systemPrompt?: string; isCompacting?: boolean } }) => {

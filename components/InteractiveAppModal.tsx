@@ -214,7 +214,7 @@ export function InteractiveAppModal({ appType, filePath, cwd, sessionId, appId, 
     } finally {
       setBusy(false);
     }
-  }, [app?.id, applyApp, busy]);
+  }, [app, applyApp, busy]);
 
   const beginDrag = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || bounds.maximized) return;

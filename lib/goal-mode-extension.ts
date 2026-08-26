@@ -7,7 +7,7 @@
  * Adapted from oh-my-pi goals system.
  */
 import { Type } from "@earendil-works/pi-ai";
-import { defineTool, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 // ── Types ──────────────────────────────────────────────────────────
 
@@ -85,18 +85,6 @@ function goalActivePrompt(goal: Goal): string {
   ].join("\n");
 }
 
-function goalContinuationPrompt(goal: Goal): string {
-  return [
-    "<goal_continuation>",
-    `Continuing goal: "${goal.objective}"`,
-    goal.tokenBudget !== undefined
-      ? `Budget: ${formatTokens(goal.tokensUsed)}/${formatTokens(goal.tokenBudget)} tokens.`
-      : `${formatTokens(goal.tokensUsed)} tokens used.`,
-    "Continue making progress.",
-    "</goal_continuation>",
-  ].join("\n");
-}
-
 const GOAL_TOOL_PROMPT = [
   "Use the goal tool to manage your current task objective.",
   "- goal(op=\"create\", objective=\"...\", token_budget=N?) — set a goal with optional token budget",
@@ -161,7 +149,7 @@ export function registerAnnoVibeGoalModeExtension(pi: ExtensionAPI): void {
       objective: Type.Optional(Type.String({ description: "goal objective (required for create)" })),
       token_budget: Type.Optional(Type.Number({ description: "token budget limit (optional)" })),
     }),
-    execute: async (_toolCallId, params, _signal, _onUpdate) => {
+    execute: async (_toolCallId, params) => {
       const op = params.op as string;
       const objective = (params.objective as string)?.trim();
       const tokenBudget = params.token_budget as number | undefined;

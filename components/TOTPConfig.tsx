@@ -415,6 +415,8 @@ export function TOTPConfig() {
               background: "#fff", padding: 12, borderRadius: 8,
               border: "1px solid var(--border)",
             }}>
+              {/* Runtime-generated data URLs cannot use Next's image optimizer. */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={qrDataUrl}
                 alt="TOTP QR Code"

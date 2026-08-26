@@ -277,10 +277,6 @@ function applyRevisionSuffix(text, revision) {
   return text + encodeRevision(revision);
 }
 
-function stripRevisionSuffix(text) {
-  return text.replace(REVISION_SUFFIX_PATTERN, "");
-}
-
 function shouldAcceptGroupMessage(message, requireMention) {
   if (!message.chatId) return true;  // DM, always accept
   if (!requireMention) return true;  // group chat, mention not required

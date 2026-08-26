@@ -49,12 +49,6 @@ function extractLikelyResultNumbers(text: string): string[] {
   }))];
 }
 
-function buildEvidenceText(state: WorkbenchKernelState, artifacts: WorkbenchArtifactRecord[]): string {
-  const cellText = state.cells.map((cell) => [cell.stdoutPreview, cell.stderrPreview].join("\n")).join("\n");
-  const artifactNames = artifacts.map((artifact) => artifact.fileName).join("\n");
-  return `${cellText}\n${artifactNames}`;
-}
-
 export function reviewWorkbenchArtifacts(artifacts: WorkbenchArtifactRecord[]): WorkbenchReviewIssue[] {
   const issues: WorkbenchReviewIssue[] = [];
   for (const artifact of artifacts) {

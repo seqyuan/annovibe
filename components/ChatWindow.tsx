@@ -625,12 +625,12 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
                     padding: isMobile ? "7px 9px" : "9px 12px",
                     border: "1px solid var(--border)",
                     borderRadius: isMobile ? 9 : 10,
-                    background: "linear-gradient(180deg, var(--bg-panel), rgba(127,127,127,0.03))",
+                    background: "var(--bg-panel)",
                     minWidth: 0,
                     display: "flex",
                     alignItems: "flex-start",
                     gap: isMobile ? 8 : 10,
-                    boxShadow: isMobile ? "0 2px 10px rgba(0,0,0,0.04)" : "none",
+                    boxShadow: "none",
                   }}
                 >
                   <div

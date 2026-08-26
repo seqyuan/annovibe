@@ -159,7 +159,9 @@ function withGpt5ResponsesDefaults(model: ModelEntry, providerApi = DEFAULT_PROV
 
   const api = model.api ?? (providerApi === "openai-responses" ? undefined : "openai-responses");
   if (modelUsesNameEncodedThinking(model)) {
-    const { reasoning: _reasoning, thinkingLevelMap: _thinkingLevelMap, ...rest } = model;
+    const rest = { ...model };
+    delete rest.reasoning;
+    delete rest.thinkingLevelMap;
     return { ...rest, api };
   }
 
@@ -320,7 +322,7 @@ function ProviderDetail({ name, provider, onChange, onRename, onDelete }: {
   }, [provider.api]);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+    <div className="models-config-provider-detail" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
         <SectionTitle>Provider</SectionTitle>
         <button onClick={onDelete}
@@ -598,7 +600,7 @@ function ModelDetail({
   }, [model, provider, providerName, testState.phase]);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+    <div className="models-config-model-detail" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
         <SectionTitle>Model</SectionTitle>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -852,7 +854,7 @@ function OAuthDetail({ provider, onRefresh }: { provider: OAuthProvider; onRefre
     loginState.phase === "prompt" || loginState.phase === "select";
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+    <div className="models-config-subscription-detail" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
         <SectionTitle>Subscription</SectionTitle>
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -1044,7 +1046,7 @@ function ApiKeyDetail({ provider, onRefresh }: { provider: ApiKeyProvider; onRef
   }, [provider.id, onRefresh]);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+    <div className="models-config-apikey-detail" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
         <SectionTitle>API Key</SectionTitle>
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -1720,11 +1722,12 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
   return (
     <>
     <div
+      className="models-config-root"
       style={embedded
         ? { height: "100%", minHeight: 0, display: "flex", alignItems: "stretch", justifyContent: "stretch" }
         : { position: "fixed", inset: 0, zIndex: 1000, background: "rgba(0,0,0,0.35)", display: "flex", alignItems: "center", justifyContent: "center" }}
       onClick={(e) => { if (!embedded && e.target === e.currentTarget) onClose(); }}>
-      <div style={{
+      <div className="models-config-shell" style={{
         width: embedded ? "100%" : 860,
         height: embedded ? "100%" : "78vh",
         background: "var(--bg)",
@@ -1746,10 +1749,10 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
         </div>}
 
         {/* Body */}
-        <div style={{ flex: 1, display: "flex", overflow: "hidden" }}>
+        <div className="models-config-body" style={{ flex: 1, display: "flex", overflow: "hidden" }}>
 
           {/* Left: tree */}
-          <div style={{ width: 210, borderRight: "1px solid var(--border)", display: "flex", flexDirection: "column", flexShrink: 0, background: "var(--bg-panel)" }}>
+          <div className="models-config-tree" style={{ width: 210, borderRight: "1px solid var(--border)", display: "flex", flexDirection: "column", flexShrink: 0, background: "var(--bg-panel)" }}>
             <div style={{ flex: 1, overflowY: "auto", padding: "8px 6px" }}>
               {/* Active OAuth subscriptions */}
               {activeOAuth.map((p) => {
@@ -1868,7 +1871,7 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
           </div>
 
           {/* Right: detail */}
-          <div style={{ flex: 1, overflowY: "auto", padding: 20 }}>
+          <div className="models-config-detail" style={{ flex: 1, overflowY: "auto", padding: 20 }}>
             {loading ? null : detailContent ?? (
               <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-dim)", fontSize: 13 }}>
                 Select a provider or model
@@ -1878,7 +1881,7 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
         </div>
 
         {/* Footer */}
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 10, padding: "10px 18px", borderTop: "1px solid var(--border)", flexShrink: 0 }}>
+        <div className="models-config-footer" style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 10, padding: "10px 18px", borderTop: "1px solid var(--border)", flexShrink: 0 }}>
           {saveError ? (
             <span style={{ fontSize: 12, color: "#f87171", flex: 1 }}>{saveError}</span>
           ) : saveNotice ? (

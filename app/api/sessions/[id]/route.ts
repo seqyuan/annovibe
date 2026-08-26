@@ -157,7 +157,7 @@ export async function GET(
     };
     try {
       return NextResponse.json(body);
-    } catch (_jsonErr) {
+    } catch {
       // Fall back to iterative serializer for very deep trees
       const json = tryStringify(body);
       return new Response(json, {

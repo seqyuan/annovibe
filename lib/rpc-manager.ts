@@ -151,6 +151,7 @@ export class AgentSessionWrapper {
   private replayEvents: AgentEvent[] = [];
   private unsubscribe: (() => void) | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingAgentEndTimer: ReturnType<typeof setTimeout> | null = null;
   private onDestroyCallback: (() => void) | null = null;
   private busyOperations = new Set<BusyOperation>();
   private activeTools = new Map<string, string>();
@@ -222,22 +223,32 @@ export class AgentSessionWrapper {
 
   start(): void {
     this.unsubscribe = this.inner.subscribe((event: AgentEvent) => {
+      const runEvent = this.activePromptRunId !== null && event.__runId === undefined
+        ? { ...event, __runId: this.activePromptRunId }
+        : event;
       if (event.type === "message_end") {
         // AgentSession persists message_end after notifying subscribers. Defer
         // forwarding one microtask so the generated session entry id exists.
-        queueMicrotask(() => this.forwardEvent(this.withLatestEntryId(event)));
+        queueMicrotask(() => this.forwardEvent(this.withLatestEntryId(runEvent)));
         return;
       }
       if (event.type === "agent_end") {
-        // Defer agent_end one microtask as well, so a just-persisted message_end
-        // (deferred above, emitted earlier) is forwarded FIRST. This keeps the
-        // client event order (message_end → agent_end) so the streaming bubble
-        // resets and the completed message is appended before the file-backed
-        // reload in the agent_end handler.
-        queueMicrotask(() => this.forwardEvent(event));
+        // A provider may settle its prompt before AgentSession's final
+        // message_end notification finishes the current promise/microtask chain.
+        // Put agent_end on the next task so every final message gets persisted,
+        // identified, and delivered before clients transition the run to idle.
+        if (this.pendingAgentEndTimer) clearTimeout(this.pendingAgentEndTimer);
+        this.pendingAgentEndTimer = setTimeout(() => {
+          this.pendingAgentEndTimer = null;
+          this.forwardEvent(runEvent);
+        }, 0);
         return;
       }
-      this.forwardEvent(event);
+      if (event.type === "agent_start" && this.pendingAgentEndTimer) {
+        clearTimeout(this.pendingAgentEndTimer);
+        this.pendingAgentEndTimer = null;
+      }
+      this.forwardEvent(runEvent);
     });
     this.resetIdleTimer();
     notifyRunningChange();
@@ -657,6 +668,8 @@ export class AgentSessionWrapper {
     if (!this._alive) return;
     this._alive = false;
     if (this.idleTimer) clearTimeout(this.idleTimer);
+    if (this.pendingAgentEndTimer) clearTimeout(this.pendingAgentEndTimer);
+    this.pendingAgentEndTimer = null;
     this.unsubscribe?.();
     this.onDestroyCallback?.();
     notifyRunningChange();

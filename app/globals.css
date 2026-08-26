@@ -399,6 +399,94 @@ span.linenumber {
   to   { stroke-dashoffset: 0;  opacity: 1; }
 }
 
+/* DSH-inspired model surfaces: compact capsules, quiet module fills, and
+   provider rows that keep configuration dense without losing hierarchy. */
+.models-config-shell {
+  border-radius: 12px !important;
+  box-shadow: 0 16px 40px rgba(0,0,0,0.24) !important;
+}
+.models-config-shell .models-config-tree {
+  width: 224px !important;
+  background: var(--bg-panel) !important;
+  padding: 10px 8px 8px !important;
+}
+.models-config-shell .models-config-detail {
+  padding: 24px 28px !important;
+  background: var(--bg) !important;
+}
+.models-config-shell .models-config-footer {
+  padding: 10px 20px !important;
+  background: var(--bg-panel) !important;
+}
+.models-config-shell input,
+.models-config-shell select {
+  min-height: 32px;
+  border-radius: 8px !important;
+  background: var(--bg-panel) !important;
+  border-color: var(--border) !important;
+}
+.models-config-shell button {
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.models-config-shell .models-config-tree > div:first-child > div {
+  border-radius: 8px !important;
+}
+
+.models-config-provider-detail,
+.models-config-model-detail,
+.models-config-subscription-detail,
+.models-config-apikey-detail {
+  max-width: 720px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--bg-panel);
+}
+.models-config-model-detail,
+.models-config-provider-detail {
+  gap: 14px !important;
+}
+.models-config-shell .models-config-tree > div > div {
+  border-radius: 10px !important;
+}
+.models-config-shell .models-config-tree button {
+  min-height: 36px;
+  border-radius: 14px !important;
+}
+.models-config-shell .models-config-footer button {
+  min-height: 36px;
+  border-radius: 18px !important;
+  padding-inline: 14px !important;
+}
+.models-config-shell .models-config-detail input,
+.models-config-shell .models-config-detail select {
+  min-height: 32px;
+  border-radius: 16px !important;
+  padding-inline: 12px !important;
+}
+.models-config-shell .models-config-detail input[type="checkbox"] {
+  min-height: 13px;
+  width: 13px;
+  padding: 0 !important;
+  border-radius: 3px !important;
+}
+.models-config-shell .models-config-detail > div {
+  box-sizing: border-box;
+}
+.models-config-model-detail > div:first-child,
+.models-config-provider-detail > div:first-child {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.models-config-model-detail input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+.empty-start-surface {
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-panel);
+}
+
 .settings-dialog-backdrop {
   position: fixed;
   inset: 0;
@@ -416,8 +504,8 @@ span.linenumber {
   min-height: 560px;
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: 10px;
-  box-shadow: 0 8px 32px rgba(0,0,0,0.22);
+  border-radius: 12px;
+  box-shadow: 0 16px 40px rgba(0,0,0,0.24);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -443,9 +531,9 @@ span.linenumber {
 }
 
 .settings-dialog-tabs {
-  width: 190px;
+  width: 208px;
   flex-shrink: 0;
-  padding: 8px;
+  padding: 10px 8px;
   border-right: 1px solid var(--border);
   background: var(--bg-panel);
   overflow-y: auto;
@@ -454,8 +542,8 @@ span.linenumber {
 .settings-dialog-tab {
   width: 100%;
   border: none;
-  border-radius: 7px;
-  padding: 9px 10px;
+  border-radius: 9px;
+  padding: 10px 10px;
   margin: 0 0 4px;
   display: flex;
   align-items: center;

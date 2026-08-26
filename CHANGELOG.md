@@ -1,4 +1,10 @@
 # Changelog
+## v0.8.135 — 2026-08-26
+
+- 继续对齐 dsh 视觉：新会话未选模型时显示「Select model」而非伪装列表第一项，模型选中后 chip 显示「模型名 · 推理档位」，未选模型时隐藏推理强度入口；模型/推理强度菜单改为 dsh 风格两级菜单（240px 宽、12px 圆角、紧凑行高、右侧勾选）；空会话提示、Settings > Models 配置树与 detail 区域、输入框与按钮对齐 dsh 风格
+- 修复流式回复中途停止显示、点击左侧 session 刷新后才出现剩余内容的问题：agent_end 改到下一 macrotask 转发，为最终 message_end 的持久化与补 entry id 让路；收到 agent_end 后不再立即断开 SSE，晚到的最终消息仍可幂等追加；结束后按 0 / 0.5s / 2s / 5s 串行核对持久化 session，底层漏发事件时界面也会自动收敛
+- npm run lint 清零（0 error / 0 warning）：Mermaid 随机 id 改用 useId、补齐 hook 依赖、对 bin/*.js 局部放行 CommonJS 规则、清理无用变量与 suppression
+
 ## v0.8.134 — 2026-08-19
 
 - 模型选择与推理强度合并为 dsh 风格的两级选择器（重做 v0.8.132 的拆分）：单一 chip 同时显示「模型名 · 推理档位」，点开先进入根面板（模型 / 推理强度 两个钻取项），再进入对应列表
