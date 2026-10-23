@@ -66,7 +66,19 @@ npm test   # 102 tests
 
 ## 二、剩余工作（按推荐顺序）
 
-### A. Skills 更新检查（Phase 2.3 收尾）
+### A. Skills 更新检查（已完成）
+
+实现位置：
+
+- `lib/skill-lock.ts` — global / project lock 解析与 `install` 注解
+- `lib/skill-updates.ts` — GitHub tree（global）/ skills.sh snapshot（project）比较，可注入 fetcher
+- `lib/skills-service.ts` — 加载 skills 并附带安装信息（项目资源仍走 project trust）
+- `app/api/skills/check/route.ts`、`app/api/skills/update/route.ts`
+- `components/SkillsConfig.tsx` — 显式 Check updates / 单 skill Update
+
+验证：`tsc` / `lint` / `npm test`（118 tests）。
+
+以下为原始需求记录（已实现，保留便于回溯）：
 
 **目标**：在 Skills 设置页显示已安装 skill 是否有上游更新，并支持一键更新。
 

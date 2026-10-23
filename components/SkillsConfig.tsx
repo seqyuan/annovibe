@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import type { SkillSearchResult } from "@/app/api/skills/search/route";
+import type { SkillInstallInfo } from "@/lib/skill-lock";
+import type { SkillUpdateResult } from "@/lib/skill-updates";
 
 interface Skill {
   name: string;
@@ -13,6 +15,11 @@ interface Skill {
     source?: string;
     scope?: string;
   };
+  install?: SkillInstallInfo;
+}
+
+function skillUpdateKey(install: Pick<SkillInstallInfo, "scope" | "package">): string {
+  return `${install.scope}\0${install.package}`;
 }
 
 interface InstallStreamEvent {
@@ -91,12 +98,20 @@ function SkillDetail({
   onToggle,
   toggling,
   saveError,
+  update,
+  updating,
+  updateError,
+  onUpdate,
 }: {
   skill: Skill;
   cwd: string;
   onToggle: (skill: Skill) => void;
   toggling: boolean;
   saveError: string | null;
+  update?: SkillUpdateResult;
+  updating: boolean;
+  updateError: string | null;
+  onUpdate: () => void;
 }) {
   const label = sourceLabel(skill);
   const enabled = !skill.disableModelInvocation;
@@ -153,6 +168,91 @@ function SkillDetail({
           </span>
         )}
       </div>
+
+      {skill.install && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            flexWrap: "wrap",
+            fontSize: 12,
+            color: "var(--text-dim)",
+          }}
+        >
+          <span style={{ fontFamily: "var(--font-mono)", fontSize: 11 }}>
+            {skill.install.source}
+            {skill.install.ref ? `#${skill.install.ref}` : ""}
+          </span>
+          <span
+            style={{
+              fontSize: 10,
+              padding: "1px 5px",
+              borderRadius: 3,
+              background: "rgba(120,120,120,0.12)",
+            }}
+          >
+            {skill.install.scope}
+          </span>
+
+          {update?.state === "update-available" && (
+            <>
+              <span style={{ color: "#d97706", fontWeight: 600 }}>
+                ↑ Update available
+              </span>
+              <button
+                onClick={onUpdate}
+                disabled={updating}
+                style={{
+                  padding: "3px 10px",
+                  fontSize: 12,
+                  borderRadius: 5,
+                  border: "1px solid var(--border)",
+                  background: "rgba(217,119,6,0.12)",
+                  color: "#b45309",
+                  cursor: updating ? "wait" : "pointer",
+                }}
+              >
+                {updating ? "Updating…" : "Update"}
+              </button>
+            </>
+          )}
+          {update?.state === "up-to-date" && (
+            <span style={{ color: "#16a34a" }}>✓ Up to date</span>
+          )}
+          {(update?.state === "unknown" || update?.state === "error") && (
+            <span
+              title={update.message}
+              style={{
+                color: update.state === "error" ? "#f87171" : "var(--text-dim)",
+                maxWidth: 420,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {update.state === "error" ? "Check failed" : "Not comparable"}
+              {update.message ? ` — ${update.message}` : ""}
+            </span>
+          )}
+          {!update && !skill.install.canCheckForUpdates && (
+            <span>Update check unavailable for this entry</span>
+          )}
+          {updateError && (
+            <span
+              style={{
+                color: "#f87171",
+                maxWidth: 520,
+                whiteSpace: "pre-wrap",
+                wordBreak: "break-word",
+                fontSize: 11,
+              }}
+            >
+              {updateError}
+            </span>
+          )}
+        </div>
+      )}
 
       <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
         <span
@@ -693,6 +793,12 @@ export function SkillsConfig({
   const [toggling, setToggling] = useState<Set<string>>(new Set());
   const [saveError, setSaveError] = useState<string | null>(null);
   const [addMode, setAddMode] = useState(false);
+  const [updates, setUpdates] = useState<Record<string, SkillUpdateResult>>({});
+  const [checking, setChecking] = useState(false);
+  const [checkedOnce, setCheckedOnce] = useState(false);
+  const [checkError, setCheckError] = useState<string | null>(null);
+  const [updatingKey, setUpdatingKey] = useState<string | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
 
   const loadSkills = useCallback(() => {
     setLoading(true);
@@ -713,8 +819,16 @@ export function SkillsConfig({
   }, [cwd, selected]);
 
   useEffect(() => {
+    setUpdates({});
+    setCheckedOnce(false);
+    setCheckError(null);
+    setUpdateError(null);
     loadSkills();
   }, [cwd]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    setUpdateError(null);
+  }, [selected]);
 
   const toggle = useCallback(async (skill: Skill) => {
     const next = !skill.disableModelInvocation;
@@ -751,6 +865,80 @@ export function SkillsConfig({
       });
     }
   }, []);
+
+  const checkUpdates = useCallback(async () => {
+    setChecking(true);
+    setCheckError(null);
+    try {
+      const res = await fetch("/api/skills/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cwd }),
+      });
+      const d = (await res.json()) as {
+        updates?: SkillUpdateResult[];
+        error?: string;
+      };
+      if (!res.ok || d.error) {
+        setCheckError(d.error ?? `HTTP ${res.status}`);
+        return;
+      }
+      const next: Record<string, SkillUpdateResult> = {};
+      for (const update of d.updates ?? []) {
+        next[`${update.scope}\0${update.package}`] = update;
+      }
+      setUpdates(next);
+      setCheckedOnce(true);
+    } catch (e) {
+      setCheckError(String(e));
+    } finally {
+      setChecking(false);
+    }
+  }, [cwd]);
+
+  const updateSkill = useCallback(
+    async (skill: Skill) => {
+      const install = skill.install;
+      if (!install) return;
+      const key = skillUpdateKey(install);
+      setUpdatingKey(key);
+      setUpdateError(null);
+      try {
+        const res = await fetch("/api/skills/update", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cwd, package: install.package, scope: install.scope }),
+        });
+        const d = (await res.json()) as { success?: boolean; error?: string };
+        if (!res.ok || d.error) {
+          setUpdateError(d.error ?? `HTTP ${res.status}`);
+          return;
+        }
+
+        // Confirm the new state, then refresh the annotated list.
+        const checkRes = await fetch("/api/skills/check", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            cwd,
+            package: install.package,
+            scope: install.scope,
+          }),
+        });
+        const checkData = (await checkRes.json()) as { updates?: SkillUpdateResult[] };
+        const fresh = checkData.updates?.[0];
+        if (fresh) {
+          setUpdates((prev) => ({ ...prev, [skillUpdateKey(fresh)]: fresh }));
+        }
+        await loadSkills();
+      } catch (e) {
+        setUpdateError(String(e));
+      } finally {
+        setUpdatingKey(null);
+      }
+    },
+    [cwd, loadSkills],
+  );
 
   const selectedSkill = skills.find((s) => s.filePath === selected) ?? null;
 
@@ -910,6 +1098,9 @@ export function SkillsConfig({
                           const isSelected =
                             !addMode && selected === skill.filePath;
                           const disabled = skill.disableModelInvocation;
+                          const update = skill.install
+                            ? updates[skillUpdateKey(skill.install)]
+                            : undefined;
                           return (
                             <div
                               key={skill.filePath}
@@ -970,6 +1161,19 @@ export function SkillsConfig({
                               >
                                 {skill.name}
                               </span>
+                              {update?.state === "update-available" && (
+                                <span
+                                  title="Update available"
+                                  style={{
+                                    flexShrink: 0,
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    color: "#d97706",
+                                  }}
+                                >
+                                  ↑
+                                </span>
+                              )}
                             </div>
                           );
                         })}
@@ -979,7 +1183,7 @@ export function SkillsConfig({
                 })()
               )}
             </div>
-            {/* Add skill button */}
+            {/* Check updates + Add skill */}
             <div
               style={{
                 padding: "8px 6px",
@@ -987,6 +1191,71 @@ export function SkillsConfig({
                 flexShrink: 0,
               }}
             >
+              <button
+                onClick={checkUpdates}
+                disabled={checking || loading || skills.length === 0}
+                title="Compare installed skills with their upstream source"
+                style={{
+                  width: "100%",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                  padding: "7px 8px",
+                  marginBottom: 2,
+                  borderRadius: 5,
+                  border: "none",
+                  background: "none",
+                  color: checking ? "var(--accent)" : "var(--text-dim)",
+                  fontSize: 12,
+                  textAlign: "left",
+                  cursor:
+                    checking || loading || skills.length === 0
+                      ? "not-allowed"
+                      : "pointer",
+                  opacity: loading || skills.length === 0 ? 0.5 : 1,
+                }}
+              >
+                <svg
+                  width="13"
+                  height="13"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                  <polyline points="21 3 21 9 15 9" />
+                </svg>
+                {checking ? "Checking…" : "Check updates"}
+              </button>
+              {checkError && (
+                <div
+                  style={{
+                    padding: "2px 8px 6px",
+                    fontSize: 11,
+                    color: "#f87171",
+                    wordBreak: "break-word",
+                  }}
+                >
+                  {checkError}
+                </div>
+              )}
+              {checkedOnce &&
+                !checking &&
+                !checkError &&
+                Object.keys(updates).length === 0 && (
+                  <div
+                    style={{
+                      padding: "2px 8px 6px",
+                      fontSize: 11,
+                      color: "var(--text-dim)",
+                    }}
+                  >
+                    No installed sources to check
+                  </div>
+                )}
               <div
                 onClick={() => setAddMode(true)}
                 style={{
@@ -1043,6 +1312,18 @@ export function SkillsConfig({
                 onToggle={toggle}
                 toggling={toggling.has(selectedSkill.filePath)}
                 saveError={saveError}
+                update={
+                  selectedSkill.install
+                    ? updates[skillUpdateKey(selectedSkill.install)]
+                    : undefined
+                }
+                updating={
+                  selectedSkill.install
+                    ? updatingKey === skillUpdateKey(selectedSkill.install)
+                    : false
+                }
+                updateError={updateError}
+                onUpdate={() => updateSkill(selectedSkill)}
               />
             ) : (
               <div
