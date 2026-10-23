@@ -22,7 +22,7 @@ import {
   getGlobalSoulPath,
   getProjectMemoryPath,
 } from "./context-files";
-import { readFileSync, existsSync, statSync } from "fs";
+import { readFileSync, existsSync, statSync, mkdirSync, writeFileSync } from "fs";
 import { dirname, join, resolve } from "path";
 import { createRequire } from "module";
 import { randomUUID } from "crypto";
@@ -1568,6 +1568,39 @@ export function getRuntimeStatus(): RuntimeStatus {
  * For new sessions (sessionFile === ""), pi generates its own id.
  * Pass toolNames to pre-configure active tools (empty array = all tools disabled).
  */
+
+function openOrCreateSessionManager(
+  sessionFile: string,
+  cwd: string,
+  requestedSessionId: string,
+): SessionManager {
+  if (sessionFile && existsSync(sessionFile)) {
+    return SessionManager.open(sessionFile, undefined);
+  }
+
+  const manager = sessionFile
+    ? SessionManager.create(cwd, dirname(sessionFile))
+    : SessionManager.create(cwd, undefined);
+
+  // A missing explicit path (stale cache after a wrapper restart) keeps the
+  // requested id when it is a real session id.
+  if (sessionFile && !requestedSessionId.startsWith("__")) {
+    try {
+      manager.newSession({ id: requestedSessionId });
+    } catch {
+      // Invalid/foreign id: keep the generated one.
+    }
+  }
+
+  const target = sessionFile || manager.getSessionFile();
+  const header = manager.getHeader();
+  if (!target || !header) return manager;
+
+  mkdirSync(dirname(target), { recursive: true });
+  writeFileSync(target, `${JSON.stringify(header)}\n`, "utf8");
+  return SessionManager.open(target, undefined);
+}
+
 export async function startRpcSession(
   sessionId: string,
   sessionFile: string,
@@ -1587,9 +1620,13 @@ export async function startRpcSession(
   const starting = (async () => {
     const agentDir = getAgentDir();
 
-    const sessionManager = sessionFile
-      ? SessionManager.open(sessionFile, undefined)
-      : SessionManager.create(cwd, undefined);
+    // pi defers writing a fresh session until the first assistant reply. Without
+    // a header on disk, any wrapper restart (project trust change, plugin
+    // reload, idle eviction) reopens a *missing* path, and SessionManager.open
+    // falls back to process.cwd() and a new session id. Persist the header now
+    // and reopen it: the reopened manager has `flushed = true`, so later
+    // appends are written instead of failing with EEXIST on first persistence.
+    const sessionManager = openOrCreateSessionManager(sessionFile, cwd, sessionId);
 
     const settingsManager = SettingsManager.create(cwd, agentDir);
     const plotPackageRoot = resolvePackageRoot("@seqyuan/pi-kernel-plot");
