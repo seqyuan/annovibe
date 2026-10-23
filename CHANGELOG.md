@@ -1,4 +1,12 @@
 # Changelog
+## v0.8.136 — 2026-10-23
+
+- 升级 pi SDK 0.80.2 → 0.84.2（pi-agent-core / pi-ai / pi-coding-agent）：模型与认证层迁移到 `ModelRuntime`，模型列表、provider 列表、API key 保存/删除、OAuth 登录/登出统一走新运行时；会话启动使用 `resolveModelScopeWithDiagnostics()` + `scopedModels`
+- 会话上下文改用 SDK `buildContextEntries()` 生成 `messages` 与 `entryIds`，custom_message、branch_summary、compaction 与 Fork/Continue 的 entry 映射不再错位；接入 `agent_settled`，重试/压缩/follow-up 全部结束后界面才收敛
+- 修复新会话在项目信任、插件变更或空闲回收后重启时丢失 cwd / session id 的问题：启动时持久化 session header，首次持久化不再触发 EEXIST
+- Skills 设置页新增上游更新检查与一键更新：新增 `/api/skills/check`、`/api/skills/update` 与 `lib/skill-lock.ts` / `lib/skill-updates.ts`，`/api/skills` 返回安装来源与版本信息；检查由用户显式触发，不会在打开页面时自动联网
+- 新增 16 个 Skills lock/update 单测；`tsc`、lint、`npm test`（118 tests）通过
+
 ## v0.8.135 — 2026-08-26
 
 - 继续对齐 dsh 视觉：新会话未选模型时显示「Select model」而非伪装列表第一项，模型选中后 chip 显示「模型名 · 推理档位」，未选模型时隐藏推理强度入口；模型/推理强度菜单改为 dsh 风格两级菜单（240px 宽、12px 圆角、紧凑行高、右侧勾选）；空会话提示、Settings > Models 配置树与 detail 区域、输入框与按钮对齐 dsh 风格
