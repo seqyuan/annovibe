@@ -1,6 +1,7 @@
-import { createAgentSessionFromServices, createAgentSessionServices, getAgentDir, SessionManager, SettingsManager, type AgentSession } from "@earendil-works/pi-coding-agent";
+import { createAgentSessionFromServices, createAgentSessionServices, getAgentDir, SessionManager, SettingsManager, Theme, type AgentSession } from "@earendil-works/pi-coding-agent";
 import { cacheSessionPath, invalidateCachedSessionContext } from "./session-reader";
 import type { AgentSessionLike, ModelLike, ModelRegistryLike, ToolInfo } from "./pi-types";
+import type { SlashCommandInfo } from "./types";
 import { readAnnoVibeSettings } from "./annovibe-settings";
 import { registerAnnoVibePlotKernelExtension } from "./plot-kernel-extension";
 import { registerAnnoVibeMemoryExtension } from "./memory-extension";
@@ -22,12 +23,13 @@ import {
   getProjectMemoryPath,
 } from "./context-files";
 import { readFileSync, existsSync, statSync } from "fs";
-import { dirname, join } from "path";
+import { dirname, join, resolve } from "path";
 import { createRequire } from "module";
 import { randomUUID } from "crypto";
 import { getPiSubagentsStatus } from "./subagents";
 import { PRESET_FULL, SUBAGENT_TOOL_NAME } from "./tool-presets";
 import { getSessionMeta, setSessionMeta, updateSessionMeta } from "./session-meta-store";
+import { projectTrustReloadOptions } from "./project-trust";
 import { bumpSessionIndex, bumpProjectIndex, bumpSessionIndexBySessionId } from "./session-index-watch";
 import { injectImChannelPrompt } from "./im/system-prompt";
 import { parseWorkbenchKernelState, buildKernelStateSummary } from "./workbench-kernel-state";
@@ -68,7 +70,7 @@ function syntheticEntryId(message: { role?: unknown; timestamp?: unknown; conten
 }
 
 type EventListener = (event: AgentEvent) => void;
-type BusyOperation = "prompt" | "steer" | "follow_up" | "compact";
+type BusyOperation = "prompt" | "steer" | "follow_up" | "compact" | "bash";
 
 export class SessionBusyError extends Error {
   readonly code = "SESSION_BUSY";
@@ -121,6 +123,7 @@ export interface RuntimeSessionStatus {
   operations: BusyOperation[];
   isStreaming: boolean;
   isCompacting: boolean;
+  isBashRunning: boolean;
   phase: RuntimePhase;
   model: { provider: string; id: string } | null;
   activeTools: Array<{ id: string; name: string }>;
@@ -146,6 +149,36 @@ export interface RuntimeStatus {
 // Wraps AgentSession with the same interface the rest of the app expects
 // ============================================================================
 
+// Extensions require a complete Theme; the web UI applies its own styling.
+class PlainTextTheme extends Theme {
+  constructor() {
+    super(
+      { thinkingXhigh: "" } as ConstructorParameters<typeof Theme>[0],
+      { selectedBg: "" } as ConstructorParameters<typeof Theme>[1],
+      "truecolor",
+    );
+  }
+
+  override fg(...[, text]: Parameters<Theme["fg"]>): string { return text; }
+  override bg(...[, text]: Parameters<Theme["bg"]>): string { return text; }
+  override bold(text: string): string { return text; }
+  override italic(text: string): string { return text; }
+  override underline(text: string): string { return text; }
+  override inverse(text: string): string { return text; }
+  override strikethrough(text: string): string { return text; }
+  override getFgAnsi(): string { return ""; }
+  override getBgAnsi(): string { return ""; }
+  override getThinkingBorderColor(): (text: string) => string { return (text) => text; }
+  override getBashModeBorderColor(): (text: string) => string { return (text) => text; }
+}
+
+const PLAIN_TEXT_THEME = new PlainTextTheme();
+
+interface PendingExtensionUi {
+  respond: (response: Record<string, unknown>) => void;
+  cancel: () => void;
+}
+
 export class AgentSessionWrapper {
   private listeners: EventListener[] = [];
   private replayEvents: AgentEvent[] = [];
@@ -168,6 +201,10 @@ export class AgentSessionWrapper {
   private streamEpoch = randomUUID();
   private nextEventId = 1;
   private _alive = true;
+  private extensionsBound = false;
+  private pendingUiResponses = new Map<string, PendingExtensionUi>();
+  private extensionStatuses = new Map<string, string>();
+  private extensionWidgets = new Map<string, { lines: string[]; placement: string }>();
 
   constructor(
     public readonly inner: AgentSessionLike,
@@ -183,6 +220,10 @@ export class AgentSessionWrapper {
 
   get sessionFile(): string {
     return this.inner.sessionFile ?? "";
+  }
+
+  get cwd(): string {
+    return getSessionCwd(this.inner) ?? "";
   }
 
   isAlive(): boolean {
@@ -205,6 +246,7 @@ export class AgentSessionWrapper {
       operations: [...this.busyOperations],
       isStreaming: this.inner.isStreaming,
       isCompacting: this.inner.isCompacting,
+      isBashRunning: this.inner.isBashRunning ?? false,
       phase,
       model,
       activeTools: [...this.activeTools.entries()].map(([id, name]) => ({ id, name })),
@@ -262,7 +304,7 @@ export class AgentSessionWrapper {
     if (event.type === "message_end" || event.type === "compaction_end" || event.type === "auto_compaction_end") {
       this.bumpSessionCwd();
     }
-    const sequencedEvent = this.sequenceEvent(runEvent);
+    const sequencedEvent = this.sequenceEvent(projectClientEvent(runEvent));
     this.bufferReplayEvent(sequencedEvent);
     this.resetIdleTimer();
     if (event.type === "agent_end" || event.type === "agent_start") notifyRunningChange();
@@ -362,6 +404,197 @@ export class AgentSessionWrapper {
     this.onDestroyCallback = cb;
   }
 
+  /**
+   * Bind extension UI and command callbacks.
+   *
+   * Must run before prompts so extension `session_start` handlers can set
+   * statuses/widgets and skills/prompt templates discovered from extensions are
+   * visible to `get_commands`.
+   */
+  async bindExtensions(): Promise<void> {
+    if (this.extensionsBound) return;
+    const uiContext = this.createExtensionUiContext();
+    const commandContextActions = this.createExtensionCommandContextActions();
+    if (typeof this.inner.bindExtensions === "function") {
+      await this.inner.bindExtensions({
+        uiContext,
+        mode: "rpc",
+        commandContextActions,
+        shutdownHandler: () => this.emit({
+          type: "extension_ui_request",
+          id: randomUUID(),
+          method: "notify",
+          notifyType: "warning",
+          message: "Extension requested shutdown, but shutdown is not supported in AnnoVibe.",
+        }),
+        onError: (error: { extensionPath?: string; event?: string; error?: unknown }) => this.emit({
+          type: "extension_error",
+          extensionPath: error?.extensionPath ?? "unknown",
+          event: error?.event ?? "unknown",
+          error: error?.error instanceof Error ? error.error.message : String(error?.error ?? "Extension error"),
+        }),
+      } as never);
+    } else {
+      this.inner.extensionRunner?.setUIContext?.(uiContext, "rpc");
+    }
+    this.extensionsBound = true;
+  }
+
+  private createExtensionCommandContextActions(): Record<string, unknown> {
+    return {
+      waitForIdle: async () => {
+        const agent = this.inner.agent as { waitForIdle?: () => Promise<void> };
+        await agent.waitForIdle?.();
+      },
+      newSession: async () => ({ cancelled: true }),
+      fork: async () => ({ cancelled: true }),
+      navigateTree: async (targetId: string, options?: { summarize?: boolean }) => {
+        const result = await this.inner.navigateTree(targetId, { summarize: options?.summarize });
+        return { cancelled: result.cancelled };
+      },
+      switchSession: async () => ({ cancelled: true }),
+      reload: async () => {
+        await this.inner.reload?.();
+        // Reload can replace the extension runner's UI context.
+        this.extensionsBound = false;
+        await this.bindExtensions();
+      },
+    };
+  }
+
+  private createExtensionUiContext(): Record<string, unknown> {
+    const emitUi = (payload: Record<string, unknown>) => {
+      this.emit({
+        type: "extension_ui_request",
+        id: randomUUID(),
+        ...payload,
+      });
+    };
+
+    return {
+      select: (title: string, options: string[], opts?: { timeout?: number; signal?: AbortSignal }) => (
+        this.requestExtensionUi(
+          { method: "select", title, options, ...(opts?.timeout ? { timeout: opts.timeout } : {}) },
+          undefined,
+          (response) => (typeof response.value === "string" ? response.value : undefined),
+          opts,
+        )
+      ),
+      confirm: (title: string, message: string, opts?: { timeout?: number; signal?: AbortSignal }) => (
+        this.requestExtensionUi(
+          { method: "confirm", title, message, ...(opts?.timeout ? { timeout: opts.timeout } : {}) },
+          false,
+          (response) => response.confirmed === true,
+          opts,
+        )
+      ),
+      input: (title: string, placeholder?: string, opts?: { timeout?: number; signal?: AbortSignal }) => (
+        this.requestExtensionUi(
+          { method: "input", title, ...(placeholder !== undefined ? { placeholder } : {}), ...(opts?.timeout ? { timeout: opts.timeout } : {}) },
+          undefined,
+          (response) => (typeof response.value === "string" ? response.value : undefined),
+          opts,
+        )
+      ),
+      editor: (title: string, prefill?: string, opts?: { timeout?: number; signal?: AbortSignal }) => (
+        this.requestExtensionUi(
+          { method: "editor", title, ...(prefill !== undefined ? { prefill } : {}), ...(opts?.timeout ? { timeout: opts.timeout } : {}) },
+          undefined,
+          (response) => (typeof response.value === "string" ? response.value : undefined),
+          opts,
+        )
+      ),
+      notify: (message: string, type?: "info" | "warning" | "error") => {
+        emitUi({ method: "notify", message, notifyType: type });
+      },
+      setStatus: (key: string, text: string | undefined) => {
+        if (text === undefined) this.extensionStatuses.delete(key);
+        else this.extensionStatuses.set(key, text);
+        emitUi({ method: "setStatus", statusKey: key, statusText: text ?? null });
+      },
+      setWidget: (key: string, content: unknown, options?: { placement?: string }) => {
+        if (Array.isArray(content) && content.every((line) => typeof line === "string")) {
+          const lines = content as string[];
+          const placement = options?.placement ?? "aboveEditor";
+          this.extensionWidgets.set(key, { lines, placement });
+          emitUi({ method: "setWidget", widgetKey: key, widgetLines: lines, widgetPlacement: placement });
+          return;
+        }
+        if (content === undefined || typeof content === "function") {
+          // Component factories are terminal-only. Clear any previous lines so
+          // the web UI cannot keep showing a stale widget.
+          this.extensionWidgets.delete(key);
+          emitUi({ method: "setWidget", widgetKey: key, widgetLines: null });
+        }
+      },
+      setTitle: (title: string) => emitUi({ method: "setTitle", title }),
+      pasteToEditor: (text: string) => emitUi({ method: "set_editor_text", text }),
+      setEditorText: (text: string) => emitUi({ method: "set_editor_text", text }),
+      getEditorText: () => "",
+      custom: async () => undefined,
+      onTerminalInput: () => () => {},
+      setWorkingMessage: () => {},
+      setWorkingVisible: () => {},
+      setWorkingIndicator: () => {},
+      setHiddenThinkingLabel: () => {},
+      setFooter: () => {},
+      setHeader: () => {},
+      addAutocompleteProvider: () => {},
+      setEditorComponent: () => {},
+      getEditorComponent: () => undefined,
+      get theme() { return PLAIN_TEXT_THEME; },
+      getAllThemes: () => [],
+      getTheme: () => undefined,
+      setTheme: () => ({ success: false, error: "Theme switching is not supported in AnnoVibe extension UI yet" }),
+      getToolsExpanded: () => false,
+      setToolsExpanded: () => {},
+    };
+  }
+
+  private requestExtensionUi<T>(
+    request: Record<string, unknown>,
+    fallback: T,
+    parse: (response: Record<string, unknown>) => T,
+    opts?: { timeout?: number; signal?: AbortSignal },
+  ): Promise<T> {
+    if (opts?.signal?.aborted) return Promise.resolve(fallback);
+
+    const id = randomUUID();
+    return new Promise<T>((resolve) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+
+      const finish = (value: T) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        opts?.signal?.removeEventListener("abort", onAbort);
+        this.pendingUiResponses.delete(id);
+        resolve(value);
+      };
+      const emitDismiss = () => this.emit({ type: "extension_ui_request", id, method: "dismiss" });
+      const onAbort = () => { emitDismiss(); finish(fallback); };
+
+      this.pendingUiResponses.set(id, {
+        respond: (response) => finish(parse(response)),
+        cancel: () => finish(fallback),
+      });
+      opts?.signal?.addEventListener("abort", onAbort, { once: true });
+      if (opts?.timeout && opts.timeout > 0) {
+        timer = setTimeout(() => { emitDismiss(); finish(fallback); }, opts.timeout);
+      }
+      this.emit({ type: "extension_ui_request", id, ...request });
+    });
+  }
+
+  private resolveExtensionUiResponse(response: Record<string, unknown>): void {
+    const id = typeof response.id === "string" ? response.id : "";
+    const pending = this.pendingUiResponses.get(id);
+    if (!pending) return;
+    if (response.cancelled === true) pending.cancel();
+    else pending.respond(response);
+  }
+
   async send(command: Record<string, unknown>): Promise<unknown> {
     this.resetIdleTimer();
     const type = command.type as string;
@@ -407,12 +640,46 @@ export class AgentSessionWrapper {
           const modelInput = (this.inner.model as { input?: string[] } | null)?.input;
           const modelSupportsImages = !modelInput || modelInput.length === 0 || modelInput.includes("image");
           const safeImages = modelSupportsImages ? promptImages : undefined;
-          void this.inner.prompt(command.message as string, safeImages?.length ? { images: safeImages } : undefined)
+
+          // Acknowledge the POST only after pi's synchronous validation and
+          // extension preflight accept the submission. Returning earlier made a
+          // rejected prompt look accepted to the browser, which then lost the
+          // optimistic message. The prompt itself keeps running in the background.
+          let preflightAccepted = false;
+          let preflightSettled = false;
+          let acceptPreflight!: () => void;
+          let rejectPreflight!: (error: unknown) => void;
+          const preflight = new Promise<void>((resolve, reject) => {
+            acceptPreflight = () => {
+              if (preflightSettled) return;
+              preflightAccepted = true;
+              preflightSettled = true;
+              resolve();
+            };
+            rejectPreflight = (error) => {
+              if (preflightSettled) return;
+              preflightSettled = true;
+              reject(error);
+            };
+          });
+
+          const prompt = this.inner.prompt(command.message as string, {
+            ...(safeImages?.length ? { images: safeImages } : {}),
+            preflightResult: (success) => {
+              if (success) acceptPreflight();
+            },
+          });
+
+          void prompt
             .then(() => {
+              // Compatibility fallback for SDK versions that resolve without
+              // invoking the callback.
+              acceptPreflight();
               this.emit({ type: "prompt_done", __runId: promptRunId });
             })
             .catch((error: unknown) => {
-              if (this.abortedPromptRunId === promptRunId) return;
+              rejectPreflight(error);
+              if (!preflightAccepted || this.abortedPromptRunId === promptRunId) return;
               this.emit({
                 type: "prompt_error",
                 __runId: promptRunId,
@@ -420,6 +687,8 @@ export class AgentSessionWrapper {
               });
             })
             .finally(() => this.finishPromptRun(promptRunId));
+
+          await preflight;
           return { runId: promptRunId };
         } catch (error) {
           this.emit({
@@ -433,9 +702,63 @@ export class AgentSessionWrapper {
       }
 
       case "abort":
+        if (this.inner.isBashRunning) {
+          this.inner.abortBash?.();
+          return null;
+        }
         this.abortedPromptRunId = this.promptRunId;
         await this.inner.abort();
         return null;
+
+      case "abort_bash": {
+        this.inner.abortBash?.();
+        return null;
+      }
+
+      case "bash": {
+        if (this.isBusy() || this.inner.isBashRunning) {
+          throw new SessionBusyError(this.sessionId);
+        }
+        if (typeof this.inner.executeBash !== "function") {
+          throw new Error("Shell execution is not supported by this pi version");
+        }
+        const shellCommand = typeof command.command === "string" ? command.command.trim() : "";
+        if (!shellCommand) throw new Error("command is required");
+        const excludeFromContext = command.excludeFromContext === true;
+
+        this.busyOperations.add("bash");
+        this.setRuntimePhase("running_tools");
+        this.resetIdleTimer();
+        notifyRunningChange();
+        this.emit({ type: "bash_execution_start", command: shellCommand, excludeFromContext });
+
+        try {
+          const result = await this.inner.executeBash(
+            shellCommand,
+            (chunk: string) => this.emit({ type: "bash_execution_update", command: shellCommand, chunk }),
+            { excludeFromContext },
+          );
+          // executeBash records a bashExecution entry in the session file.
+          invalidateCachedSessionContext(this.sessionId);
+          this.bumpSessionCwd();
+          this.emit({
+            type: "bash_done",
+            command: shellCommand,
+            output: result.output,
+            exitCode: result.exitCode,
+            cancelled: result.cancelled,
+            truncated: result.truncated,
+            fullOutputPath: result.fullOutputPath,
+            excludeFromContext,
+          });
+          return result;
+        } finally {
+          this.busyOperations.delete("bash");
+          if (!this.isBusy()) this.setRuntimePhase("idle");
+          this.resetIdleTimer();
+          notifyRunningChange();
+        }
+      }
 
       case "get_state": {
         const model = this.inner.model;
@@ -453,7 +776,12 @@ export class AgentSessionWrapper {
           autoRetryEnabled: this.inner.autoRetryEnabled,
           model: model ? { id: model.id, provider: model.provider } : undefined,
           messageCount: 0,
-          pendingMessageCount: 0,
+          pendingMessageCount: this.inner.pendingMessageCount ?? 0,
+          isBashRunning: this.inner.isBashRunning ?? false,
+          queuedMessages: {
+            steering: [...(this.inner.getSteeringMessages?.() ?? [])],
+            followUp: [...(this.inner.getFollowUpMessages?.() ?? [])],
+          },
           phase: runtimeStatus.phase,
           activeTools: runtimeStatus.activeTools,
           lastEventAt: runtimeStatus.lastEventAt,
@@ -465,6 +793,12 @@ export class AgentSessionWrapper {
             : null,
           systemPrompt: settings.generativeUI ? systemPrompt : stripWidgetPromptBlocks(systemPrompt),
           thinkingLevel: this.inner.agent.state?.thinkingLevel ?? "off",
+          extensionStatuses: [...this.extensionStatuses.entries()].map(([key, text]) => ({ key, text })),
+          extensionWidgets: [...this.extensionWidgets.entries()].map(([key, widget]) => ({
+            key,
+            lines: widget.lines,
+            placement: widget.placement,
+          })),
         };
       }
 
@@ -597,6 +931,50 @@ export class AgentSessionWrapper {
         return null;
       }
 
+      case "extension_ui_response": {
+        this.resolveExtensionUiResponse(command);
+        return null;
+      }
+
+      case "get_commands": {
+        const commands: SlashCommandInfo[] = [];
+        try {
+          for (const registered of this.inner.extensionRunner?.getRegisteredCommands?.() ?? []) {
+            commands.push({
+              name: registered.invocationName,
+              ...(registered.description ? { description: registered.description } : {}),
+              source: "extension",
+            });
+          }
+        } catch { /* extension registry unavailable */ }
+        try {
+          for (const template of this.inner.promptTemplates ?? []) {
+            commands.push({
+              name: template.name,
+              ...(template.description ? { description: template.description } : {}),
+              source: "prompt",
+            });
+          }
+        } catch { /* prompt templates unavailable */ }
+        try {
+          for (const skill of this.inner.resourceLoader?.getSkills?.().skills ?? []) {
+            commands.push({
+              name: `skill:${skill.name}`,
+              ...(skill.description ? { description: skill.description } : {}),
+              source: "skill",
+              ...(skill.disableModelInvocation ? { disableModelInvocation: true } : {}),
+            });
+          }
+        } catch { /* skills unavailable */ }
+        return { commands };
+      }
+
+      case "clear_queue": {
+        // Full clear only: pi has no single-item dequeue and clear+requeue
+        // would race the agent loop pulling messages mid-flight.
+        return this.inner.clearQueue ? this.inner.clearQueue() : null;
+      }
+
       case "get_tools": {
         const all: ToolInfo[] = this.inner.getAllTools();
         const active = new Set<string>(this.inner.getActiveToolNames());
@@ -671,6 +1049,8 @@ export class AgentSessionWrapper {
     if (this.pendingAgentEndTimer) clearTimeout(this.pendingAgentEndTimer);
     this.pendingAgentEndTimer = null;
     this.unsubscribe?.();
+    for (const pending of this.pendingUiResponses.values()) pending.cancel();
+    this.pendingUiResponses.clear();
     this.onDestroyCallback?.();
     notifyRunningChange();
   }
@@ -901,6 +1281,39 @@ export class AgentSessionWrapper {
   }
 }
 
+
+/**
+ * Project an agent event onto the wire format the browser consumes.
+ *
+ * pi 0.80 sends `message_update` with BOTH a cumulative `message` snapshot and
+ * an `assistantMessageEvent` whose `partial` is the same full message again.
+ * The UI reads `message` only (grep: no assistantMessageEvent consumer), so
+ * forwarding `partial` doubles every delta and makes long replies O(n²).
+ * The replay buffer used to retain 200 of those oversized events as well.
+ *
+ * NOTE: pi 0.84 removes the cumulative `message` field entirely and expects
+ * clients to assemble `assistantMessageEvent` deltas. When the SDK is upgraded,
+ * replace this projection with a delta reducer (see roadmap v2 §1.2 / Phase 4).
+ */
+function projectClientEvent(event: AgentEvent): AgentEvent {
+  if (event.type === "message_update") {
+    const projected = { ...event };
+    delete projected.assistantMessageEvent;
+    return projected;
+  }
+  if (event.type === "tool_execution_update") {
+    // `args` is unchanged for the whole execution and already delivered by
+    // tool_execution_start; repeating it on every progress tick is waste.
+    return {
+      type: "tool_execution_update",
+      toolCallId: event.toolCallId,
+      toolName: event.toolName,
+      partialResult: event.partialResult,
+    };
+  }
+  return event;
+}
+
 function getSessionSystemPrompt(session: AgentSessionLike): string {
   const internal = session as AgentSessionLike & { _baseSystemPrompt?: unknown };
   return typeof internal._baseSystemPrompt === "string"
@@ -1068,6 +1481,32 @@ export function getRpcSession(sessionId: string): AgentSessionWrapper | undefine
   return getRegistry().get(sessionId);
 }
 
+/**
+ * Drop idle wrappers for a cwd after its trust decision changed.
+ *
+ * Trust is resolved when session services are created, so a live wrapper keeps
+ * its old resource set. Destroying idle wrappers is safe (the next request
+ * reloads from the session file); busy wrappers are reported back and pick up
+ * the new decision on their next start.
+ */
+export function destroyIdleRpcSessionsForCwd(cwd: string): { destroyed: string[]; busy: string[] } {
+  const normalized = process.platform === "win32" ? resolve(cwd).toLowerCase() : resolve(cwd);
+  const destroyed: string[] = [];
+  const busy: string[] = [];
+  for (const [sessionId, wrapper] of getRegistry()) {
+    if (!wrapper.isAlive()) continue;
+    const wrapperCwd = wrapper.cwd ? (process.platform === "win32" ? resolve(wrapper.cwd).toLowerCase() : resolve(wrapper.cwd)) : "";
+    if (wrapperCwd !== normalized) continue;
+    if (wrapper.isBusy()) {
+      busy.push(sessionId);
+    } else {
+      wrapper.destroy();
+      destroyed.push(sessionId);
+    }
+  }
+  return { destroyed, busy };
+}
+
 export function getRunningRpcSessionIds(): string[] {
   const ids = new Set<string>();
   for (const [sessionId, session] of getRegistry()) {
@@ -1147,10 +1586,14 @@ export async function startRpcSession(
 
     const settingsManager = SettingsManager.create(cwd, agentDir);
     const plotPackageRoot = resolvePackageRoot("@seqyuan/pi-kernel-plot");
+    // Project-local extensions/settings/skills stay dormant until the user
+    // trusts the project. Inline AnnoVibe factories are always loaded.
+    const trustReloadOptions = projectTrustReloadOptions(cwd, agentDir);
     const services = await createAgentSessionServices({
       cwd,
       agentDir,
       settingsManager,
+      ...(trustReloadOptions ? { resourceLoaderReloadOptions: trustReloadOptions } : {}),
       resourceLoaderOptions: {
         additionalSkillPaths: plotPackageRoot ? [join(plotPackageRoot, "skills")] : [],
         extensionFactories: [registerAnnoVibePlotKernelExtension, registerAnnoVibeMemoryExtension, registerAnnoVibeGoalModeExtension],
@@ -1163,6 +1606,18 @@ export async function startRpcSession(
       sessionManager,
       tools: startupToolNames ?? DEFAULT_ACTIVE_TOOL_NAMES,
     });
+
+    const wrapper = new AgentSessionWrapper(inner, services.modelRegistry, {
+      systemPromptDisabled: startupToolNames?.length === 0,
+    });
+    // Bind before computing the custom prompt: extension session_start handlers
+    // may set statuses/widgets, and resources_discover may add skills/prompts.
+    // A broken extension must not make the session unusable.
+    try {
+      await wrapper.bindExtensions();
+    } catch (error) {
+      console.error("[annovibe] extension binding failed:", error instanceof Error ? error.message : error);
+    }
 
     const settings = readAnnoVibeSettings();
     const piSystemPrompt = inner.agent.state?.systemPrompt ?? "";
@@ -1190,9 +1645,6 @@ export async function startRpcSession(
       setSessionSystemPrompt(inner, buildFinalBaseSystemPrompt({ cwd, agentDir, piSystemPrompt: "" }));
     }
 
-    const wrapper = new AgentSessionWrapper(inner, services.modelRegistry, {
-      systemPromptDisabled: startupToolNames?.length === 0,
-    });
     wrapper.start();
 
     // Inject IM channel system prompt

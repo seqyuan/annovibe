@@ -1,6 +1,7 @@
 import { existsSync } from "fs";
 import { NextResponse } from "next/server";
 import { saveBase64Images } from "@/lib/image-uploads";
+import { getAllowedFileRoots, isExistingFilePathAllowed } from "@/lib/file-access";
 
 const MAX_IMAGES = 20;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -16,6 +17,11 @@ export async function POST(req: Request) {
     const cwd = typeof body.cwd === "string" ? body.cwd.trim() : "";
     if (!cwd || !existsSync(cwd)) {
       return NextResponse.json({ error: "Valid cwd is required" }, { status: 400 });
+    }
+
+    const allowedRoots = await getAllowedFileRoots();
+    if (!isExistingFilePathAllowed(cwd, allowedRoots)) {
+      return NextResponse.json({ error: "Access denied" }, { status: 403 });
     }
 
     const images = Array.isArray(body.images) ? body.images : [];

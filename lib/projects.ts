@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, statSync, writeFileSync, renameSync } from "fs";
 import { dirname, basename } from "path";
 import { randomUUID } from "crypto";
 import { listAllSessions } from "./session-reader";
+import { allowFileRoot } from "./file-access";
 import type { ProjectInfo, SessionInfo } from "./types";
 import { canonicalizeCwd } from "./session-paths";
 import {
@@ -219,6 +220,8 @@ export async function listProjects(options: { includeHidden?: boolean; includeSe
 export function upsertProject(cwdInput: string, fields: { name?: string | null; hidden?: boolean } = {}): ProjectInfo {
   const cwd = normalizeCwd(cwdInput);
   if (!cwd) throw new Error("cwd is required");
+  // Selecting a project is what makes its tree browsable in the sidebar.
+  allowFileRoot(cwd);
   const { registry } = readRegistryOrThrow();
   const now = new Date().toISOString();
   const prev = registry.projects[cwd];

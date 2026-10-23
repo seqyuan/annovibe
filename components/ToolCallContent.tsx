@@ -76,8 +76,12 @@ export function buildToolCallContentModel({
         .map((block) => block.text)
         .join("\n")
     : null;
-  const resultImages = result
-    ? result.content.filter((block): block is ImageContent => block.type === "image")
+  const resultImages: ImageContent[] = result
+    ? result.content.flatMap((block, blockIndex) => (
+        block.type === "image"
+          ? [{ ...block, blockIndex, toolCallId: result.toolCallId }]
+          : []
+      ))
     : [];
   const displayResultText = visibleToolResultText(resultText, resultImages.length > 0);
   const resultIsEmpty = displayResultText === null

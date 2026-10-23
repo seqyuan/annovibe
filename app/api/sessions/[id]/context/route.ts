@@ -10,6 +10,8 @@ export async function GET(
   const { id } = await params;
   const url = new URL(req.url);
   const leafId = url.searchParams.get("leafId") ?? undefined;
+  const deferThinking = url.searchParams.get("deferThinking") === "1";
+  const deferToolResultImages = url.searchParams.get("deferMedia") === "1";
 
   try {
     const filePath = await resolveSessionPath(id);
@@ -18,7 +20,10 @@ export async function GET(
     }
 
     const sm = SessionManager.open(filePath);
-    const context = buildSessionContext(sm.getEntries() as never, leafId);
+    const context = buildSessionContext(sm.getEntries() as never, leafId, {
+      deferThinking,
+      deferToolResultImages,
+    });
 
     try {
       return NextResponse.json({ context });

@@ -19,6 +19,9 @@ import {
   UserMessageRoot,
 } from "@/components/MessageViewParts";
 import { ProcessPanel } from "@/components/ProcessPanel";
+import { TurnWrittenFiles } from "./TurnWrittenFiles";
+import { TerminalOutput } from "@/components/TerminalOutput";
+import { extractTurnWrittenFiles } from "@/lib/turn-written-files";
 import {
   buildAssistantProcessData,
   buildToolCallDurations,
@@ -32,6 +35,7 @@ import type {
   AgentMessage,
   AssistantContentBlock,
   AssistantMessage,
+  BashExecutionMessage,
   CustomMessage,
   ImageContent,
   TextContent,
@@ -45,6 +49,7 @@ interface Props {
   toolResults?: Map<string, ToolResultMessage>;
   modelNames?: Record<string, string>;
   entryId?: string;
+  sessionId?: string | null;
   onFork?: (entryId: string) => void;
   forking?: boolean;
   onNavigate?: (entryId: string) => void;
@@ -107,6 +112,7 @@ export function MessageView({
   toolResults,
   modelNames,
   entryId,
+  sessionId,
   onFork,
   forking,
   onNavigate,
@@ -152,6 +158,8 @@ export function MessageView({
         isStreaming={isStreaming}
         toolResults={toolResults}
         modelNames={modelNames}
+        entryId={entryId}
+        sessionId={sessionId}
         onSendMessage={onSendMessage}
         showTimestamp={showTimestamp}
         prevTimestamp={prevTimestamp}
@@ -166,6 +174,10 @@ export function MessageView({
         forkFresh={forkFresh}
       />
     );
+  }
+
+  if (message.role === "bashExecution") {
+    return <BashExecutionView message={message} />;
   }
 
   if (message.role === "toolResult") {
@@ -190,6 +202,10 @@ function plainMessageText(msg: AgentMessage): string {
       .join("\n");
   }
   return "";
+}
+
+function isDiskQuotaError(text: string): boolean {
+  return /unknown system error -122\b|\berrno\s*-?122\b|\bEDQUOT\b|disk quota exceeded/i.test(text);
 }
 
 function UserMessageView({
@@ -413,6 +429,8 @@ function AssistantMessageView({
   isStreaming,
   toolResults,
   modelNames,
+  entryId,
+  sessionId,
   onSendMessage,
   showTimestamp,
   prevTimestamp,
@@ -430,6 +448,8 @@ function AssistantMessageView({
   isStreaming?: boolean;
   toolResults?: Map<string, ToolResultMessage>;
   modelNames?: Record<string, string>;
+  entryId?: string;
+  sessionId?: string | null;
   onSendMessage?: (content: string) => void;
   showTimestamp?: boolean;
   prevTimestamp?: number;
@@ -466,8 +486,13 @@ function AssistantMessageView({
   );
 
   const processData = useMemo(
-    () => buildAssistantProcessData(blocks, streamingDurations, thinkingDurationFromFile),
-    [blocks, streamingDurations, thinkingDurationFromFile],
+    () => buildAssistantProcessData(blocks, streamingDurations, thinkingDurationFromFile, { entryId, sessionId }),
+    [blocks, streamingDurations, thinkingDurationFromFile, entryId, sessionId],
+  );
+
+  const writtenFiles = useMemo(
+    () => extractTurnWrittenFiles(blocks, toolResults, cwd),
+    [blocks, toolResults, cwd],
   );
 
   const textContent = useMemo(() => getAssistantTextContent(blocks), [blocks]);
@@ -556,6 +581,11 @@ function AssistantMessageView({
           >
             <strong style={{ display: "block", marginBottom: 2, fontWeight: 600 }}>Model response failed</strong>
             {message.errorMessage.trim()}
+            {isDiskQuotaError(message.errorMessage) && (
+              <div style={{ marginTop: 6, color: "var(--text-muted)" }}>
+                This is EDQUOT (disk quota exceeded, errno 122), not a missing file. Free space/quota in your home directory and retry. Useful checks: <code>quota -s</code>, <code>df -h ~</code>, <code>df -i ~</code>, <code>du -sh ~/.pi ~/.npm ~/.cache</code>.
+              </div>
+            )}
           </div>
         )}
 
@@ -589,6 +619,15 @@ function AssistantMessageView({
           />
         ))}
       </AssistantMessageBody>
+
+      {!isStreaming && (
+        <TurnWrittenFiles
+          files={writtenFiles}
+          onOpenFile={onOpenFileAtLine
+            ? (filePath, fileName) => onOpenFileAtLine(filePath, fileName)
+            : undefined}
+        />
+      )}
 
       <MessageFooter style={{ gap: 8 }}>
         {message.usage && !isStreaming && (
@@ -632,6 +671,84 @@ function AssistantMessageView({
   );
 }
 
+function BashExecutionView({ message }: { message: BashExecutionMessage }) {
+  const time = formatTime(message.timestamp);
+  const failed = message.exitCode !== undefined && message.exitCode !== 0;
+  const status = message.cancelled
+    ? "cancelled"
+    : message.exitCode !== undefined
+      ? `exit ${message.exitCode}`
+      : null;
+
+  return (
+    <div style={{ marginBottom: 12 }}>
+      <div
+        style={{
+          border: "1px solid var(--border)",
+          borderRadius: 8,
+          overflow: "hidden",
+          background: "var(--bg-panel)",
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            alignItems: "flex-start",
+            gap: 7,
+            padding: "6px 10px",
+            borderBottom: "1px solid var(--border)",
+            fontFamily: "var(--font-mono)",
+            fontSize: 12,
+            lineHeight: 1.45,
+          }}
+        >
+          <span style={{ color: "var(--accent)", flexShrink: 0 }}>$</span>
+          <span style={{ flex: 1, minWidth: 0, whiteSpace: "pre-wrap", wordBreak: "break-word", color: "var(--text)" }}>
+            {message.command}
+          </span>
+          {message.excludeFromContext && (
+            <span
+              title="Output is not sent to the model on the next turn"
+              style={{
+                flexShrink: 0,
+                padding: "0 5px",
+                fontSize: 9.5,
+                color: "var(--text-dim)",
+                border: "1px solid var(--border)",
+                borderRadius: 3,
+              }}
+            >
+              not in context
+            </span>
+          )}
+          {status && (
+            <span style={{ flexShrink: 0, fontSize: 10.5, color: failed ? "#f87171" : "var(--text-dim)" }}>
+              {status}
+            </span>
+          )}
+        </div>
+        <TerminalOutput
+          text={message.output || "(no output)"}
+          maxHeight={360}
+          collapsible
+          background="var(--bg)"
+          textColor={failed ? "#f87171" : "var(--text-muted)"}
+        />
+        {message.truncated && message.fullOutputPath && (
+          <div style={{ padding: "4px 10px", fontSize: 10.5, color: "var(--text-dim)", borderTop: "1px solid var(--border)" }}>
+            Output truncated · {message.fullOutputPath}
+          </div>
+        )}
+      </div>
+      {time && (
+        <MessageFooter justify="flex-end" style={{ marginTop: 3 }}>
+          <MessageTimestamp>{time}</MessageTimestamp>
+        </MessageFooter>
+      )}
+    </div>
+  );
+}
+
 function CustomMessageView({
   message,
   showTimestamp,
@@ -650,9 +767,11 @@ function CustomMessageView({
         .join("\n");
 
   const isSubagentNotify = message.customType === "subagent-notify";
+  const isBranchSummary = message.customType === "branch-summary";
   const bgTaskMatch = content.match(/^Background task (completed|failed|paused):\s*\*\*(.+?)\*\*/);
   const statusIcon = bgTaskMatch
     ? (bgTaskMatch[1] === "completed" ? "✅" : bgTaskMatch[1] === "failed" ? "❌" : "⏸")
+    : isBranchSummary ? "⑂"
     : isSubagentNotify ? "🤖" : "ℹ";
 
   return (

@@ -3,12 +3,16 @@
 import { useState } from "react";
 import { getFileIcon } from "./FileIcons";
 
+import type { FileViewerState } from "@/lib/file-viewer-state";
+
 export interface Tab {
   id: string;
   label: string;
   filePath?: string;
   closable?: boolean;
   icon?: "report" | "tools" | "files";
+  /** Preserves scroll/mode when switching away from a file tab and back. */
+  viewerState?: FileViewerState;
 }
 
 interface Props {

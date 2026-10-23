@@ -10,6 +10,7 @@ import {
   getCachedSessionContext,
   setCachedSessionContext,
   invalidateCachedSessionContext,
+  hasDeferredBlocks,
 } from "@/lib/session-reader";
 import { getRpcSession } from "@/lib/rpc-manager";
 import { getSessionMeta, removeSessionMeta } from "@/lib/session-meta-store";
@@ -36,35 +37,38 @@ export async function GET(
       return NextResponse.json({ error: "Session not found" }, { status: 404 });
     }
 
+    const url = new URL(req.url);
+    const deferThinking = url.searchParams.get("deferThinking") === "1";
+    const deferToolResultImages = url.searchParams.get("deferMedia") === "1";
+    const wantsDeferredContext = deferThinking || deferToolResultImages;
+
     // Check LRU cache before parsing the JSONL
     let currentMtime = 0;
     try { currentMtime = statSync(filePath).mtimeMs; } catch { /* stat failed */ }
     const cached = getCachedSessionContext(id, currentMtime);
 
-    let entries: ReturnType<ReturnType<typeof SessionManager.open>["getEntries"]>;
-    let tree: unknown;
-    let leafId: string | null;
+    const sm = cached ? null : SessionManager.open(filePath);
+    const entries = (cached ? cached.entries : sm!.getEntries()) as ReturnType<ReturnType<typeof SessionManager.open>["getEntries"]>;
+    const tree = cached ? cached.tree : sm!.getTree();
+    // `leafId` is legitimately null for an empty session; `??` would fall
+    // through to the null `sm` in that case.
+    const leafId = cached ? cached.leafId : sm!.getLeafId();
+    const header = (cached
+      ? (cached.header ?? SessionManager.open(filePath).getHeader())
+      : sm!.getHeader()) as unknown as
+      { id?: string; cwd?: string; timestamp?: string } | undefined;
+
+    // A cached full context is reusable for a full request; a deferred cache
+    // entry is reusable for another deferred request but must be rebuilt when
+    // full thinking/media is requested.
     let context: ReturnType<typeof buildSessionContext>;
-    let header: { id?: string; cwd?: string; timestamp?: string } | undefined;
-
-    if (cached) {
-      entries = cached.entries as ReturnType<ReturnType<typeof SessionManager.open>["getEntries"]>;
-      tree = cached.tree;
-      leafId = cached.leafId;
+    if (cached && !wantsDeferredContext && !hasDeferredBlocks(cached.context)) {
       context = cached.context;
-      header = cached.header ?? (() => {
-        const sm = SessionManager.open(filePath);
-        return sm.getHeader();
-      })() as unknown as { id?: string; cwd?: string; timestamp?: string } | undefined;
     } else {
-      const sm = SessionManager.open(filePath);
-      entries = sm.getEntries() as never;
-      tree = sm.getTree();
-      leafId = sm.getLeafId();
-      context = buildSessionContext(entries as never, leafId);
-      header = sm.getHeader() as unknown as { id?: string; cwd?: string; timestamp?: string } | undefined;
-
-      // Seed cache for future loads
+      context = buildSessionContext(entries as never, leafId, {
+        deferThinking,
+        deferToolResultImages,
+      });
       setCachedSessionContext(id, {
         entries: entries as never,
         tree: tree as never,
@@ -77,7 +81,6 @@ export async function GET(
     }
 
     // Pagination: slice messages for limit/offset
-    const url = new URL(req.url);
     const limitParam = url.searchParams.get("limit");
     const offsetParam = url.searchParams.get("offset");
     const limit = limitParam ? Math.max(1, Math.min(200, Number(limitParam))) : 0;

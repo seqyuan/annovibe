@@ -2,6 +2,11 @@ import { SessionManager, buildSessionContext as piBuildSessionContext, getAgentD
 import type { SessionEntry, SessionInfo, SessionContext, SessionTreeNode, AssistantMessage, CompactionShadowMeta } from "./types";
 import type { SessionEntry as PiSessionEntry } from "@earendil-works/pi-coding-agent";
 import { normalizeToolCalls } from "./normalize";
+import {
+  applyContextDeferral,
+  hasDeferredBlocks as hasDeferredMessages,
+  type ContextDeferralOptions,
+} from "./context-deferral";
 import { loadAllSessionMeta } from "./session-meta-store";
 import { getCachedProjection, setCachedProjection, findProjectionPathById, type SessionProjectionV2 } from "./session-projection-cache";
 import { existsSync, readdirSync, statSync, openSync, readSync, closeSync, fstatSync } from "fs";
@@ -380,7 +385,18 @@ export function buildTree(entries: SessionEntry[]): SessionTreeNode[] {
   return roots;
 }
 
-export function buildSessionContext(entries: SessionEntry[], leafId?: string | null): SessionContext {
+export type SessionContextOptions = ContextDeferralOptions;
+
+/** True when a cached context was built with deferred payloads. */
+export function hasDeferredBlocks(context: SessionContext): boolean {
+  return hasDeferredMessages(context.messages);
+}
+
+export function buildSessionContext(
+  entries: SessionEntry[],
+  leafId?: string | null,
+  options: SessionContextOptions = {},
+): SessionContext {
   const byId = new Map<string, SessionEntry>();
   for (const e of entries) byId.set(e.id, e);
 
@@ -417,6 +433,16 @@ export function buildSessionContext(entries: SessionEntry[], leafId?: string | n
     }
   }
 
+  // Entries that pi's buildSessionContext() turns into a displayed message.
+  // This MUST stay in sync with the SDK: custom_message and branch_summary are
+  // context-visible, and skipping them here shifts every later entryIds index
+  // (Fork / Continue would target the wrong entry). See docs/roadmap v2 §1.1.
+  const isContextEntry = (entry: SessionEntry): boolean => (
+    entry.type === "message"
+    || entry.type === "custom_message"
+    || (entry.type === "branch_summary" && Boolean((entry as { summary?: unknown }).summary))
+  );
+
   const entryIds: string[] = [];
   const compactions: CompactionShadowMeta[] = [];
   if (compactionId) {
@@ -428,12 +454,14 @@ export function buildSessionContext(entries: SessionEntry[], leafId?: string | n
       : -1;
     const startIdx = firstKeptIdx >= 0 ? firstKeptIdx : compactionIdx;
     for (let i = startIdx; i < compactionIdx; i++) {
-      if (path[i].type === "message") entryIds.push(path[i].id);
+      if (isContextEntry(path[i])) entryIds.push(path[i].id);
     }
     for (let i = compactionIdx + 1; i < path.length; i++) {
-      if (path[i].type === "message") entryIds.push(path[i].id);
+      if (isContextEntry(path[i])) entryIds.push(path[i].id);
     }
-    // Count the messages folded away by this compaction (before firstKeptEntryId).
+    // Count the messages folded away by this compaction (before
+    // firstKeptEntryId). Keep this to `type === "message"`: the expand-on-demand
+    // endpoint (`buildShadowedGroups`) only returns message entries.
     let shadowedCount = 0;
     for (let i = 0; i < startIdx; i++) {
       if (path[i].type === "message") shadowedCount++;
@@ -441,12 +469,13 @@ export function buildSessionContext(entries: SessionEntry[], leafId?: string | n
     if (shadowedCount > 0) compactions.push({ entryId: compactionId, shadowedCount });
   } else {
     for (const e of path) {
-      if (e.type === "message") entryIds.push(e.id);
+      if (isContextEntry(e)) entryIds.push(e.id);
     }
   }
 
   // pi injects compaction summary as {role:"compactionSummary", summary, tokensBefore}.
   // Convert to {role:"user"} so MessageView can render it the same as before.
+  // branchSummary is rendered as a custom card (it used to be dropped silently).
   const messages = (piCtx.messages as AssistantMessage[]).map((msg) => {
     const raw = msg as unknown as Record<string, unknown>;
     if (raw.role === "compactionSummary") {
@@ -456,8 +485,17 @@ export function buildSessionContext(entries: SessionEntry[], leafId?: string | n
         timestamp: raw.timestamp as number | undefined,
       };
     }
+    if (raw.role === "branchSummary") {
+      return {
+        role: "custom" as const,
+        customType: "branch-summary",
+        content: `*The conversation briefly explored another branch and returned with this summary:*\n\n${raw.summary ?? ""}`,
+        display: true,
+        timestamp: raw.timestamp as number | undefined,
+      };
+    }
     return normalizeToolCalls(msg);
-  });
+  }).map((message) => applyContextDeferral(message, options));
 
   return {
     messages,

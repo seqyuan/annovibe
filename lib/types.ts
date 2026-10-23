@@ -34,11 +34,19 @@ export interface ImageContent {
   };
   data?: string;
   mimeType?: string;
+  /** UI-only: inline base64 payload was omitted from the initial history load. */
+  deferred?: boolean;
+  /** UI-only: index of this block inside the owning message's content array. */
+  blockIndex?: number;
+  /** UI-only: toolCallId used to look the payload up on demand. */
+  toolCallId?: string;
 }
 
 export interface ThinkingContent {
   type: "thinking";
   thinking: string;
+  /** UI-only: text omitted from the initial history load; fetched on expand. */
+  deferred?: boolean;
 }
 
 export interface ToolCallContent {
@@ -79,6 +87,19 @@ export interface AssistantMessage {
   };
 }
 
+export interface BashExecutionMessage {
+  role: "bashExecution";
+  command: string;
+  output: string;
+  exitCode: number | undefined;
+  cancelled: boolean;
+  truncated: boolean;
+  fullOutputPath?: string;
+  timestamp: number;
+  /** True for the `!!` prefix: output is hidden from the model context. */
+  excludeFromContext?: boolean;
+}
+
 export interface ToolResultMessage {
   role: "toolResult";
   toolCallId: string;
@@ -98,7 +119,7 @@ export interface CustomMessage {
   timestamp?: number;
 }
 
-export type AgentMessage = UserMessage | AssistantMessage | ToolResultMessage | CustomMessage;
+export type AgentMessage = UserMessage | AssistantMessage | ToolResultMessage | BashExecutionMessage | CustomMessage;
 
 export interface SessionMessageEntry extends SessionEntryBase {
   type: "message";
@@ -170,6 +191,43 @@ export type SessionEntry =
   | SessionInfoEntry;
 
 export type FileEntry = SessionHeader | SessionEntry;
+
+export type ExtensionNotifyType = "info" | "warning" | "error";
+
+export interface ExtensionStatusItem {
+  key: string;
+  text: string;
+}
+
+export interface ExtensionWidgetItem {
+  key: string;
+  lines: string[];
+  placement?: string;
+}
+
+export interface ExtensionDialogRequest {
+  id: string;
+  method: "select" | "confirm" | "input" | "editor";
+  title: string;
+  options?: string[];
+  message?: string;
+  placeholder?: string;
+  prefill?: string;
+}
+
+export interface ExtensionNotice {
+  id: string;
+  message: string;
+  type: ExtensionNotifyType;
+}
+
+export interface SlashCommandInfo {
+  name: string;
+  description?: string;
+  source: "extension" | "prompt" | "skill";
+  /** Skill frontmatter `disable-model-invocation: true` — visible, but not auto-invoked by the model. */
+  disableModelInvocation?: boolean;
+}
 
 export interface SessionTreeNode {
   entry: SessionEntry;

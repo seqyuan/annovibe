@@ -14,6 +14,9 @@ interface Props {
   onNewWorkbench?: (cwd: string) => void;
   initialSessionId?: string | null;
   onInitialRestoreDone?: () => void;
+  /** Session id to restore after a project switch (workspace memory). */
+  restoreSessionId?: string | null;
+  onRestoreSessionDone?: () => void;
   refreshKey?: number;
   onSessionDeleted?: (sessionId: string) => void;
   selectedCwd?: string | null;
@@ -286,7 +289,7 @@ function AnnoVibeTitle() {
   );
 }
 
-export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSession, onNewWorkbench, initialSessionId, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange }: Props) {
+export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSession, onNewWorkbench, initialSessionId, onInitialRestoreDone, restoreSessionId, onRestoreSessionDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange }: Props) {
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
   const [sessionsByCwd, setSessionsByCwd] = useState<Record<string, ProjectSessionsState>>({});
   const [runningSessionIds, setRunningSessionIds] = useState<Set<string>>(() => new Set());
@@ -631,6 +634,41 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
       }
     }
   }, [projects, selectedCwd, initialSessionId, onSelectSession, onInitialRestoreDone, sessionsByCwd, touchProject]);
+
+  // Workspace memory: after a project switch, restore the session last open in
+  // that project. Wait until that project's session list has loaded.
+  const restoredWorkspaceRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!restoreSessionId) return;
+    const projectCwd = selectedCwdProp ?? selectedCwd;
+    if (!projectCwd) return;
+    const key = `${projectCwd}\0${restoreSessionId}`;
+    if (restoredWorkspaceRef.current === key) return;
+
+    const state = sessionsByCwd[projectCwd];
+    const allLoaded = Object.values(sessionsByCwd).flatMap((entry) => entry.sessions);
+    const target = allLoaded.find((session) => session.id === restoreSessionId);
+
+    if (!target) {
+      // The remembered session disappeared (deleted/moved) — give up once the
+      // project list has settled.
+      if (state?.loaded && !state.loading && !state.stale) {
+        restoredWorkspaceRef.current = key;
+        onRestoreSessionDone?.();
+      }
+      return;
+    }
+
+    restoredWorkspaceRef.current = key;
+    if (target.cwd !== projectCwd) {
+      onRestoreSessionDone?.();
+      return;
+    }
+    setSelectedCwd(target.cwd);
+    touchProject(target.cwd);
+    onSelectSession(target, false);
+    onRestoreSessionDone?.();
+  }, [restoreSessionId, selectedCwdProp, selectedCwd, sessionsByCwd, onSelectSession, onRestoreSessionDone, touchProject]);
 
   const effectiveCwd = selectedCwdProp ?? selectedCwd;
 

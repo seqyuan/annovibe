@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import fs from "fs";
+import { getAllowedFileRoots, isNewFilePathAllowed } from "@/lib/file-access";
 import path from "path";
 
 export const dynamic = "force-dynamic";
@@ -11,6 +12,11 @@ export async function POST(request: NextRequest) {
 
     if (!filePath || typeof filePath !== "string") {
       return NextResponse.json({ error: "Missing 'path' field" }, { status: 400 });
+    }
+
+    const allowedRoots = await getAllowedFileRoots();
+    if (!isNewFilePathAllowed(filePath, allowedRoots)) {
+      return NextResponse.json({ error: "Access denied" }, { status: 403 });
     }
 
     // Ensure parent directory exists

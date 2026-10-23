@@ -49,7 +49,16 @@ export function ProcessPanel({ tools, results, durations, thinkingBlocks = EMPTY
   const items = useMemo<ProcessItem[]>(() => {
     const next: ProcessItem[] = [];
     thinkingBlocks.forEach((block, index) => {
-      next.push({ type: "thinking", key: `thinking-${index}`, content: block.content, duration: block.duration });
+      next.push({
+        type: "thinking",
+        key: `thinking-${index}`,
+        content: block.content,
+        duration: block.duration,
+        deferred: block.deferred,
+        blockIndex: block.blockIndex,
+        entryId: block.entryId,
+        sessionId: block.sessionId,
+      });
     });
     tools.forEach((tool) => {
       const result = results?.get(tool.toolCallId);

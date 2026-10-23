@@ -33,6 +33,7 @@ export function buildAssistantProcessData(
   blocks: AssistantContentBlock[],
   streamingDurations: Map<number, number>,
   thinkingDurationFromFile?: number,
+  options: { entryId?: string; sessionId?: string | null } = {},
 ): AssistantProcessData {
   const tools: ToolCallContent[] = [];
   const thinkingBlocks: ThinkingItem[] = [];
@@ -43,6 +44,14 @@ export function buildAssistantProcessData(
       thinkingBlocks.push({
         content: block.thinking,
         duration: streamingDurations.get(index) ?? thinkingDurationFromFile,
+        ...(block.deferred
+          ? {
+              deferred: true,
+              blockIndex: index,
+              entryId: options.entryId,
+              sessionId: options.sessionId ?? undefined,
+            }
+          : {}),
       });
       continue;
     }

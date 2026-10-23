@@ -8,6 +8,7 @@ npm run dev   # port 30141
 
 Typecheck: `node_modules/.bin/tsc --noEmit`
 Lint: `npm run lint`
+Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
 ## Release Rules
@@ -51,26 +52,54 @@ app/api/
   sessions/route.ts               GET  list all sessions
   sessions/[id]/route.ts          GET/PATCH/DELETE session
   sessions/[id]/context/route.ts  GET ?leafId= — context for a specific leaf
+  sessions/[id]/media/route.ts    GET deferred thinking/image block payloads
+  sessions/[id]/export/route.ts   GET standalone HTML transcript
+  file-index/route.ts             GET composer @ file index (git/walk, allow-listed)
   sessions/new/route.ts           returns 410 (no longer used)
   agent/new/route.ts              POST { cwd, message, toolNames?, provider?, modelId? }
   agent/[id]/route.ts             GET state | POST any command
   agent/[id]/events/route.ts      GET SSE stream
-  files/[...path]/route.ts        GET file contents for viewer
-  models/route.ts                 GET { models, modelList, defaultModel }
-  models-config/route.ts          GET/POST — read/write ~/.pi/agent/models.json
+  files/[...path]/route.ts        GET/PUT/POST file read/write/upload (allow-listed roots)
+  file-tree/{write,delete,rename,mkdir,reveal}/route.ts  file mutations (allow-listed roots)
+  file-watch/route.ts             GET SSE directory watcher (allow-listed cwd)
+  images/upload/route.ts          POST save pasted images under cwd (allow-listed)
+  project-trust/route.ts          GET status | POST trust a project
+  models/route.ts                 GET { models, modelList, defaultModel } (cached 60s)
+  models-config/route.ts          GET/PUT — read/write ~/.pi/agent/models.json (atomic, 0600)
+  plugins/route.ts                GET configured packages | POST install/update/remove
+  auth/all-providers/route.ts     GET API-key-capable providers (capability-driven)
+  auth/providers/route.ts         GET OAuth-capable providers
 
 lib/
   rpc-manager.ts      AgentSessionWrapper + registry + startRpcSession
   session-reader.ts   parse .jsonl; getModelNameMap/getModelList/getDefaultModel
   types.ts            shared TypeScript types
   normalize.ts        normalizeToolCalls() — field name mismatch between file format and our types
+  path-security.ts    isPathWithinRoots() / isExistingPathWithinRoots() (realpath)
+  file-access.ts      allowed roots + 5s cache; allowFileRoot()
+  request-security.ts Host/Origin validation behind proxy.ts
+  project-trust.ts    SDK ProjectTrustStore gating for project-local resources
+  model-scope.ts      enabledModels glob/fuzzy matching + :thinkingLevel pins
+  context-deferral.ts thinking/tool-image payload deferral (block indices preserved)
+  draft-store.ts      per-session composer drafts (text only)
+  file-fuzzy.ts       @-token parsing + file ranking
+  turn-written-files.ts  files written by write/edit tool calls in a turn
+  models-cache.ts     60s TTL + in-flight coalescing for /api/models
+  provider-listing.ts capability-driven API-key / OAuth provider lists
+  atomic-file.ts      temp + rename + 0600 writes
+  request-security.ts Host/Origin checks
+  provider-listing.ts capability-driven auth provider lists
+  tool-execution-progress.ts latest line from tool_execution_update
   system-prompt-off.ts  minimal system prompt when all tools are disabled
 
 components/
   AppShell.tsx        layout + URL state + tab management
   SessionSidebar.tsx  session tree + FileExplorer
   ChatWindow.tsx      messages + streaming + SSE + fork/navigate logic
-  ChatInput.tsx       input bar + model/thinking/tools/compact controls
+  ChatInput.tsx       input bar + model/thinking/tools/compact controls + drafts/slash commands
+  ExtensionUi.tsx     extension status chips/widgets/notices/dialogs
+  TurnWrittenFiles.tsx  per-turn written-file chips
+  SessionMediaContext.tsx  sessionId context for deferred media fetches
   MessageView.tsx     renders one message (user/assistant/toolCall/toolResult)
   BranchNavigator.tsx in-session branch switcher
   ChatMinimap.tsx     scroll minimap alongside the message list
@@ -103,7 +132,125 @@ components/
 `parentSession` in the header is **display metadata only** — has zero effect on chat content. Safe to `writeFileSync` the entire file (pi does this itself during migrations). Used when cascade-reparenting children on delete.
 
 ### ToolCall field normalization
-Pi stores toolCall blocks as `{type:"toolCall", id, name, arguments}` but `ToolCallContent` uses `{toolCallId, toolName, input}`. `normalizeToolCalls()` in `lib/normalize.ts` handles this — called in both `session-reader.ts` (file load) and `ChatWindow.handleAgentEvent()` (streaming).
+Pi stores toolCall blocks as `{type:"toolCall", id, name, arguments}` but `ToolCallContent` uses `{toolCallId, toolName, input}`. `normalizeToolCalls()` in `lib/normalize.ts` handles this — called in both `session-reader.ts` (file load) and `useAgentSession.handleAgentEvent()` (streaming).
+
+### entryIds must include every context-visible entry
+`lib/session-reader.ts` builds `entryIds[]` in parallel with `messages[]`. The SDK's `buildSessionContext()` also emits `custom_message` (e.g. `subagent-notify`) and `branch_summary`; if `isContextEntry()` skips them, every later `entryIds[idx]` shifts and Fork/Continue targets the wrong entry. Keep that predicate in sync with pi's `appendMessage()`.
+
+### Composer `@` file menu
+`lib/file-fuzzy.ts` parses the token immediately before the cursor (start-of-text or after whitespace;
+`user@example.com` must not trigger) and ranks entries. `/api/file-index` is allow-list guarded and prefers
+`git ls-files -z --cached --others --exclude-standard`; otherwise it walks up to depth 8 with hard caps.
+The no-query response is capped at 5000 entries with `truncated: true`; ChatInput then debounces server-side
+`?q=` searches. Completion inserts `@path ` (or `@"path with spaces" `) and leaves the trailing space so the menu
+closes.
+- Keep the `atQueryKeyRef` guard: ArrowUp/Down keyup calls `syncAtCursor`, which must not reset the active index when
+  the query text did not change.
+
+### Shell mode (`!` / `!!`)
+`ChatInput` treats a non-empty value starting with `!` as a shell command when there are no attachments. `!cmd` adds
+the output to model context; `!!cmd` sets `excludeFromContext`. `rpc-manager.send("bash")` guards on `isBusy()` /
+`isBashRunning`, calls `inner.executeBash(command, onChunk, { excludeFromContext })`, and emits
+`bash_execution_start` / `bash_execution_update` / `bash_done`. `executeBash` records a `bashExecution` message in the
+session; the route invalidates the context cache and the client reloads on `bash_done`.
+- The UI throttles chunks into `bashLive` at 60ms; `bash_done` closes the live panel (final output comes from the
+  reloaded session).
+- `abort` delegates to `abortBash` when a shell is running; `abort_bash` is also a standalone command.
+- `BashExecutionMessage` is part of `AgentMessage`; `MessageView` renders it with `TerminalOutput`. Keep the session
+  context `entryIds` alignment in mind — bash entries are `type: "message"` and count like any other message.
+
+### File tab viewer state
+`Tab.viewerState` (`lib/file-viewer-state.ts`) keeps `scrollTop`, preview/diff mode, and word wrap per open file tab.
+`TextFileViewer` captures the initial state in a ref (so prop updates from scroll reports do not reset it), restores
+scroll on the first data render, and reports scroll at 150ms intervals. Mode changes report immediately; the first
+report after mount is skipped so it cannot overwrite the restored scrollTop with 0.
+
+### Package plugins
+`app/api/plugins` uses pi's `SettingsManager` + `DefaultPackageManager`. `listConfiguredPackages()` drives the list;
+`resolve(() => "skip")` provides resource counts without installing missing sources. Install/update/remove call the
+manager's `*AndPersist` / `update` methods and must state whether the operation is project-local. Project installs
+require the project to be trusted (SDK check). After a project-local change, idle wrappers for that cwd are destroyed
+so the next start reloads extensions/skills/themes. Network/npm/git operations can take minutes — the route sets
+`maxDuration = 120`.
+
+### Browser notifications
+`lib/browser-notifications.ts` only notifies when the page is hidden or unfocused. Permission is requested from a
+user gesture on the first send / shell run (`requestNotificationPermission()`); if the user denies it, nothing is
+shown. Agent completion is notified from `ChatWindow`'s wrapped `onAgentEnd`; extension dialogs notify on
+`extensionDialog.id`. Notifications are best-effort — never block sending.
+
+### Workspace memory
+`lib/workspace-memory.ts` stores the last session id per project cwd in localStorage. AppShell sets
+`pendingRestoreSessionId` from it in `handleCwdChange`; SessionSidebar waits for that project's session list,
+verifies the session still exists and belongs to the cwd, then selects it and updates the URL. A stale id is dropped
+once the list settles. `handleSelectSession` / `handleSessionCreated` / fork remember the new id; delete forgets it.
+
+### Session export
+`/api/sessions/[id]/export` loads the SDK's `dist/core/export-html/index.js` through a runtime `new Function("return import(...)")`
+because bundlers rewrite dynamic imports with computed specifiers. `exportFromFile(input, outputPath)` **writes a file
+and returns the path**, not the HTML — read the temp file, then delete it. The SDK template's recursive tree helpers
+are not patched (pi-web's workaround); very deep linear sessions may overflow in the exported page.
+
+### Extension UI bridge
+`startRpcSession()` creates the wrapper, calls `bindExtensions()` **before** building the custom system prompt, then starts
+the wrapper. Binding order matters: extension `session_start` handlers may set statuses/widgets and
+`resources_discover` may add skills/prompts that the custom prompt and `get_commands` must see.
+- Supported: dialogs (`select` / `confirm` / `input` / `editor`), `notify`, `setStatus`, string-array `setWidget`,
+  `setTitle`, `pasteToEditor` / `setEditorText`, and `extension_ui_response`.
+- `custom()` (terminal component rendering) returns `undefined`; `setFooter` / `setHeader` / editor components are
+  terminal-only and ignored.
+- Pending dialogs are cancelled when the wrapper is destroyed. Startup notifications emitted before an SSE client
+  connects are not replayed; statuses/widgets are returned by `get_state` instead.
+- `get_commands` returns extension commands + prompt templates + skills (with `disableModelInvocation`); the slash
+  menu renders them under “Skills & Commands”.
+- `agent_settled` is unavailable on pi 0.80.2; revisit after the 0.84 upgrade.
+
+### Deferred context payloads (thinking / tool-result images)
+`/api/sessions/[id]` and `/context` accept `deferThinking=1` / `deferMedia=1`; the UI always requests both.
+`lib/context-deferral.ts` blanks thinking text and strips inline base64 tool-result images **without changing block
+indices**. The UI fetches a block from `/api/sessions/[id]/media?kind=thinking|image&blockIndex=…` (thinking uses
+`entryId`, images use `toolCallId`; `lib/session-reader` reuses the cached entries so a lazy fetch does not re-parse
+the JSONL).
+- Kernel-plot render results (`details.schema === "kernel-plot.render.v1"`) are **not** deferred: their save UI needs
+  the base64 payload immediately.
+- The session context cache stores either full or deferred context. `hasDeferredBlocks()` detects a deferred entry and
+  forces a rebuild for a full request; do not reuse it blindly.
+- Deferred images keep their content index so the media endpoint can resolve them; never filter the block out.
+
+### SSE events are projected before forwarding
+pi 0.80's `message_update` carries both a cumulative `message` and `assistantMessageEvent.partial` (the same message again). The UI reads only `message`, so `projectClientEvent()` in `rpc-manager.ts` drops `assistantMessageEvent` before sequencing/replay — otherwise every delta is O(n²) and the 200-event replay buffer multiplies it.
+**Upgrade warning**: pi 0.84 removes the cumulative `message` and expects a delta reducer. Do not upgrade without porting one.
+
+### File access boundary
+`/api/files`, `/api/file-tree/*`, `/api/file-watch`, and `/api/images/upload` authorize through `lib/file-access.ts`; never add a route-local `startsWith` check. Roots = session cwds + project registry + `~/pi-cwd-*` + explicit `allowFileRoot()`. Existing paths use `isExistingFilePathAllowed()` (realpath, symlink-safe); new paths use `isNewFilePathAllowed()` (lexical target + realpath of nearest existing ancestor).
+`upsertProject()` and `POST /api/agent/new` call `allowFileRoot()` so a newly selected project is browsable immediately.
+
+### Host / Origin security
+`proxy.ts` validates Host/Origin before authentication (`lib/request-security.ts`), so the password-disabled LAN workflow is protected too. Loopback names and IP literals are allowed; custom hostnames require `ANNOVIBE_ALLOWED_HOSTS` (comma-separated) or the CLI `--hostname`. `bin/pi-web.js` injects `ANNOVIBE_HOSTNAME` for the bound host. Browser API requests with an `Origin` / `Sec-Fetch-Site` must be same-origin; non-browser clients without those headers still work.
+
+### Project trust
+Opening a session must not execute `.pi/extensions`, project settings extension entries, or `.agents/skills` from the cwd. `startRpcSession()` passes `projectTrustReloadOptions()` so those stay dormant until `ProjectTrustStore` says the project is trusted (shared with the `pi` CLI). `/api/project-trust` + `ProjectTrustBanner` expose the decision; after trusting, idle wrappers for that cwd are destroyed so the next start reloads resources. Busy wrappers pick it up on their next start.
+
+### Model scope and provider listing
+- `/api/models` is cached for 60s (`lib/models-cache.ts`); any config/auth mutation must call `invalidateModelsCache()`.
+- `enabledModels` supports globs, fuzzy matching, and `:thinkingLevel` pins via `lib/model-scope.ts`. Unmatched patterns fall back to all models and return `modelScopeWarnings`.
+- Provider lists are capability-driven (`lib/provider-listing.ts` + `provider-listing-runtime.ts`), never id-hardcoded. Anthropic is dual-auth and must appear in both lists; a stored OAuth credential must not be reported as an API-key configuration.
+
+### Prompt admission and queue visibility
+`send("prompt")` may return only after pi's synchronous validation + extension preflight accept the submission
+(`preflightResult`). Returning earlier made a rejected prompt look accepted, so the UI dropped the optimistic
+message. The prompt promise still runs in the background: `prompt_done` / `prompt_error` are emitted from its
+settlement, and `finishPromptRun()` is idempotent.
+`get_state` exposes `pendingMessageCount` and `queuedMessages` (steering + follow-up); `clear_queue` clears both.
+The UI shows the queued count in `StreamingStatusBar` with a Clear action. Do not hardcode `pendingMessageCount: 0`.
+
+### Composer drafts
+`lib/draft-store.ts` keeps text-only drafts keyed by `sessionHistoryKey`. ChatWindow is keyed by session, so
+ChatInput unmounts on every switch; without the draft store the text would be lost. Attachments are deliberately
+not persisted — `useAgentSession` restores them explicitly after a failed send.
+
+### Prompt recovery
+If `handleSend` fails after the optimistic user bubble is added, `useAgentSession` restores the text and base64 images into the composer via `chatInputRef`. Do not remove that branch: without it a failed prompt silently loses the user's input. The 409/`SESSION_BUSY` path returns earlier on purpose (another tab owns the run).
 
 ### New session tool preset
 Tool names are passed at session creation (`POST /api/agent/new` → `toolNames[]`). For existing sessions, the active preset is inferred on mount via `get_tools` → `getPresetFromTools()`. When tools are fully disabled (`toolNames = []`), `rpc-manager.ts` injects a minimal system prompt via `system-prompt-off.ts` + `DefaultResourceLoader`.

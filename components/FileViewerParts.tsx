@@ -1,6 +1,6 @@
 "use client";
 
-import type { CSSProperties, ReactNode } from "react";
+import type { CSSProperties, ReactNode, Ref, UIEventHandler } from "react";
 
 export interface FileViewerRootProps {
   children: ReactNode;
@@ -10,6 +10,8 @@ export interface FileViewerRootProps {
 export interface FileViewerBodyProps {
   children: ReactNode;
   style?: CSSProperties;
+  bodyRef?: Ref<HTMLDivElement>;
+  onScroll?: UIEventHandler<HTMLDivElement>;
 }
 
 export interface FileStatusBarProps {
@@ -89,9 +91,13 @@ export function FileViewerRoot({
 export function FileViewerBody({
   children,
   style,
+  bodyRef,
+  onScroll,
 }: FileViewerBodyProps) {
   return (
     <div
+      ref={bodyRef}
+      onScroll={onScroll}
       style={{
         flex: 1,
         overflow: "auto",

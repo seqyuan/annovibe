@@ -13,6 +13,15 @@ import { APP_NAME } from "@/lib/brand";
 import { StreamingStatusBar } from "./StreamingStatusBar";
 import { derivePromptHistory } from "@/lib/composer-input-history";
 import { SessionMetaPanel } from "./SessionMetaPanel";
+import { ProjectTrustBanner } from "./ProjectTrustBanner";
+import { SessionMediaProvider } from "./SessionMediaContext";
+import { ExtensionDialog, ExtensionNotices, ExtensionStatusBar } from "./ExtensionUi";
+import { TerminalOutput } from "@/components/TerminalOutput";
+import {
+  requestNotificationPermission,
+  shouldShowBrowserNotification,
+  showBrowserNotification,
+} from "@/lib/browser-notifications";
 
 function projectNameFromCwd(cwd: string | null | undefined): string | null {
   if (!cwd) return null;
@@ -60,7 +69,14 @@ function phaseLabel(phase: AgentPhase): string {
   if (phase?.kind === "running_tools") {
     const names = phase.tools.map((t) => t.name);
     if (names.length === 0) return "Running tool...";
-    if (names.length === 1) return `Running ${names[0]}...`;
+    if (names.length === 1) {
+      const progress = phase.tools[0]?.progress;
+      if (progress) {
+        const trimmed = progress.length > 90 ? `...${progress.slice(-87)}` : progress;
+        return `Running ${names[0]}: ${trimmed}`;
+      }
+      return `Running ${names[0]}...`;
+    }
     if (names.length <= 3) return `Running ${names.join(", ")}...`;
     return `Running ${names.slice(0, 2).join(", ")} (+${names.length - 2})...`;
   }
@@ -188,12 +204,30 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     setFileContextDismissed(false);
   }, [activeFilePath]);
 
+  const notificationWorkspace = session?.name?.trim()
+    || (session?.cwd ? session.cwd.replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean).pop() : "")
+    || "";
+
+  const handleAgentEndWithNotification = useCallback(() => {
+    if (shouldShowBrowserNotification()) {
+      showBrowserNotification({
+        title: notificationWorkspace ? `${APP_NAME} · ${notificationWorkspace}` : APP_NAME,
+        body: "Agent finished",
+        tag: `agent-done-${session?.id ?? "new"}`,
+      });
+    }
+    onAgentEnd?.();
+  }, [notificationWorkspace, onAgentEnd, session?.id]);
+
   const {
     data, loading, error, messages, entryIds, streamState,
-    agentRunning, modelNames, modelList, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, memoryTools, thinkingLevel,
-    retryInfo, contextUsage, forkingEntryId,
+    agentRunning, modelNames, modelList, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, memoryTools, thinkingLevel, slashCommands,
+    retryInfo, queuedMessages, contextUsage, forkingEntryId,
     isCompacting, compactError, compactInfo, displayModel: displayModelValue, sessionStats,
     agentPhase, agentError,
+    extensionStatuses, extensionWidgets, extensionDialog, extensionNotices,
+    bashLive, bashRunning,
+    respondToExtensionUi, dismissExtensionNotice,
     isNew,
     loadMoreMessages, hasMoreMessages, totalMessages, loadedMessagesCount,
     loadShadowedMessages,
@@ -201,12 +235,26 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     lastUserMsgRef,
     handleSend, handleAbort, handleFork, handleNavigate, handleModelChange,
     handleCompact, handleSteer, handleFollowUp, handleAbortCompaction,
-    handleToolPresetChange, handleMemoryToolsChange, handleThinkingLevelChange, handleAgentEventRef,
+    handleToolPresetChange, handleMemoryToolsChange, handleThinkingLevelChange, handleClearQueue, handleBash, handleAgentEventRef,
     forkToNewSession,
   } = useAgentSession({
-    session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked,
+    chatInputRef,
+    session, newSessionCwd, onAgentEnd: handleAgentEndWithNotification, onSessionCreated, onSessionForked,
     modelsRefreshKey, onBranchDataChange,
   });
+
+  useEffect(() => {
+    if (!extensionDialog || !shouldShowBrowserNotification()) return;
+    showBrowserNotification({
+      title: `${APP_NAME} · action required`,
+      body: extensionDialog.title || "An extension needs your input",
+      tag: `extension-ui-${extensionDialog.id}`,
+    });
+  }, [extensionDialog]);
+
+  const ensureNotificationPermission = useCallback(() => {
+    void requestNotificationPermission();
+  }, []);
 
   // Map compaction entry id → folded-away message count, so the render loop can
   // attach an "expand" affordance to compaction summary messages.
@@ -453,23 +501,34 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
   // Wrap handleSend to inject file context
   const sendOriginal = handleSend;
   const handleSendWithFileContext = useCallback(async (message: string, images?: AttachedImage[], documents?: AttachedDocument[]) => {
+    ensureNotificationPermission();
     // Inject active file context if a file is open and not dismissed
     let finalMessage = message;
     if (effectiveFilePath && message.trim()) {
       finalMessage = `${message}\n\n[Current file: \`${effectiveFilePath}\`]`;
     }
     await sendOriginal(finalMessage, images, documents);
-  }, [sendOriginal, effectiveFilePath]);
+  }, [sendOriginal, effectiveFilePath, ensureNotificationPermission]);
 
 
 
   const chatInputElement = (
+    <div>
+      <ExtensionNotices notices={extensionNotices} onDismiss={dismissExtensionNotice} />
+      <ExtensionStatusBar statuses={extensionStatuses} widgets={extensionWidgets} />
     <ChatInput
       ref={chatInputRef}
       onSend={handleSendWithFileContext}
       onAbort={handleAbort}
-      onSteer={agentRunning ? handleSteer : undefined}
-      onFollowUp={agentRunning ? handleFollowUp : undefined}
+      onSteer={agentRunning && !bashRunning ? handleSteer : undefined}
+      onFollowUp={agentRunning && !bashRunning ? handleFollowUp : undefined}
+      onBash={(session?.id || data?.sessionId)
+        ? (command, excludeFromContext) => {
+            ensureNotificationPermission();
+            void handleBash(command, excludeFromContext);
+          }
+        : undefined}
+      bashRunning={bashRunning}
       isStreaming={agentRunning}
       model={displayModelValue}
       modelNames={modelNames}
@@ -493,9 +552,13 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       cornerBadge={isEmptyNew ? <VersionBadge status={versionStatus} /> : undefined}
       promptHistory={promptHistory}
       sessionHistoryKey={sessionHistoryKey}
+      draftKey={sessionHistoryKey}
+      slashCommands={slashCommands}
+      cwd={data?.info?.cwd ?? session?.cwd ?? newSessionCwd ?? undefined}
       activeFilePath={effectiveFilePath}
       onDismissFileContext={() => setFileContextDismissed(true)}
     />
+    </div>
   );
 
   const handleWidgetSendMessage = useCallback((content: string) => {
@@ -551,6 +614,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
   }
 
   return (
+    <SessionMediaProvider sessionId={data?.sessionId ?? session?.id ?? null}>
     <div
       className="relative flex h-full flex-col overflow-hidden"
       onDragEnter={handleDragEnter}
@@ -670,6 +734,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
                 </span>
               </div>
             </div>
+            <ProjectTrustBanner cwd={currentProjectCwd} />
             {chatInputElement}
           </div>
         </div>
@@ -681,6 +746,8 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
             className="mx-auto max-w-[820px] px-4"
             style={isMobile ? { paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 128px)" } : undefined}
           >
+
+            <ProjectTrustBanner cwd={currentProjectCwd} />
 
             <SessionMetaPanel
               goal={data?.sessionMeta?.goal ?? null}
@@ -746,6 +813,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
                     toolResults={toolResultsMap}
                     modelNames={modelNames}
                     entryId={entryIds[idx]}
+                    sessionId={data?.sessionId ?? session?.id ?? null}
                     compactionShadowCount={compactionShadowCounts.get(entryIds[idx] ?? "")}
                     onLoadShadowed={loadShadowedMessages}
                     onFork={agentRunning || isNew || (idx === 0 && msg.role === "user") ? undefined : handleFork}
@@ -790,11 +858,13 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
               <StreamingStatusBar
                 agentPhase={agentPhase}
                 startedAt={runStartedAt}
+                queuedCount={queuedMessages.steering.length + queuedMessages.followUp.length}
+                onClearQueue={handleClearQueue}
               />
             )}
 
             {streamState.isStreaming && streamState.streamingMessage && (
-              <MessageView message={streamState.streamingMessage as AgentMessage} isStreaming toolResults={toolResultsMap} modelNames={modelNames} onSendMessage={handleWidgetSendMessage} renderVisualCodeBlocks={!!generativeUI} cwd={data?.info?.cwd ?? session?.cwd ?? newSessionCwd ?? undefined} activeFilePath={effectiveFilePath} agentRunning={agentRunning} onApplyToFile={handleApplyToFile} onRunCode={handleRunCode} onOpenFileAtLine={onOpenFileAtLine} onAcceptDiff={handleAcceptDiff} />
+              <MessageView sessionId={data?.sessionId ?? session?.id ?? null} message={streamState.streamingMessage as AgentMessage} isStreaming toolResults={toolResultsMap} modelNames={modelNames} onSendMessage={handleWidgetSendMessage} renderVisualCodeBlocks={!!generativeUI} cwd={data?.info?.cwd ?? session?.cwd ?? newSessionCwd ?? undefined} activeFilePath={effectiveFilePath} agentRunning={agentRunning} onApplyToFile={handleApplyToFile} onRunCode={handleRunCode} onOpenFileAtLine={onOpenFileAtLine} onAcceptDiff={handleAcceptDiff} />
             )}
 
             {agentRunning && !streamState.streamingMessage && (
@@ -905,9 +975,29 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       </div>
 
       <div className="relative">
+        {bashLive && (
+          <div className="mx-auto w-full max-w-[820px] px-4 pb-2">
+            <div style={{ border: "1px solid var(--border)", borderRadius: 8, overflow: "hidden", background: "var(--bg-panel)" }}>
+              <div style={{ padding: "6px 10px", borderBottom: "1px solid var(--border)", fontFamily: "var(--font-mono)", fontSize: 11.5, color: "var(--text)" }}>
+                <span style={{ color: "var(--accent)" }}>$</span> {bashLive.command}
+              </div>
+              <TerminalOutput
+                text={bashLive.output || "Running…"}
+                maxHeight={260}
+                collapsible
+                background="var(--bg)"
+                textColor="var(--text-muted)"
+              />
+            </div>
+          </div>
+        )}
         {chatInputElement}
       </div>
       </>
+      )}
+
+      {extensionDialog && (
+        <ExtensionDialog request={extensionDialog} onRespond={respondToExtensionUi} />
       )}
 
       {lightbox && (
@@ -1010,5 +1100,6 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
         </div>
       )}
     </div>
+    </SessionMediaProvider>
   );
 }

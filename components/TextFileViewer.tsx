@@ -19,12 +19,15 @@ import { MarkdownRenderer } from "@/components/MarkdownRenderer";
 import { FileDownloadButton } from "@/components/FileDownloadButton";
 import { useTheme } from "@/hooks/useTheme";
 import { encodeFilePathForApi, getFileName, getRelativeFilePath } from "@/lib/file-paths";
+import type { FileViewerState } from "@/lib/file-viewer-state";
 
 interface Props {
   filePath: string;
   cwd?: string;
   onOpenFile?: (filePath: string, fileName: string) => void;
   scrollToLine?: number | null;
+  viewerState?: FileViewerState;
+  onViewerStateChange?: (state: FileViewerState) => void;
 }
 
 const LARGE_TEXT_LINE_LIMIT = 50000;
@@ -152,16 +155,23 @@ function DiffView({ oldContent, newContent, language }: { oldContent: string; ne
   return <FileDiffView diff={diff} />;
 }
 
-export function TextFileViewer({ filePath, cwd, onOpenFile, scrollToLine }: Props) {
+export function TextFileViewer({ filePath, cwd, onOpenFile, scrollToLine, viewerState, onViewerStateChange }: Props) {
   const { isDark } = useTheme();
+  const initialViewerStateRef = useRef(viewerState);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const scrollRestoredRef = useRef(false);
+  const scrollReportTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const modeReportMountedRef = useRef(false);
+  const onViewerStateChangeRef = useRef(onViewerStateChange);
+  onViewerStateChangeRef.current = onViewerStateChange;
   const [data, setData] = useState<FileData | null>(null);
   const [prevContent, setPrevContent] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [previewMode, setPreviewMode] = useState(false);
-  const [viewMode, setViewMode] = useState<"source" | "diff">("source");
-  const [wrapLines, setWrapLines] = useState(false);
+  const [previewMode, setPreviewMode] = useState(viewerState?.previewMode ?? false);
+  const [viewMode, setViewMode] = useState<"source" | "diff">(viewerState?.viewMode ?? "source");
+  const [wrapLines, setWrapLines] = useState(viewerState?.wrapLines ?? false);
   const [htmlPreviewVersion, setHtmlPreviewVersion] = useState(0);
   const [watching, setWatching] = useState(false);
   const [changeCount, setChangeCount] = useState(0);
@@ -207,9 +217,10 @@ export function TextFileViewer({ filePath, cwd, onOpenFile, scrollToLine }: Prop
     setError(null);
     setData(null);
     setPrevContent(null);
-    setPreviewMode(false);
-    setViewMode("source");
-    setWrapLines(false);
+    setPreviewMode(initialViewerStateRef.current?.previewMode ?? false);
+    setViewMode(initialViewerStateRef.current?.viewMode ?? "source");
+    setWrapLines(initialViewerStateRef.current?.wrapLines ?? false);
+    scrollRestoredRef.current = false;
     setHtmlPreviewVersion(0);
     setChangeCount(0);
     setWatching(false);
@@ -221,7 +232,10 @@ export function TextFileViewer({ filePath, cwd, onOpenFile, scrollToLine }: Prop
 
     fetchContent(filePath)
       .then((nextData) => {
-        if (nextData?.language === "markdown" || getTableDelimiter(filePath)) {
+        if (
+          initialViewerStateRef.current?.previewMode === undefined
+          && (nextData?.language === "markdown" || getTableDelimiter(filePath))
+        ) {
           setPreviewMode(true);
         }
       })
@@ -344,6 +358,50 @@ export function TextFileViewer({ filePath, cwd, onOpenFile, scrollToLine }: Prop
   const hasDiff = data !== null && prevContent !== null && prevContent !== fileContent;
   const htmlPreviewDoc = useMemo(() => (isHtml ? buildHtmlPreview(fileContent, filePath) : ""), [fileContent, filePath, isHtml]);
   const isLargeText = !isHtml && !isMarkdown && !isTable && lines.length > LARGE_TEXT_LINE_LIMIT;
+
+  const reportViewerState = useCallback(() => {
+    if (!onViewerStateChangeRef.current) return;
+    onViewerStateChangeRef.current({
+      scrollTop: bodyRef.current?.scrollTop ?? 0,
+      previewMode,
+      viewMode,
+      wrapLines,
+    });
+  }, [previewMode, viewMode, wrapLines]);
+
+  // Restore the saved scroll position once the content has rendered.
+  useEffect(() => {
+    if (!data || scrollRestoredRef.current) return;
+    scrollRestoredRef.current = true;
+    const target = initialViewerStateRef.current?.scrollTop ?? 0;
+    if (target <= 0) return;
+    const frame = requestAnimationFrame(() => {
+      if (bodyRef.current) bodyRef.current.scrollTop = target;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [data]);
+
+  // Report mode changes immediately, but skip the initial mount (which must not
+  // overwrite the restored scrollTop with 0).
+  useEffect(() => {
+    if (!modeReportMountedRef.current) {
+      modeReportMountedRef.current = true;
+      return;
+    }
+    reportViewerState();
+  }, [reportViewerState]);
+
+  const handleBodyScroll = useCallback(() => {
+    if (!onViewerStateChangeRef.current || scrollReportTimerRef.current) return;
+    scrollReportTimerRef.current = setTimeout(() => {
+      scrollReportTimerRef.current = null;
+      reportViewerState();
+    }, 150);
+  }, [reportViewerState]);
+
+  useEffect(() => () => {
+    if (scrollReportTimerRef.current) clearTimeout(scrollReportTimerRef.current);
+  }, []);
   const isLargeTable = isTable && (() => {
     if (lines.length > LARGE_TABLE_ROW_LIMIT) return true;
     const sampleCols = lines.slice(0, 25).reduce((max, line) => Math.max(max, line.split(tableDelimiter ?? ",").length), 0);
@@ -575,7 +633,7 @@ export function TextFileViewer({ filePath, cwd, onOpenFile, scrollToLine }: Prop
         )}
       />
 
-      <FileViewerBody>
+      <FileViewerBody bodyRef={bodyRef} onScroll={handleBodyScroll}>
         {editing && !(isMarkdown && previewMode) ? (
           <CodeMirrorEditor
             initialContent={editedContent}

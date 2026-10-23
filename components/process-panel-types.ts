@@ -5,6 +5,11 @@ import type { ToolCallContent, ToolResultMessage } from "@/lib/types";
 export interface ThinkingItem {
   content: string;
   duration?: number;
+  /** Payload omitted from the initial history load; fetched on expand. */
+  deferred?: boolean;
+  blockIndex?: number;
+  entryId?: string;
+  sessionId?: string;
 }
 
 export interface ToolMeta {
@@ -27,6 +32,10 @@ export interface ThinkingRowItem {
   key: string;
   content: string;
   duration?: number;
+  deferred?: boolean;
+  blockIndex?: number;
+  entryId?: string;
+  sessionId?: string;
 }
 
 export type ProcessItem = ToolItem | ThinkingRowItem;

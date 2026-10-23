@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { subscribe, type TreeUpdatePayload } from "@/lib/file-watch";
+import { getAllowedFileRoots, isExistingFilePathAllowed } from "@/lib/file-access";
 
 export const dynamic = "force-dynamic";
 
@@ -7,6 +8,11 @@ export async function GET(request: NextRequest) {
   const cwd = request.nextUrl.searchParams.get("cwd");
   if (!cwd) {
     return NextResponse.json({ error: "Missing cwd parameter" }, { status: 400 });
+  }
+
+  const allowedRoots = await getAllowedFileRoots();
+  if (!isExistingFilePathAllowed(cwd, allowedRoots)) {
+    return NextResponse.json({ error: "Access denied" }, { status: 403 });
   }
 
   let closed = false;

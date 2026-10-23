@@ -3,6 +3,11 @@
 import { useState, useCallback, useRef, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { SessionSidebar } from "./SessionSidebar";
+import {
+  forgetSessionForCwd,
+  getLastSessionForCwd,
+  rememberSessionForCwd,
+} from "@/lib/workspace-memory";
 import { ChatWindow } from "./ChatWindow";
 import { FileViewer } from "./FileViewer";
 import { FileViewerErrorBoundary } from "./FileViewerErrorBoundary";
@@ -13,6 +18,7 @@ import { ResizeHandle } from "./ResizeHandle";
 import { InteractiveAppModal } from "./InteractiveAppModal";
 import { ToolsPanel } from "./ToolsPanel";
 import { TabBar, type Tab } from "./TabBar";
+import type { FileViewerState } from "@/lib/file-viewer-state";
 import { WorkbenchTab } from "./WorkbenchTab";
 import { BranchNavigator } from "./BranchNavigator";
 import { SettingsDialog, type SettingsTab } from "./SettingsDialog";
@@ -195,6 +201,7 @@ export function AppShell() {
   const [selectedSession, setSelectedSession] = useState<SessionInfo | null>(null);
   // When user clicks +, we only store the cwd — no fake session id
   const [newSessionCwd, setNewSessionCwd] = useState<string | null>(null);
+  const [pendingRestoreSessionId, setPendingRestoreSessionId] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [sessionKey, setSessionKey] = useState(0);
   const [explorerRefreshKey, setExplorerRefreshKey] = useState(0);
@@ -424,6 +431,8 @@ export function AppShell() {
     setWorkbenchLauncherCwd(null);
     // Skip if cwd is null (initial mount) or during the initial URL restore.
     if (!cwd || suppressCwdBumpRef.current) return;
+    // Switching projects restores the session last open in that workspace.
+    setPendingRestoreSessionId(getLastSessionForCwd(cwd));
     // Close any session that belongs to a different cwd — it no longer
     // matches the selected project directory.
     setSelectedSession((prev) => {
@@ -450,6 +459,8 @@ export function AppShell() {
   }, [handleCwdChange]);
 
   const handleSelectSession = useCallback((session: SessionInfo, isRestore = false) => {
+    setPendingRestoreSessionId(null);
+    rememberSessionForCwd(session.cwd, session.id);
     setNewSessionCwd(null);
     setActiveCwd(session.cwd);
     setSelectedSession(session);
@@ -471,6 +482,7 @@ export function AppShell() {
   }, [router]);
 
   const handleNewSession = useCallback((_sessionId: string, cwd: string) => {
+    setPendingRestoreSessionId(null);
     setSelectedSession(null);
     setNewSessionCwd(cwd);
     setActiveCwd(cwd);
@@ -484,6 +496,8 @@ export function AppShell() {
 
   // Called by ChatWindow when a new session gets its real id from pi
   const handleSessionCreated = useCallback((session: SessionInfo) => {
+    setPendingRestoreSessionId(null);
+    rememberSessionForCwd(session.cwd, session.id);
     setNewSessionCwd(null);
     setActiveCwd(session.cwd);
     setSelectedSession(session);
@@ -500,15 +514,20 @@ export function AppShell() {
   }, []);
 
   const handleSessionForked = useCallback((newSessionId: string) => {
+    setPendingRestoreSessionId(null);
     setRefreshKey((k) => k + 1);
     setSessionKey((k) => k + 1);
     setNewSessionCwd(null);
-    setSelectedSession((prev) => ({
-      ...(prev ?? { path: "", cwd: "", created: "", modified: "", messageCount: 0, firstMessage: "" }),
-      id: newSessionId,
-    }));
+    setSelectedSession((prev) => {
+      const cwd = prev?.cwd ?? activeCwd ?? "";
+      if (cwd) rememberSessionForCwd(cwd, newSessionId);
+      return {
+        ...(prev ?? { path: "", cwd: "", created: "", modified: "", messageCount: 0, firstMessage: "" }),
+        id: newSessionId,
+      };
+    });
     router.replace(`?session=${encodeURIComponent(newSessionId)}`, { scroll: false });
-  }, [router]);
+  }, [activeCwd, router]);
 
   const handleInitialRestoreDone = useCallback(() => {
     setInitialSessionRestored(true);
@@ -517,6 +536,7 @@ export function AppShell() {
   const handleSessionDeleted = useCallback((sessionId: string) => {
     setRefreshKey((k) => k + 1);
     if (selectedSession?.id === sessionId) {
+      forgetSessionForCwd(selectedSession.cwd, sessionId);
       const cwd = selectedSession.cwd;
       setSelectedSession(null);
       setNewSessionCwd(cwd ?? null);
@@ -567,6 +587,21 @@ export function AppShell() {
     setActiveRightTabId(tabId);
     setRightPanelOpen(true);
   }, [currentCwd]);
+
+  const handleFileViewerStateChange = useCallback((tabId: string, state: FileViewerState) => {
+    setFileTabs((prev) => prev.map((tab) => {
+      if (tab.id !== tabId) return tab;
+      const current = tab.viewerState;
+      if (
+        current
+        && current.scrollTop === state.scrollTop
+        && current.previewMode === state.previewMode
+        && current.viewMode === state.viewMode
+        && current.wrapLines === state.wrapLines
+      ) return tab;
+      return { ...tab, viewerState: state };
+    }));
+  }, []);
 
   const handleOpenFileAtLine = useCallback((filePath: string, fileName: string, line?: number) => {
     if (line && line > 0) setPendingScrollLine(line);
@@ -861,6 +896,8 @@ export function AppShell() {
         onNewWorkbench={handleOpenWorkbenchLauncher}
         initialSessionId={initialSessionId}
         onInitialRestoreDone={handleInitialRestoreDone}
+        restoreSessionId={pendingRestoreSessionId}
+        onRestoreSessionDone={() => setPendingRestoreSessionId(null)}
         refreshKey={refreshKey}
         onSessionDeleted={handleSessionDeleted}
         selectedCwd={selectedSession?.cwd ?? newSessionCwd ?? activeCwd ?? null}
@@ -1086,6 +1123,33 @@ export function AppShell() {
 
           {showChat && !isMobile && (
             <div className="topbar-chat-tools" style={{ display: "flex", alignItems: "center", gap: 6, height: 28, flexShrink: 0 }}>
+              {selectedSession && (
+                <a
+                  className="topbar-export-button"
+                  href={`/api/sessions/${encodeURIComponent(selectedSession.id)}/export`}
+                  download
+                  title="Export session as HTML"
+                  aria-label="Export session as HTML"
+                  style={{
+                    display: "flex", alignItems: "center", justifyContent: "center",
+                    width: 28, height: 28,
+                    color: "var(--text-muted)",
+                    background: "var(--bg-panel)",
+                    border: "1px solid var(--border)",
+                    borderRadius: 7,
+                    textDecoration: "none",
+                    flexShrink: 0,
+                  }}
+                  onMouseEnter={(e) => { e.currentTarget.style.color = "var(--text)"; e.currentTarget.style.background = "var(--bg-hover)"; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.color = "var(--text-muted)"; e.currentTarget.style.background = "var(--bg-panel)"; }}
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="7 10 12 15 17 10" />
+                    <line x1="12" y1="15" x2="12" y2="3" />
+                  </svg>
+                </a>
+              )}
               {(() => {
                 const hasMessages = Boolean(selectedSession && selectedSession.messageCount > 0);
                 const naming = autoNameStatus.kind === "naming";
@@ -1587,7 +1651,7 @@ export function AppShell() {
             activeFileTab.filePath.startsWith("__") ? (
               <GlobalFileEditor filePath={activeFileTab.filePath} />
             ) : (
-              <FileViewerErrorBoundary filePath={activeFileTab.filePath}><FileViewer filePath={activeFileTab.filePath} cwd={activeCwd ?? undefined} onOpenFile={handleOpenFile} scrollToLine={pendingScrollLine} workbenchSessionId={selectedSession?.sessionKind === "workbench" ? selectedSession.id : null} onAskAboutArtifact={(artifact) => chatInputRef?.current?.insertText(buildAskAboutArtifactPrompt(artifact))} onEditArtifact={(artifact) => chatInputRef?.current?.insertText(buildEditArtifactPrompt(artifact))} /></FileViewerErrorBoundary>
+              <FileViewerErrorBoundary filePath={activeFileTab.filePath}><FileViewer filePath={activeFileTab.filePath} cwd={activeCwd ?? undefined} onOpenFile={handleOpenFile} scrollToLine={pendingScrollLine} workbenchSessionId={selectedSession?.sessionKind === "workbench" ? selectedSession.id : null} onAskAboutArtifact={(artifact) => chatInputRef?.current?.insertText(buildAskAboutArtifactPrompt(artifact))} onEditArtifact={(artifact) => chatInputRef?.current?.insertText(buildEditArtifactPrompt(artifact))} viewerState={activeFileTab.viewerState} onViewerStateChange={(state) => handleFileViewerStateChange(activeFileTab.id, state)} /></FileViewerErrorBoundary>
             )
           ) : (
             <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-dim)", fontSize: 12 }}>

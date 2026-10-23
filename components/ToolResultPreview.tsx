@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ImagePreviewWithSave } from "./ImagePreviewWithSave";
 import { TerminalOutput } from "@/components/TerminalOutput";
 import { encodeFilePathForApi, getFileName, resolveLocalPath } from "@/lib/file-paths";
 import type { ImageContent } from "@/lib/types";
+import { useSessionMediaSessionId } from "@/components/SessionMediaContext";
 
 const PREVIEW_PATH_RE = /(?:file:\/\/)?(?:(?:[A-Za-z]:[\\/])|\/|~\/|\.{1,2}[\\/]|[A-Za-z0-9_.-]+[\\/])[^`"'<>|\s{}\[\]]+?\.(?:png|jpe?g|webp|gif|svg|bmp|avif|pdf)(?=$|[\s`"'<>|{}\[\]),.;:!?])/gi;
 const IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif|svg|bmp|avif)$/i;
@@ -81,6 +82,123 @@ export function visibleToolResultText(text: string | null, hasImages: boolean): 
     .trim();
 }
 
+function DeferredImageTile({ image, maxHeight }: { image: ImageContent; maxHeight: number }) {
+  const sessionId = useSessionMediaSessionId();
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const requestedRef = useRef(false);
+  const [src, setSrc] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    if (requestedRef.current && (src || loading)) return;
+    requestedRef.current = true;
+    if (!sessionId || image.blockIndex === undefined) {
+      setError("Image unavailable");
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const params = new URLSearchParams({
+        kind: "image",
+        blockIndex: String(image.blockIndex),
+      });
+      if (image.toolCallId) params.set("toolCallId", image.toolCallId);
+      const res = await fetch(
+        `/api/sessions/${encodeURIComponent(sessionId)}/media?${params.toString()}`,
+        { cache: "no-store" },
+      );
+      const data = await res.json() as {
+        data?: string;
+        mimeType?: string;
+        path?: string;
+        url?: string;
+        error?: string;
+      };
+      if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+      if (data.data) {
+        setSrc(`data:${data.mimeType ?? image.mimeType ?? "image/png"};base64,${data.data}`);
+      } else if (data.path) {
+        setSrc(fileReadUrl(data.path));
+      } else if (data.url) {
+        setSrc(data.url);
+      } else {
+        throw new Error("Image payload not found");
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, [image.blockIndex, image.mimeType, image.toolCallId, loading, sessionId, src]);
+
+  useEffect(() => {
+    // Auto-load at most once. A failed load stays a clickable retry button.
+    if (src || requestedRef.current || !buttonRef.current) return;
+    if (typeof IntersectionObserver === "undefined") {
+      void load();
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        observer.disconnect();
+        void load();
+      }
+    }, { rootMargin: "300px" });
+    observer.observe(buttonRef.current);
+    return () => observer.disconnect();
+  }, [load, src]);
+
+  if (src) {
+    return (
+      <a
+        href={src}
+        target="_blank"
+        rel="noreferrer"
+        title="Open image"
+        style={{
+          display: "block",
+          minWidth: 0,
+          border: "1px solid var(--border)",
+          borderRadius: 6,
+          overflow: "hidden",
+          background: "var(--bg)",
+        }}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={src}
+          alt=""
+          loading="lazy"
+          style={{ display: "block", width: "100%", maxHeight, objectFit: "contain" }}
+        />
+      </a>
+    );
+  }
+
+  return (
+    <button
+      ref={buttonRef}
+      type="button"
+      onClick={() => { requestedRef.current = false; void load(); }}
+      title={error ?? "Load image"}
+      style={{
+        minHeight: 88,
+        padding: "12px 10px",
+        border: "1px dashed var(--border)",
+        borderRadius: 6,
+        background: "var(--bg)",
+        color: error ? "#f87171" : "var(--text-dim)",
+        fontSize: 11.5,
+        cursor: "pointer",
+      }}
+    >
+      {loading ? "Loading image…" : error ? "Image unavailable — click to retry" : "Load image"}
+    </button>
+  );
+}
+
 export function ImagePreviewGrid({ images, maxHeight = 360 }: { images: ImageContent[]; maxHeight?: number }) {
   if (images.length === 0) return null;
   return (
@@ -93,6 +211,9 @@ export function ImagePreviewGrid({ images, maxHeight = 360 }: { images: ImageCon
       }}
     >
       {images.map((image, index) => {
+        if (image.deferred && !imageContentSrc(image)) {
+          return <DeferredImageTile key={image.blockIndex ?? index} image={image} maxHeight={maxHeight} />;
+        }
         const src = imageContentSrc(image);
         if (!src) return null;
         return (

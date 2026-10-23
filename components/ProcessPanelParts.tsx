@@ -204,6 +204,10 @@ export function ProcessThinkingRow({
       content={item.content}
       durationLabel={duration}
       isStreaming={isStreaming}
+      deferred={item.deferred}
+      blockIndex={item.blockIndex}
+      entryId={item.entryId}
+      sessionId={item.sessionId}
       leading={<span style={{ display: "inline-flex", color: "var(--text-dim)", flexShrink: 0 }}><ProcessIcon name="thinking" /></span>}
       buttonStyle={{
         minHeight: 28,

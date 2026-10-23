@@ -4,6 +4,7 @@ import { join } from "path";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { verifyAuthToken, getCookieName, COOKIE_NAME, LEGACY_COOKIE_NAME } from "@/lib/auth-token";
+import { isApiRequestAllowed, isApiRequestHostAllowed } from "@/lib/request-security";
 
 interface AuthConfig {
   passwordHash?: string;
@@ -49,6 +50,20 @@ function isAuthEnabled(config: AuthConfig | null): config is AuthConfig & { pass
 
 export async function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
+  const isApiRequest = pathname === "/api" || pathname.startsWith("/api/");
+
+  // Host/Origin validation runs before authentication: it protects the
+  // password-disabled LAN workflow too. See lib/request-security.ts.
+  const trustedRequest = isApiRequest
+    ? isApiRequestAllowed(request)
+    : isApiRequestHostAllowed(request);
+  if (!trustedRequest) {
+    if (isApiRequest) {
+      return NextResponse.json({ error: "Untrusted request" }, { status: 403 });
+    }
+    return new NextResponse("Untrusted request", { status: 403 });
+  }
+
   const authConfig = getAuthConfig();
 
   if (!isAuthEnabled(authConfig)) return NextResponse.next();

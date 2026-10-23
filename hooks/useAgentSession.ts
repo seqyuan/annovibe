@@ -1,13 +1,25 @@
 "use client";
 
 import { useState, useCallback, useRef, useEffect, useReducer } from "react";
-import type { AgentMessage, SessionInfo, SessionTreeNode, CompactionShadowMeta } from "@/lib/types";
+import type {
+  AgentMessage,
+  CompactionShadowMeta,
+  ExtensionDialogRequest,
+  ExtensionNotice,
+  ExtensionNotifyType,
+  ExtensionStatusItem,
+  ExtensionWidgetItem,
+  SessionInfo,
+  SessionTreeNode,
+  SlashCommandInfo,
+} from "@/lib/types";
 import {
   agentPhaseFromRuntimeState,
   type AgentPhase,
   type AgentRuntimeState,
 } from "@/lib/agent-runtime-phase";
 import { normalizeToolCalls } from "@/lib/normalize";
+import { getToolExecutionProgress } from "@/lib/tool-execution-progress";
 import {
   applyCompletionOverlay,
   completionOverlayKey,
@@ -98,6 +110,15 @@ interface AgentEvent {
 }
 
 export type { AgentPhase } from "@/lib/agent-runtime-phase";
+
+export interface QueuedMessages {
+  steering: string[];
+  followUp: string[];
+}
+
+function normalizeQueuedMessages(value?: { steering?: string[]; followUp?: string[] } | null): QueuedMessages {
+  return { steering: value?.steering ?? [], followUp: value?.followUp ?? [] };
+}
 
 interface PendingLocalMessage {
   localId: string;
@@ -232,7 +253,9 @@ function isThinkingLevelOption(value: string): value is ThinkingLevelOption {
 export interface ChatInputHandle {
   insertText: (text: string) => void;
   insertIfEmpty: (content: string) => void;
+  setText?: (text: string) => void;
   addImages: (files: File[]) => void;
+  addBase64Images?: (images: Array<{ data: string; mimeType: string }>) => void;
   addFiles: (files: File[]) => void;
 }
 
@@ -255,7 +278,7 @@ export interface AttachedDocument {
 export function useAgentSession(opts: UseAgentSessionOptions) {
   const {
     session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked,
-    modelsRefreshKey, onBranchDataChange,
+    modelsRefreshKey, onBranchDataChange, chatInputRef,
   } = opts;
 
   const isNew = session === null && newSessionCwd !== null;
@@ -278,6 +301,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [newSessionModel, setNewSessionModelState] = useState<{ provider: string; modelId: string } | null>(null);
   const [toolPreset, setToolPreset] = useState<ToolPreset>("full");
   const [memoryTools, setMemoryTools] = useState<MemoryToolName[]>([...MEMORY_TOOL_NAMES]);
+  const [slashCommands, setSlashCommands] = useState<SlashCommandInfo[]>([]);
+  const [extensionStatuses, setExtensionStatuses] = useState<ExtensionStatusItem[]>([]);
+  const [extensionWidgets, setExtensionWidgets] = useState<ExtensionWidgetItem[]>([]);
+  const [extensionDialog, setExtensionDialog] = useState<ExtensionDialogRequest | null>(null);
+  const [extensionNotices, setExtensionNotices] = useState<ExtensionNotice[]>([]);
+  const [bashLive, setBashLive] = useState<{ command: string; output: string } | null>(null);
+  const [bashRunning, setBashRunning] = useState(false);
   const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevelOption>("auto");
   const [retryInfo, setRetryInfo] = useState<{ attempt: number; maxAttempts: number; errorMessage?: string } | null>(null);
   const [contextUsage, setContextUsage] = useState<{ percent: number | null; contextWindow: number; tokens: number | null } | null>(null);
@@ -289,6 +319,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [compactError, setCompactError] = useState<string | null>(null);
   const [compactInfo, setCompactInfo] = useState<string | null>(null);
   const [agentPhase, setAgentPhase] = useState<AgentPhase>(null);
+  const [queuedMessages, setQueuedMessages] = useState<QueuedMessages>({ steering: [], followUp: [] });
   const [agentError, setAgentError] = useState<string | null>(null);
 
   const sseReaderRef = useRef<SSEReaderHandle | null>(null);
@@ -334,6 +365,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // Mirrors streamState.isStreaming so the interval watchdog can read it without
   // re-subscribing to every reducer change.
   const streamIsStreamingRef = useRef(false);
+  const bashRunningRef = useRef(false);
+  const bashChunkBufferRef = useRef("");
+  const bashFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Keep activeLeafIdRef in sync so callbacks always read the latest leafId
   useEffect(() => {
@@ -416,7 +450,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       while (true) {
         const limit = 100;
         try {
-          const res = await fetch(`/api/sessions/${encodeURIComponent(sid)}?limit=${limit}&offset=${offset}`);
+          const res = await fetch(`/api/sessions/${encodeURIComponent(sid)}?limit=${limit}&offset=${offset}&deferThinking=1&deferMedia=1`);
           if (!res.ok) break;
           const d = await res.json() as {
             context: { messages: AgentMessage[]; entryIds: string[] };
@@ -482,8 +516,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
 
       const url = includeState
-        ? `/api/sessions/${encodeURIComponent(sid)}?includeState`
-        : `/api/sessions/${encodeURIComponent(sid)}?limit=50&offset=0`;
+        ? `/api/sessions/${encodeURIComponent(sid)}?includeState&deferThinking=1&deferMedia=1`
+        : `/api/sessions/${encodeURIComponent(sid)}?limit=50&offset=0&deferThinking=1&deferMedia=1`;
       // Guard against server hang: abort after 30s so the loading spinner
       // doesn't stay on screen forever when the server is under heavy I/O.
       const activeLoad = sessionLoadRef.current;
@@ -517,6 +551,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null;
             systemPrompt?: string;
             thinkingLevel?: string;
+            queuedMessages?: { steering?: string[]; followUp?: string[] } | null;
+            extensionStatuses?: ExtensionStatusItem[];
+            extensionWidgets?: ExtensionWidgetItem[];
+            isBashRunning?: boolean;
           };
         };
         totalMessages?: number;
@@ -647,7 +685,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (!sid) { loadMoreLockRef.current = false; return; }
     const offset = loadedMessagesCount;
     try {
-      const res = await fetch(`/api/sessions/${encodeURIComponent(sid)}?limit=50&offset=${offset}`);
+      const res = await fetch(`/api/sessions/${encodeURIComponent(sid)}?limit=50&offset=${offset}&deferThinking=1&deferMedia=1`);
       if (!res.ok) return;
       const d = await res.json() as {
         context: { messages: AgentMessage[]; entryIds: string[] };
@@ -692,8 +730,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const loadContext = useCallback(async (sid: string, leafId: string | null) => {
     try {
       const url = leafId
-        ? `/api/sessions/${encodeURIComponent(sid)}/context?leafId=${encodeURIComponent(leafId)}`
-        : `/api/sessions/${encodeURIComponent(sid)}/context`;
+        ? `/api/sessions/${encodeURIComponent(sid)}/context?leafId=${encodeURIComponent(leafId)}&deferThinking=1&deferMedia=1`
+        : `/api/sessions/${encodeURIComponent(sid)}/context?deferThinking=1&deferMedia=1`;
       const res = await fetch(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const d = await res.json() as { context: { messages: AgentMessage[]; entryIds: string[] } };
@@ -740,6 +778,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       console.error("Failed to load tools:", e);
     }
   }, [setMemoryToolsState, setToolPresetState]);
+
+  const loadSlashCommands = useCallback(async (sid: string) => {
+    try {
+      const result = await sendAgentCommand<{ commands?: SlashCommandInfo[] }>(sid, { type: "get_commands" });
+      setSlashCommands(Array.isArray(result?.commands) ? result.commands : []);
+    } catch {
+      // Older/limited sessions may not expose commands; the built-in menu
+      // remains usable.
+      setSlashCommands([]);
+    }
+  }, []);
 
   const connectEvents = useCallback((sid: string, options: { replay?: boolean; requireConnected?: boolean; timeoutMs?: number } = {}): Promise<void> => {
     sseReaderRef.current?.close();
@@ -816,6 +865,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           systemPrompt?: string;
           isCompacting?: boolean;
           thinkingLevel?: string;
+          queuedMessages?: { steering?: string[]; followUp?: string[] } | null;
+          extensionStatuses?: ExtensionStatusItem[];
+          extensionWidgets?: ExtensionWidgetItem[];
+          isBashRunning?: boolean;
         };
       };
       if (sessionIdRef.current !== sid) return;
@@ -847,6 +900,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (d.state?.systemPrompt !== undefined) setSystemPrompt(d.state.systemPrompt ?? null);
       if (d.state?.isCompacting !== undefined) setIsCompacting(d.state.isCompacting);
       if (d.state?.thinkingLevel !== undefined) setThinkingLevel((d.state.thinkingLevel as ThinkingLevelOption) ?? "auto");
+      if (d.state?.queuedMessages !== undefined) setQueuedMessages(normalizeQueuedMessages(d.state.queuedMessages));
+      if (Array.isArray(d.state?.extensionStatuses)) setExtensionStatuses(d.state.extensionStatuses);
+      if (Array.isArray(d.state?.extensionWidgets)) setExtensionWidgets(d.state.extensionWidgets);
+      if (d.state?.isBashRunning) {
+        bashRunningRef.current = true;
+        setBashRunning(true);
+        setAgentRunning(true);
+        setAgentPhase({ kind: "running_tools", tools: [{ id: "bash", name: "bash" }] });
+      }
     } catch {
       // Keep local state; a later focus/interval/event reconnect will retry.
     }
@@ -1037,6 +1099,27 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         });
         break;
       }
+      case "tool_execution_update": {
+        const id = event.toolCallId as string;
+        const name = event.toolName as string;
+        const progress = getToolExecutionProgress(event.partialResult);
+        if (!id) break;
+        setAgentPhase((prev) => {
+          const tools = prev?.kind === "running_tools" ? [...prev.tools] : [];
+          const existing = tools.find((tool) => tool.id === id);
+          const updated = {
+            id,
+            name: name || existing?.name || "tool",
+            args: existing?.args,
+            progress: progress ?? existing?.progress,
+          };
+          return {
+            kind: "running_tools",
+            tools: [...tools.filter((tool) => tool.id !== id), updated],
+          };
+        });
+        break;
+      }
       case "tool_execution_end": {
         const id = event.toolCallId as string;
         setAgentPhase((prev) => {
@@ -1047,6 +1130,132 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         });
         break;
       }
+      case "extension_ui_request": {
+        const method = typeof event.method === "string" ? event.method : "";
+        if (method === "select" || method === "confirm" || method === "input" || method === "editor") {
+          setExtensionDialog({
+            id: String(event.id ?? ""),
+            method,
+            title: typeof event.title === "string" ? event.title : "",
+            ...(Array.isArray(event.options) ? { options: event.options as string[] } : {}),
+            ...(typeof event.message === "string" ? { message: event.message } : {}),
+            ...(typeof event.placeholder === "string" ? { placeholder: event.placeholder } : {}),
+            ...(typeof event.prefill === "string" ? { prefill: event.prefill } : {}),
+          });
+          break;
+        }
+        if (method === "notify") {
+          const type: ExtensionNotifyType = event.notifyType === "warning" || event.notifyType === "error"
+            ? event.notifyType
+            : "info";
+          const notice: ExtensionNotice = {
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            message: String(event.message ?? ""),
+            type,
+          };
+          setExtensionNotices((prev) => [...prev, notice].slice(-4));
+          setTimeout(() => {
+            setExtensionNotices((prev) => prev.filter((item) => item.id !== notice.id));
+          }, 8000);
+          break;
+        }
+        if (method === "setStatus") {
+          const key = String(event.statusKey ?? "");
+          if (!key) break;
+          const text = typeof event.statusText === "string" ? event.statusText : null;
+          setExtensionStatuses((prev) => {
+            const rest = prev.filter((item) => item.key !== key);
+            return text ? [...rest, { key, text }] : rest;
+          });
+          break;
+        }
+        if (method === "setWidget") {
+          const key = String(event.widgetKey ?? "");
+          if (!key) break;
+          const lines = Array.isArray(event.widgetLines)
+            ? (event.widgetLines as unknown[]).filter((line): line is string => typeof line === "string")
+            : null;
+          setExtensionWidgets((prev) => {
+            const rest = prev.filter((item) => item.key !== key);
+            return lines && lines.length > 0
+              ? [...rest, { key, lines, placement: typeof event.widgetPlacement === "string" ? event.widgetPlacement : "aboveEditor" }]
+              : rest;
+          });
+          break;
+        }
+        if (method === "dismiss") {
+          setExtensionDialog((current) => (current?.id === event.id ? null : current));
+          break;
+        }
+        if (method === "set_editor_text" && typeof event.text === "string") {
+          chatInputRef?.current?.setText?.(event.text);
+          break;
+        }
+        if (method === "setTitle" && typeof event.title === "string") {
+          document.title = event.title;
+        }
+        break;
+      }
+      case "extension_error": {
+        const notice: ExtensionNotice = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          message: typeof event.error === "string" ? event.error : "Extension command failed",
+          type: "error",
+        };
+        setExtensionNotices((prev) => [...prev, notice].slice(-4));
+        setTimeout(() => {
+          setExtensionNotices((prev) => prev.filter((item) => item.id !== notice.id));
+        }, 8000);
+        break;
+      }
+      case "bash_execution_start": {
+        const command = String(event.command ?? "");
+        bashRunningRef.current = true;
+        setBashRunning(true);
+        setBashLive({ command, output: "" });
+        setAgentRunning(true);
+        setAgentPhase({ kind: "running_tools", tools: [{ id: "bash", name: "bash", args: command }] });
+        break;
+      }
+      case "bash_execution_update": {
+        const chunk = typeof event.chunk === "string" ? event.chunk : "";
+        if (!chunk) break;
+        bashChunkBufferRef.current += chunk;
+        if (!bashFlushTimerRef.current) {
+          bashFlushTimerRef.current = setTimeout(() => {
+            bashFlushTimerRef.current = null;
+            const buffered = bashChunkBufferRef.current;
+            bashChunkBufferRef.current = "";
+            if (!buffered) return;
+            setBashLive((prev) => prev ? { ...prev, output: prev.output + buffered } : prev);
+          }, 60);
+        }
+        break;
+      }
+      case "bash_done": {
+        if (bashFlushTimerRef.current) {
+          clearTimeout(bashFlushTimerRef.current);
+          bashFlushTimerRef.current = null;
+        }
+        bashChunkBufferRef.current = "";
+        bashRunningRef.current = false;
+        setBashRunning(false);
+        setBashLive(null);
+        setAgentRunning(false);
+        setAgentPhase(null);
+        const sid = sessionIdRef.current;
+        if (sid) {
+          invalidateCachedSession(sid);
+          void loadSession(sid, false, false, true);
+        }
+        break;
+      }
+      case "queue_update":
+        setQueuedMessages(normalizeQueuedMessages({
+          steering: Array.isArray(event.steering) ? event.steering as string[] : [],
+          followUp: Array.isArray(event.followUp) ? event.followUp as string[] : [],
+        }));
+        break;
       case "auto_retry_start":
         setAgentError(null);
         agentRunningRef.current = true;
@@ -1077,7 +1286,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         }
         break;
     }
-  }, [loadSession, onAgentEnd, reconcileAgentState]);
+  }, [loadSession, onAgentEnd, reconcileAgentState, chatInputRef]);
   handleAgentEventRef.current = handleAgentEvent;
 
   const handleSend = useCallback(async (message: string, images?: AttachedImage[], documents?: AttachedDocument[], overrideToolNames?: string[]) => {
@@ -1258,6 +1467,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         selfCreatedSessionIdRef.current = null;
         fetch(`/api/sessions/${encodeURIComponent(orphanId)}`, { method: "DELETE" }).catch(() => {});
       }
+      // Rejected/failed prompts must not lose the user's text. The optimistic
+      // bubble was removed above; put the submission back into the composer.
+      // (409/busy returns earlier — another tab owns that run.)
+      if (chatInputRef?.current && message.trim()) {
+        chatInputRef.current.insertIfEmpty(message);
+      }
+      if (chatInputRef?.current && images?.length) {
+        chatInputRef.current.addBase64Images?.(images.map(({ data, mimeType }) => ({ data, mimeType })));
+      }
       setAgentError(e instanceof Error ? e.message : String(e));
       sseReaderRef.current?.close();
       sseReaderRef.current = null;
@@ -1267,12 +1485,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setAgentPhase(null);
       dispatch({ type: "end" });
     }
-  }, [isNew, newSessionCwd, newSessionModel, getPromptToolNames, thinkingLevel, session, data?.info?.cwd, agentRunning, connectEvents, onSessionCreated, buildDocumentAppendix, modelList, currentModel, prepareAgentSession]);
+  }, [isNew, newSessionCwd, newSessionModel, getPromptToolNames, thinkingLevel, session, data?.info?.cwd, agentRunning, connectEvents, onSessionCreated, buildDocumentAppendix, modelList, currentModel, prepareAgentSession, chatInputRef]);
 
   const handleAbort = useCallback(async () => {
     const sid = sessionIdRef.current;
     if (!sid) return;
+    const abortingBash = bashRunningRef.current;
     agentRunningRef.current = false;
+    setBashRunning(false);
+    setBashLive(null);
     setAgentError(null);
     setAgentRunning(false);
     setAgentPhase(null);
@@ -1282,10 +1503,48 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     clearStreamSnapshot(sid);
     invalidateCachedSession(sid);
     try {
-      await sendAgentCommand(sid, { type: "abort" });
+      await sendAgentCommand(sid, { type: abortingBash ? "abort_bash" : "abort" });
       await loadSession(sid, false, false, true);
     } catch (e) {
       console.error("Failed to abort:", e);
+      await loadSession(sid, false, false, true);
+    } finally {
+      if (abortingBash) {
+        bashRunningRef.current = false;
+        setBashRunning(false);
+        setBashLive(null);
+      }
+    }
+  }, [loadSession]);
+
+  const handleBash = useCallback(async (command: string, excludeFromContext: boolean) => {
+    const sid = sessionIdRef.current;
+    const trimmed = command.trim();
+    if (!sid || !trimmed) return;
+    bashRunningRef.current = true;
+    setBashRunning(true);
+    setAgentError(null);
+    setBashLive({ command: trimmed, output: "" });
+    agentRunningRef.current = true;
+    setAgentRunning(true);
+    setAgentPhase({ kind: "running_tools", tools: [{ id: "bash", name: "bash", args: trimmed }] });
+    try {
+      await sendAgentCommand(sid, { type: "bash", command: trimmed, excludeFromContext });
+    } catch (e) {
+      setAgentError(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (bashFlushTimerRef.current) {
+        clearTimeout(bashFlushTimerRef.current);
+        bashFlushTimerRef.current = null;
+      }
+      bashChunkBufferRef.current = "";
+      bashRunningRef.current = false;
+      setBashRunning(false);
+      setBashLive(null);
+      agentRunningRef.current = false;
+      setAgentRunning(false);
+      setAgentPhase(null);
+      invalidateCachedSession(sid);
       await loadSession(sid, false, false, true);
     }
   }, [loadSession]);
@@ -1612,6 +1871,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         const agentState = await loadSession(session.id, true, true, true);
         if (sessionIdRef.current !== session.id) return;
         await loadTools(session.id);
+        void loadSlashCommands(session.id);
         if (agentState?.running) {
           // Always reconnect when agent is running. Replay closes the small
           // gap between reading the file and registering the live listener;
@@ -1642,6 +1902,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           if (agentState.state.isCompacting !== undefined) setIsCompacting(agentState.state.isCompacting);
           if (agentState.state.contextUsage !== undefined) setContextUsage(agentState.state.contextUsage ?? null);
           if (agentState.state.systemPrompt !== undefined) setSystemPrompt(agentState.state.systemPrompt ?? null);
+          if (agentState.state.queuedMessages !== undefined) setQueuedMessages(normalizeQueuedMessages(agentState.state.queuedMessages));
+          if (Array.isArray(agentState.state.extensionStatuses)) setExtensionStatuses(agentState.state.extensionStatuses);
+          if (Array.isArray(agentState.state.extensionWidgets)) setExtensionWidgets(agentState.state.extensionWidgets);
+          if (agentState.state.isBashRunning) {
+            bashRunningRef.current = true;
+            setBashRunning(true);
+            setAgentRunning(true);
+            setAgentPhase({ kind: "running_tools", tools: [{ id: "bash", name: "bash" }] });
+          }
           if (agentState.state.thinkingLevel !== undefined) setThinkingLevel((agentState.state.thinkingLevel as ThinkingLevelOption) ?? "auto");
         }
         // Cold wrapper: the includeState route only reports contextUsage/thinking
@@ -1666,7 +1935,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       streamErrorUnregisterRef.current?.();
       streamErrorUnregisterRef.current = null;
     };
-  }, [connectEvents, loadSession, loadTools, onBranchDataChange, session]);
+  }, [connectEvents, loadSession, loadTools, loadSlashCommands, onBranchDataChange, session]);
 
   // Keep the per-session stream alive while hidden. Foreground, focus, and
   // network restoration still reconcile runtime state as an additional safety net.
@@ -1795,11 +2064,42 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     return () => clearTimeout(t);
   }, [compactInfo]);
 
+  const respondToExtensionUi = useCallback(async (
+    id: string,
+    response: { value?: string } | { confirmed: boolean } | { cancelled: true },
+  ) => {
+    const sid = sessionIdRef.current;
+    setExtensionDialog((current) => (current?.id === id ? null : current));
+    if (!sid) return;
+    try {
+      await sendAgentCommand(sid, { type: "extension_ui_response", id, ...response });
+    } catch (e) {
+      setAgentError(e instanceof Error ? e.message : String(e));
+    }
+  }, []);
+
+  const dismissExtensionNotice = useCallback((id: string) => {
+    setExtensionNotices((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const handleClearQueue = useCallback(async () => {
+    const sid = sessionIdRef.current;
+    if (!sid) return;
+    try {
+      await sendAgentCommand(sid, { type: "clear_queue" });
+      setQueuedMessages({ steering: [], followUp: [] });
+    } catch (e) {
+      setAgentError(e instanceof Error ? e.message : String(e));
+    }
+  }, []);
+
   return {
     // State
     data, loading, error, activeLeafId, messages, entryIds, streamState,
     agentRunning, modelNames, modelList, modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, toolPreset, memoryTools, thinkingLevel,
-    retryInfo, contextUsage, systemPrompt, forkingEntryId,
+    retryInfo, queuedMessages, extensionStatuses, extensionWidgets, extensionDialog, extensionNotices,
+    bashLive, bashRunning,
+    contextUsage, systemPrompt, forkingEntryId,
     isCompacting, compactError, compactInfo, currentModel, displayModel, sessionStats,
     agentPhase, agentError,
     isNew,
@@ -1809,7 +2109,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // Actions
     handleSend, handleAbort, handleFork, handleNavigate, handleModelChange,
     handleCompact, handleSteer, handleFollowUp, handleAbortCompaction,
-    handleToolPresetChange, handleMemoryToolsChange, handleThinkingLevelChange, loadTools, setActiveLeafId, setData, setMessages,
+    handleToolPresetChange, handleMemoryToolsChange, handleThinkingLevelChange, handleClearQueue, handleBash, respondToExtensionUi, dismissExtensionNotice,
+    loadTools, loadSlashCommands, slashCommands, setActiveLeafId, setData, setMessages,
     dispatch, setAgentRunning, setForkingEntryId,
     forkToNewSession,
     loadMoreMessages, hasMoreMessages, totalMessages, loadedMessagesCount,

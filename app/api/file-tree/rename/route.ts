@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import fs from "fs";
+import { getAllowedFileRoots, isExistingFilePathAllowed, isNewFilePathAllowed } from "@/lib/file-access";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +15,11 @@ export async function POST(request: NextRequest) {
 
     if (!fs.existsSync(oldPath)) {
       return NextResponse.json({ error: "Source not found" }, { status: 404 });
+    }
+
+    const allowedRoots = await getAllowedFileRoots();
+    if (!isExistingFilePathAllowed(oldPath, allowedRoots) || !isNewFilePathAllowed(newPath, allowedRoots)) {
+      return NextResponse.json({ error: "Access denied" }, { status: 403 });
     }
 
     if (fs.existsSync(newPath)) {

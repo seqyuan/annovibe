@@ -1,5 +1,6 @@
 import { AuthStorage } from "@earendil-works/pi-coding-agent";
 
+import { invalidateModelsCache } from "@/lib/models-cache";
 export const dynamic = "force-dynamic";
 
 // In-memory registry: loginToken -> resolve/reject for the manualCodeInput promise
@@ -170,6 +171,7 @@ export async function GET(
           signal: abort.signal,
         });
 
+        invalidateModelsCache();
         send(controller, { type: "success" });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);

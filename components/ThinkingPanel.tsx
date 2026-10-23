@@ -25,6 +25,11 @@ export interface ThinkingContentProps {
 
 export interface ThinkingProps extends Omit<ThinkingTriggerProps, "expanded" | "onToggle">, ThinkingContentProps {
   containerStyle?: CSSProperties;
+  /** Payload was omitted from the initial history load. */
+  deferred?: boolean;
+  blockIndex?: number;
+  entryId?: string;
+  sessionId?: string;
 }
 
 export function ThinkingTrigger({
@@ -118,14 +123,57 @@ export function Thinking({
   labelStyle,
   durationStyle,
   contentStyle,
+  deferred = false,
+  blockIndex,
+  entryId,
+  sessionId,
 }: ThinkingProps) {
   const [expanded, setExpanded] = useState(false);
+  const [loaded, setLoaded] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const needsLoad = deferred && content.trim() === "" && loaded === null;
+
+  const handleToggle = async () => {
+    const next = !expanded;
+    setExpanded(next);
+    if (!next || !needsLoad || loading) return;
+
+    if (!sessionId || !entryId || blockIndex === undefined) {
+      setLoadError("Thinking is unavailable");
+      return;
+    }
+
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const params = new URLSearchParams({
+        kind: "thinking",
+        entryId,
+        blockIndex: String(blockIndex),
+      });
+      const res = await fetch(
+        `/api/sessions/${encodeURIComponent(sessionId)}/media?${params.toString()}`,
+        { cache: "no-store" },
+      );
+      const data = await res.json() as { thinking?: string; error?: string };
+      if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+      setLoaded(data.thinking ?? "");
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const displayContent = loaded ?? content;
 
   return (
     <DisclosureSurface kind="thinking" style={containerStyle}>
       <ThinkingTrigger
         expanded={expanded}
-        onToggle={() => setExpanded((value) => !value)}
+        onToggle={handleToggle}
         durationLabel={durationLabel}
         isStreaming={isStreaming}
         leading={leading}
@@ -134,7 +182,12 @@ export function Thinking({
         labelStyle={labelStyle}
         durationStyle={durationStyle}
       />
-      {expanded && <ThinkingContent content={content} contentStyle={contentStyle} />}
+      {expanded && (
+        <ThinkingContent
+          content={loading ? "Loading thinking…" : (loadError ?? displayContent)}
+          contentStyle={contentStyle}
+        />
+      )}
     </DisclosureSurface>
   );
 }

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, writeFileSync } from "fs";
 import { dirname } from "path";
 import { randomUUID } from "crypto";
 import { startRpcSession, isSessionBusyError } from "@/lib/rpc-manager";
+import { allowFileRoot } from "@/lib/file-access";
 import { resolveSessionPath } from "@/lib/session-reader";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { setSessionMeta } from "@/lib/session-meta-store";
@@ -62,10 +63,10 @@ export async function POST(req: Request) {
     const tempKey = `__new__${randomUUID()}`;
     const { session, realSessionId } = await startRpcSession(tempKey, sessionFile, cwd, toolNames);
 
-    // Keep the files-route allowed-roots cache (see app/api/files/[...path]/route.ts)
-    // in sync so the new cwd is immediately readable via /api/files. Without this,
-    // a file request under a brand-new cwd would 403 for up to the cache TTL.
-    globalThis.__piAllowedRootsCache?.roots.add(cwd);
+    // Make the new cwd immediately readable via /api/files and the file tree;
+    // otherwise a file request for a brand-new project would 403 until the
+    // allowed-roots cache refresh.
+    allowFileRoot(cwd);
 
     // Apply pre-selected model before sending the prompt
     if (provider && modelId) {

@@ -14,7 +14,14 @@ function phaseLabel(phase: AgentPhase | null): string {
   if (phase?.kind === "running_tools") {
     const names = phase.tools.map((t) => t.args ?? t.name);
     if (names.length === 0) return "Running tool…";
-    if (names.length === 1) return `Running ${names[0]}…`;
+    if (names.length === 1) {
+      const progress = phase.tools[0]?.progress;
+      if (progress) {
+        const trimmed = progress.length > 90 ? `…${progress.slice(-87)}` : progress;
+        return `Running ${names[0]}: ${trimmed}`;
+      }
+      return `Running ${names[0]}…`;
+    }
     return `Running ${names.slice(0, 2).join(", ")}${names.length > 2 ? ` (+${names.length - 2})` : ""}…`;
   }
   if (phase?.kind === "waiting_model") return "Waiting for model…";
@@ -24,11 +31,15 @@ function phaseLabel(phase: AgentPhase | null): string {
 export interface StreamingStatusBarProps {
   agentPhase: AgentPhase | null;
   startedAt: number | null;
+  queuedCount?: number;
+  onClearQueue?: () => void;
 }
 
 export function StreamingStatusBar({
   agentPhase,
   startedAt,
+  queuedCount = 0,
+  onClearQueue,
 }: StreamingStatusBarProps) {
   const [elapsed, setElapsed] = useState(0);
 
@@ -48,6 +59,29 @@ export function StreamingStatusBar({
       <span className="animate-[pulse_1.5s_infinite]">
         {phaseLabel(agentPhase)}&nbsp;&nbsp;{formatElapsed(elapsed)}
       </span>
+      {queuedCount > 0 && (
+        <span style={{ marginLeft: 10, color: "var(--text-dim)", fontSize: 11.5 }}>
+          · {queuedCount} queued
+          {onClearQueue && (
+            <button
+              type="button"
+              onClick={onClearQueue}
+              style={{
+                marginLeft: 6,
+                padding: "1px 6px",
+                fontSize: 10.5,
+                color: "var(--text-muted)",
+                background: "none",
+                border: "1px solid var(--border)",
+                borderRadius: 4,
+                cursor: "pointer",
+              }}
+            >
+              Clear
+            </button>
+          )}
+        </span>
+      )}
     </div>
   );
 }

@@ -1,8 +1,17 @@
 "use client";
 
-import React, { useRef, useState, useCallback, useEffect, useImperativeHandle, forwardRef, KeyboardEvent } from "react";
+import React, { useRef, useState, useCallback, useEffect, useImperativeHandle, useMemo, forwardRef, KeyboardEvent } from "react";
 import { MEMORY_TOOL_NAMES, type MemoryToolName, type ToolPreset } from "@/lib/tool-presets";
 import { browsePromptHistoryBackward, browsePromptHistoryForward, isBrowsingPromptHistory, resetPromptHistoryBrowse } from "@/lib/composer-input-history";
+import { clearDraft, getDraft, setDraft } from "@/lib/draft-store";
+import type { SlashCommandInfo } from "@/lib/types";
+import {
+  extractAtQuery,
+  filterFileEntries,
+  formatAtCompletion,
+  type AtQueryMatch,
+  type FileIndexEntry,
+} from "@/lib/file-fuzzy";
 
 export interface AttachedImage {
   data: string;   // base64, no prefix
@@ -32,6 +41,8 @@ interface Props {
   onAbort: () => void;
   onSteer?: (message: string, images?: AttachedImage[], documents?: AttachedDocument[]) => void;
   onFollowUp?: (message: string, images?: AttachedImage[], documents?: AttachedDocument[]) => void;
+  onBash?: (command: string, excludeFromContext: boolean) => void;
+  bashRunning?: boolean;
   isStreaming: boolean;
   model?: { provider: string; modelId: string } | null;
   modelNames?: Record<string, string>;
@@ -55,6 +66,10 @@ interface Props {
   cornerBadge?: React.ReactNode;
   promptHistory?: string[];
   sessionHistoryKey?: string | null;
+  draftKey?: string | null;
+  slashCommands?: SlashCommandInfo[];
+  /** Session working directory — enables the @ file autocomplete menu. */
+  cwd?: string;
   activeFilePath?: string | null;
   onDismissFileContext?: () => void;
 }
@@ -62,7 +77,9 @@ interface Props {
 export interface ChatInputHandle {
   insertText: (text: string) => void;
   insertIfEmpty: (text: string) => void;
+  setText: (text: string) => void;
   addImages: (files: File[]) => void;
+  addBase64Images: (images: Array<{ data: string; mimeType: string }>) => void;
   addFiles: (files: File[]) => void;
 }
 
@@ -96,7 +113,9 @@ interface SlashMenuItem {
   command: string;
   label: string;
   description: string;
-  kind: "native" | "shortcut";
+  kind: "native" | "shortcut" | "dynamic";
+  source?: SlashCommandInfo["source"];
+  dormant?: boolean;
 }
 
 const EMPTY_PROMPT_HISTORY: string[] = [];
@@ -323,7 +342,7 @@ function useIsMobile(breakpoint = 768): boolean {
 }
 
 export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
-  onSend, onAbort, onSteer, onFollowUp, isStreaming, model, modelNames, modelList, onModelChange,
+  onSend, onAbort, onSteer, onFollowUp, isStreaming, onBash, bashRunning, model, modelNames, modelList, onModelChange,
   onCompact, onAbortCompaction, isCompacting, compactError, compactInfo, toolPreset, sessionKind, onToolPresetChange,
   memoryTools, onMemoryToolsChange,
   thinkingLevel, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
@@ -331,19 +350,35 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   cornerBadge,
   promptHistory,
   sessionHistoryKey,
+  draftKey,
+  slashCommands,
+  cwd,
   activeFilePath,
   onDismissFileContext,
 }: Props, ref) {
-  const [value, setValue] = useState("");
+  const [value, setValue] = useState<string>(() => getDraft(draftKey)?.value ?? "");
   const [modelDropdownOpen, setModelDropdownOpen] = useState(false);
   const [modelMenuPane, setModelMenuPane] = useState<"root" | "model" | "effort">("root");
   const [modelDropdownRect, setModelDropdownRect] = useState<{ top: number; left: number; width: number } | null>(null);
   const [slashDropdownOpen, setSlashDropdownOpen] = useState(false);
+  const [atQuery, setAtQuery] = useState<AtQueryMatch | null>(null);
+  const [atMenuOpen, setAtMenuOpen] = useState(false);
+  const [atActiveIndex, setAtActiveIndex] = useState(0);
+  const [fileIndex, setFileIndex] = useState<{ cwd: string; entries: FileIndexEntry[]; truncated: boolean } | null>(null);
+  const [fileIndexLoading, setFileIndexLoading] = useState(false);
+  const [atServerResults, setAtServerResults] = useState<{ query: string; entries: FileIndexEntry[] } | null>(null);
+  const atQueryKeyRef = useRef("");
   const [memoryDropdownOpen, setMemoryDropdownOpen] = useState(false);
   const [toolDropdownOpen, setToolDropdownOpen] = useState(false);
   const [thinkingDropdownOpen, setThinkingDropdownOpen] = useState(false);
   const [mobileOverflowOpen, setMobileOverflowOpen] = useState(false);
   const [subagentsReady, setSubagentsReady] = useState<boolean | null>(null);
+  // Keep a per-session draft so switching away and back does not lose text.
+  useEffect(() => {
+    if (!draftKey) return;
+    setDraft(draftKey, { value });
+  }, [draftKey, value]);
+
   const [attachedImages, setAttachedImages] = useState<AttachedImage[]>([]);
   const [attachedDocs, setAttachedDocs] = useState<AttachedDocument[]>([]);
   const isMobile = useIsMobile();
@@ -382,6 +417,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const dropdownRef = useRef<HTMLDivElement>(null);
   const modelDropdownPanelRef = useRef<HTMLDivElement>(null);
   const slashDropdownRef = useRef<HTMLDivElement>(null);
+  const atMenuRef = useRef<HTMLDivElement>(null);
   const memoryDropdownRef = useRef<HTMLDivElement>(null);
   const toolDropdownRef = useRef<HTMLDivElement>(null);
   const thinkingDropdownRef = useRef<HTMLDivElement>(null);
@@ -429,8 +465,30 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     insertText(text: string) {
       insertTextAtCursor(text);
     },
+    setText(text: string) {
+      setValue(text);
+      requestAnimationFrame(() => {
+        const ta = textareaRef.current;
+        if (!ta) return;
+        ta.focus();
+        ta.style.height = "auto";
+        ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
+        ta.setSelectionRange(text.length, text.length);
+      });
+    },
     addImages(files: File[]) {
       processImageFiles(files);
+    },
+    addBase64Images(images) {
+      // Restore attachments after a failed send (prompt recovery).
+      setAttachedImages((prev) => [
+        ...prev,
+        ...images.map((image) => ({
+          data: image.data,
+          mimeType: image.mimeType,
+          previewUrl: `data:${image.mimeType};base64,${image.data}`,
+        })),
+      ]);
     },
     addFiles(files: File[]) {
       processFiles(files);
@@ -550,10 +608,140 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const currentModelSupportsImages = currentModelOption?.input?.includes("image") ?? true;
   const imageUnsupported = attachedImages.length > 0 && currentModelOption?.input !== undefined && !currentModelSupportsImages;
   const hasSendContent = !!value.trim() || attachedImages.length > 0 || attachedDocs.length > 0;
+  const trimmedComposerValue = value.trim();
+  const bashMode = attachedImages.length === 0 && attachedDocs.length === 0 && trimmedComposerValue.startsWith("!");
+  const bashExclude = bashMode && trimmedComposerValue.startsWith("!!");
   const canSend = hasSendContent && !imageUnsupported;
   const slashMenuItems = onCompact ? SLASH_MENU_ITEMS : SLASH_MENU_ITEMS.filter((item) => item.command !== "/compact");
   const nativeSlashItems = slashMenuItems.filter((item) => item.kind === "native");
   const shortcutSlashItems = slashMenuItems.filter((item) => item.kind === "shortcut");
+  const dynamicSlashItems: SlashMenuItem[] = (() => {
+    const seen = new Set(SLASH_MENU_ITEMS.map((item) => item.command));
+    const items: SlashMenuItem[] = [];
+    for (const command of slashCommands ?? []) {
+      const slash = `/${command.name.replace(/^\/+/, "")}`;
+      if (seen.has(slash)) continue;
+      seen.add(slash);
+      items.push({
+        command: slash,
+        label: slash,
+        description: command.description ?? "",
+        kind: "dynamic",
+        source: command.source,
+        dormant: command.disableModelInvocation === true,
+      });
+    }
+    // Dormant skills stay discoverable but sort after active commands.
+    return items.sort((a, b) => Number(a.dormant === true) - Number(b.dormant === true));
+  })();
+
+  const atMatches = useMemo(() => {
+    if (!atQuery || !cwd) return [] as FileIndexEntry[];
+    if (fileIndex?.cwd === cwd) {
+      if (!fileIndex.truncated || !atQuery.query.trim()) {
+        return filterFileEntries(fileIndex.entries, atQuery.query, 12);
+      }
+    }
+    if (atServerResults?.query === atQuery.query) {
+      return atServerResults.entries.slice(0, 12);
+    }
+    return [] as FileIndexEntry[];
+  }, [atQuery, cwd, fileIndex, atServerResults]);
+
+  const syncAtQueryFrom = useCallback((text: string, cursor: number) => {
+    const match = extractAtQuery(text.slice(0, cursor));
+    const key = match ? `${match.start}:${match.quoted ? 1 : 0}:${match.query}` : "";
+    if (atQueryKeyRef.current !== key) {
+      atQueryKeyRef.current = key;
+      setAtActiveIndex(0);
+    }
+    setAtQuery(match);
+    setAtMenuOpen(Boolean(match && cwd));
+    if (!match) setAtServerResults(null);
+  }, [cwd]);
+
+  const applyAtCompletion = useCallback((entry: FileIndexEntry) => {
+    const ta = textareaRef.current;
+    const match = atQuery;
+    if (!ta || !match) return;
+    const cursor = ta.selectionStart ?? ta.value.length;
+    const before = ta.value.slice(0, match.start);
+    const after = ta.value.slice(cursor);
+    const inserted = formatAtCompletion(entry.path);
+    setValue(before + inserted + after);
+    setAtMenuOpen(false);
+    setAtQuery(null);
+    setAtServerResults(null);
+    atQueryKeyRef.current = "";
+    requestAnimationFrame(() => {
+      ta.focus();
+      const position = before.length + inserted.length;
+      ta.setSelectionRange(position, position);
+      ta.style.height = "auto";
+      ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
+    });
+  }, [atQuery]);
+
+  const handleValueChange = useCallback((event: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const next = event.target.value;
+    setValue(next);
+    syncAtQueryFrom(next, event.target.selectionStart ?? next.length);
+  }, [syncAtQueryFrom]);
+
+  const syncAtCursor = useCallback(() => {
+    const ta = textareaRef.current;
+    if (!ta) return;
+    syncAtQueryFrom(ta.value, ta.selectionStart ?? 0);
+  }, [syncAtQueryFrom]);
+
+  useEffect(() => {
+    if (!atMenuOpen || !cwd) return;
+    if (fileIndex?.cwd === cwd) return;
+    let cancelled = false;
+    setFileIndexLoading(true);
+    fetch(`/api/file-index?cwd=${encodeURIComponent(cwd)}`)
+      .then((res) => res.json())
+      .then((data: { files?: FileIndexEntry[]; truncated?: boolean }) => {
+        if (cancelled) return;
+        setFileIndex({ cwd, entries: data.files ?? [], truncated: Boolean(data.truncated) });
+      })
+      .catch(() => {
+        if (!cancelled) setFileIndex({ cwd, entries: [], truncated: false });
+      })
+      .finally(() => {
+        if (!cancelled) setFileIndexLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [atMenuOpen, cwd, fileIndex?.cwd]);
+
+  const atQueryText = atQuery?.query ?? "";
+
+  useEffect(() => {
+    if (!atMenuOpen || !cwd) return;
+    if (!fileIndex || fileIndex.cwd !== cwd || !fileIndex.truncated) return;
+    const q = atQueryText.trim();
+    if (!q) {
+      setAtServerResults(null);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      fetch(`/api/file-index?cwd=${encodeURIComponent(cwd)}&q=${encodeURIComponent(q)}`, {
+        signal: controller.signal,
+      })
+        .then((res) => res.json())
+        .then((data: { files?: FileIndexEntry[] }) => {
+          setAtServerResults({ query: q, entries: data.files ?? [] });
+        })
+        .catch(() => {
+          // Aborted or network failure — keep the locally filtered list.
+        });
+    }, 120);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [atMenuOpen, atQueryText, cwd, fileIndex]);
   const activeMemoryTools = memoryTools ?? [];
   const displayMemoryLabel = activeMemoryTools.length > 0 ? `${activeMemoryTools.length} enabled` : "off";
   const canSelectModel = modelOptions.length > 0 && !!onModelChange;
@@ -633,6 +821,16 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       return;
     }
     if (isStreaming) return;
+    if (bashMode) {
+      if (!onBash) return;
+      const command = trimmedComposerValue.replace(/^!{1,2}\s*/, "").trim();
+      if (!command) return;
+      onBash(command, bashExclude);
+      setValue("");
+      clearDraft(draftKey);
+      if (textareaRef.current) textareaRef.current.style.height = "auto";
+      return;
+    }
     if (msg === "/compact" && !attachedImages.length && !attachedDocs.length && onCompact) {
       if (isCompacting) {
         onAbortCompaction?.();
@@ -640,6 +838,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         onCompact();
       }
       setValue("");
+      clearDraft(draftKey);
       if (textareaRef.current) {
         textareaRef.current.style.height = "auto";
       }
@@ -651,11 +850,12 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       attachedDocs.length ? attachedDocs : undefined
     );
     setValue("");
+    clearDraft(draftKey);
     clearAttachments();
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto";
     }
-  }, [value, attachedImages, attachedDocs, currentModelSupportsImages, isStreaming, onSend, clearAttachments, onCompact, onAbortCompaction, isCompacting]);
+  }, [value, attachedImages, attachedDocs, currentModelSupportsImages, isStreaming, bashMode, bashExclude, trimmedComposerValue, onBash, onSend, clearAttachments, onCompact, onAbortCompaction, isCompacting, draftKey]);
 
   const sendQueued = useCallback((mode: "steer" | "followup") => {
     const msg = value.trim();
@@ -672,15 +872,43 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       onFollowUp(msg, imgs, docs);
     }
     setValue("");
+    clearDraft(draftKey);
     clearAttachments();
     if (textareaRef.current) textareaRef.current.style.height = "auto";
-  }, [value, attachedImages, attachedDocs, currentModelSupportsImages, onSteer, onFollowUp, clearAttachments]);
+  }, [value, attachedImages, attachedDocs, currentModelSupportsImages, onSteer, onFollowUp, clearAttachments, draftKey]);
 
   const resolvedPromptHistory = promptHistory ?? EMPTY_PROMPT_HISTORY;
   const resolvedSessionHistoryKey = sessionHistoryKey ?? null;
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLTextAreaElement>) => {
+      // @ file autocomplete takes priority over prompt history while open.
+      if (atMenuOpen) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          setAtMenuOpen(false);
+          atQueryKeyRef.current = "";
+          return;
+        }
+        if (atMatches.length > 0) {
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            setAtActiveIndex((index) => (index + 1) % atMatches.length);
+            return;
+          }
+          if (e.key === "ArrowUp") {
+            e.preventDefault();
+            setAtActiveIndex((index) => (index - 1 + atMatches.length) % atMatches.length);
+            return;
+          }
+          if (e.key === "Enter" || e.key === "Tab") {
+            e.preventDefault();
+            applyAtCompletion(atMatches[Math.min(atActiveIndex, atMatches.length - 1)]);
+            return;
+          }
+        }
+      }
+
       // Arrow up: browse prompt history backward
       if (e.key === "ArrowUp" && !e.shiftKey && !e.ctrlKey && !e.metaKey && resolvedPromptHistory.length > 0) {
         const ta = textareaRef.current;
@@ -725,7 +953,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         }
       }
     },
-    [isStreaming, onSteer, onFollowUp, sendQueued, handleSend, resolvedPromptHistory, resolvedSessionHistoryKey]
+    [atActiveIndex, atMatches, atMenuOpen, applyAtCompletion, isStreaming, onSteer, onFollowUp, sendQueued, handleSend, resolvedPromptHistory, resolvedSessionHistoryKey]
   );
 
   const handleInput = useCallback(() => {
@@ -748,7 +976,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
 
   // Close dropdowns on outside click / tap
   useEffect(() => {
-    if (!modelDropdownOpen && !slashDropdownOpen && !memoryDropdownOpen && !toolDropdownOpen && !thinkingDropdownOpen && !mobileOverflowOpen) return;
+    if (!modelDropdownOpen && !slashDropdownOpen && !atMenuOpen && !memoryDropdownOpen && !toolDropdownOpen && !thinkingDropdownOpen && !mobileOverflowOpen) return;
 
     const handler = (event: PointerEvent) => {
       const target = event.target;
@@ -759,6 +987,10 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       if (!insideModelTrigger && !insideModelPanel) setModelDropdownOpen(false);
 
       if (!slashDropdownRef.current?.contains(target)) setSlashDropdownOpen(false);
+      if (atMenuOpen && !atMenuRef.current?.contains(target) && target !== textareaRef.current) {
+        setAtMenuOpen(false);
+        atQueryKeyRef.current = "";
+      }
       if (!memoryDropdownRef.current?.contains(target)) setMemoryDropdownOpen(false);
       if (!toolDropdownRef.current?.contains(target)) setToolDropdownOpen(false);
       if (!thinkingDropdownRef.current?.contains(target)) setThinkingDropdownOpen(false);
@@ -769,7 +1001,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     return () => {
       document.removeEventListener("pointerdown", handler, true);
     };
-  }, [modelDropdownOpen, slashDropdownOpen, memoryDropdownOpen, toolDropdownOpen, thinkingDropdownOpen, mobileOverflowOpen]);
+  }, [modelDropdownOpen, slashDropdownOpen, atMenuOpen, memoryDropdownOpen, toolDropdownOpen, thinkingDropdownOpen, mobileOverflowOpen]);
 
   useEffect(() => {
     if (!onToolPresetChange) return;
@@ -1243,6 +1475,117 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
           </div>
         )}
 
+        {/* @ file autocomplete */}
+        {atMenuOpen && cwd && (
+          <div
+            ref={atMenuRef}
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              bottom: "100%",
+              marginBottom: 6,
+              zIndex: 130,
+              background: "var(--bg)",
+              border: "1px solid var(--border)",
+              borderRadius: 8,
+              boxShadow: "0 -6px 24px rgba(0,0,0,0.12)",
+              overflow: "hidden",
+            }}
+          >
+            <div
+              style={{
+                padding: "6px 10px 4px",
+                fontSize: 10,
+                fontWeight: 600,
+                color: "var(--text-dim)",
+                textTransform: "uppercase",
+                letterSpacing: "0.07em",
+                borderBottom: "1px solid var(--border)",
+              }}
+            >
+              Files
+            </div>
+            {fileIndexLoading && atMatches.length === 0 ? (
+              <div style={{ padding: "8px 10px", fontSize: 11.5, color: "var(--text-dim)" }}>Searching files…</div>
+            ) : atMatches.length === 0 ? (
+              <div style={{ padding: "8px 10px", fontSize: 11.5, color: "var(--text-dim)" }}>
+                {atQuery?.query ? "No matching files" : "No files"}
+              </div>
+            ) : (
+              <div style={{ maxHeight: 260, overflowY: "auto", padding: "3px 0" }}>
+                {atMatches.map((entry, index) => {
+                  const slash = entry.path.lastIndexOf("/");
+                  const dir = slash === -1 ? "" : entry.path.slice(0, slash + 1);
+                  const name = slash === -1 ? entry.path : entry.path.slice(slash + 1);
+                  return (
+                    <button
+                      key={entry.path}
+                      type="button"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => applyAtCompletion(entry)}
+                      onMouseEnter={() => setAtActiveIndex(index)}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        width: "100%",
+                        padding: "5px 10px",
+                        background: index === atActiveIndex ? "var(--bg-hover)" : "none",
+                        border: "none",
+                        color: "var(--text-muted)",
+                        cursor: "pointer",
+                        fontSize: 12,
+                        textAlign: "left",
+                      }}
+                    >
+                      <span style={{ width: 16, flexShrink: 0, color: "var(--text-dim)", fontFamily: "var(--font-mono)", fontSize: 12 }}>@</span>
+                      <span style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "baseline", gap: 2, overflow: "hidden" }}>
+                        {dir && (
+                          <span style={{ color: "var(--text-dim)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {dir}
+                          </span>
+                        )}
+                        <span style={{ color: "var(--text)", fontFamily: "var(--font-mono)", flexShrink: 0 }}>{name}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            <div
+              style={{
+                padding: "4px 10px 6px",
+                fontSize: 10,
+                color: "var(--text-dim)",
+                borderTop: "1px solid var(--border)",
+              }}
+            >
+              ↑↓ navigate · Enter insert · Esc close
+            </div>
+          </div>
+        )}
+
+        {bashMode && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 6,
+              marginBottom: 6,
+              padding: "3px 9px",
+              fontSize: 11,
+              color: "var(--text-muted)",
+              background: "var(--bg-panel)",
+              border: "1px solid var(--border)",
+              borderRadius: 6,
+            }}
+          >
+            <span style={{ fontFamily: "var(--font-mono)", color: "var(--accent)" }}>$</span>
+            <span>Shell — {bashExclude ? "output will NOT be added to model context" : "output will be added to model context"}</span>
+          </div>
+        )}
+
         {/* Main input */}
         <div
           style={{
@@ -1262,15 +1605,20 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
           <textarea
             ref={textareaRef}
             value={value}
-            onChange={(e) => setValue(e.target.value)}
+            onChange={handleValueChange}
             onKeyDown={handleKeyDown}
+            onKeyUp={syncAtCursor}
+            onClick={syncAtCursor}
             onInput={handleInput}
             onPaste={handlePaste}
             placeholder={
-              isStreaming && (onSteer || onFollowUp)
-                ? "Steer 立即注入 / Follow-up 排队…"
-                : isStreaming ? "Agent is running…"
-                : "Message…"
+              bashRunning
+                ? "Shell command is running…"
+                : isStreaming && (onSteer || onFollowUp)
+                  ? "Steer 立即注入 / Follow-up 排队…"
+                  : isStreaming ? "Agent is running…"
+                  : bashMode ? "Shell command… (Enter to run)"
+                  : "Message…"
             }
             rows={1}
             style={{
@@ -1634,6 +1982,68 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                           <span style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "baseline", gap: 8 }}>
                             <span style={{ fontFamily: "var(--font-mono)", color: "var(--text)" }}>{item.label}</span>
                             <span style={{ fontSize: 11, color: "var(--text-dim)" }}>{item.description}</span>
+                          </span>
+                        </button>
+                      ))}
+                    </>
+                  )}
+                  {dynamicSlashItems.length > 0 && (
+                    <>
+                      <div
+                        style={{
+                          marginTop: 2,
+                          padding: "6px 10px 4px",
+                          fontSize: 10,
+                          fontWeight: 600,
+                          color: "var(--text-dim)",
+                          textTransform: "uppercase",
+                          letterSpacing: "0.07em",
+                          borderTop: "1px solid var(--border)",
+                        }}
+                      >
+                        Skills &amp; Commands
+                      </div>
+                      {dynamicSlashItems.map((item) => (
+                        <button
+                          key={item.command}
+                          onClick={() => {
+                            setSlashDropdownOpen(false);
+                            handleInsertSlashCommand(item.command);
+                          }}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 8,
+                            width: "100%",
+                            padding: mobileCompactButtonPadding,
+                            background: "none",
+                            border: "none",
+                            color: "var(--text-muted)",
+                            cursor: "pointer",
+                            fontSize: isMobile ? 11 : 12,
+                            textAlign: "left",
+                          }}
+                          onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
+                          onMouseLeave={(e) => { e.currentTarget.style.background = "none"; }}
+                        >
+                          <span style={{ width: 18, flexShrink: 0, display: "flex", justifyContent: "center", color: "var(--text-dim)", fontFamily: "var(--font-mono)", fontSize: 13 }}>
+                            {item.source === "skill" ? "✦" : item.source === "extension" ? "⌘" : "/"}
+                          </span>
+                          <span style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "baseline", gap: 8 }}>
+                            <span style={{ fontFamily: "var(--font-mono)", color: item.dormant ? "var(--text-dim)" : "var(--text)" }}>{item.label}</span>
+                            {item.dormant && (
+                              <span style={{ flexShrink: 0, padding: "0 4px", fontSize: 9, color: "var(--text-dim)", border: "1px solid var(--border)", borderRadius: 3 }}>
+                                dormant
+                              </span>
+                            )}
+                            {item.description && (
+                              <span style={{ fontSize: 11, color: "var(--text-dim)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                {item.description}
+                              </span>
+                            )}
+                          </span>
+                          <span style={{ flexShrink: 0, fontSize: 9, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                            {item.source}
                           </span>
                         </button>
                       ))}

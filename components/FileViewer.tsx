@@ -19,6 +19,7 @@ import { PptxViewer } from "@/components/viewers/PptxViewer";
 import { IpynbViewer } from "@/components/viewers/IpynbViewer";
 import { FileDownloadButton } from "@/components/FileDownloadButton";
 import type { WorkbenchArtifactRecord } from "@/lib/workbench-artifacts";
+import type { FileViewerState } from "@/lib/file-viewer-state";
 
 interface Props {
   filePath: string;
@@ -28,6 +29,8 @@ interface Props {
   workbenchSessionId?: string | null;
   onAskAboutArtifact?: (artifact: WorkbenchArtifactRecord) => void;
   onEditArtifact?: (artifact: WorkbenchArtifactRecord) => void;
+  viewerState?: FileViewerState;
+  onViewerStateChange?: (state: FileViewerState) => void;
 }
 
 const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif"]);
@@ -344,7 +347,7 @@ function AudioViewer({ filePath, cwd }: { filePath: string; cwd?: string }) {
   );
 }
 
-export function FileViewer({ filePath, cwd, onOpenFile, scrollToLine, workbenchSessionId, onAskAboutArtifact, onEditArtifact }: Props) {
+export function FileViewer({ filePath, cwd, onOpenFile, scrollToLine, workbenchSessionId, onAskAboutArtifact, onEditArtifact, viewerState, onViewerStateChange }: Props) {
   if (isH5adPath(filePath)) {
     return <BinaryDatasetViewer filePath={filePath} cwd={cwd} />;
   }
@@ -360,7 +363,16 @@ export function FileViewer({ filePath, cwd, onOpenFile, scrollToLine, workbenchS
   if (isDocPath(filePath)) {
     return <DocumentFileViewer filePath={filePath} cwd={cwd} />;
   }
-  return <TextFileViewer filePath={filePath} cwd={cwd} onOpenFile={onOpenFile} scrollToLine={scrollToLine} />;
+  return (
+    <TextFileViewer
+      filePath={filePath}
+      cwd={cwd}
+      onOpenFile={onOpenFile}
+      scrollToLine={scrollToLine}
+      viewerState={viewerState}
+      onViewerStateChange={onViewerStateChange}
+    />
+  );
 }
 
 function BinaryDatasetViewer({ filePath, cwd }: { filePath: string; cwd?: string }) {

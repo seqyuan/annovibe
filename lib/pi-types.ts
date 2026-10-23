@@ -50,7 +50,10 @@ export interface AgentSessionLike {
   readonly agent: { state?: { systemPrompt?: string; thinkingLevel?: string } };
 
   subscribe(listener: (event: AgentSessionEvent) => void): () => void;
-  prompt(text: string, options?: { images?: Array<{ type: "image"; data: string; mimeType: string }> }): Promise<void>;
+  prompt(text: string, options?: {
+    images?: Array<{ type: "image"; data: string; mimeType: string }>;
+    preflightResult?: (success: boolean) => void;
+  }): Promise<void>;
   abort(): Promise<void>;
   setModel(model: ModelLike): Promise<void>;
   navigateTree(targetId: string, options?: { summarize?: boolean }): Promise<NavigateTreeResult>;
@@ -64,11 +67,37 @@ export interface AgentSessionLike {
   ): Promise<void>;
   steer(text: string, images?: Array<{ type: "image"; data: string; mimeType: string }>): Promise<void>;
   followUp(text: string, images?: Array<{ type: "image"; data: string; mimeType: string }>): Promise<void>;
+  getSteeringMessages?(): readonly string[];
+  getFollowUpMessages?(): readonly string[];
+  clearQueue?(): unknown;
+  readonly isBashRunning?: boolean;
+  executeBash?(
+    command: string,
+    onChunk?: (chunk: string) => void,
+    options?: { excludeFromContext?: boolean },
+  ): Promise<{
+    output: string;
+    exitCode: number | undefined;
+    cancelled: boolean;
+    truncated: boolean;
+    fullOutputPath?: string;
+  }>;
+  abortBash?(): void;
   getAllTools(): ToolInfo[];
   getActiveToolNames(): string[];
   setActiveToolsByName(names: string[]): void;
   getToolDefinition?(name: string): ExtensionToolLike | undefined;
-  readonly extensionRunner?: { createContext?: () => unknown };
+  readonly extensionRunner?: {
+    createContext?: () => unknown;
+    getRegisteredCommands?(): Array<{ invocationName: string; description?: string }>;
+    setUIContext?(uiContext: unknown, mode?: string): void;
+  };
+  bindExtensions?(bindings: unknown): Promise<void>;
+  reload?(options?: unknown): Promise<void>;
+  readonly promptTemplates?: ReadonlyArray<{ name: string; description?: string }>;
+  readonly resourceLoader?: {
+    getSkills?(): { skills: Array<{ name: string; description?: string; disableModelInvocation?: boolean }> };
+  };
   abortCompaction(): void;
   getContextUsage(): ContextUsage | undefined;
 }

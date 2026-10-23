@@ -4,6 +4,8 @@ import { AuthStorage, ModelRegistry, SettingsManager, getAgentDir } from "@earen
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { ThinkingLevelMap } from "@earendil-works/pi-ai";
 import { getModels, getProviders } from "@earendil-works/pi-ai/compat";
+import { loadModelsWithCache, type ModelsData } from "@/lib/models-cache";
+import { resolveModelScope } from "@/lib/model-scope";
 
 export const dynamic = "force-dynamic";
 
@@ -70,7 +72,7 @@ function buildCatalogThinkingLevelLookup(): Map<string, { thinkingLevelMap?: Thi
   return lookup;
 }
 
-export async function GET() {
+async function loadModels(): Promise<ModelsData> {
   const nameMap = new Map<string, string>();
   let modelList: ModelListItem[] = [];
   let defaultModel: { provider: string; modelId: string } | null = null;
@@ -177,7 +179,44 @@ export async function GET() {
     }
   }
 
-  return Response.json({ models: Object.fromEntries(nameMap), modelList, defaultModel, thinkingLevels, thinkingLevelMaps });
+  // Apply the `enabledModels` scope the same way the CLI does. A stale or
+  // typo'd pattern must never leave the selector empty, so resolveModelScope
+  // falls back to every model and reports warnings.
+  let enabledModels: string[] | undefined;
+  try {
+    enabledModels = SettingsManager.create(process.cwd(), getAgentDir()).getEnabledModels();
+  } catch {
+    // Settings unavailable — show all models.
+  }
+  const scope = resolveModelScope(modelList, enabledModels);
+  modelList = scope.visible;
+  const visibleKeys = new Set(modelList.map((model) => `${model.provider}:${model.id}`));
+  for (const key of [...nameMap.keys()]) {
+    if (!visibleKeys.has(key)) {
+      nameMap.delete(key);
+      delete thinkingLevels[key];
+      delete thinkingLevelMaps[key];
+    }
+  }
+  if (defaultModel && !visibleKeys.has(`${defaultModel.provider}:${defaultModel.modelId}`)) {
+    const first = modelList[0];
+    defaultModel = first ? { provider: first.provider, modelId: first.id } : null;
+  }
+
+  return {
+    models: Object.fromEntries(nameMap),
+    modelList,
+    defaultModel,
+    thinkingLevels,
+    thinkingLevelMaps,
+    thinkingLevelPins: scope.thinkingLevelPins,
+    modelScopeWarnings: scope.warnings,
+  };
+}
+
+export async function GET() {
+  const data = await loadModelsWithCache(getAgentDir(), loadModels);
+  return Response.json(data);
 }
 
 /** Read user-configured models from models.json, keyed by "provider:modelId". */

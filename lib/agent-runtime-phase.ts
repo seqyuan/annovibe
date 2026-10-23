@@ -2,7 +2,7 @@ export type AgentRuntimePhase = "idle" | "waiting_model" | "streaming" | "runnin
 
 export type AgentPhase =
   | { kind: "waiting_model" }
-  | { kind: "running_tools"; tools: Array<{ id: string; name: string; args?: string }> }
+  | { kind: "running_tools"; tools: Array<{ id: string; name: string; args?: string; progress?: string }> }
   | null;
 
 export interface AgentRuntimeState {

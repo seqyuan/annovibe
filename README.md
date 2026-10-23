@@ -58,7 +58,9 @@ ANNOVIBE_PASSWORD=xxx annovibe # 环境变量设置密码
 
 - **数据目录** — 默认读取 `~/.pi/agent/sessions` 下的会话文件。可通过环境变量 `PI_CODING_AGENT_DIR` 指定其他目录。
 - **模型配置** — 从智能体数据目录下的 `models.json` 读取可用模型，可在侧边栏的「Models」面板中编辑。
-- **文件浏览** — 侧边栏内置文件浏览器，可在标签页中查看和编辑当前工作目录下的文件。
+- **文件浏览** — 侧边栏内置文件浏览器，可在标签页中查看和编辑当前工作目录下的文件。所有文件读写/删除/重命名接口只允许访问已注册项目、会话 cwd、`~/pi-cwd-*` 以及手动选择的目录，并会解析 symlink；它不是通用文件系统浏览器。
+- **项目信任** — 仓库内的 `.pi/extensions`、项目 settings 与 `.agents/skills` 默认不执行。打开此类项目时输入框上方会出现 Trust 提示，信任决定与 `pi` CLI 共享（`~/.pi/agent/trust.json`）。
+- **远程访问** — 默认只监听 localhost。绑定到 LAN 或自定义域名时，除密码外还会校验 Host/Origin；自定义域名需加入 `ANNOVIBE_ALLOWED_HOSTS`（逗号分隔）或使用 `--hostname` 启动。
 - **密码存储** — `~/.pi/agent/web-auth.json`，忘记密码可删除此文件重新设置。
 - **全局上下文** — `~/.pi/agent/soul.md`（全局 persona / 语气 / 工作风格）、`~/.pi/agent/harness.md`（行为约束）首次启动自动 seed。
 
@@ -67,6 +69,7 @@ ANNOVIBE_PASSWORD=xxx annovibe # 环境变量设置密码
 ```bash
 npm install
 npm run dev   # 端口 30141
+npm test      # Node 内置 runner：lib/**/*.test.mjs
 ```
 
 - 日常开发不要运行 `npm run build` 或 `next build`；这只用于发布前验证。
