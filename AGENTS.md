@@ -11,6 +11,19 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
+## Next Work
+
+Remaining roadmap and copy-paste prompts:
+
+- `docs/NEXT-SESSION-HANDOFF.md`
+- `docs/prompts/01-skills-update-check.md`
+- `docs/prompts/02-pi-084-upgrade.md`
+- `docs/prompts/03-regression-verification.md`
+- `docs/prompts/04-release.md`
+
+The pi 0.84 upgrade must run on its own branch. The delta-only streaming prerequisite is already implemented
+(`lib/agent-event-wire.ts` + `lib/streaming-message.ts`).
+
 ## Release Rules
 
 - Bump the patch version in `package.json` and `package-lock.json` (e.g. `0.8.68` → `0.8.69`).

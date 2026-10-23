@@ -235,3 +235,22 @@ Fork / Continue 会指向错误节点。
 |---|---|
 | 2026-10-23 | 创建 v2 roadmap |
 | 2026-10-23 | 落地 Phase 0（文件白名单 / Host-Origin / 项目信任 / 原子写与凭据保护）、Phase 1.1–1.6（entryIds、SSE 投影、工具进度、models 缓存+enabledModels+provider capability、thinking/图片延迟加载、prompt recovery、draft、queue 可见性、preflight admission）、Phase 2.1–2.2（extension UI 桥接、动态斜杠命令）、Phase 2.3 插件管理、Phase 4 前置 delta-only 流式（`lib/streaming-message.ts` + 服务端投影）、Phase 3 完成（@ 文件补全、本轮写入文件、会话导出、工作区记忆、`!`/`!!` shell、浏览器通知、文件 tab 状态保持）；新增 72 个单测并接入 CI。`tsc` / `lint` / `npm test` 全绿。集成验证：项目扩展的 `setStatus` / `setWidget` / `notify` / 自定义命令 / `confirm` 对话框（含 `extension_ui_response`）均通过；file-index 的 git/walk、越权 403、会话导出 200 均通过；`bash` 执行、`!!` excludeFromContext、`abort_bash` 均通过；浏览器通知逻辑由单测覆盖；插件 API 的本地包 install/list/remove 闭环通过 |
+
+
+---
+
+## 交接与后续执行
+
+- 总交接：`docs/NEXT-SESSION-HANDOFF.md`
+- 可直接粘贴到新 session 的提示词：
+  - `docs/prompts/00-context-primer.md`
+  - `docs/prompts/01-skills-update-check.md`
+  - `docs/prompts/02-pi-084-upgrade.md`
+  - `docs/prompts/03-regression-verification.md`
+  - `docs/prompts/04-release.md`
+
+当前剩余：
+
+1. Skills 更新检查（Phase 2.3 收尾）
+2. pi 0.84 完整升级（独立分支；delta reducer 已就绪）
+3. 可选项：viewer 状态 localStorage 持久化、大输出下载、PWA/i18n

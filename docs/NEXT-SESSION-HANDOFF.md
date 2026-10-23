@@ -1,0 +1,270 @@
+# AnnoVibe 后续工作交接（pi-web 对齐 v2）
+
+> 当前基线：`main` @ `be6cd88`（2026-10-23）
+>
+> - AnnoVibe `0.8.135`
+> - pi SDK `0.80.2`
+> - 目标 SDK `0.84.2`（pi-web 当前版本）
+>
+> 先读：`AGENTS.md`、`docs/roadmap-pi-web-alignment-v2.md`、`docs/adr/0001`–`0003`。
+
+---
+
+## 一、已经完成的内容
+
+### Phase 0 — 安全边界
+
+- 文件系统统一白名单：`lib/file-access.ts` + `lib/path-security.ts`
+  - allowed roots = session cwd + 项目 registry + `~/pi-cwd-*` + 显式选择目录
+  - 已存在路径走 `realpath`；新路径检查最近存在祖先
+  - 覆盖 `/api/files`、`/api/file-tree/*`、`/api/file-watch`、`/api/images/upload`
+- Host / Origin 校验：`lib/request-security.ts` + `proxy.ts`
+  - `ANNOVIBE_HOSTNAME` / `ANNOVIBE_ALLOWED_HOSTS`
+- 项目信任：`lib/project-trust.ts`、`/api/project-trust`、`ProjectTrustBanner`
+  - `bindExtensions()` 在自定义 prompt 之前执行
+- `models.json` 原子写（`lib/atomic-file.ts`）
+- API-key 删除时校验 credential type
+
+### Phase 1 — 正确性与性能
+
+- `entryIds` 与 `custom_message` / `branch_summary` 对齐
+- SSE delta-only：`lib/agent-event-wire.ts` + `lib/streaming-message.ts`
+- 工具执行进度：`tool_execution_update`
+- 模型缓存 / `enabledModels` / capability-driven provider 列表
+- thinking / toolResult 图片延迟加载：
+  - `lib/context-deferral.ts`
+  - `/api/sessions/[id]/media`
+- prompt recovery、per-session draft、queued messages、`clear_queue`、preflight admission
+
+### Phase 2 — 扩展生态
+
+- Extension UI 桥接：
+  - dialogs / notify / status / widget / setEditorText / `extension_ui_response`
+  - `components/ExtensionUi.tsx`
+- 动态斜杠命令（extension / prompt / skill，dormant 标记）
+- 插件管理：`/api/plugins` + `PluginsConfig`
+
+### Phase 3 — UX
+
+- `@` 文件补全：`lib/file-fuzzy.ts` + `/api/file-index`
+- 本轮写入文件：`lib/turn-written-files.ts` + `TurnWrittenFiles`
+- 工作区记忆：`lib/workspace-memory.ts`
+- 会话导出 HTML：`/api/sessions/[id]/export`
+- `!` / `!!` shell：`executeBash` + `bashExecution` 渲染 + abort
+- 浏览器通知：`lib/browser-notifications.ts`
+- 文件 tab 滚动/模式保持：`lib/file-viewer-state.ts`
+
+### 验证基线
+
+```bash
+node_modules/.bin/tsc --noEmit
+npm run lint
+npm test   # 102 tests
+```
+
+---
+
+## 二、剩余工作（按推荐顺序）
+
+### A. Skills 更新检查（Phase 2.3 收尾）
+
+**目标**：在 Skills 设置页显示已安装 skill 是否有上游更新，并支持一键更新。
+
+**现状**
+
+- `app/api/skills/route.ts` 只返回 `DefaultResourceLoader` 加载的 skills，没有安装来源/版本信息。
+- `app/api/skills/install/route.ts` 通过 `npx skills add` 安装。
+- 没有 `.skill-lock.json` 读取和上游版本对比。
+
+**可参考的 pi-web 实现**
+
+- `lib/skill-lock.ts`
+- `lib/skill-updates.ts`
+- `lib/skills-service.ts`
+- `app/api/skills/check/route.ts`
+- `app/api/skills/update/route.ts`
+- `components/SkillsConfig.tsx` 的 update 区域
+
+**关键点**
+
+- lock 文件：`~/.agents/.skill-lock.json` 或 `$XDG_STATE_HOME/skills/.skill-lock.json`
+- 更新检查要可注入 fetcher / git resolver，避免测试触网
+- 检查是显式动作，不要放到 GET `/api/skills`
+- 更新走 `npx skills add ... --skill <name> -y --agent pi`，项目级加 `-g` 的反向逻辑需按 scope 处理
+- 网络操作设置 timeout / abort，失败只影响该 skill
+
+**验收**
+
+- 无网络时页面仍能显示 skills
+- 点击 “Check updates” 才发起网络请求
+- 单测覆盖 lock 路径解析、git/npm 版本比较、update 参数构造
+
+---
+
+### B. pi SDK 0.84.2 完整升级（独立分支）
+
+**为什么必须单独做**
+
+0.80.8 是 breaking change：`AuthStorage` 不再导出，`ModelRuntime` 取代 `ModelRegistry`/`authStorage`。
+0.84.0 又移除了 `message_update` 的累积 `message`/`partial`。delta reducer 已经提前落地
+（`lib/streaming-message.ts`），但模型/认证层仍需迁移。
+
+**分支**
+
+```bash
+git switch -c feat/pi-084-upgrade
+```
+
+**必须改的文件**
+
+| 文件 | 变化 |
+|---|---|
+| `package.json` / `package-lock.json` | 三个 pi 包统一升到 `0.84.2`，新增 `@earendil-works/pi-tui`（custom UI 需要） |
+| `lib/rpc-manager.ts` | `createAgentSessionServices({ modelRuntime })`；`services.modelRuntime`；`getModel` 代替 `ModelRegistry.find`；`agent_settled`；`buildContextEntries`；启动时 `resolveModelScopeWithDiagnostics` |
+| `lib/pi-types.ts` | `ModelRuntime` / Provider / Auth 类型 |
+| `app/api/models/route.ts` | `ModelRuntime.create()` + `resolveModelScopeWithDiagnostics` |
+| `app/api/auth/all-providers/route.ts` | `ModelRuntime.getProviders()` + capability |
+| `app/api/auth/providers/route.ts` | 同上 |
+| `app/api/auth/api-key/[provider]/route.ts` | `provider.auth.apiKey.login(interaction)` + credential store |
+| `app/api/auth/login/[provider]/route.ts` | `ModelRuntime.login(provider, "oauth", interaction)`；把 `AuthPrompt`/`AuthEvent` 映射到现有 SSE 协议 |
+| `app/api/auth/logout/[provider]/route.ts` | `ModelRuntime.logout` |
+| `lib/provider-listing-runtime.ts` | 直接用 `ModelRuntime.getProviders()` / `getProviderAuthStatus` / `listCredentials` |
+| `lib/models-cache.ts` | `ModelsData` 结构可能变化 |
+| `lib/session-reader.ts` | 用 `buildContextEntries()` 替换手写 entryIds 映射 |
+
+**API 映射（0.80.2 → 0.84.2）**
+
+```ts
+// before
+const authStorage = AuthStorage.create();
+const registry = ModelRegistry.create(authStorage);
+const all = registry.getAvailable();
+
+// after
+const modelRuntime = await ModelRuntime.create();
+const all = modelRuntime.getModels();          // sync
+const available = await modelRuntime.getAvailable(); // async
+const model = modelRuntime.getModel(provider, modelId);
+const status = modelRuntime.getProviderAuthStatus(provider);
+const display = modelRuntime.getProvider(provider)?.name;
+```
+
+```ts
+// services
+const services = await createAgentSessionServices({
+  cwd,
+  agentDir,
+  settingsManager,
+  modelRuntime,
+  resourceLoaderOptions: { ... },
+  resourceLoaderReloadOptions: trustReloadOptions,
+});
+// services.modelRuntime / services.settingsManager / services.resourceLoader
+```
+
+```ts
+// OAuth login
+await modelRuntime.login(provider, "oauth", {
+  signal,
+  prompt: async (prompt) => { /* text/secret/select/manual_code -> SSE */ },
+  notify: (event) => { /* auth_url/device_code/progress -> SSE */ },
+});
+```
+
+```ts
+// API key
+const credential = await modelRuntime.getProvider(provider)?.auth.apiKey?.login({
+  signal,
+  notify() {},
+  prompt: async (prompt) => { /* secret -> apiKey */ },
+});
+await storeProviderCredential(provider, credential); // 或由 CredentialStore 持久化
+```
+
+**必须保留的 AnnoVibe 逻辑**
+
+- soul / harness / memory 自定义 system prompt
+- plot-kernel / memory / goal-mode inline extensions
+- workbench kernel state / GenUI prompt
+- IM channel prompt
+- session index / projection cache / live refresh
+- context deferral + media endpoint
+- extension UI bridge（`bindExtensions` 顺序）
+- `models.json` thinking-level 回填（v0.8.128）：0.84 的合并语义变了，需重新验证
+
+**容易踩的坑**
+
+- `ModelRuntime.create()` 默认不联网；不要在每个请求里 `refresh({ allowNetwork: true })`
+- `getAvailable()` 是异步的；不要沿用同步 `getAvailable()` 调用
+- `ModelRegistry` 仍然存在，但构造参数变成 `new ModelRegistry(modelRuntime)`；优先直接用 `ModelRuntime`
+- `auth.json` 一个 provider 只有一条 credential；删除 API key 时必须校验 type
+- OAuth 登录的 `prompt()` 返回 option id（select）或文本；`notify()` 事件协议与旧 `onAuth/onDeviceCode` 不同
+- 0.84 `message_update` 只有 `assistantMessageEvent`；现有 delta reducer 已兼容，但要在升级后确认 `message_start` / `message_end` 仍带 `message`
+- `agent_settled` 要在 SSE/前端补上：`agent_end` 后仍可能 retry/compaction/follow-up，不能立即结束 UI
+- 0.83 TypeBox 1.3.7 移除了旧 API；检查 `lib/plot-kernel-extension.ts` 等自定义 extension（当前未使用 TypeBox，升级后复核）
+- 升级后重新跑 `npm test`、typecheck、lint、以及至少一次真实对话（模型切换 / thinking / fork / extension / shell）
+
+**验收**
+
+```bash
+node_modules/.bin/tsc --noEmit
+npm run lint
+npm test
+```
+
+外加手动回归：
+
+- 模型列表、默认模型、thinking 档位
+- API key 保存/删除、OAuth 登录/登出
+- 新建会话、prompt、fork、navigate_tree
+- extension status/widget/dialog
+- `@` 文件、shell、延迟 thinking/图片
+- 项目信任、文件访问边界
+
+---
+
+### C. 可选后续
+
+- 文件 tab 状态持久化到 localStorage（目前只在内存中跨 tab 保持）
+- 大输出 `fullOutputPath` 下载路由（需参考 pi-web 的 path/toolCallId 校验）
+- PWA / 移动端细节
+- i18n（除非产品明确需要英文界面）
+
+---
+
+## 三、通用约束
+
+- **不要运行 `next build`**（日常开发）；发布前才构建。
+- 日常验证只用：
+
+```bash
+node_modules/.bin/tsc --noEmit
+npm run lint
+npm test
+```
+
+- 不要自行 bump 版本或发版，除非用户明确要求；发版流程见 `AGENTS.md` 的 Release Rules。
+- 新增文件系统 API 必须走 `lib/file-access.ts`，不要写 route-local `startsWith`。
+- 新增 SSE 事件必须先经过 `lib/agent-event-wire.ts` 的投影思路，避免把完整快照塞进每个 delta。
+- 新会话上下文入口的语义（`custom_message` / `branch_summary` / `bashExecution`）必须与 `entryIds` 对齐。
+- 项目级资源（extensions / skills）必须经过 project trust。
+- 修改 extension 绑定顺序时，记得重新应用自定义 system prompt。
+
+---
+
+## 四、提示词文件
+
+| 文件 | 用途 |
+|---|---|
+| `docs/prompts/00-context-primer.md` | 新 session 开场，贴一次，建立上下文 |
+| `docs/prompts/01-skills-update-check.md` | 实现 skills 更新检查 |
+| `docs/prompts/02-pi-084-upgrade.md` | pi 0.84 完整升级（独立分支） |
+| `docs/prompts/03-regression-verification.md` | 升级后/大改后的回归验证 |
+| `docs/prompts/04-release.md` | 发版流程（按 AGENTS.md） |
+
+建议顺序：
+
+1. `00-context-primer` + `01-skills-update-check`
+2. `00-context-primer` + `02-pi-084-upgrade`（分支）
+3. `03-regression-verification`
+4. 用户确认后再 `04-release`
