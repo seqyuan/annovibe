@@ -19,6 +19,11 @@ import {
   type AgentRuntimeState,
 } from "@/lib/agent-runtime-phase";
 import { normalizeToolCalls } from "@/lib/normalize";
+import {
+  INITIAL_STREAMING_STATE,
+  streamReducer,
+  type ClientAssistantMessageEvent,
+} from "@/lib/streaming-message";
 import { getToolExecutionProgress } from "@/lib/tool-execution-progress";
 import {
   applyCompletionOverlay,
@@ -71,38 +76,12 @@ export interface SessionData {
   };
 }
 
-interface StreamingState {
-  isStreaming: boolean;
-  streamingMessage: Partial<AgentMessage> | null;
-}
-
-type StreamAction =
-  | { type: "start" }
-  | { type: "update"; message: Partial<AgentMessage> }
-  | { type: "end" }
-  | { type: "reset" };
-
 export type ModelListItem = {
   id: string;
   name: string;
   provider: string;
   input?: string[];
 };
-
-function streamReducer(state: StreamingState, action: StreamAction): StreamingState {
-  switch (action.type) {
-    case "start":
-      return { isStreaming: true, streamingMessage: null };
-    case "update":
-      return { isStreaming: true, streamingMessage: action.message };
-    case "end":
-    case "reset":
-      return { isStreaming: false, streamingMessage: null };
-    default:
-      return state;
-  }
-}
-
 
 interface AgentEvent {
   type: string;
@@ -292,7 +271,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [totalMessages, setTotalMessages] = useState(0);
   const [hasMoreMessages, setHasMoreMessages] = useState(false);
   const [loadedMessagesCount, setLoadedMessagesCount] = useState(0);
-  const [streamState, dispatch] = useReducer(streamReducer, { isStreaming: false, streamingMessage: null });
+  const [streamState, dispatch] = useReducer(streamReducer, INITIAL_STREAMING_STATE);
   const [agentRunning, setAgentRunning] = useState(false);
   const [modelNames, setModelNames] = useState<Record<string, string>>({});
   const [modelList, setModelList] = useState<ModelListItem[]>([]);
@@ -997,8 +976,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           setAgentRunning(true);
           setAgentPhase({ kind: "waiting_model" });
         }
-        if (msg) {
-          dispatch({ type: "update", message: normalizeToolCalls(msg as AgentMessage) });
+        const delta = event.assistantMessageEvent as ClientAssistantMessageEvent | undefined;
+        if (msg?.role === "assistant") {
+          dispatch({ type: "snapshot", message: normalizeToolCalls(msg as AgentMessage) });
+        } else if (delta) {
+          dispatch({ type: "delta", event: delta });
         }
         setAgentPhase(null);
         break;

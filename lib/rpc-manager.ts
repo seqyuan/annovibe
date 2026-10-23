@@ -35,6 +35,7 @@ import { injectImChannelPrompt } from "./im/system-prompt";
 import { parseWorkbenchKernelState, buildKernelStateSummary } from "./workbench-kernel-state";
 import { planEventReplay } from "./sse-replay";
 import { installStreamReadErrorRetryCompat } from "./agent-retry-compat";
+import { projectClientEvent } from "./agent-event-wire";
 
 const localRequire = createRequire(import.meta.url);
 
@@ -1295,25 +1296,6 @@ export class AgentSessionWrapper {
  * clients to assemble `assistantMessageEvent` deltas. When the SDK is upgraded,
  * replace this projection with a delta reducer (see roadmap v2 §1.2 / Phase 4).
  */
-function projectClientEvent(event: AgentEvent): AgentEvent {
-  if (event.type === "message_update") {
-    const projected = { ...event };
-    delete projected.assistantMessageEvent;
-    return projected;
-  }
-  if (event.type === "tool_execution_update") {
-    // `args` is unchanged for the whole execution and already delivered by
-    // tool_execution_start; repeating it on every progress tick is waste.
-    return {
-      type: "tool_execution_update",
-      toolCallId: event.toolCallId,
-      toolName: event.toolName,
-      partialResult: event.partialResult,
-    };
-  }
-  return event;
-}
-
 function getSessionSystemPrompt(session: AgentSessionLike): string {
   const internal = session as AgentSessionLike & { _baseSystemPrompt?: unknown };
   return typeof internal._baseSystemPrompt === "string"

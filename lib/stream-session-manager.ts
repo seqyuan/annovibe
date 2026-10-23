@@ -407,17 +407,43 @@ export function applyAgentEvent(
 
     case "message_update": {
       const msg = event.message as Partial<AgentMessage> | undefined;
-      if (!msg || msg.role !== "assistant") return stream.snapshot;
-      const content = (msg as Partial<AssistantMessage>).content;
-      const blocks = Array.isArray(content) ? content : [];
-      for (const block of blocks) {
-        if (typeof block !== "object" || block === null || !("type" in block)) continue;
-        if (block.type === "text") {
-          stream.accumulatedText = (block as { text?: string }).text ?? "";
-        } else if (block.type === "toolCall") {
-          const tc = block as ToolCallContent;
-          if (tc.toolCallId && !stream.toolCalls.has(tc.toolCallId)) {
-            stream.toolCalls.set(tc.toolCallId, { ...tc, startedAt: now });
+      if (msg?.role === "assistant") {
+        const content = (msg as Partial<AssistantMessage>).content;
+        const blocks = Array.isArray(content) ? content : [];
+        for (const block of blocks) {
+          if (typeof block !== "object" || block === null || !("type" in block)) continue;
+          if (block.type === "text") {
+            stream.accumulatedText = (block as { text?: string }).text ?? "";
+          } else if (block.type === "toolCall") {
+            const tc = block as ToolCallContent;
+            if (tc.toolCallId && !stream.toolCalls.has(tc.toolCallId)) {
+              stream.toolCalls.set(tc.toolCallId, { ...tc, startedAt: now });
+            }
+          }
+        }
+      } else {
+        // Delta-only shape (pi 0.84, and AnnoVibe's projected 0.80 events).
+        const delta = event.assistantMessageEvent as {
+          type?: string;
+          delta?: string;
+          content?: string;
+          contentIndex?: number;
+          id?: string;
+          toolName?: string;
+        } | undefined;
+        if (delta?.type === "text_delta") {
+          stream.accumulatedText += delta.delta ?? "";
+        } else if (delta?.type === "text_end") {
+          stream.accumulatedText = delta.content ?? stream.accumulatedText;
+        } else if ((delta?.type === "toolcall_start" || delta?.type === "toolcall_delta") && delta.id) {
+          if (!stream.toolCalls.has(delta.id)) {
+            stream.toolCalls.set(delta.id, {
+              type: "toolCall",
+              toolCallId: delta.id,
+              toolName: delta.toolName ?? "tool",
+              input: {},
+              startedAt: now,
+            });
           }
         }
       }
@@ -435,7 +461,7 @@ export function applyAgentEvent(
         type: "toolCall",
         toolCallId: id,
         toolName: name,
-        input: existing?.input ?? input,
+        input: existing && Object.keys(existing.input).length > 0 ? existing.input : input,
         startedAt: existing?.startedAt ?? now,
       });
       stream.activeToolId = id;

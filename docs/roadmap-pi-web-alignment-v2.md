@@ -112,11 +112,11 @@ Fork / Continue 会指向错误节点。
 **问题**：`message_update` 事件同时包含累积 `message` 和 `assistantMessageEvent.partial`，
 前端两者都不用后者。每个 delta 发送两份完整消息，长回复为 O(n²)；replay buffer 再放大 200 倍。
 
-**方案**
+**方案（已完成）**
 
-- 转发前去掉前端不消费的 `assistantMessageEvent`。
-- replay buffer 保存投影后的事件。
-- 后续：移植 delta reducer，进一步只发增量（同时为 SDK 0.84 breaking change 铺路）。
+- [x] 服务端只转发 `assistantMessageEvent` 增量（去掉累积 `message` 与 `partial`，补 toolCall 元数据）；replay buffer 保存增量。
+- [x] `lib/streaming-message.ts` 客户端 reducer 组装消息；兼容旧的 snapshot 形态。
+- [x] `stream-session-manager` 同步从增量累积文本/工具调用。
 
 ### [x] 1.3 工具执行进度
 
@@ -202,7 +202,7 @@ Fork / Continue 会指向错误节点。
 
 执行顺序：
 
-1. 先在 0.80.2 上移植 delta reducer（兼容旧快照），保证升级时流式不坏。
+1. [x] 已在 0.80.2 上移植 delta reducer（`lib/streaming-message.ts`），服务端只发增量；升级时流式路径无需再改。
 2. 单独分支升级 0.84.2，迁移 ModelRuntime + 认证路由。
 3. 重新验证 `models.json` thinking-level 回填（v0.8.128）。
 4. 接入 `buildContextEntries` / `resolveModelScopeWithDiagnostics` / `agent_settled`。
@@ -234,4 +234,4 @@ Fork / Continue 会指向错误节点。
 | 日期 | 内容 |
 |---|---|
 | 2026-10-23 | 创建 v2 roadmap |
-| 2026-10-23 | 落地 Phase 0（文件白名单 / Host-Origin / 项目信任 / 原子写与凭据保护）、Phase 1.1–1.6（entryIds、SSE 投影、工具进度、models 缓存+enabledModels+provider capability、thinking/图片延迟加载、prompt recovery、draft、queue 可见性、preflight admission）、Phase 2.1–2.2（extension UI 桥接、动态斜杠命令）、Phase 2.3 插件管理、Phase 3 完成（@ 文件补全、本轮写入文件、会话导出、工作区记忆、`!`/`!!` shell、浏览器通知、文件 tab 状态保持）；新增 61 个单测并接入 CI。`tsc` / `lint` / `npm test` 全绿。集成验证：项目扩展的 `setStatus` / `setWidget` / `notify` / 自定义命令 / `confirm` 对话框（含 `extension_ui_response`）均通过；file-index 的 git/walk、越权 403、会话导出 200 均通过；`bash` 执行、`!!` excludeFromContext、`abort_bash` 均通过；浏览器通知逻辑由单测覆盖；插件 API 的本地包 install/list/remove 闭环通过 |
+| 2026-10-23 | 落地 Phase 0（文件白名单 / Host-Origin / 项目信任 / 原子写与凭据保护）、Phase 1.1–1.6（entryIds、SSE 投影、工具进度、models 缓存+enabledModels+provider capability、thinking/图片延迟加载、prompt recovery、draft、queue 可见性、preflight admission）、Phase 2.1–2.2（extension UI 桥接、动态斜杠命令）、Phase 2.3 插件管理、Phase 4 前置 delta-only 流式（`lib/streaming-message.ts` + 服务端投影）、Phase 3 完成（@ 文件补全、本轮写入文件、会话导出、工作区记忆、`!`/`!!` shell、浏览器通知、文件 tab 状态保持）；新增 72 个单测并接入 CI。`tsc` / `lint` / `npm test` 全绿。集成验证：项目扩展的 `setStatus` / `setWidget` / `notify` / 自定义命令 / `confirm` 对话框（含 `extension_ui_response`）均通过；file-index 的 git/walk、越权 403、会话导出 200 均通过；`bash` 执行、`!!` excludeFromContext、`abort_bash` 均通过；浏览器通知逻辑由单测覆盖；插件 API 的本地包 install/list/remove 闭环通过 |

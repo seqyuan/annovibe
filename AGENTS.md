@@ -81,6 +81,8 @@ lib/
   project-trust.ts    SDK ProjectTrustStore gating for project-local resources
   model-scope.ts      enabledModels glob/fuzzy matching + :thinkingLevel pins
   context-deferral.ts thinking/tool-image payload deferral (block indices preserved)
+  agent-event-wire.ts  server-side SSE projection (delta-only wire format)
+  streaming-message.ts client delta reducer for streaming assistant messages
   draft-store.ts      per-session composer drafts (text only)
   file-fuzzy.ts       @-token parsing + file ranking
   turn-written-files.ts  files written by write/edit tool calls in a turn
@@ -217,9 +219,15 @@ the JSONL).
   forces a rebuild for a full request; do not reuse it blindly.
 - Deferred images keep their content index so the media endpoint can resolve them; never filter the block out.
 
-### SSE events are projected before forwarding
-pi 0.80's `message_update` carries both a cumulative `message` and `assistantMessageEvent.partial` (the same message again). The UI reads only `message`, so `projectClientEvent()` in `rpc-manager.ts` drops `assistantMessageEvent` before sequencing/replay — otherwise every delta is O(n²) and the 200-event replay buffer multiplies it.
-**Upgrade warning**: pi 0.84 removes the cumulative `message` and expects a delta reducer. Do not upgrade without porting one.
+### SSE events are delta-only
+`projectClientEvent()` in `rpc-manager.ts` forwards only `assistantMessageEvent` deltas: it drops the cumulative
+`message`, drops `partial`, and adds `{id, toolName}` metadata for `toolcall_*` events (read from `partial` on 0.80).
+Every delta is O(delta) instead of O(message), and the 200-event replay buffer stays small.
+`lib/streaming-message.ts` assembles the streaming assistant message on the client. It also accepts the older
+cumulative snapshot form, so raw/legacy events still render. `message_end` remains authoritative and replaces the
+assembled message. `lib/stream-session-manager.ts` separately accumulates text/tool calls from the same deltas.
+**Upgrade status**: the delta reducer (Phase 4 prerequisite) is already in place; the remaining 0.84 work is the
+`AuthStorage` → `ModelRuntime` migration and re-testing model/auth routes.
 
 ### File access boundary
 `/api/files`, `/api/file-tree/*`, `/api/file-watch`, and `/api/images/upload` authorize through `lib/file-access.ts`; never add a route-local `startsWith` check. Roots = session cwds + project registry + `~/pi-cwd-*` + explicit `allowFileRoot()`. Existing paths use `isExistingFilePathAllowed()` (realpath, symlink-safe); new paths use `isNewFilePathAllowed()` (lexical target + realpath of nearest existing ancestor).
