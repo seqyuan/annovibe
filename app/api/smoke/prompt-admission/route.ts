@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { AgentSessionWrapper, isSessionBusyError } from "@/lib/rpc-manager";
-import type { AgentSessionLike, ModelLike, ModelRegistryLike } from "@/lib/pi-types";
+import type { AgentSessionLike, ModelLike, ModelRuntimeLike } from "@/lib/pi-types";
 
 export const dynamic = "force-dynamic";
 
@@ -34,12 +34,13 @@ export async function GET() {
     },
     prompt: () => new Promise<void>((resolve) => promptResolvers.push(resolve)),
   } as unknown as AgentSessionLike;
-  const fakeRegistry = {
-    find: (provider: string, modelId: string) => provider === "smoke" && modelId === targetModel.id
+  const fakeRuntime = {
+    getModel: (provider: string, modelId: string) => provider === "smoke" && modelId === targetModel.id
       ? targetModel
       : undefined,
-  } as ModelRegistryLike;
-  const wrapper = new AgentSessionWrapper(fakeSession, fakeRegistry, { systemPromptDisabled: true });
+    refresh: async () => undefined,
+  } as ModelRuntimeLike;
+  const wrapper = new AgentSessionWrapper(fakeSession, fakeRuntime, { systemPromptDisabled: true });
   const unsubscribe = wrapper.onEvent((event) => events.push({ type: event.type }));
 
   try {

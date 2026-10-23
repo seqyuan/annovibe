@@ -363,7 +363,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       if (event.type === "agent_start") {
         setRunStartedAt(Date.now());
       }
-      if (event.type === "agent_end" && event.willRetry !== true) {
+      if ((event.type === "agent_end" && event.willRetry !== true) || event.type === "agent_settled") {
         setRunStartedAt(null);
       }
       origHandler?.(event);

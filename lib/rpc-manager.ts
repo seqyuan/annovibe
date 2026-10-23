@@ -1,6 +1,6 @@
-import { createAgentSessionFromServices, createAgentSessionServices, getAgentDir, SessionManager, SettingsManager, Theme, type AgentSession } from "@earendil-works/pi-coding-agent";
+import { createAgentSessionFromServices, createAgentSessionServices, getAgentDir, resolveModelScopeWithDiagnostics, SessionManager, SettingsManager, Theme, type AgentSession, type ScopedModel } from "@earendil-works/pi-coding-agent";
 import { cacheSessionPath, invalidateCachedSessionContext } from "./session-reader";
-import type { AgentSessionLike, ModelLike, ModelRegistryLike, ToolInfo } from "./pi-types";
+import type { AgentSessionLike, ModelLike, ModelRuntimeLike, ToolInfo } from "./pi-types";
 import type { SlashCommandInfo } from "./types";
 import { readAnnoVibeSettings } from "./annovibe-settings";
 import { registerAnnoVibePlotKernelExtension } from "./plot-kernel-extension";
@@ -154,7 +154,9 @@ export interface RuntimeStatus {
 class PlainTextTheme extends Theme {
   constructor() {
     super(
-      { thinkingXhigh: "" } as ConstructorParameters<typeof Theme>[0],
+      // `text` is required by Theme's searchMatchText fallback; leaving it out
+      // makes fgAnsi() receive undefined and throws during module evaluation.
+      { text: "", thinkingXhigh: "" } as ConstructorParameters<typeof Theme>[0],
       { selectedBg: "" } as ConstructorParameters<typeof Theme>[1],
       "truecolor",
     );
@@ -209,7 +211,7 @@ export class AgentSessionWrapper {
 
   constructor(
     public readonly inner: AgentSessionLike,
-    private readonly modelRegistry: ModelRegistryLike,
+    private readonly modelRuntime: ModelRuntimeLike,
     private readonly options: { systemPromptDisabled?: boolean } = {},
   ) {
     installStreamReadErrorRetryCompat(inner);
@@ -308,7 +310,7 @@ export class AgentSessionWrapper {
     const sequencedEvent = this.sequenceEvent(projectClientEvent(runEvent));
     this.bufferReplayEvent(sequencedEvent);
     this.resetIdleTimer();
-    if (event.type === "agent_end" || event.type === "agent_start") notifyRunningChange();
+    if (event.type === "agent_end" || event.type === "agent_start" || event.type === "agent_settled") notifyRunningChange();
     for (const listener of this.listeners) listener(sequencedEvent);
   }
 
@@ -1062,10 +1064,23 @@ export class AgentSessionWrapper {
   }
 
   private async applyModelSelection(provider: string, modelId: string): Promise<ModelLike> {
-    let model = this.modelRegistry.find(provider, modelId);
+    let model = this.modelRuntime.getModel(provider, modelId);
     if (!model) {
       const normalized = provider.toLowerCase().replace(/-/g, "");
-      if (normalized !== provider) model = this.modelRegistry.find(normalized, modelId);
+      if (normalized !== provider) model = this.modelRuntime.getModel(normalized, modelId);
+    }
+    if (!model) {
+      // The runtime may have been created before auth/models.json settled.
+      try {
+        await this.modelRuntime.refresh({ allowNetwork: false });
+      } catch {
+        // Fall through to the final lookup/error below.
+      }
+      model = this.modelRuntime.getModel(provider, modelId);
+      if (!model) {
+        const normalized = provider.toLowerCase().replace(/-/g, "");
+        if (normalized !== provider) model = this.modelRuntime.getModel(normalized, modelId);
+      }
     }
     if (!model) throw new Error(`Model not found: ${provider}/${modelId}`);
     await this.inner.setModel(model);
@@ -1205,6 +1220,16 @@ export class AgentSessionWrapper {
           this.runStartedAtMs = null;
           this.firstModelEventAtMs = null;
         }
+        break;
+
+      case "agent_settled":
+        // pi 0.84 emits this once retries, compaction and follow-ups are done.
+        // `agent_end` may already have moved the UI to idle; this is the
+        // authoritative final state.
+        this.activeTools.clear();
+        this.setRuntimePhase("idle", now);
+        this.runStartedAtMs = null;
+        this.firstModelEventAtMs = null;
         break;
     }
   }
@@ -1583,13 +1608,24 @@ export async function startRpcSession(
     });
     const metaToolNames = !toolNames && sessionId ? getSessionMeta(sessionId)?.lastToolNames : undefined;
     const startupToolNames = filterAvailableStartupToolNames(toolNames ?? metaToolNames, agentDir);
+    const enabledModels = settingsManager.getEnabledModels() ?? [];
+    let scopedModels: ScopedModel[] | undefined;
+    if (enabledModels.length > 0) {
+      const scope = await resolveModelScopeWithDiagnostics(enabledModels, services.modelRuntime);
+      for (const diagnostic of scope.diagnostics) {
+        console.warn(`[annovibe] enabledModels: ${diagnostic.message}`);
+      }
+      if (scope.scopedModels.length > 0) scopedModels = scope.scopedModels;
+    }
+
     const { session: inner } = await createAgentSessionFromServices({
       services,
       sessionManager,
       tools: startupToolNames ?? DEFAULT_ACTIVE_TOOL_NAMES,
+      ...(scopedModels ? { scopedModels } : {}),
     });
 
-    const wrapper = new AgentSessionWrapper(inner, services.modelRegistry, {
+    const wrapper = new AgentSessionWrapper(inner, services.modelRuntime, {
       systemPromptDisabled: startupToolNames?.length === 0,
     });
     // Bind before computing the custom prompt: extension session_start handlers

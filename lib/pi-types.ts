@@ -16,8 +16,9 @@ export interface ToolInfo {
   description: string;
 }
 
-export interface ModelRegistryLike {
-  find(provider: string, modelId: string): ModelLike | undefined;
+export interface ModelRuntimeLike {
+  getModel(provider: string, modelId: string): ModelLike | undefined;
+  refresh(options?: { allowNetwork?: boolean }): Promise<unknown>;
 }
 
 export interface ExtensionToolLike {

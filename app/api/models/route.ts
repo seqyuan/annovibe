@@ -1,6 +1,6 @@
 import { readFileSync, existsSync } from "fs";
 import { join } from "path";
-import { AuthStorage, ModelRegistry, SettingsManager, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { ModelRuntime, SettingsManager, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { ThinkingLevelMap } from "@earendil-works/pi-ai";
 import { getModels, getProviders } from "@earendil-works/pi-ai/compat";
@@ -105,9 +105,8 @@ async function loadModels(): Promise<ModelsData> {
     const agentDir = getAgentDir();
     const configuredSet = new Set(configuredProviders.map(normalizeProvider));
 
-    const authStorage = AuthStorage.create();
-    const registry = ModelRegistry.create(authStorage);
-    const allAvailable = registry.getAvailable();
+    const modelRuntime = await ModelRuntime.create();
+    const allAvailable = await modelRuntime.getAvailable();
     const registryProviders = new Set(allAvailable.map((model) => model.provider));
     // Explicit models arrays are authoritative. A normalized provider alias is
     // only used when the registry did not preserve the models.json provider key.
@@ -158,9 +157,8 @@ async function loadModels(): Promise<ModelsData> {
       defaultModel = { provider, modelId: modelId ?? firstModel?.id ?? "" };
     }
   } catch {
-    // ModelRegistry.create() can throw inside Next.js bundled server context
-    // (e.g. "Cannot read properties of undefined (reading 'create')").
-    // Fall back to pi-ai compat functions which bypass the registry entirely.
+    // ModelRuntime.create() can throw inside Next.js bundled server context.
+    // Fall back to pi-ai compat functions which bypass the runtime entirely.
     modelList = buildModelListFromCompat(configuredProviders);
     for (const m of modelList) {
       const key = `${m.provider}:${m.id}`;
@@ -251,7 +249,7 @@ function readUserConfiguredModels(): Map<string, ModelListItem> {
 }
 
 /**
- * Build model list when ModelRegistry.create() is unavailable inside Next.js.
+ * Build model list when ModelRuntime.create() is unavailable inside Next.js.
  *
  * The compat API (getProviders / getModels) only knows SDK-built-in providers
  * (moonshotai, deepseek, …) – NOT user-configured custom providers from

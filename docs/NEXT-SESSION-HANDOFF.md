@@ -1,10 +1,10 @@
 # AnnoVibe 后续工作交接（pi-web 对齐 v2）
 
-> 当前基线：`main` @ `be6cd88`（2026-10-23）
+> 当前基线（2026-10-23）
 >
 > - AnnoVibe `0.8.135`
-> - pi SDK `0.80.2`
-> - 目标 SDK `0.84.2`（pi-web 当前版本）
+> - pi SDK `0.84.2`（分支 `feat/pi-084-upgrade`，待回归后合并）
+> - `main` 包含 Skills 更新检查；pi 升级尚未合并/发版
 >
 > 先读：`AGENTS.md`、`docs/roadmap-pi-web-alignment-v2.md`、`docs/adr/0001`–`0003`。
 
@@ -113,7 +113,14 @@ npm test   # 102 tests
 
 ---
 
-### B. pi SDK 0.84.2 完整升级（独立分支）
+### B. pi SDK 0.84.2 完整升级（已完成，分支 `feat/pi-084-upgrade`）
+
+已完成：依赖升级、`ModelRuntime` 迁移（models / provider listing / API key / OAuth / logout）、
+`buildContextEntries()`、`resolveModelScopeWithDiagnostics()` + `scopedModels`、`agent_settled` 贯通、
+`PlainTextTheme` 修复。冒烟：模型列表/默认模型/thinking、真实对话、tool call 流、entryIds、fork、live SSE + replay。
+剩余：OAuth/API key 写入路径、compact、extension UI、延迟 payload、项目信任的手动回归。
+
+以下为原始需求记录（保留便于回溯）：
 
 **为什么必须单独做**
 

@@ -1,4 +1,10 @@
-import { SessionManager, buildSessionContext as piBuildSessionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
+import {
+  SessionManager,
+  buildContextEntries as piBuildContextEntries,
+  buildSessionContext as piBuildSessionContext,
+  getAgentDir,
+  sessionEntryToContextMessages as piSessionEntryToContextMessages,
+} from "@earendil-works/pi-coding-agent";
 import type { SessionEntry, SessionInfo, SessionContext, SessionTreeNode, AssistantMessage, CompactionShadowMeta } from "./types";
 import type { SessionEntry as PiSessionEntry } from "@earendil-works/pi-coding-agent";
 import { normalizeToolCalls } from "./normalize";
@@ -403,8 +409,9 @@ export function buildSessionContext(
   const piEntries = entries as unknown as PiSessionEntry[];
   const piCtx = piBuildSessionContext(piEntries, leafId, byId as unknown as Map<string, PiSessionEntry>);
 
-  // Build entryIds: parallel array to messages[], mapping each message back to its entry id.
-  // Needed for fork and navigate_tree calls from the UI.
+  // active context entries + entryIds are derived from the same SDK list so a
+  // custom_message / branch_summary / compaction can never shift the mapping.
+  // `piCtx.messages` stays the source of thinkingLevel/model only.
   let targetLeaf: SessionEntry | undefined;
   if (leafId === null) {
     return { messages: [], entryIds: [], thinkingLevel: piCtx.thinkingLevel, model: piCtx.model };
@@ -415,15 +422,26 @@ export function buildSessionContext(
     return { messages: [], entryIds: [], thinkingLevel: piCtx.thinkingLevel, model: piCtx.model };
   }
 
-  // Walk path from target leaf to root
+  const contextEntries = piBuildContextEntries(
+    piEntries,
+    leafId,
+    byId as unknown as Map<string, PiSessionEntry>,
+  );
+  // Each context-visible entry projects to exactly one message; filter entries
+  // that project to none (label / model_change / thinking_level_change / …).
+  const messageEntries = contextEntries.filter(
+    (entry) => piSessionEntryToContextMessages(entry).length > 0,
+  );
+  const entryIds: string[] = messageEntries.map((entry) => entry.id);
+
+  // Shadow metadata for the expand-on-demand endpoint. This still needs the
+  // full leaf path: only message entries before firstKeptEntryId are foldable.
   const path: SessionEntry[] = [];
   let cur: SessionEntry | undefined = targetLeaf;
   while (cur) {
     path.unshift(cur);
     cur = cur.parentId ? byId.get(cur.parentId) : undefined;
   }
-
-  // Find the last compaction on path (mirrors pi's buildSessionContext logic)
   let compactionId: string | undefined;
   let firstKeptEntryId: string | undefined;
   for (const e of path) {
@@ -432,70 +450,46 @@ export function buildSessionContext(
       firstKeptEntryId = (e as { firstKeptEntryId: string }).firstKeptEntryId;
     }
   }
-
-  // Entries that pi's buildSessionContext() turns into a displayed message.
-  // This MUST stay in sync with the SDK: custom_message and branch_summary are
-  // context-visible, and skipping them here shifts every later entryIds index
-  // (Fork / Continue would target the wrong entry). See docs/roadmap v2 §1.1.
-  const isContextEntry = (entry: SessionEntry): boolean => (
-    entry.type === "message"
-    || entry.type === "custom_message"
-    || (entry.type === "branch_summary" && Boolean((entry as { summary?: unknown }).summary))
-  );
-
-  const entryIds: string[] = [];
   const compactions: CompactionShadowMeta[] = [];
   if (compactionId) {
-    // The first message in piCtx.messages is the synthetic compaction summary — map to compaction entry id
-    entryIds.push(compactionId);
     const compactionIdx = path.findIndex((e) => e.id === compactionId);
     const firstKeptIdx = firstKeptEntryId
       ? path.findIndex((e, i) => i < compactionIdx && e.id === firstKeptEntryId)
       : -1;
     const startIdx = firstKeptIdx >= 0 ? firstKeptIdx : compactionIdx;
-    for (let i = startIdx; i < compactionIdx; i++) {
-      if (isContextEntry(path[i])) entryIds.push(path[i].id);
-    }
-    for (let i = compactionIdx + 1; i < path.length; i++) {
-      if (isContextEntry(path[i])) entryIds.push(path[i].id);
-    }
-    // Count the messages folded away by this compaction (before
-    // firstKeptEntryId). Keep this to `type === "message"`: the expand-on-demand
-    // endpoint (`buildShadowedGroups`) only returns message entries.
     let shadowedCount = 0;
     for (let i = 0; i < startIdx; i++) {
       if (path[i].type === "message") shadowedCount++;
     }
     if (shadowedCount > 0) compactions.push({ entryId: compactionId, shadowedCount });
-  } else {
-    for (const e of path) {
-      if (isContextEntry(e)) entryIds.push(e.id);
-    }
   }
 
   // pi injects compaction summary as {role:"compactionSummary", summary, tokensBefore}.
   // Convert to {role:"user"} so MessageView can render it the same as before.
   // branchSummary is rendered as a custom card (it used to be dropped silently).
-  const messages = (piCtx.messages as AssistantMessage[]).map((msg) => {
-    const raw = msg as unknown as Record<string, unknown>;
-    if (raw.role === "compactionSummary") {
-      return {
-        role: "user" as const,
-        content: `*The conversation history before this point was compacted into the following summary:*\n\n${raw.summary ?? ""}`,
-        timestamp: raw.timestamp as number | undefined,
-      };
-    }
-    if (raw.role === "branchSummary") {
-      return {
-        role: "custom" as const,
-        customType: "branch-summary",
-        content: `*The conversation briefly explored another branch and returned with this summary:*\n\n${raw.summary ?? ""}`,
-        display: true,
-        timestamp: raw.timestamp as number | undefined,
-      };
-    }
-    return normalizeToolCalls(msg);
-  }).map((message) => applyContextDeferral(message, options));
+  const messages = messageEntries
+    .flatMap((entry) => piSessionEntryToContextMessages(entry))
+    .map((msg) => {
+      const raw = msg as unknown as Record<string, unknown>;
+      if (raw.role === "compactionSummary") {
+        return {
+          role: "user" as const,
+          content: `*The conversation history before this point was compacted into the following summary:*\n\n${raw.summary ?? ""}`,
+          timestamp: raw.timestamp as number | undefined,
+        };
+      }
+      if (raw.role === "branchSummary") {
+        return {
+          role: "custom" as const,
+          customType: "branch-summary",
+          content: `*The conversation briefly explored another branch and returned with this summary:*\n\n${raw.summary ?? ""}`,
+          display: true,
+          timestamp: raw.timestamp as number | undefined,
+        };
+      }
+      return normalizeToolCalls(msg as AssistantMessage);
+    })
+    .map((message) => applyContextDeferral(message, options));
 
   return {
     messages,

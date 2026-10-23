@@ -1,6 +1,6 @@
 # AnnoVibe ⇄ pi-web 对齐 Roadmap v2
 
-> 基线：AnnoVibe `0.8.135` / pi `0.80.2`；pi-web `0.8.9` / pi `0.84.2`
+> 基线：AnnoVibe `0.8.135` / pi `0.84.2`；pi-web `0.8.9` / pi `0.84.2`
 >
 > 本文替代 `docs/upgrade-plan-pi-web-alignment.md`（后者停留在 0.82.1，部分条目已落地）。
 > 原则：**不整体 merge**。AnnoVibe 在会话索引、SSE replay、Workbench、GenUI、文档预览上更成熟；
@@ -103,7 +103,7 @@ Fork / Continue 会指向错误节点。
 
 - `entryIds` 与 messages 使用同一套“context-visible entry”判定。
 - `branch_summary` 转为可见的 custom 卡片（不再静默丢失）。
-- 长期：升级 pi 0.84 后改用 SDK `buildContextEntries()`。
+- [x] 升级 pi 0.84 后改用 SDK `buildContextEntries()`（messages 与 entryIds 同源）。
 
 **验收**：构造含 custom message + branch summary 的 session，entryIds 与 messages 等长且逐条对应。
 
@@ -160,7 +160,7 @@ Fork / Continue 会指向错误节点。
 - [x] 新增 `components/ExtensionUi.tsx`：状态 chips、widget 文本块、通知、对话框（select/confirm/input/editor）。
 - [x] `extension_error` 事件与 `extension_ui_response` 命令。
 - [ ] `custom`（TUI component 渲染）暂不支持，返回 `undefined`。
-- [ ] `agent_settled` 需升级到 pi 0.80.4+（当前 0.80.2）。
+- [x] `agent_settled`（pi 0.84）已转发并用于运行时/UI 收敛。
 - [ ] `@earendil-works/pi-tui` 仅在实现 custom UI 时需要。
 
 ### [x] 2.2 动态斜杠命令
@@ -200,12 +200,16 @@ Fork / Continue 会指向错误节点。
 | 0.83 | TypeBox 1.3.7 移除旧 API | 检查自有 extension |
 | 0.84.0 | `message_update` 只发 delta，移除累积 `message` / `partial` | **必须先移植 delta reducer** |
 
-执行顺序：
+执行顺序（分支 `feat/pi-084-upgrade`）：
 
-1. [x] 已在 0.80.2 上移植 delta reducer（`lib/streaming-message.ts`），服务端只发增量；升级时流式路径无需再改。
-2. 单独分支升级 0.84.2，迁移 ModelRuntime + 认证路由。
-3. 重新验证 `models.json` thinking-level 回填（v0.8.128）。
-4. 接入 `buildContextEntries` / `resolveModelScopeWithDiagnostics` / `agent_settled`。
+1. [x] 已在 0.80.2 上移植 delta reducer（`lib/streaming-message.ts`），服务端只发增量。
+2. [x] 三个 pi 包升级到 0.84.2；迁移 `ModelRuntime` + API key / OAuth / logout 路由。
+3. [x] 重新验证 `models.json` thinking-level 回填（v0.8.128）。
+4. [x] 接入 `buildContextEntries` / `resolveModelScopeWithDiagnostics` / `agent_settled`。
+
+备注：0.84.2 的 `message_update` 实际仍带 `assistantMessageEvent.partial`；`projectClientEvent()` 继续剥离，
+线上仍是 delta-only。`lib/model-scope.ts` 保留给 `/api/models`（需要先按 models.json 过滤，再套 enabledModels），
+session 启动使用 SDK 的 `resolveModelScopeWithDiagnostics()`。
 
 ---
 
@@ -234,6 +238,7 @@ Fork / Continue 会指向错误节点。
 | 日期 | 内容 |
 |---|---|
 | 2026-10-23 | 创建 v2 roadmap |
+| 2026-10-23 | pi SDK 0.80.2 → 0.84.2（分支 `feat/pi-084-upgrade`）：`AuthStorage`/`ModelRegistry` → `ModelRuntime`（models / provider listing / api-key / OAuth login / logout）、`session-reader` 改用 `buildContextEntries()`、session 启动接入 `resolveModelScopeWithDiagnostics()` + `scopedModels`、`agent_settled` 贯通；`PlainTextTheme` 补 `text` token；冒烟验证模型列表/默认模型/thinking、真实对话、tool call 流、entryIds、fork、live SSE + replay |
 | 2026-10-23 | 落地 Skills 更新检查：`lib/skill-lock.ts`（global `~/.agents/.skill-lock.json` / XDG + project `skills-lock.json`，兼容 `.agents/.skill-lock.json`）、`lib/skill-updates.ts`（GitHub tree / skills.sh snapshot、可注入 fetcher、错误隔离与请求去重）、`/api/skills/check|update`、`/api/skills` install 注解、`SkillsConfig` 的 Check updates / Update 入口；新增 16 个纯函数单测 |
 | 2026-10-23 | 落地 Phase 0（文件白名单 / Host-Origin / 项目信任 / 原子写与凭据保护）、Phase 1.1–1.6（entryIds、SSE 投影、工具进度、models 缓存+enabledModels+provider capability、thinking/图片延迟加载、prompt recovery、draft、queue 可见性、preflight admission）、Phase 2.1–2.2（extension UI 桥接、动态斜杠命令）、Phase 2.3 插件管理、Phase 4 前置 delta-only 流式（`lib/streaming-message.ts` + 服务端投影）、Phase 3 完成（@ 文件补全、本轮写入文件、会话导出、工作区记忆、`!`/`!!` shell、浏览器通知、文件 tab 状态保持）；新增 72 个单测并接入 CI。`tsc` / `lint` / `npm test` 全绿。集成验证：项目扩展的 `setStatus` / `setWidget` / `notify` / 自定义命令 / `confirm` 对话框（含 `extension_ui_response`）均通过；file-index 的 git/walk、越权 403、会话导出 200 均通过；`bash` 执行、`!!` excludeFromContext、`abort_bash` 均通过；浏览器通知逻辑由单测覆盖；插件 API 的本地包 install/list/remove 闭环通过 |
 
@@ -252,5 +257,5 @@ Fork / Continue 会指向错误节点。
 
 当前剩余：
 
-1. pi 0.84 完整升级（独立分支；delta reducer 已就绪）
+1. `feat/pi-084-upgrade` 的完整手动回归（OAuth 登录、API key 保存/删除、compact、extension UI、延迟 payload、项目信任）
 2. 可选项：viewer 状态 localStorage 持久化、大输出下载、PWA/i18n

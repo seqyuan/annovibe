@@ -31,7 +31,7 @@ export interface ProviderListingInput {
   hasOAuth: boolean;
   /** Label of the OAuth method, e.g. "Anthropic (Claude Pro/Max)". */
   oauthName?: string;
-  /** Result of `ModelRegistry.getProviderAuthStatus()`. */
+  /** Result of `ModelRuntime.getProviderAuthStatus()`. */
   status: { configured: boolean; source?: string };
   /** Type of the credential stored for this provider, when there is one. */
   credentialType?: ProviderCredentialType;

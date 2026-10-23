@@ -1,4 +1,4 @@
-import { AuthStorage, ModelRegistry, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { ModelRuntime, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { getModels, getProviders } from "@earendil-works/pi-ai/compat";
 import { readFileSync, existsSync } from "fs";
 import { join } from "path";
@@ -28,9 +28,8 @@ export async function GET() {
   let firstModel: unknown = null;
   
   try {
-    const authStorage = AuthStorage.create();
-    const registry = ModelRegistry.create(authStorage);
-    const all = registry.getAvailable();
+    const modelRuntime = await ModelRuntime.create();
+    const all = await modelRuntime.getAvailable();
     availableCount = all.length;
     const filtered = configuredSet.size > 0
       ? all.filter((m) => configuredSet.has(normalizeProvider(m.provider)))
@@ -38,7 +37,7 @@ export async function GET() {
     filteredCount = filtered.length;
     if (filtered.length > 0) firstModel = { provider: filtered[0].provider, id: filtered[0].id, name: filtered[0].name };
   } catch (e) {
-    errors.push("ModelRegistry failed: " + String(e));
+    errors.push("ModelRuntime failed: " + String(e));
     
     // Fallback: use pi-ai compat functions directly
     try {

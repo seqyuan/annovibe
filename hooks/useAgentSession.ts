@@ -963,6 +963,19 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         onAgentEnd?.();
         break;
       }
+      case "agent_settled": {
+        // pi 0.84: no further retry/compaction/follow-up will start.
+        // `agent_end` normally already finalized the run; this covers the
+        // reconnected/stale-state case without re-running completion sync.
+        setAgentPhase(null);
+        setRetryInfo(null);
+        if (agentRunningRef.current) {
+          agentRunningRef.current = false;
+          setAgentRunning(false);
+          dispatch({ type: "end" });
+        }
+        break;
+      }
       case "message_start":
       case "message_update": {
         const msg = event.message as Partial<AgentMessage> | undefined;

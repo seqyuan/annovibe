@@ -21,8 +21,8 @@ Remaining roadmap and copy-paste prompts:
 - `docs/prompts/03-regression-verification.md`
 - `docs/prompts/04-release.md`
 
-The pi 0.84 upgrade must run on its own branch. The delta-only streaming prerequisite is already implemented
-(`lib/agent-event-wire.ts` + `lib/streaming-message.ts`).
+The pi SDK is on `0.84.2` (see “Model runtime (pi 0.84)” below). The upgrade lives on
+`feat/pi-084-upgrade` until regression verification is complete.
 
 ## Release Rules
 
@@ -218,7 +218,7 @@ the wrapper. Binding order matters: extension `session_start` handlers may set s
   connects are not replayed; statuses/widgets are returned by `get_state` instead.
 - `get_commands` returns extension commands + prompt templates + skills (with `disableModelInvocation`); the slash
   menu renders them under “Skills & Commands”.
-- `agent_settled` is unavailable on pi 0.80.2; revisit after the 0.84 upgrade.
+- `agent_settled` (pi 0.84) is forwarded to clients and resets runtime/UI state after retries, compaction, and follow-ups.
 
 ### Deferred context payloads (thinking / tool-result images)
 `/api/sessions/[id]` and `/context` accept `deferThinking=1` / `deferMedia=1`; the UI always requests both.
@@ -239,8 +239,24 @@ Every delta is O(delta) instead of O(message), and the 200-event replay buffer s
 `lib/streaming-message.ts` assembles the streaming assistant message on the client. It also accepts the older
 cumulative snapshot form, so raw/legacy events still render. `message_end` remains authoritative and replaces the
 assembled message. `lib/stream-session-manager.ts` separately accumulates text/tool calls from the same deltas.
-**Upgrade status**: the delta reducer (Phase 4 prerequisite) is already in place; the remaining 0.84 work is the
-`AuthStorage` → `ModelRuntime` migration and re-testing model/auth routes.
+**Upgrade status**: pi SDK `0.84.2` is in place. `message_update` still carries `assistantMessageEvent.partial`;
+`projectClientEvent()` keeps stripping it so the wire format stays delta-only. `agent_settled` is now forwarded.
+
+### Model runtime (pi 0.84)
+`ModelRuntime` replaces `AuthStorage` / `ModelRegistry.create(authStorage)`:
+
+- per-request: `const modelRuntime = await ModelRuntime.create()`; `getModels()` is sync,
+  `getAvailable()` and `listCredentials()` are async
+- model lookup: `getModel(provider, modelId)`; missing models can be retried after
+  `refresh({ allowNetwork: false })`
+- auth: `modelRuntime.login(provider, "oauth" | "api_key", { prompt, notify, signal })` persists the credential
+  via the SDK credential store; `logout()` removes it. The web routes map `AuthPrompt` / `AuthEvent` to the
+  existing SSE protocol (`prompt_request` / `select_request` / `auth` / `device_code` / `progress`).
+- session startup resolves `enabledModels` with `resolveModelScopeWithDiagnostics()` and passes `scopedModels`
+  to `createAgentSessionFromServices()`.
+- `/api/models` keeps the local models.json filtering + thinking-level backfill; only the registry layer changed.
+- `lib/session-reader.ts` derives `messages` and `entryIds` from the same SDK `buildContextEntries()` list, so
+  `custom_message`, `branch_summary`, and compaction entries can never shift the mapping.
 
 ### File access boundary
 `/api/files`, `/api/file-tree/*`, `/api/file-watch`, and `/api/images/upload` authorize through `lib/file-access.ts`; never add a route-local `startsWith` check. Roots = session cwds + project registry + `~/pi-cwd-*` + explicit `allowFileRoot()`. Existing paths use `isExistingFilePathAllowed()` (realpath, symlink-safe); new paths use `isNewFilePathAllowed()` (lexical target + realpath of nearest existing ancestor).

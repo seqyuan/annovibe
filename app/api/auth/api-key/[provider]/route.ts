@@ -1,4 +1,7 @@
-import { AuthStorage, ModelRegistry } from "@earendil-works/pi-coding-agent";
+import {
+  CredentialSynchronizationError,
+  ModelRuntime,
+} from "@earendil-works/pi-coding-agent";
 import { NextResponse } from "next/server";
 import { invalidateModelsCache } from "@/lib/models-cache";
 
@@ -9,11 +12,10 @@ type Params = { params: Promise<{ provider: string }> };
 // GET /api/auth/api-key/[provider] — returns auth status (never returns the actual key)
 export async function GET(_req: Request, { params }: Params) {
   const { provider } = await params;
-  const authStorage = AuthStorage.create();
-  const registry = ModelRegistry.create(authStorage);
-  const status = registry.getProviderAuthStatus(provider);
-  const displayName = registry.getProviderDisplayName(provider);
-  const models = registry.getAll().filter((m) => m.provider === provider).length;
+  const modelRuntime = await ModelRuntime.create();
+  const status = modelRuntime.getProviderAuthStatus(provider);
+  const displayName = modelRuntime.getProvider(provider)?.name ?? provider;
+  const models = modelRuntime.getModels(provider).length;
   return NextResponse.json({ provider, displayName, configured: status.configured, source: status.source, models });
 }
 
@@ -25,8 +27,47 @@ export async function POST(req: Request, { params }: Params) {
     if (!apiKey || typeof apiKey !== "string" || !apiKey.trim()) {
       return NextResponse.json({ error: "apiKey is required" }, { status: 400 });
     }
-    const authStorage = AuthStorage.create();
-    authStorage.set(provider, { type: "api_key", key: apiKey.trim() });
+
+    const modelRuntime = await ModelRuntime.create();
+    const providerDef = modelRuntime.getProvider(provider);
+    if (!providerDef?.auth.apiKey?.login) {
+      return NextResponse.json(
+        { error: `${provider} does not support API key login` },
+        { status: 400 },
+      );
+    }
+
+    let submitted = false;
+    try {
+      // `ModelRuntime.login("api_key", …)` persists the returned credential via
+      // the SDK's credential store, then refreshes the model snapshot offline
+      // (allowNetwork: false). Do not call the raw auth method: that only
+      // returns the credential and would leave auth.json untouched.
+      await modelRuntime.login(provider, "api_key", {
+        signal: req.signal,
+        notify: () => {},
+        prompt: async (prompt) => {
+          if (prompt.type === "select") {
+            const option = prompt.options.find(
+              (candidate) => candidate.id === "api-key" || candidate.id === "bearer-token",
+            );
+            if (option) return option.id;
+            throw new Error(`${provider} requires interactive authentication setup`);
+          }
+          if (!submitted && prompt.type === "secret") {
+            submitted = true;
+            return apiKey.trim();
+          }
+          throw new Error(`${provider} requires additional authentication settings`);
+        },
+      });
+    } catch (error) {
+      // The credential is written before the model snapshot is synchronized.
+      // A catalog/config failure must not make a successfully stored key look
+      // like a rejected save.
+      if (!(error instanceof CredentialSynchronizationError)) throw error;
+    }
+
     invalidateModelsCache();
     return NextResponse.json({ success: true });
   } catch (error) {
@@ -38,15 +79,16 @@ export async function POST(req: Request, { params }: Params) {
 export async function DELETE(_req: Request, { params }: Params) {
   const { provider } = await params;
   try {
-    const authStorage = AuthStorage.create();
-    const credential = authStorage.get(provider);
+    const modelRuntime = await ModelRuntime.create();
+    const credentials = await modelRuntime.listCredentials();
+    const credential = credentials.find((entry) => entry.providerId === provider);
     if (credential && credential.type !== "api_key") {
       return NextResponse.json(
         { error: `${provider} is authenticated with OAuth, not an API key` },
         { status: 409 },
       );
     }
-    if (credential) authStorage.remove(provider);
+    if (credential) await modelRuntime.logout(provider);
     invalidateModelsCache();
     return NextResponse.json({ success: true });
   } catch (error) {
