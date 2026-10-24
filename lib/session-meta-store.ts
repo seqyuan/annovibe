@@ -5,6 +5,8 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { getSessionMetaDir, getSessionMetaPath } from "./session-paths";
 import { bumpSessionIndex, bumpSessionIndexBySessionId } from "./session-index-watch";
 
+/** `workbench` is legacy read compatibility — the Workbench UI was removed,
+ *  but existing session metadata must keep loading (tool names, goal, etc.). */
 export type SessionKind = "workbench" | "chat";
 export type SessionCreatedBy = "launcher" | "fork" | "manual";
 

@@ -19,23 +19,16 @@ import { InteractiveAppModal } from "./InteractiveAppModal";
 import { ToolsPanel } from "./ToolsPanel";
 import { TabBar, type Tab } from "./TabBar";
 import type { FileViewerState } from "@/lib/file-viewer-state";
-import { WorkbenchTab } from "./WorkbenchTab";
 import { BranchNavigator } from "./BranchNavigator";
 import { SettingsDialog, type SettingsTab } from "./SettingsDialog";
-import { WorkbenchLauncherModal } from "./WorkbenchLauncherModal";
-import { WorkbenchRuntimePopover, type WorkbenchRuntimeKernel } from "./WorkbenchRuntimePopover";
 import { useTheme } from "@/hooks/useTheme";
 import { useResizable } from "@/hooks/useResizable";
 import type { SessionInfo, SessionTreeNode } from "@/lib/types";
 import type { ExternalAppType, SerializedExternalApp } from "@/lib/external-app-types";
-import { getToolNamesForPreset } from "@/lib/tool-presets";
-import { buildAskAboutArtifactPrompt, buildEditArtifactPrompt } from "@/lib/workbench-prompts";
-import type { WorkbenchArtifactRecord } from "@/lib/workbench-artifacts";
 import type { ChatInputHandle } from "./ChatInput";
 
 interface AppSettings {
   generativeUI: boolean;
-  plotIdleTimeoutMs: number;
   forkEnabled: boolean;
   forkSuggestTokens: number;
   forkAutoTokens: number;
@@ -47,30 +40,6 @@ interface VersionStatus {
   latest: string | null;
   updateAvailable: boolean;
   updateCommand: string;
-}
-
-type PlotKernelLanguage = "python" | "r";
-
-interface PlotKernelProcess {
-  pid: number;
-  ppid: number;
-  rssBytes: number;
-  language: PlotKernelLanguage;
-  command: string;
-  cwd: string | null;
-  sessionId: string | null;
-  lastActivity: string | null;
-  source: "process";
-}
-
-interface PlotKernelStatus {
-  totalBytes: number;
-  currentSessionBytes: number;
-  kernels: PlotKernelProcess[];
-  projects: Record<string, number>;
-  generatedAt: string;
-  precision: "process";
-  error?: string;
 }
 
 interface FilePreviewItem {
@@ -87,26 +56,7 @@ interface InteractiveAppWindow {
   appId: string | null;
 }
 
-const DEFAULT_PLOT_IDLE_TIMEOUT_MS = 48 * 60 * 60 * 1000;
 const PREVIEW_FILE_EXTS = new Set(["pdf", "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif"]);
-
-function formatPlotBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0.0G";
-  const gib = bytes / 1024 / 1024 / 1024;
-  return `${gib.toFixed(1)}G`;
-}
-
-function formatIdleTimeout(ms: number): string {
-  if (ms <= 0) return "never";
-  const hours = ms / 60 / 60 / 1000;
-  if (hours >= 24 && Number.isInteger(hours / 24)) return `${hours / 24}d`;
-  if (Number.isInteger(hours)) return `${hours}h`;
-  return `${Math.round(ms / 60 / 1000)}m`;
-}
-
-function isPlotKernelStatus(value: PlotKernelStatus | { error?: string }): value is PlotKernelStatus {
-  return "totalBytes" in value && "kernels" in value;
-}
 
 function isStexpFile(filePath: string): boolean {
   const lower = filePath.toLowerCase();
@@ -121,63 +71,6 @@ function isPreviewFile(filePath: string): boolean {
   const base = filePath.split(/[\\/]/).pop() ?? filePath;
   const ext = base.toLowerCase().split(".").pop() ?? "";
   return PREVIEW_FILE_EXTS.has(ext);
-}
-
-function buildWorkbenchLaunchPrompt(input: {
-  kernel: PlotKernelLanguage;
-  kernelId?: string | null;
-  kernelDisplayName?: string | null;
-  sourcePath: string;
-  notes: string;
-  isDescribeMode?: boolean;
-}): string {
-  const lines = [
-    "Workbench session start.",
-    "",
-    `Kernel: ${input.kernel === "r" ? "R" : "Python"}`,
-  ];
-
-  if (input.kernelId) {
-    lines.push(`Kernel ID: ${input.kernelId}${input.kernelDisplayName ? ` (${input.kernelDisplayName})` : ""}`);
-  }
-
-  if (input.sourcePath) {
-    lines.push(`Primary source: ${input.sourcePath}`);
-  } else {
-    lines.push("Primary source: none selected");
-  }
-
-  if (input.notes) {
-    lines.push("Notes:");
-    lines.push(input.notes);
-  }
-
-  const kernelInstruction = input.kernelId
-    ? `When calling \`kernel_plot_run\` or \`kernel_plot_render\`, pass kernelId: ${JSON.stringify(input.kernelId)}.`
-    : "Use the current project/default Workbench kernel for tool calls.";
-
-  const runtimeInstructions = [
-    "CRITICAL — runtime mode:",
-    "- ALWAYS pass `runtime: \"kernel-lite\"` to every `kernel_plot_run` call. This keeps loaded data, imported packages (library/import), and variables in warm memory across turns. If you use `runtime: \"worker\"` (one-shot), all loaded state is lost between calls and the analysis restarts from scratch on the next turn.",
-    "- Only use `runtime: \"worker\"` for quick one-shot scripts where memory persistence is not needed.",
-    "- `kernel_plot_render` is always one-shot and does not share memory — use `kernel_plot_run` with `kernel-lite` for iterative work.",
-  ];
-
-  const sourceInstruction = input.sourcePath
-    ? `Initialize this workbench for analysis. Prefer the warm runtime tools (\`kernel_plot_run\`, \`kernel_plot_render\`, \`kernel_plot_artifacts\`, \`kernel_plot_stop\`) for loading data, inspecting object structure, and generating figures or tables. Use \`kernel_plot_render\` for quick iterative plots that appear inline. Use \`kernel_plot_run\` + \`runtime: "kernel-lite"\` when working with data already in warm memory or when saving final artifacts — this keeps loaded data persistent. First, verify the provided input path, load or inspect only that explicit source plus any files mentioned in Notes, and prepare the session for iterative analysis. Keep the first response concise and operational.`
-    : `Quick-start this workbench without loading data. Prefer the warm runtime tools (\`kernel_plot_run\`, \`kernel_plot_render\`, \`kernel_plot_artifacts\`, \`kernel_plot_stop\`) when the user later asks for analysis, plots, or saved artifacts. Do not search the project for \`.rds\`, \`.qs\`, \`.h5ad\`, or other dataset files unless the user explicitly asks. For now, only confirm the selected kernel/runtime is ready and ask what data or task to use next. Keep the first response concise and operational.`;
-
-  lines.push(
-    "",
-    kernelInstruction,
-    "",
-    ...runtimeInstructions,
-    ...(input.isDescribeMode ? ["", "DESCRIBE MODE — the user is a domain expert, not necessarily a coder:", "- The user will describe what they want in high-level terms (e.g. \"compare gene expression between clusters\", \"make a circos plot\").", "- Proactively suggest analysis approaches and explain your reasoning in plain language before writing code.", "- After each result, summarize what was found in domain terms and suggest logical next steps.", "- When the user mentions a figure type (heatmap, volcano, UMAP, circos, dotplot, etc.), pick the appropriate library and parameters without asking for low-level details.", "- If you need a parameter the user didn't specify (e.g. which genes to plot), ask clearly and concisely.", "- Always confirm what the output means for the user's research question."] : []),
-    "",
-    sourceInstruction,
-  );
-
-  return lines.join("\n");
 }
 
 function useIsMobile() {
@@ -208,7 +101,7 @@ export function AppShell() {
   const [modelsRefreshKey, setModelsRefreshKey] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("projects");
-  const [settings, setSettings] = useState<AppSettings>({ generativeUI: true, plotIdleTimeoutMs: DEFAULT_PLOT_IDLE_TIMEOUT_MS, forkEnabled: true, forkSuggestTokens: 180_000, forkAutoTokens: 400_000, forkMinMessages: 20 });
+  const [settings, setSettings] = useState<AppSettings>({ generativeUI: true, forkEnabled: true, forkSuggestTokens: 180_000, forkAutoTokens: 400_000, forkMinMessages: 20 });
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
   // Resizable panels
@@ -216,7 +109,6 @@ export function AppShell() {
   const rightPanelResize = useResizable({ initialWidth: 500, minWidth: 300, maxWidth: 1200, storageKey: "--pi-right-panel-width", direction: "left" });
   const chatInputRef = useRef<ChatInputHandle | null>(null);
   const topBarRef = useRef<HTMLDivElement>(null);
-  const workbenchRuntimeButtonRef = useRef<HTMLButtonElement>(null);
 
   // Branch navigator state — populated by ChatWindow via onBranchDataChange
   const [branchTree, setBranchTree] = useState<SessionTreeNode[]>([]);
@@ -338,7 +230,6 @@ export function AppShell() {
         if (cancelled) return;
         setSettings((cur) => ({
           generativeUI: typeof data?.settings?.generativeUI === "boolean" ? data.settings.generativeUI : cur.generativeUI,
-          plotIdleTimeoutMs: typeof data?.settings?.plotIdleTimeoutMs === "number" ? data.settings.plotIdleTimeoutMs : cur.plotIdleTimeoutMs,
           forkEnabled: typeof data?.settings?.forkEnabled === "boolean" ? data.settings.forkEnabled : cur.forkEnabled,
           forkSuggestTokens: typeof data?.settings?.forkSuggestTokens === "number" ? data.settings.forkSuggestTokens : cur.forkSuggestTokens,
           forkAutoTokens: typeof data?.settings?.forkAutoTokens === "number" ? data.settings.forkAutoTokens : cur.forkAutoTokens,
@@ -362,7 +253,6 @@ export function AppShell() {
         setSettings((cur) => ({
           ...cur,
           ...(typeof data.settings?.generativeUI === "boolean" ? { generativeUI: data.settings.generativeUI } : {}),
-          ...(typeof data.settings?.plotIdleTimeoutMs === "number" ? { plotIdleTimeoutMs: data.settings.plotIdleTimeoutMs } : {}),
         }));
       })
       .catch(() => setSettings((cur) => ({ ...cur, generativeUI: !cur.generativeUI })));
@@ -380,11 +270,6 @@ export function AppShell() {
     setContextUsage(usage);
   }, []);
 
-  const [workbenchOpen, setWorkbenchOpen] = useState(false);
-  const [workbenchRuntimeOpen, setWorkbenchRuntimeOpen] = useState(false);
-  const [workbenchLauncherCwd, setWorkbenchLauncherCwd] = useState<string | null>(null);
-  const [workbenchBusy, setWorkbenchBusy] = useState(false);
-  const [toolPresetIsWorkbench, setToolPresetIsWorkbench] = useState(false);
   const [versionStatus, setVersionStatus] = useState<VersionStatus | null>(null);
 
   useEffect(() => {
@@ -427,8 +312,6 @@ export function AppShell() {
   const handleCwdChange = useCallback((cwd: string | null) => {
     setActiveCwd(cwd);
     setInteractiveApp(null);
-    setWorkbenchOpen(false);
-    setWorkbenchLauncherCwd(null);
     // Skip if cwd is null (initial mount) or during the initial URL restore.
     if (!cwd || suppressCwdBumpRef.current) return;
     // Switching projects restores the session last open in that workspace.
@@ -464,8 +347,6 @@ export function AppShell() {
     setNewSessionCwd(null);
     setActiveCwd(session.cwd);
     setSelectedSession(session);
-    setWorkbenchOpen(false);
-    setWorkbenchLauncherCwd(null);
     setSessionKey((k) => k + 1);
     setInitialSessionRestored(true);
     if (isRestore) {
@@ -486,8 +367,6 @@ export function AppShell() {
     setSelectedSession(null);
     setNewSessionCwd(cwd);
     setActiveCwd(cwd);
-    setWorkbenchOpen(false);
-    setWorkbenchLauncherCwd(null);
     setSessionKey((k) => k + 1);
     setBranchTree([]);
     setBranchActiveLeafId(null);
@@ -501,8 +380,6 @@ export function AppShell() {
     setNewSessionCwd(null);
     setActiveCwd(session.cwd);
     setSelectedSession(session);
-    setWorkbenchOpen(false);
-    setWorkbenchLauncherCwd(null);
     setRefreshKey((k) => k + 1);
     router.replace(`?session=${encodeURIComponent(session.id)}`, { scroll: false });
     window.dispatchEvent(new CustomEvent("session-created"));
@@ -540,8 +417,6 @@ export function AppShell() {
       const cwd = selectedSession.cwd;
       setSelectedSession(null);
       setNewSessionCwd(cwd ?? null);
-      setWorkbenchOpen(false);
-      setWorkbenchLauncherCwd(null);
       setSessionKey((k) => k + 1);
       setBranchTree([]);
       setBranchActiveLeafId(null);
@@ -614,16 +489,6 @@ export function AppShell() {
     }
   }, [currentCwd]);
 
-  const handleOpenWorkbenchLauncher = useCallback((cwd: string) => {
-    setWorkbenchLauncherCwd(cwd);
-    setWorkbenchOpen(true);
-  }, []);
-
-  const closeWorkbenchLauncher = useCallback(() => {
-    setWorkbenchOpen(false);
-    setWorkbenchLauncherCwd(null);
-  }, []);
-
   const openToolsTab = useCallback(() => {
     setActiveRightTabId("tools");
     setRightPanelOpen(true);
@@ -685,9 +550,6 @@ export function AppShell() {
   const rightTabs: Tab[] = [
     { id: "files", label: "Files", closable: false, icon: "files" },
     { id: "tools", label: "Status", closable: false, icon: "tools" },
-    ...(selectedSession?.sessionKind === "workbench"
-      ? [{ id: "workbench", label: "Workbench", closable: false, icon: "report" as const }]
-      : []),
     ...fileTabs,
   ];
   const activeFileTab = fileTabs.find((t) => t.id === activeRightTabId) ?? null;
@@ -695,197 +557,10 @@ export function AppShell() {
   const topBarCwd = selectedSession?.cwd ?? effectiveNewSessionCwd ?? activeCwd ?? "";
   const topBarProjectName = topBarCwd ? topBarCwd.replace(/\/+$/, "").split(/[\\/]/).filter(Boolean).pop() || topBarCwd : "";
   const settingsCwd = currentCwd;
-  const selectedSessionId = selectedSession?.id ?? null;
-  const workbenchCwd = workbenchLauncherCwd ?? settingsCwd;
   const openSettings = useCallback((tab: SettingsTab = "projects") => {
     setSettingsInitialTab(tab);
     setSettingsOpen(true);
   }, []);
-
-  const [plotStatus, setPlotStatus] = useState<PlotKernelStatus | null>(null);
-  const [plotStatusError, setPlotStatusError] = useState<string | null>(null);
-  const [plotBusy, setPlotBusy] = useState<"all" | number | null>(null);
-  const plotRequestKey = `${selectedSessionId ?? ""}|${settingsCwd ?? ""}`;
-  const plotTotalBytes = plotStatus?.totalBytes ?? 0;
-  const plotCurrentSessionBytes = plotStatus?.currentSessionBytes ?? 0;
-
-  const loadPlotStatus = useCallback(async () => {
-    const params = new URLSearchParams();
-    if (settingsCwd) params.set("cwd", settingsCwd);
-    if (selectedSessionId) params.set("sessionId", selectedSessionId);
-    try {
-      const res = await fetch(`/api/plot-kernels/status${params.toString() ? `?${params}` : ""}`);
-      const data = await res.json() as PlotKernelStatus | { error?: string };
-      if (!res.ok || !isPlotKernelStatus(data)) throw new Error(data.error ?? `HTTP ${res.status}`);
-      setPlotStatus(data);
-      setPlotStatusError(null);
-    } catch (error) {
-      setPlotStatusError(error instanceof Error ? error.message : String(error));
-    }
-  }, [selectedSessionId, settingsCwd]);
-
-  useEffect(() => {
-    let cancelled = false;
-    const tick = async () => {
-      await loadPlotStatus();
-      if (!cancelled) {
-        timer = window.setTimeout(tick, workbenchOpen || workbenchRuntimeOpen ? 3000 : 8000);
-      }
-    };
-    let timer = window.setTimeout(tick, 0);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [loadPlotStatus, plotRequestKey, workbenchOpen, workbenchRuntimeOpen]);
-
-  const handlePlotStop = useCallback(async () => {
-    if (!selectedSessionId || plotBusy) return;
-    setPlotBusy("all");
-    setPlotStatusError(null);
-    try {
-      const res = await fetch("/api/plot-kernels/stop", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId: selectedSessionId }),
-      });
-      const data = await res.json() as { error?: string };
-      if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
-      window.setTimeout(() => { void loadPlotStatus(); }, 600);
-    } catch (error) {
-      setPlotStatusError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setPlotBusy(null);
-    }
-  }, [loadPlotStatus, plotBusy, selectedSessionId]);
-
-  const handlePlotKernelsRelease = useCallback(async (kernels: WorkbenchRuntimeKernel[]) => {
-    if (plotBusy || kernels.length === 0) return;
-    setPlotBusy(kernels[0].pid);
-    setPlotStatusError(null);
-    try {
-      for (const kernel of kernels) {
-        const res = await fetch("/api/plot-kernels/stop", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            pid: kernel.pid,
-            cwd: kernel.cwd,
-            sessionId: kernel.sessionId,
-            language: kernel.language,
-          }),
-        });
-        const data = await res.json() as { error?: string };
-        if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
-      }
-      window.setTimeout(() => { void loadPlotStatus(); }, 600);
-    } catch (error) {
-      setPlotStatusError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setPlotBusy(null);
-    }
-  }, [loadPlotStatus, plotBusy]);
-
-  const handleWorkbenchRuntimeButtonClick = useCallback(() => {
-    setWorkbenchRuntimeOpen((open) => !open);
-    void loadPlotStatus();
-  }, [loadPlotStatus]);
-
-  const handleOpenStatusFromWorkbenchRuntime = useCallback(() => {
-    setWorkbenchRuntimeOpen(false);
-    openToolsTab();
-  }, [openToolsTab]);
-
-  const handleOpenRuntimeSettings = useCallback(() => {
-    setWorkbenchRuntimeOpen(false);
-    setWorkbenchOpen(false);
-    setWorkbenchLauncherCwd(null);
-    openSettings("workbench-runtime");
-  }, [openSettings]);
-
-  const handleLaunchWorkbench = useCallback(async (input: {
-    kernel: PlotKernelLanguage;
-    kernelId: string | null;
-    kernelDisplayName: string | null;
-    sourcePath: string;
-    notes: string;
-    isDescribeMode: boolean;
-  }) => {
-    if (!workbenchCwd || workbenchBusy) return;
-    setWorkbenchBusy(true);
-    setPlotStatusError(null);
-
-    const now = new Date().toISOString();
-    const sessionName = `Workbench · ${input.kernel === "r" ? "R" : "Python"}`;
-    const message = buildWorkbenchLaunchPrompt(input);
-
-    try {
-      if (input.kernelId) {
-        const selectRes = await fetch("/api/plot-kernels", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "select", cwd: workbenchCwd, language: input.kernel, kernelId: input.kernelId }),
-        });
-        const selectData = await selectRes.json().catch(() => ({})) as { error?: string };
-        if (!selectRes.ok || selectData.error) {
-          throw new Error(selectData.error ?? `HTTP ${selectRes.status}`);
-        }
-      }
-
-      const res = await fetch("/api/agent/new", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          cwd: workbenchCwd,
-          type: "prompt",
-          message,
-          toolNames: getToolNamesForPreset("workbench"),
-          sessionName,
-          workbenchMeta: { sourcePath: input.sourcePath, kernel: input.kernel, kernelId: input.kernelId, kernelDisplayName: input.kernelDisplayName },
-        }),
-      });
-      const data = await res.json().catch(() => ({})) as { sessionId?: string; error?: string };
-      if (!res.ok || data.error || !data.sessionId) {
-        throw new Error(data.error ?? `HTTP ${res.status}`);
-      }
-
-      closeWorkbenchLauncher();
-      setNewSessionCwd(null);
-      setActiveCwd(workbenchCwd);
-      setSelectedSession({
-        id: data.sessionId,
-        path: "",
-        cwd: workbenchCwd,
-        name: sessionName,
-        created: now,
-        modified: now,
-        messageCount: 1,
-        firstMessage: message,
-        sessionKind: "workbench",
-        createdBy: "launcher",
-        sessionMeta: {
-          sessionKind: "workbench",
-          lastToolNames: getToolNamesForPreset("workbench"),
-          createdBy: "launcher",
-          createdAt: now,
-          initialSourcePath: input.sourcePath || undefined,
-          initialKernel: input.kernel,
-        },
-      });
-      setActiveRightTabId("workbench");
-      setRightPanelOpen(true);
-      setBranchTree([]);
-      setBranchActiveLeafId(null);
-      setSessionKey((k) => k + 1);
-      setRefreshKey((k) => k + 1);
-      router.replace(`?session=${encodeURIComponent(data.sessionId)}`, { scroll: false });
-      window.setTimeout(() => { void loadPlotStatus(); }, 600);
-    } catch (error) {
-      setPlotStatusError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setWorkbenchBusy(false);
-    }
-  }, [closeWorkbenchLauncher, loadPlotStatus, router, workbenchBusy, workbenchCwd]);
 
   const sidebarContent = (
     <>
@@ -893,7 +568,6 @@ export function AppShell() {
         selectedSessionId={selectedSession?.id ?? null}
         onSelectSession={handleSelectSession}
         onNewSession={handleNewSession}
-        onNewWorkbench={handleOpenWorkbenchLauncher}
         initialSessionId={initialSessionId}
         onInitialRestoreDone={handleInitialRestoreDone}
         restoreSessionId={pendingRestoreSessionId}
@@ -1212,46 +886,6 @@ export function AppShell() {
                   </button>
                 );
               })()}
-              <button
-                type="button"
-                className="topbar-plot-button"
-                ref={workbenchRuntimeButtonRef}
-                onClick={handleWorkbenchRuntimeButtonClick}
-                title={plotTotalBytes > 0 ? `Open Workbench runtime · ${formatPlotBytes(plotTotalBytes)}${plotCurrentSessionBytes > 0 ? ` (this session: ${formatPlotBytes(plotCurrentSessionBytes)})` : ""}` : "Open Workbench runtime status"}
-                aria-label={plotTotalBytes > 0 ? `Open Workbench runtime · ${formatPlotBytes(plotTotalBytes)}${plotCurrentSessionBytes > 0 ? ` (this session: ${formatPlotBytes(plotCurrentSessionBytes)})` : ""}` : "Open Workbench runtime status"}
-                style={{
-                  display: "flex", alignItems: "center", gap: 6,
-                  height: 28, padding: "0 9px",
-                  background: workbenchRuntimeOpen ? "var(--bg-selected)" : (plotTotalBytes > 0 || toolPresetIsWorkbench) ? "rgba(37,99,235,0.08)" : "var(--bg-panel)",
-                  border: `1px solid ${workbenchRuntimeOpen || plotTotalBytes > 0 || toolPresetIsWorkbench ? "rgba(37,99,235,0.45)" : "var(--border)"}`,
-                  borderRadius: 7,
-                  cursor: "pointer",
-                  color: (plotTotalBytes > 0 || toolPresetIsWorkbench) ? "var(--accent)" : "var(--text-muted)",
-                  fontSize: 11,
-                  whiteSpace: "nowrap",
-                  transition: "color 0.1s, background 0.1s",
-                  fontVariantNumeric: "tabular-nums",
-                }}
-                onMouseEnter={(e) => { e.currentTarget.style.color = (plotTotalBytes > 0 || toolPresetIsWorkbench) ? "var(--accent)" : "var(--text)"; e.currentTarget.style.background = "var(--bg-hover)"; }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.color = (plotTotalBytes > 0 || toolPresetIsWorkbench) ? "var(--accent)" : "var(--text-muted)";
-                  e.currentTarget.style.background = workbenchRuntimeOpen ? "var(--bg-selected)" : (plotTotalBytes > 0 || toolPresetIsWorkbench) ? "rgba(37,99,235,0.08)" : "var(--bg-panel)";
-                }}
-              >
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-                  <path d="M4 19V5" />
-                  <path d="M4 19h16" />
-                  <path d="m7 16 3-5 4 3 4-7" />
-                </svg>
-                <span className="topbar-plot-label">Workbench</span>
-                {plotTotalBytes > 0 && (
-                  <span className="topbar-plot-memory">
-                    {plotCurrentSessionBytes > 0 && plotCurrentSessionBytes !== plotTotalBytes
-                      ? `${formatPlotBytes(plotCurrentSessionBytes)} / ${formatPlotBytes(plotTotalBytes)}`
-                      : formatPlotBytes(plotTotalBytes)}
-                  </span>
-                )}
-              </button>
             </div>
           )}
           {updateStatus && (
@@ -1275,43 +909,6 @@ export function AppShell() {
               }}
             >
               {updateStatus.label}
-            </button>
-          )}
-          {/* Mobile: show Workbench button separately since topbar chat tools are hidden */}
-          {showChat && isMobile && (
-            <button
-              type="button"
-              className="topbar-plot-button"
-              ref={workbenchRuntimeButtonRef}
-              onClick={handleWorkbenchRuntimeButtonClick}
-              title={plotTotalBytes > 0 ? `Open Workbench runtime · ${formatPlotBytes(plotTotalBytes)}${plotCurrentSessionBytes > 0 ? ` (this session: ${formatPlotBytes(plotCurrentSessionBytes)})` : ""}` : "Open Workbench runtime status"}
-              aria-label={plotTotalBytes > 0 ? `Open Workbench runtime · ${formatPlotBytes(plotTotalBytes)}${plotCurrentSessionBytes > 0 ? ` (this session: ${formatPlotBytes(plotCurrentSessionBytes)})` : ""}` : "Open Workbench runtime status"}
-              style={{
-                display: "flex", alignItems: "center", gap: 4,
-                height: 28, padding: "0 7px", flexShrink: 0,
-                background: workbenchRuntimeOpen ? "var(--bg-selected)" : (plotTotalBytes > 0 || toolPresetIsWorkbench) ? "rgba(37,99,235,0.08)" : "var(--bg-panel)",
-                border: `1px solid ${workbenchRuntimeOpen || plotTotalBytes > 0 || toolPresetIsWorkbench ? "rgba(37,99,235,0.45)" : "var(--border)"}`,
-                borderRadius: 7,
-                cursor: "pointer",
-                color: (plotTotalBytes > 0 || toolPresetIsWorkbench) ? "var(--accent)" : "var(--text-muted)",
-                fontSize: 11,
-                whiteSpace: "nowrap",
-                fontVariantNumeric: "tabular-nums",
-              }}
-            >
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-                <path d="M4 19V5" />
-                <path d="M4 19h16" />
-                <path d="m7 16 3-5 4 3 4-7" />
-              </svg>
-              <span className="topbar-plot-label">WB</span>
-              {plotTotalBytes > 0 && (
-                <span className="topbar-plot-memory">
-                  {plotCurrentSessionBytes > 0 && plotCurrentSessionBytes !== plotTotalBytes
-                    ? `${formatPlotBytes(plotCurrentSessionBytes)} / ${formatPlotBytes(plotTotalBytes)}`
-                    : formatPlotBytes(plotTotalBytes)}
-                </span>
-              )}
             </button>
           )}
           {/* Session stats — right-aligned in top bar */}
@@ -1498,7 +1095,6 @@ export function AppShell() {
               onBranchDataChange={handleBranchDataChange}
               onSessionStatsChange={handleSessionStatsChange}
               onContextUsageChange={handleContextUsageChange}
-              onToolPresetActive={setToolPresetIsWorkbench}
               generativeUI={settings.generativeUI}
               forkSettings={{
                 enabled: settings.forkEnabled,
@@ -1628,30 +1224,11 @@ export function AppShell() {
                 />
               )}
             />
-          ) : activeRightTabId === "workbench" && selectedSession ? (
-            <WorkbenchTab
-              sessionId={selectedSession.id}
-              cwd={selectedSession.cwd}
-              onAskAboutCell={(code, cellIndex) => {
-                const snippet = code.length > 400 ? code.slice(0, 400) + "..." : code;
-                chatInputRef?.current?.insertText(`Explain the code in workbench cell #${cellIndex}:\n\`\`\`\n${snippet}\n\`\`\`\n`);
-              }}
-              onAskAboutArtifact={(artifact: WorkbenchArtifactRecord) => {
-                chatInputRef?.current?.insertText(buildAskAboutArtifactPrompt(artifact));
-              }}
-              onEditArtifact={(artifact: WorkbenchArtifactRecord) => {
-                chatInputRef?.current?.insertText(buildEditArtifactPrompt(artifact));
-              }}
-              onOpenArtifact={(filePath) => {
-                const fileName = filePath.split(/[\\/]/).pop() || filePath;
-                handleOpenFile(filePath, fileName);
-              }}
-            />
           ) : activeFileTab?.filePath ? (
             activeFileTab.filePath.startsWith("__") ? (
               <GlobalFileEditor filePath={activeFileTab.filePath} />
             ) : (
-              <FileViewerErrorBoundary filePath={activeFileTab.filePath}><FileViewer filePath={activeFileTab.filePath} cwd={activeCwd ?? undefined} onOpenFile={handleOpenFile} scrollToLine={pendingScrollLine} workbenchSessionId={selectedSession?.sessionKind === "workbench" ? selectedSession.id : null} onAskAboutArtifact={(artifact) => chatInputRef?.current?.insertText(buildAskAboutArtifactPrompt(artifact))} onEditArtifact={(artifact) => chatInputRef?.current?.insertText(buildEditArtifactPrompt(artifact))} viewerState={activeFileTab.viewerState} onViewerStateChange={(state) => handleFileViewerStateChange(activeFileTab.id, state)} /></FileViewerErrorBoundary>
+              <FileViewerErrorBoundary filePath={activeFileTab.filePath}><FileViewer filePath={activeFileTab.filePath} cwd={activeCwd ?? undefined} onOpenFile={handleOpenFile} scrollToLine={pendingScrollLine} viewerState={activeFileTab.viewerState} onViewerStateChange={(state) => handleFileViewerStateChange(activeFileTab.id, state)} /></FileViewerErrorBoundary>
             )
           ) : (
             <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-dim)", fontSize: 12 }}>
@@ -1661,21 +1238,6 @@ export function AppShell() {
         </div>
       </div>
     </div>
-    <WorkbenchRuntimePopover
-      open={workbenchRuntimeOpen}
-      anchorRef={workbenchRuntimeButtonRef}
-      status={plotStatus}
-      error={plotStatusError}
-      currentSessionId={selectedSessionId}
-      currentCwd={settingsCwd}
-      idleTimeoutLabel={formatIdleTimeout(settings.plotIdleTimeoutMs)}
-      busyPid={typeof plotBusy === "number" ? plotBusy : null}
-      onClose={() => setWorkbenchRuntimeOpen(false)}
-      onRefresh={() => { void loadPlotStatus(); }}
-      onReleaseKernels={(kernels) => { void handlePlotKernelsRelease(kernels); }}
-      onOpenSettings={handleOpenRuntimeSettings}
-      onOpenStatus={handleOpenStatusFromWorkbenchRuntime}
-    />
     {settingsOpen && (
       <SettingsDialog
         cwd={settingsCwd}
@@ -1689,22 +1251,6 @@ export function AppShell() {
           setSettingsOpen(false);
           setModelsRefreshKey((k) => k + 1);
         }}
-      />
-    )}
-    {workbenchOpen && (
-      <WorkbenchLauncherModal
-        cwd={workbenchCwd}
-        runtime={{
-          totalBytes: plotTotalBytes,
-          currentSessionBytes: plotCurrentSessionBytes,
-          idleTimeoutLabel: formatIdleTimeout(settings.plotIdleTimeoutMs),
-        }}
-        runtimeError={plotStatusError}
-        busy={workbenchBusy}
-        onClose={closeWorkbenchLauncher}
-        onLaunch={(input) => handleLaunchWorkbench(input)}
-        onReleaseCurrentRuntime={selectedSession?.id && selectedSession.cwd === workbenchCwd ? (() => { void handlePlotStop(); }) : undefined}
-        onOpenSettings={handleOpenRuntimeSettings}
       />
     )}
     <InteractiveAppModal

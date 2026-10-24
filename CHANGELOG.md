@@ -1,4 +1,12 @@
 # Changelog
+## v0.8.137 — 2026-10-24
+
+- 移除 Workbench UI：删除 Workbench 右侧 tab、启动器、运行时弹窗、状态条、侧栏新建入口与会话徽标；新建会话直接创建 Agent Chat
+- 清理 Workbench 后端：删除 `kernel-state`、`workbench-review`、`workbench-artifact` 三个 API 与 `workbench-artifacts` / `workbench-notes` / `workbench-review` / `workbench-prompts` 四个 lib；`kernel_plot_*` 工具链与暖内核保持不变
+- 统一 Kernel 语义：Settings 的 `workbench-runtime` tab 更名为 `kernels`，模型提示块改为 `<kernel-guidelines>` / `<kernel-state>`（仍会清理旧 workbench 提示），工具 label 与设置文案去掉 Workbench
+- 兼容旧会话：保留 `sessionKind: "workbench"` 与 `PRESET_WORKBENCH` 的读取逻辑，历史 Workbench 会话可按普通 chat 打开且内核工具不丢失
+- `tsc`、lint、`npm test`（118 tests）通过
+
 ## v0.8.136 — 2026-10-23
 
 - 升级 pi SDK 0.80.2 → 0.84.2（pi-agent-core / pi-ai / pi-coding-agent）：模型与认证层迁移到 `ModelRuntime`，模型列表、provider 列表、API key 保存/删除、OAuth 登录/登出统一走新运行时；会话启动使用 `resolveModelScopeWithDiagnostics()` + `scopedModels`

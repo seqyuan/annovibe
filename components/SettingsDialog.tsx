@@ -8,7 +8,7 @@ import { ProjectsConfig } from "./ProjectsConfig";
 import { TOTPConfig } from "./TOTPConfig";
 import { PluginsConfig } from "./PluginsConfig";
 
-export type SettingsTab = "projects" | "models" | "skills" | "plugins" | "authenticator" | "generative-ui" | "workbench-runtime";
+export type SettingsTab = "projects" | "models" | "skills" | "plugins" | "authenticator" | "generative-ui" | "kernels";
 
 interface SettingsDialogProps {
   cwd: string | null;
@@ -176,7 +176,7 @@ export function SettingsDialog({
     { id: "skills", label: "Skills", description: cwd ? "Project and global skills" : "Select a project first", disabled: !cwd, icon: tabIcon("skills") },
     { id: "plugins", label: "Plugins", description: cwd ? "Global and project packages" : "Global packages", icon: tabIcon("plugins") },
     { id: "generative-ui", label: "Generative UI", description: generativeUI ? "Enabled" : "Disabled", icon: tabIcon("generative-ui") },
-    { id: "workbench-runtime", label: "Kernels", description: cwd ? "Project R / Python kernels" : "Global R / Python kernels", icon: tabIcon("workbench-runtime") },
+    { id: "kernels", label: "Kernels", description: cwd ? "Project R / Python kernels" : "Global R / Python kernels", icon: tabIcon("kernels") },
   ];
 
   const activeItem = tabs.find((tab) => tab.id === activeTab) ?? tabs[0];
@@ -303,7 +303,7 @@ export function SettingsDialog({
                 </div>
               </div>
             )}
-            {activeTab === "workbench-runtime" && <PlotKernelsConfig cwd={cwd} />}
+            {activeTab === "kernels" && <PlotKernelsConfig cwd={cwd} />}
           </div>
         </div>
       </div>

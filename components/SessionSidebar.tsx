@@ -11,7 +11,6 @@ interface Props {
   selectedSessionId: string | null;
   onSelectSession: (session: SessionInfo, isRestore?: boolean) => void;
   onNewSession?: (sessionId: string, cwd: string) => void;
-  onNewWorkbench?: (cwd: string) => void;
   initialSessionId?: string | null;
   onInitialRestoreDone?: () => void;
   /** Session id to restore after a project switch (workspace memory). */
@@ -23,8 +22,7 @@ interface Props {
   onCwdChange?: (cwd: string | null) => void;
 }
 
-type NewSessionKind = "agent" | "workbench";
-type FolderPickerMode = "project" | "agent" | "workbench";
+type FolderPickerMode = "project" | "agent";
 
 const SESSION_TRUNCATE_LIMIT = 10;
 const SIDEBAR_FETCH_TIMEOUT_MS = 60_000;
@@ -289,7 +287,7 @@ function AnnoVibeTitle() {
   );
 }
 
-export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSession, onNewWorkbench, initialSessionId, onInitialRestoreDone, restoreSessionId, onRestoreSessionDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange }: Props) {
+export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSession, initialSessionId, onInitialRestoreDone, restoreSessionId, onRestoreSessionDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange }: Props) {
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
   const [sessionsByCwd, setSessionsByCwd] = useState<Record<string, ProjectSessionsState>>({});
   const [runningSessionIds, setRunningSessionIds] = useState<Set<string>>(() => new Set());
@@ -302,8 +300,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const [customPathError, setCustomPathError] = useState<string | null>(null);
   const [folderPickerOpen, setFolderPickerOpen] = useState(false);
   const [folderPickerMode, setFolderPickerMode] = useState<FolderPickerMode>("project");
-  const [newSessionChooserCwd, setNewSessionChooserCwd] = useState<string | null>(null);
-  const [newSessionChooserOpen, setNewSessionChooserOpen] = useState(false);
   const [conversationSearchOpen, setConversationSearchOpen] = useState(false);
   const [expandedSessionGroups, setExpandedSessionGroups] = useState<Set<string>>(() => new Set());
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(() => loadCollapsedProjects());
@@ -770,15 +766,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     onNewSession?.(tempId, cwd);
   }, [onNewSession]);
 
-  const createWorkbenchSessionInCwd = useCallback((cwd: string | null) => {
-    if (!cwd) {
-      setFolderPickerMode("workbench");
-      setFolderPickerOpen(true);
-      return;
-    }
-    onNewWorkbench?.(cwd);
-  }, [onNewWorkbench]);
-
   const handleFolderPickerSelect = useCallback(async (path: string) => {
     const canonical = await registerProject(path, true);
     if (!canonical) return;
@@ -786,29 +773,11 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     setFolderPickerOpen(false);
     setCustomPathError(null);
     if (folderPickerMode === "agent") createAgentSessionInCwd(canonical);
-    if (folderPickerMode === "workbench") createWorkbenchSessionInCwd(canonical);
-  }, [chooseProject, createAgentSessionInCwd, createWorkbenchSessionInCwd, folderPickerMode, registerProject]);
-
-  const openNewSessionChooser = useCallback((cwd: string | null) => {
-    setNewSessionChooserCwd(cwd);
-    setNewSessionChooserOpen(true);
-  }, []);
-
-  const closeNewSessionChooser = useCallback(() => {
-    setNewSessionChooserOpen(false);
-    setNewSessionChooserCwd(null);
-  }, []);
-
-  const handleChooseNewSessionKind = useCallback((kind: NewSessionKind) => {
-    const cwd = newSessionChooserCwd ?? effectiveCwd;
-    closeNewSessionChooser();
-    if (kind === "agent") createAgentSessionInCwd(cwd);
-    else createWorkbenchSessionInCwd(cwd);
-  }, [closeNewSessionChooser, createAgentSessionInCwd, createWorkbenchSessionInCwd, effectiveCwd, newSessionChooserCwd]);
+  }, [chooseProject, createAgentSessionInCwd, folderPickerMode, registerProject]);
 
   const handleNewSession = useCallback(() => {
-    openNewSessionChooser(effectiveCwd);
-  }, [effectiveCwd, openNewSessionChooser]);
+    createAgentSessionInCwd(effectiveCwd);
+  }, [createAgentSessionInCwd, effectiveCwd]);
 
   const handleNewProject = useCallback(() => {
     setFolderPickerMode("project");
@@ -1458,101 +1427,12 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         })}
       </div>
 
-      {newSessionChooserOpen && (
-        <NewSessionKindChooser
-          cwd={newSessionChooserCwd}
-          onChoose={handleChooseNewSessionKind}
-          onClose={closeNewSessionChooser}
-        />
-      )}
       <ProjectFolderPicker
         open={folderPickerOpen}
         initialPath={effectiveCwd}
         onClose={() => setFolderPickerOpen(false)}
         onSelect={(path) => handleFolderPickerSelect(path)}
       />
-    </div>
-  );
-}
-
-function NewSessionKindChooser({
-  cwd,
-  onChoose,
-  onClose,
-}: {
-  cwd: string | null;
-  onChoose: (kind: NewSessionKind) => void;
-  onClose: () => void;
-}) {
-  const projectName = cwd ? projectNameFromCwd(cwd) : "Choose a project path next";
-  return (
-    <div
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-      style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 1200,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: 18,
-        background: "rgba(0,0,0,0.28)",
-      }}
-    >
-      <div
-        style={{
-          width: "min(420px, 100%)",
-          background: "var(--bg)",
-          border: "1px solid var(--border)",
-          borderRadius: 12,
-          boxShadow: "0 12px 40px rgba(0,0,0,0.24)",
-          overflow: "hidden",
-        }}
-      >
-        <div style={{ padding: "14px 16px 12px", borderBottom: "1px solid var(--border)", display: "flex", justifyContent: "space-between", gap: 12 }}>
-          <div style={{ minWidth: 0 }}>
-            <div style={{ color: "var(--text)", fontSize: 14, fontWeight: 750 }}>Start a new session</div>
-            <div style={{ marginTop: 5, color: "var(--text-dim)", fontSize: 11 }}>Current project</div>
-            <div title={cwd ?? undefined} style={{ marginTop: 2, color: "var(--text)", fontSize: 12, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              {projectName}
-            </div>
-            {cwd && (
-              <div style={{ marginTop: 2, color: "var(--text-dim)", fontSize: 10, fontFamily: "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                {cwd}
-              </div>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            title="Close"
-            style={{ width: 28, height: 28, border: "none", borderRadius: 6, background: "transparent", color: "var(--text-muted)", cursor: "pointer", fontSize: 20, lineHeight: 1 }}
-          >
-            x
-          </button>
-        </div>
-        <div style={{ padding: 14, display: "grid", gap: 10 }}>
-          <button
-            type="button"
-            onClick={() => onChoose("agent")}
-            style={{ display: "grid", gap: 5, textAlign: "left", padding: "13px 14px", border: "1px solid var(--border)", borderRadius: 10, background: "var(--bg-panel)", color: "var(--text)", cursor: "pointer" }}
-          >
-            <span style={{ fontSize: 13, fontWeight: 750 }}>Agent Chat</span>
-            <span style={{ fontSize: 11, color: "var(--text-muted)", lineHeight: 1.45 }}>General coding or analysis chat in this project.</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onChoose("workbench")}
-            style={{ display: "grid", gap: 5, textAlign: "left", padding: "13px 14px", border: "1px solid rgba(37,99,235,0.45)", borderRadius: 10, background: "rgba(37,99,235,0.08)", color: "var(--text)", cursor: "pointer" }}
-          >
-            <span style={{ fontSize: 13, fontWeight: 750, color: "var(--accent)" }}>Workbench</span>
-            <span style={{ fontSize: 11, color: "var(--text-muted)", lineHeight: 1.45 }}>Dedicated R/Python warm-runtime session for data loading, plots, and artifacts.</span>
-          </button>
-        </div>
-      </div>
     </div>
   );
 }
@@ -1925,8 +1805,6 @@ function SessionItem({
     setConfirmDelete(false);
   }, []);
 
-  const isWorkbenchSession = session.sessionKind === "workbench";
-
   return (
     <div
       onClick={confirmDelete || renaming ? undefined : onClick}
@@ -1982,13 +1860,9 @@ function SessionItem({
               ...(isRunning ? { boxShadow: "0 0 6px rgba(34,197,94,0.5)", animation: "pulse 2s infinite" } : {}),
             }} />
           )}
-          {isWorkbenchSession && (
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><path d="M4 19V5" /><path d="M4 19h16" /><path d="m7 16 3-5 4 3 4-7" /></svg>
-          )}
-
           {/* Two-line layout */}
           <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 1 }}>
-            <div style={{ fontSize: 13, fontWeight: isSelected ? 600 : 500, lineHeight: "18px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: isWorkbenchSession ? "var(--accent)" : "var(--text)" }} title={title}>{title}</div>
+            <div style={{ fontSize: 13, fontWeight: isSelected ? 600 : 500, lineHeight: "18px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--text)" }} title={title}>{title}</div>
             <div style={{ display: "flex", gap: 8, color: "var(--text-dim)", fontSize: 11 }}>
               <span title={session.modified}>{formatRelativeTime(session.modified)}</span>
               <span>{session.messageCount} msgs</span>

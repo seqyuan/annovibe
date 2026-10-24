@@ -367,7 +367,7 @@ export function PlotKernelsConfig({ cwd }: { cwd: string | null }) {
       if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
       if (typeof data.settings?.plotIdleTimeoutMs === "number") {
         setIdleTimeoutMs(data.settings.plotIdleTimeoutMs);
-        setNotice(`Workbench idle timeout set to ${formatIdleTimeout(data.settings.plotIdleTimeoutMs)}.`);
+        setNotice(`Kernel idle timeout set to ${formatIdleTimeout(data.settings.plotIdleTimeoutMs)}.`);
       }
     } catch (err) {
       setIdleTimeoutMs(previous);
@@ -399,9 +399,9 @@ export function PlotKernelsConfig({ cwd }: { cwd: string | null }) {
   return (
     <div style={{ height: "100%", minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
       <div style={{ flexShrink: 0, padding: "12px 16px", borderBottom: "1px solid var(--border)", background: "var(--bg-panel)" }}>
-        <div style={{ fontSize: 14, fontWeight: 700, color: "var(--text)" }}>Workbench Runtime</div>
+        <div style={{ fontSize: 14, fontWeight: 700, color: "var(--text)" }}>Kernel Runtime</div>
         <div style={{ marginTop: 4, fontSize: 12, color: "var(--text-muted)", lineHeight: 1.5 }}>
-          Manage the warm R/Python kernels used by Workbench sessions and iterative analysis turns.
+          Manage the warm R/Python kernels used for analysis turns and kernel tools.
         </div>
       </div>
       <div style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 10, padding: "12px 16px", borderBottom: "1px solid var(--border)", flexWrap: "wrap" }}>
@@ -453,7 +453,7 @@ export function PlotKernelsConfig({ cwd }: { cwd: string | null }) {
                   type="button"
                   onClick={() => { if (!active) void saveIdleTimeout(option.value); }}
                   disabled={settingsBusy}
-                  title={`Close inactive Workbench kernels after ${formatIdleTimeout(option.value)}`}
+                  title={`Close inactive kernels after ${formatIdleTimeout(option.value)}`}
                   style={{
                     height: 24,
                     padding: "0 8px",

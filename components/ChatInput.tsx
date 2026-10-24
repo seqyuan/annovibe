@@ -54,7 +54,6 @@ interface Props {
   compactError?: string | null;
   compactInfo?: string | null;
   toolPreset?: ToolPreset;
-  sessionKind?: "workbench" | "chat" | null;
   onToolPresetChange?: (preset: ToolPreset) => void;
   memoryTools?: MemoryToolName[];
   onMemoryToolsChange?: (tools: MemoryToolName[]) => void;
@@ -343,7 +342,7 @@ function useIsMobile(breakpoint = 768): boolean {
 
 export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   onSend, onAbort, onSteer, onFollowUp, isStreaming, onBash, bashRunning, model, modelNames, modelList, onModelChange,
-  onCompact, onAbortCompaction, isCompacting, compactError, compactInfo, toolPreset, sessionKind, onToolPresetChange,
+  onCompact, onAbortCompaction, isCompacting, compactError, compactInfo, toolPreset, onToolPresetChange,
   memoryTools, onMemoryToolsChange,
   thinkingLevel, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
   retryInfo,
@@ -746,8 +745,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const displayMemoryLabel = activeMemoryTools.length > 0 ? `${activeMemoryTools.length} enabled` : "off";
   const canSelectModel = modelOptions.length > 0 && !!onModelChange;
   const canAdjustThinking = !!onThinkingLevelChange;
-  const isWorkbenchSession = sessionKind === "workbench";
-  const canAdjustTools = !!onToolPresetChange && !isWorkbenchSession;
+  const canAdjustTools = !!onToolPresetChange;
   const canAdjustMemory = !!onMemoryToolsChange;
   const thinkingLabel = (() => {
     const lvl = thinkingLevel ?? "auto";
@@ -757,9 +755,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     return mapped != null ? mapped : lvl;
   })();
   const mobileModelSummary = currentName ?? "Select model";
-  const mobileToolSummary = (toolPreset ?? "full") === "workbench"
-    ? "workbench"
-    : Object.entries(TOOL_PRESET_MAP).find(([, v]) => v === (toolPreset ?? "full"))?.[0] ?? "full";
+  const mobileToolSummary = Object.entries(TOOL_PRESET_MAP).find(([, v]) => v === (toolPreset ?? "full"))?.[0] ?? "full";
   const mobileIconButtonSize = isMobile ? 26 : 32;
   const mobileIconButtonRadius = isMobile ? 7 : 9;
   const mobileToolbarGap = isMobile ? 3 : 6;
@@ -2308,7 +2304,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                       background: toolDropdownOpen ? "var(--bg-hover)" : "none",
                       border: "none",
                       borderRadius: isMobile ? 8 : 9,
-                      color: (toolPreset ?? "full") === "workbench" ? "var(--accent)" : "var(--text-muted)",
+                      color: "var(--text-muted)",
                       cursor: isStreaming ? "not-allowed" : "pointer",
                       fontSize: isMobile ? 11 : 12,
                       opacity: isStreaming ? 0.5 : 1,
@@ -2317,11 +2313,11 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                     onMouseEnter={(e) => {
                       if (isStreaming) return;
                       e.currentTarget.style.background = "var(--bg-hover)";
-                      e.currentTarget.style.color = (toolPreset ?? "full") === "workbench" ? "var(--accent)" : "var(--text)";
+                      e.currentTarget.style.color = "var(--text)";
                     }}
                     onMouseLeave={(e) => {
                       e.currentTarget.style.background = toolDropdownOpen ? "var(--bg-hover)" : "none";
-                      e.currentTarget.style.color = (toolPreset ?? "full") === "workbench" ? "var(--accent)" : "var(--text-muted)";
+                      e.currentTarget.style.color = "var(--text-muted)";
                     }}
                   >
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

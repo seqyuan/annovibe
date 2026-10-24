@@ -18,7 +18,6 @@ import { XlsxViewer } from "@/components/viewers/XlsxViewer";
 import { PptxViewer } from "@/components/viewers/PptxViewer";
 import { IpynbViewer } from "@/components/viewers/IpynbViewer";
 import { FileDownloadButton } from "@/components/FileDownloadButton";
-import type { WorkbenchArtifactRecord } from "@/lib/workbench-artifacts";
 import type { FileViewerState } from "@/lib/file-viewer-state";
 
 interface Props {
@@ -26,9 +25,6 @@ interface Props {
   cwd?: string;
   onOpenFile?: (filePath: string, fileName: string) => void;
   scrollToLine?: number | null;
-  workbenchSessionId?: string | null;
-  onAskAboutArtifact?: (artifact: WorkbenchArtifactRecord) => void;
-  onEditArtifact?: (artifact: WorkbenchArtifactRecord) => void;
   viewerState?: FileViewerState;
   onViewerStateChange?: (state: FileViewerState) => void;
 }
@@ -63,14 +59,13 @@ function isH5adPath(filePath: string): boolean {
   return getFileName(filePath).toLowerCase().endsWith(".h5ad");
 }
 
-function ImageViewer({ filePath, cwd, workbenchSessionId, onAskAboutArtifact, onEditArtifact }: { filePath: string; cwd?: string; workbenchSessionId?: string | null; onAskAboutArtifact?: (artifact: WorkbenchArtifactRecord) => void; onEditArtifact?: (artifact: WorkbenchArtifactRecord) => void }) {
+function ImageViewer({ filePath, cwd }: { filePath: string; cwd?: string }) {
   const [watching, setWatching] = useState(false);
   const [bust, setBust] = useState(0);
   const [size, setSize] = useState<number | null>(null);
   const [naturalSize, setNaturalSize] = useState<{ w: number; h: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [zoom, setZoom] = useState(100);
-  const [artifact, setArtifact] = useState<WorkbenchArtifactRecord | null>(null);
   const esRef = useRef<EventSource | null>(null);
 
   const ext = getFileName(filePath).toLowerCase().split(".").pop() ?? "";
@@ -108,26 +103,6 @@ function ImageViewer({ filePath, cwd, workbenchSessionId, onAskAboutArtifact, on
       esRef.current = null;
     };
   }, [filePath]);
-
-  useEffect(() => {
-    if (!workbenchSessionId) {
-      setArtifact(null);
-      return;
-    }
-    let cancelled = false;
-    const params = new URLSearchParams({ path: filePath });
-    fetch(`/api/sessions/${encodeURIComponent(workbenchSessionId)}/workbench-artifact?${params}`)
-      .then((res) => res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`)))
-      .then((data: { artifact?: WorkbenchArtifactRecord | null }) => {
-        if (!cancelled) setArtifact(data.artifact ?? null);
-      })
-      .catch(() => {
-        if (!cancelled) setArtifact(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [filePath, workbenchSessionId]);
 
   const encoded = encodeFilePathForApi(filePath);
   const src = `/api/files/${encoded}?type=read${bust ? `&v=${bust}` : ""}`;
@@ -179,13 +154,6 @@ function ImageViewer({ filePath, cwd, workbenchSessionId, onAskAboutArtifact, on
             +
           </FileToolbarButton>
           </div>
-            {artifact && (
-              <>
-                <span title={artifact.provenance.title}>Cell #{artifact.provenance.cellIndex}</span>
-                <FileToolbarButton onClick={() => onAskAboutArtifact?.(artifact)} title="Ask about this Workbench artifact">Ask</FileToolbarButton>
-                <FileToolbarButton onClick={() => onEditArtifact?.(artifact)} title="Edit this Workbench artifact">Edit</FileToolbarButton>
-              </>
-            )}
             <span style={{ flexShrink: 0 }}>{ext || "image"}</span>
             {naturalSize && <span>{naturalSize.w} × {naturalSize.h}</span>}
             {formatSizeStr && <span>{formatSizeStr}</span>}
@@ -347,7 +315,7 @@ function AudioViewer({ filePath, cwd }: { filePath: string; cwd?: string }) {
   );
 }
 
-export function FileViewer({ filePath, cwd, onOpenFile, scrollToLine, workbenchSessionId, onAskAboutArtifact, onEditArtifact, viewerState, onViewerStateChange }: Props) {
+export function FileViewer({ filePath, cwd, onOpenFile, scrollToLine, viewerState, onViewerStateChange }: Props) {
   if (isH5adPath(filePath)) {
     return <BinaryDatasetViewer filePath={filePath} cwd={cwd} />;
   }
@@ -355,7 +323,7 @@ export function FileViewer({ filePath, cwd, onOpenFile, scrollToLine, workbenchS
     return <IpynbViewer filePath={filePath} cwd={cwd} />;
   }
   if (isImagePath(filePath)) {
-    return <ImageViewer filePath={filePath} cwd={cwd} workbenchSessionId={workbenchSessionId} onAskAboutArtifact={onAskAboutArtifact} onEditArtifact={onEditArtifact} />;
+    return <ImageViewer filePath={filePath} cwd={cwd} />;
   }
   if (isAudioPath(filePath)) {
     return <AudioViewer filePath={filePath} cwd={cwd} />;

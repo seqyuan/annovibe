@@ -1,7 +1,4 @@
 import { readFileSync } from "fs";
-import type { WorkbenchArtifactRecord } from "./workbench-artifacts";
-import type { WorkbenchNote } from "./workbench-notes";
-import type { WorkbenchReview } from "./workbench-review";
 
 // ============================================================================
 // Types
@@ -39,9 +36,6 @@ export interface WorkbenchKernelState {
   loadedObjects: LoadedObject[];
   recentRuns: { index: number; title: string; status: string }[];
   cells: WorkbenchCell[];
-  artifacts?: WorkbenchArtifactRecord[];
-  notes?: WorkbenchNote[];
-  review?: WorkbenchReview;
 }
 
 export interface WorkbenchLiveObject {
@@ -357,7 +351,7 @@ export function parseWorkbenchKernelState(sessionJsonlPath: string): WorkbenchKe
 // ============================================================================
 
 export function buildKernelStateSummary(state: WorkbenchKernelState): string {
-  const parts: string[] = [`<workbench-kernel-state freshness=\"${state.freshness}\">`];
+  const parts: string[] = [`<kernel-state freshness=\"${state.freshness}\">`];
 
   // Header
   const lang = state.language ?? "?";
@@ -367,7 +361,7 @@ export function buildKernelStateSummary(state: WorkbenchKernelState): string {
     parts.push("This state comes from the latest kernel_plot_inspect live runtime inspection.");
   } else {
     const langLabel = lang === "python" ? "python" : "r";
-    parts.push("This state is inferred from prior code cells, not live-inspected. If the workbench session/kernel may have restarted, verify required objects before using or reloading them.");
+    parts.push("This state is inferred from prior code cells, not live-inspected. If the session/kernel may have restarted, verify required objects before using or reloading them.");
     parts.push(`Suggestion: if this session has just been resumed or the kernel may have restarted, run kernel_plot_inspect(language="${langLabel}") to check which objects are still live.`);
   }
 
@@ -415,6 +409,6 @@ Rules:
 - Do NOT call sc.read() / readRDS() / qread() blindly at the top of every call.
 - If a required object is missing after a resumed session, reload only that missing object from its known source path, then continue using it.`);
 
-  parts.push("</workbench-kernel-state>");
+  parts.push("</kernel-state>");
   return parts.join("\n");
 }

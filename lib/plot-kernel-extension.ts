@@ -34,9 +34,9 @@ interface ArtifactsParams {
 const MAX_PREVIEW_CHARS = 4000;
 const MAX_INLINE_IMAGE_BYTES = 2 * 1024 * 1024;
 
-const kernelPlotRunPromptSnippet = "Run short R/Python Workbench code in a warm kernel and save artifacts to disk.";
+const kernelPlotRunPromptSnippet = "Run short R/Python analysis code in a warm kernel and save artifacts to disk.";
 const kernelPlotPromptGuidelines = [
-  "Use kernel_plot_run for iterative R/Python Workbench analysis when data should stay in memory across turns.",
+  "Use kernel_plot_run for iterative R/Python analysis when data should stay in memory across turns.",
   "When a project default R/Python kernel is configured, use it for bioinformatics analysis unless the user requests a different runtime.",
   "Use kernel_plot_run with runtime: \"worker\" for one-shot reproducible scripts.",
   "kernel-lite memory persistence: packages imported and variables assigned in one kernel_plot_run call remain available in all subsequent kernel-lite calls. Do NOT re-import the same packages (import scanpy, library(Seurat), etc.) in every call — import each package only once, in the first run that needs it.",
@@ -64,7 +64,7 @@ const kernelPlotRenderGuidelines = [
 ];
 
 const kernelPlotInspectGuidelines = [
-  "Use kernel_plot_inspect after resuming a workbench session, after a suspected kernel restart, or when unsure whether objects like adata/seurat_obj are still in memory.",
+  "Use kernel_plot_inspect after resuming a session, after a suspected kernel restart, or when unsure whether objects like adata/seurat_obj are still in memory.",
   "If inspect shows a required large object is present, reuse it and do not reload the source file.",
   "If inspect shows the required object is missing, reload only that missing object from the known source path, then continue.",
 ];
@@ -92,7 +92,7 @@ function ownerIdFromContext(ctx: ExtensionContext): string {
  * Resolve the kernel ID to use for a run/render call.
  * Prefers the explicit kernelId from the tool call params.
  * Falls back to the session's initialKernelId from sidecar metadata
- * (set when the workbench was launched via the launcher modal).
+ * (set when a legacy Workbench session was launched via the launcher).
  * Returns undefined if neither is available — kernel-lite-core will
  * fall back to its own project/global config resolution.
  */
@@ -105,8 +105,8 @@ function resolveKernelId(params: { kernelId?: string }, ctx: ExtensionContext): 
 
 /**
  * Resolve the runtime mode for a kernel_plot_run call.
- * If the model didn't specify a runtime and the session is a workbench session,
- * default to kernel-lite so data and packages persist across turns.
+ * If the model didn't specify a runtime and the session is a legacy Workbench
+ * session, default to kernel-lite so data and packages persist across turns.
  */
 function resolveRuntime(params: { runtime?: string }, ctx: ExtensionContext): string | undefined {
   if (params.runtime) return params.runtime;
@@ -270,8 +270,8 @@ function inspectText(result: ExecuteKernelRunResult): string {
 export function registerAnnoVibePlotKernelExtension(pi: ExtensionAPI): void {
   pi.registerTool(defineTool({
     name: "kernel_plot_run",
-    label: "Workbench Run",
-    description: "Execute short R or Python Workbench code in a warm kernel-lite runtime or one-shot worker and archive generated artifacts.",
+    label: "Kernel Run",
+    description: "Execute short R or Python analysis code in a warm kernel-lite runtime or one-shot worker and archive generated artifacts.",
     promptSnippet: kernelPlotRunPromptSnippet,
     promptGuidelines: kernelPlotPromptGuidelines,
     executionMode: "sequential",
@@ -285,7 +285,7 @@ export function registerAnnoVibePlotKernelExtension(pi: ExtensionAPI): void {
       runtime: Type.Optional(Type.Union([Type.Literal("kernel-lite"), Type.Literal("worker")], {
         description: "kernel-lite keeps language state warm; worker runs a one-shot script.",
       })),
-      kernelId: Type.Optional(Type.String({ description: "Optional configured Workbench kernel id to use for this run." })),
+      kernelId: Type.Optional(Type.String({ description: "Optional configured kernel id to use for this run." })),
       title: Type.Optional(Type.String({ description: "Short title for the run." })),
       timeoutMs: Type.Optional(Type.Number({ description: "Execution timeout in milliseconds." })),
     }),
@@ -311,7 +311,7 @@ export function registerAnnoVibePlotKernelExtension(pi: ExtensionAPI): void {
 
   pi.registerTool(defineTool({
     name: "kernel_plot_render",
-    label: "Workbench Render",
+    label: "Kernel Render",
     description: "Quick one-shot R/Python plot render — returns inline preview in chat without saving to disk. Call render_plot() to mark the preview target.",
     promptSnippet: "Render a plot inline with kernel_plot_render.",
     promptGuidelines: kernelPlotRenderGuidelines,
@@ -323,7 +323,7 @@ export function registerAnnoVibePlotKernelExtension(pi: ExtensionAPI): void {
       code: Type.String({
         description: "R or Python code. Call render_plot() to mark the preview target. ggplot2 and plt.show() are auto-captured as convenience.",
       }),
-      kernelId: Type.Optional(Type.String({ description: "Optional configured Workbench kernel id to use for this render." })),
+      kernelId: Type.Optional(Type.String({ description: "Optional configured kernel id to use for this render." })),
       title: Type.Optional(Type.String({ description: "Short title for the run." })),
       timeoutMs: Type.Optional(Type.Number({ description: "Execution timeout in milliseconds." })),
     }),
@@ -376,8 +376,8 @@ export function registerAnnoVibePlotKernelExtension(pi: ExtensionAPI): void {
 
   pi.registerTool(defineTool({
     name: "kernel_plot_inspect",
-    label: "Workbench Inspect",
-    description: "Inspect live variables in the current warm Workbench kernel without reloading data.",
+    label: "Kernel Inspect",
+    description: "Inspect live variables in the current warm kernel without reloading data.",
     promptSnippet: "Inspect live warm-kernel variables before reloading large data.",
     promptGuidelines: kernelPlotInspectGuidelines,
     executionMode: "sequential",
@@ -385,7 +385,7 @@ export function registerAnnoVibePlotKernelExtension(pi: ExtensionAPI): void {
       language: Type.Union([Type.Literal("python"), Type.Literal("r")], {
         description: "Runtime language to inspect.",
       }),
-      kernelId: Type.Optional(Type.String({ description: "Optional configured Workbench kernel id to inspect." })),
+      kernelId: Type.Optional(Type.String({ description: "Optional configured kernel id to inspect." })),
       timeoutMs: Type.Optional(Type.Number({ description: "Execution timeout in milliseconds." })),
     }),
     async execute(_toolCallId: string, params: InspectParams, signal: AbortSignal | undefined, _onUpdate: unknown, ctx: ExtensionContext) {
@@ -397,7 +397,7 @@ export function registerAnnoVibePlotKernelExtension(pi: ExtensionAPI): void {
         runtime: "kernel-lite",
         sessionKernelId: resolveKernelId(params, ctx),
         code: inspectCode(params.language),
-        title: "Inspect live workbench kernel state",
+        title: "Inspect live kernel state",
         timeoutMs: params.timeoutMs ?? 15000,
         signal,
       } as Parameters<typeof core.run>[0] & { sessionKernelId?: string });
@@ -423,9 +423,9 @@ export function registerAnnoVibePlotKernelExtension(pi: ExtensionAPI): void {
 
   pi.registerTool(defineTool({
     name: "kernel_plot_stop",
-    label: "Workbench Stop",
-    description: "Stop the current Pi session's warm Workbench kernel for one language or all languages.",
-    promptSnippet: "Stop warm R/Python Workbench kernels and release their memory.",
+    label: "Kernel Stop",
+    description: "Stop the current Pi session's warm kernel for one language or all languages.",
+    promptSnippet: "Stop warm R/Python kernels and release their memory.",
     promptGuidelines: kernelPlotPromptGuidelines,
     executionMode: "sequential",
     parameters: Type.Object({
@@ -450,9 +450,9 @@ export function registerAnnoVibePlotKernelExtension(pi: ExtensionAPI): void {
 
   pi.registerTool(defineTool({
     name: "kernel_plot_artifacts",
-    label: "Workbench Artifacts",
-    description: "List recent archived Workbench artifacts for the current Pi session.",
-    promptSnippet: "List recent R/Python Workbench artifact paths for this session.",
+    label: "Kernel Artifacts",
+    description: "List recent archived kernel artifacts for the current Pi session.",
+    promptSnippet: "List recent R/Python artifact paths for this session.",
     promptGuidelines: kernelPlotPromptGuidelines,
     parameters: Type.Object({
       limit: Type.Optional(Type.Number({ description: "Maximum number of recent artifacts to list." })),

@@ -631,8 +631,7 @@ span.linenumber {
     width: 30px !important;
     height: 28px !important;
   }
-  .topbar-update-button,
-  .topbar-plot-button {
+  .topbar-update-button {
     order: 3;
   }
   .topbar-right-panel-toggle {
@@ -651,8 +650,7 @@ span.linenumber {
     display: none;
   }
   .topbar-branches-control,
-  .topbar-system-button,
-  .topbar-plot-button {
+  .topbar-system-button {
     flex: 0 0 auto;
   }
   .topbar-branches-button {
@@ -677,16 +675,13 @@ span.linenumber {
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
   }
-  .topbar-system-button,
-  .topbar-plot-button {
+  .topbar-system-button {
     width: 30px;
     justify-content: center;
     gap: 0 !important;
     padding: 0 !important;
   }
-  .topbar-system-label,
-  .topbar-plot-label,
-  .topbar-plot-memory {
+  .topbar-system-label {
     display: none !important;
   }
   .topbar-session-stats::-webkit-scrollbar {

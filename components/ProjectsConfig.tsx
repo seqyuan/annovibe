@@ -152,7 +152,7 @@ function ProjectKernelSettings({ cwd }: { cwd: string }) {
       <div>
         <div style={{ fontSize: 13, fontWeight: 700, color: "var(--text)" }}>Default kernels</div>
         <div style={{ marginTop: 3, fontSize: 11, color: "var(--text-dim)", lineHeight: 1.45 }}>
-          Used as the default R/Python kernels for Workbench sessions. Normal chats also use these when they call Workbench kernel tools for analysis.
+          Used as the default R/Python kernels for analysis. Chat sessions use these when they call the `kernel_plot_*` tools.
         </div>
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 10 }}>

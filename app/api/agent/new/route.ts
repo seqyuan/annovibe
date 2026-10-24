@@ -6,7 +6,6 @@ import { startRpcSession, isSessionBusyError } from "@/lib/rpc-manager";
 import { allowFileRoot } from "@/lib/file-access";
 import { resolveSessionPath } from "@/lib/session-reader";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { setSessionMeta } from "@/lib/session-meta-store";
 import { bumpSessionIndex, bumpProjectIndex } from "@/lib/session-index-watch";
 
 // POST /api/agent/new  body: { cwd: string; type: string; message: string; ... }
@@ -26,21 +25,19 @@ export async function POST(req: Request) {
     }
 
     // Use a one-time key so startRpcSession's lock doesn't conflict with real session ids
-    const { provider, modelId, toolNames, thinkingLevel, parentSessionId, sessionName, workbenchMeta, deferPrompt, ...promptCommand } = command as {
+    const { provider, modelId, toolNames, thinkingLevel, parentSessionId, sessionName, deferPrompt, ...promptCommand } = command as {
       provider?: string;
       modelId?: string;
       toolNames?: string[];
       thinkingLevel?: string;
       parentSessionId?: string;
       sessionName?: string;
-      workbenchMeta?: { sourcePath?: string; kernel?: "r" | "python"; kernelId?: string; kernelDisplayName?: string };
       deferPrompt?: boolean;
       [key: string]: unknown;
     };
 
     let sessionFile = "";
-    const isWorkbenchSession = workbenchMeta && typeof workbenchMeta === "object";
-    if (!isWorkbenchSession && typeof parentSessionId === "string" && parentSessionId.trim()) {
+    if (typeof parentSessionId === "string" && parentSessionId.trim()) {
       const parentPath = await resolveSessionPath(parentSessionId.trim());
       if (!parentPath) {
         return NextResponse.json({ error: "Parent session not found" }, { status: 404 });
@@ -81,19 +78,6 @@ export async function POST(req: Request) {
     if (typeof sessionName === "string" && sessionName.trim()) {
       const sm = SessionManager.open(session.sessionFile);
       sm.appendSessionInfo(sessionName.trim());
-    }
-
-    if (isWorkbenchSession) {
-      await setSessionMeta(realSessionId, {
-        sessionKind: "workbench",
-        lastToolNames: Array.isArray(toolNames) ? toolNames : [],
-        createdBy: "launcher",
-        createdAt: new Date().toISOString(),
-        initialSourcePath: typeof workbenchMeta?.sourcePath === "string" && workbenchMeta.sourcePath ? workbenchMeta.sourcePath : undefined,
-        initialKernel: workbenchMeta?.kernel === "python" ? "python" : "r",
-        initialKernelId: typeof workbenchMeta?.kernelId === "string" && workbenchMeta.kernelId ? workbenchMeta.kernelId : undefined,
-        initialKernelDisplayName: typeof workbenchMeta?.kernelDisplayName === "string" && workbenchMeta.kernelDisplayName ? workbenchMeta.kernelDisplayName : undefined,
-      }, { cwd });
     }
 
     // New session file is now visible: invalidate the cwd list + project index.

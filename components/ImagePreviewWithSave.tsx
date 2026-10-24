@@ -118,7 +118,7 @@ export function ImagePreviewWithSave({
           opacity: 0,
           transition: "opacity 0.15s",
         }}
-          className="workbench-save-bar"
+          className="kernel-save-bar"
           onMouseEnter={(e) => { e.currentTarget.style.opacity = "1"; }}
         >
           {saveStatus === "saved" ? (
