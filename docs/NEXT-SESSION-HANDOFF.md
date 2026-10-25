@@ -1,10 +1,10 @@
 # AnnoVibe 后续工作交接（pi-web 对齐 v2）
 
-> 当前基线（2026-10-25）
+> 当前基线（2026-10-25 晚）
 >
-> - AnnoVibe `0.8.138`
-> - pi SDK `0.84.2`；`next` `16.4.3`
-> - pi 升级与 Skills 更新检查均已合并发版
+> - AnnoVibe `0.8.141`
+> - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`
+> - `npm audit` 0 vulnerabilities；pi 升级、Skills 更新检查、API 凭据加固均已发版
 > - `0.8.138` 完成 API 凭据加固（ADR-0004）：`lib/api-auth.ts` 统一分类，
 >   `/api/im/gateway-token` 删除，skills 写边界改为成员白名单。
 >   方案与两轮审核记录见 `docs/plans/2026-10-25-api-auth-hardening.md`。
