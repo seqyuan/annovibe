@@ -44,3 +44,7 @@ next-env.d.ts
 
 # runtime uploads
 .annovibe-uploads/
+
+# per-project runtime config written by the app (may hold pairing codes / bot ids)
+/.annovibe/
+/.annodex/
