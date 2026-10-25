@@ -103,6 +103,21 @@ with sync_playwright() as p:
     page.keyboard.press("Escape")
     page.wait_for_timeout(800)
 
+    # project switcher: open the dropdown, see both fixture projects, pick one
+    switcher = page.locator('button[title="/tmp/ui-test/cwd-a"]')
+    if switcher.count() == 0:
+        switcher = page.locator('button[title="Select project"]')
+    check("project switcher trigger exists", switcher.count() > 0)
+    if switcher.count() > 0:
+        switcher.first.click()
+        page.wait_for_timeout(600)
+        page.screenshot(path=f"{SHOTS}/24b-project-switcher.png")
+        dropdown_text = page.inner_text("body")
+        check("project dropdown lists cwd-a", "cwd-a" in dropdown_text)
+        check("project dropdown lists cwd-b", "cwd-b" in dropdown_text)
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(400)
+
     # selecting the session row (SessionTreeItem -> SessionItem) loads the chat
     row = page.get_by_text("fixture cwd-a", exact=False).first
     if row.count() > 0:
