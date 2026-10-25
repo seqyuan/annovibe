@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { mkdirSync } from "fs";
 import { homedir } from "os";
 import { join } from "path";
+import { apiErrorResponse } from "@/lib/api-error";
 
 // POST /api/default-cwd
 // Creates ~/annovibe/workspace/<YYYYMMDD> if it doesn't exist and returns the path.
@@ -17,6 +18,6 @@ export async function POST() {
     mkdirSync(dir, { recursive: true });
     return NextResponse.json({ cwd: dir });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "POST /api/default-cwd" });
   }
 }

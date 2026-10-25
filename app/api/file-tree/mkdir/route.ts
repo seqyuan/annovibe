@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import fs from "fs";
 import { getAllowedFileRoots, isNewFilePathAllowed } from "@/lib/file-access";
+import { apiErrorResponse } from "@/lib/api-error";
 
 export const dynamic = "force-dynamic";
 
@@ -25,12 +26,11 @@ export async function POST(request: NextRequest) {
     try {
       fs.mkdirSync(dirPath, { recursive: true });
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return NextResponse.json({ error: message }, { status: 403 });
+      return apiErrorResponse(error, { context: "POST /api/file-tree/mkdir", status: 403 });
     }
 
     return NextResponse.json({ success: true, path: dirPath });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "POST /api/file-tree/mkdir" });
   }
 }

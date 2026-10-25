@@ -7,6 +7,7 @@ import { getRpcSession, startRpcSession } from "@/lib/rpc-manager";
 import { readProjectImSession } from "@/lib/im/config";
 import { verifyGatewayToken } from "@/lib/im/gateway-auth";
 import { resolveSessionPath } from "@/lib/session-reader";
+import { errorDetail } from "@/lib/api-error-message";
 
 export const dynamic = "force-dynamic";
 
@@ -46,6 +47,6 @@ export async function POST(request: NextRequest) {
     await session.send({ type: "abort" });
     return NextResponse.json({ ok: true, cancelled: true, reply: "已取消当前任务。", sessionId: session.sessionId });
   } catch (error) {
-    return NextResponse.json({ ok: false, cancelled: false, reply: error instanceof Error ? error.message : String(error) });
+    return NextResponse.json({ ok: false, cancelled: false, reply: errorDetail(error) });
   }
 }

@@ -2,6 +2,7 @@ import { existsSync } from "fs";
 import { NextResponse } from "next/server";
 import { saveBase64Images } from "@/lib/image-uploads";
 import { getAllowedFileRoots, isExistingFilePathAllowed } from "@/lib/file-access";
+import { apiErrorResponse } from "@/lib/api-error";
 
 const MAX_IMAGES = 20;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -58,6 +59,6 @@ export async function POST(req: Request) {
     const uploaded = saveBase64Images(cwd, normalized);
     return NextResponse.json({ success: true, uploaded });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 400 });
+    return apiErrorResponse(error, { context: "POST /api/images/upload", status: 400 });
   }
 }

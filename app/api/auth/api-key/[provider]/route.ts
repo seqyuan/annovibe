@@ -4,6 +4,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { NextResponse } from "next/server";
 import { invalidateModelsCache } from "@/lib/models-cache";
+import { apiErrorResponse } from "@/lib/api-error";
 
 export const dynamic = "force-dynamic";
 
@@ -71,7 +72,7 @@ export async function POST(req: Request, { params }: Params) {
     invalidateModelsCache();
     return NextResponse.json({ success: true });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "POST /api/auth/api-key/[provider]" });
   }
 }
 
@@ -92,6 +93,6 @@ export async function DELETE(_req: Request, { params }: Params) {
     invalidateModelsCache();
     return NextResponse.json({ success: true });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "DELETE /api/auth/api-key/[provider]" });
   }
 }

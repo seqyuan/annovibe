@@ -14,6 +14,7 @@ import {
   type KernelLanguage,
   type ProjectConfig,
 } from "@seqyuan/kernel-lite-core";
+import { apiErrorResponse } from "@/lib/api-error";
 
 export const dynamic = "force-dynamic";
 
@@ -128,7 +129,7 @@ export async function GET(req: Request) {
     const { globalConfig, projectConfig } = await loadState(cwd);
     return NextResponse.json(serialize(globalConfig, projectConfig, cwd));
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "GET /api/plot-kernels" });
   }
 }
 
@@ -270,6 +271,6 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ error: "Unknown action" }, { status: 400 });
   } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "POST /api/plot-kernels", status: 500, expose: true });
   }
 }

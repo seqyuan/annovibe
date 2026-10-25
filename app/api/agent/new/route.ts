@@ -7,6 +7,7 @@ import { allowFileRoot } from "@/lib/file-access";
 import { resolveSessionPath } from "@/lib/session-reader";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { bumpSessionIndex, bumpProjectIndex } from "@/lib/session-index-watch";
+import { apiErrorResponse } from "@/lib/api-error";
 
 // POST /api/agent/new  body: { cwd: string; type: string; message: string; ... }
 // Spawns a brand-new pi session. By default it also sends the first command;
@@ -96,6 +97,6 @@ export async function POST(req: Request) {
     if (isSessionBusyError(error)) {
       return NextResponse.json({ error: error.message, code: error.code }, { status: 409 });
     }
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "POST /api/agent/new" });
   }
 }

@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { dismissCandidate } from "@/lib/memory-runtime";
+import { errorDetail } from "@/lib/api-error-message";
+import { apiErrorResponse } from "@/lib/api-error";
 
 interface DismissBody {
   cwd?: string;
@@ -19,8 +21,11 @@ export async function POST(req: Request) {
     await dismissCandidate(body.cwd, body.memoryId);
     return NextResponse.json({ success: true });
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    const status = message.includes("not found") ? 404 : 500;
-    return NextResponse.json({ error: message }, { status });
+    const notFound = errorDetail(error).includes("not found");
+    return apiErrorResponse(error, {
+      context: "POST /api/memory/dismiss",
+      status: notFound ? 404 : 500,
+      expose: notFound,
+    });
   }
 }

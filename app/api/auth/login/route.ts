@@ -3,6 +3,7 @@ import { verifyPassword, shouldRequireTOTP, getTOTPSecret, getTOTPConfig, create
 import { verifyTOTP, verifyRecoveryCode } from "@/lib/auth-totp";
 import { checkLoginAllowed, getLoginClientInfo, recordLoginFailure, recordLoginSuccess } from "@/lib/auth-rate-limit";
 import { logAuthEvent } from "@/lib/auth-audit";
+import { apiErrorResponse } from "@/lib/api-error";
 
 export async function POST(req: Request) {
   try {
@@ -95,6 +96,6 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ error: "Password required" }, { status: 400 });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "POST /api/auth/login" });
   }
 }

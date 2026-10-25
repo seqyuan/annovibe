@@ -8,6 +8,7 @@ import {
   isExistingFilePathAllowed,
 } from "@/lib/file-access";
 import { filterFileEntries, type FileIndexEntry } from "@/lib/file-fuzzy";
+import { apiErrorResponse } from "@/lib/api-error";
 
 const execFileAsync = promisify(execFile);
 
@@ -163,6 +164,6 @@ export async function GET(request: NextRequest) {
       truncated: hardTruncated || files.length > MAX_CLIENT_FILES,
     }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "GET /api/file-index" });
   }
 }

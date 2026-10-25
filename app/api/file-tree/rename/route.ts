@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import fs from "fs";
 import { getAllowedFileRoots, isExistingFilePathAllowed, isNewFilePathAllowed } from "@/lib/file-access";
+import { apiErrorResponse } from "@/lib/api-error";
 
 export const dynamic = "force-dynamic";
 
@@ -29,12 +30,11 @@ export async function POST(request: NextRequest) {
     try {
       fs.renameSync(oldPath, newPath);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return NextResponse.json({ error: message }, { status: 403 });
+      return apiErrorResponse(error, { context: "POST /api/file-tree/rename", status: 403 });
     }
 
     return NextResponse.json({ success: true, path: newPath });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "POST /api/file-tree/rename" });
   }
 }

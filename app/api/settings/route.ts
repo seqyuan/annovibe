@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { readAnnoVibeSettings, writeAnnoVibeSettings } from "@/lib/annovibe-settings";
+import { apiErrorResponse } from "@/lib/api-error";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +29,6 @@ export async function PUT(req: Request) {
     });
     return NextResponse.json({ success: true, settings: next });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "PUT /api/settings" });
   }
 }

@@ -6,6 +6,7 @@ import { join } from "path";
 import { pathToFileURL } from "url";
 import { getPackageDir } from "@earendil-works/pi-coding-agent";
 import { resolveSessionPath } from "@/lib/session-reader";
+import { apiErrorResponse } from "@/lib/api-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -85,6 +86,6 @@ export async function GET(
       },
     });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "GET /api/sessions/[id]/export" });
   }
 }

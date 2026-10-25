@@ -16,6 +16,7 @@ import { getRpcSession } from "@/lib/rpc-manager";
 import { getSessionMeta, removeSessionMeta } from "@/lib/session-meta-store";
 import { bumpSessionIndex, bumpProjectIndex } from "@/lib/session-index-watch";
 import { invalidateProjection } from "@/lib/session-projection-cache";
+import { apiErrorResponse } from "@/lib/api-error";
 
 export const dynamic = "force-dynamic";
 
@@ -169,7 +170,7 @@ export async function GET(
       });
     }
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "GET /api/sessions/[id]" });
   }
 }
 
@@ -195,7 +196,7 @@ export async function PATCH(
     if (sessionCwd) bumpSessionIndex(sessionCwd);
     return NextResponse.json({ ok: true });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "PATCH /api/sessions/[id]" });
   }
 }
 
@@ -254,6 +255,6 @@ export async function DELETE(
     }
     return NextResponse.json({ ok: true });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "DELETE /api/sessions/[id]" });
   }
 }

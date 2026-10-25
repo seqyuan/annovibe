@@ -4,6 +4,7 @@ import { generateSessionTitle } from "@/lib/session-title";
 import { getRpcSession, startRpcSession } from "@/lib/rpc-manager";
 import { invalidateCachedSessionContext, resolveSessionPath } from "@/lib/session-reader";
 import { bumpSessionIndexBySessionId } from "@/lib/session-index-watch";
+import { errorDetail } from "@/lib/api-error-message";
 
 export async function POST(
   _req: Request,
@@ -37,7 +38,7 @@ export async function POST(
     return NextResponse.json({ title: result.title, usage: result.usage ?? null });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : String(error) },
+      { error: errorDetail(error) },
       { status: 500 },
     );
   }

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { resolveSessionPath, buildShadowedGroups } from "@/lib/session-reader";
 import { tryStringify } from "@/lib/safe-json";
+import { apiErrorResponse } from "@/lib/api-error";
 
 export const dynamic = "force-dynamic";
 
@@ -36,6 +37,6 @@ export async function GET(
       });
     }
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "GET /api/sessions/[id]/shadowed" });
   }
 }

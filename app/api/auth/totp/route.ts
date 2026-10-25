@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getTOTPConfig, isTOTPEnabled, isProxyHeaderTrusted, setTOTPRequireMode, setTOTPTrustedNetworks, startTOTPSetup, activateTOTP, disableTOTP } from "@/lib/auth";
 import { generateTOTPSecret, getTOTPUri, verifyTOTP, generateRecoveryCodes } from "@/lib/auth-totp";
 import { logAuthEvent } from "@/lib/auth-audit";
+import { apiErrorResponse } from "@/lib/api-error";
 
 /** GET /api/auth/totp/status — return current TOTP status (no secret) */
 export async function GET() {
@@ -98,6 +99,6 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ error: "Unknown action" }, { status: 400 });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "POST /api/auth/totp" });
   }
 }

@@ -12,6 +12,7 @@ import {
 import { probeIndex, ensureIndexWatch, type IndexTarget } from "@/lib/session-index-watch";
 import { canonicalizeCwd } from "@/lib/session-paths";
 import type { ProjectInfo } from "@/lib/types";
+import { apiErrorResponse } from "@/lib/api-error";
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
@@ -49,7 +50,8 @@ async function stableProjectSnapshot(force: boolean, attempt = 0): Promise<Stabl
   try {
     projects = await listProjects({ includeSessions: true, force });
   } catch (error) {
-    return { revision: null, projects: [], stale: true, retryAfterMs: retryAfterMs(attempt), error: String(error) };
+    console.error("[api] GET /api/projects: listProjects failed:", error);
+    return { revision: null, projects: [], stale: true, retryAfterMs: retryAfterMs(attempt), error: "Failed to list projects" };
   }
 
   const after = await probeIndex(target, mode, { nonJoinable: true });
@@ -98,7 +100,7 @@ export async function GET(request: NextRequest) {
       { headers: NO_STORE },
     );
   } catch (error) {
-    return NextResponse.json({ error: String(error), stale: true }, { status: 500, headers: NO_STORE });
+    return apiErrorResponse(error, { context: "GET /api/projects", extra: { stale: true }, headers: NO_STORE });
   }
 }
 
@@ -118,7 +120,7 @@ export async function POST(req: Request) {
     const project = upsertProject(cwd, {});
     return NextResponse.json({ ok: true, project }, { headers: NO_STORE });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500, headers: NO_STORE });
+    return apiErrorResponse(error, { context: "POST /api/projects", headers: NO_STORE });
   }
 }
 
@@ -153,7 +155,7 @@ export async function PATCH(req: Request) {
     }
     return NextResponse.json({ ok: true }, { headers: NO_STORE });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500, headers: NO_STORE });
+    return apiErrorResponse(error, { context: "PATCH /api/projects", headers: NO_STORE });
   }
 }
 
@@ -166,6 +168,6 @@ export async function DELETE(req: Request) {
     removeProject(body.cwd);
     return NextResponse.json({ ok: true }, { headers: NO_STORE });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500, headers: NO_STORE });
+    return apiErrorResponse(error, { context: "DELETE /api/projects", headers: NO_STORE });
   }
 }

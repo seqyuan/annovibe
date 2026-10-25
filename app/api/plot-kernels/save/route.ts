@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createKernelLiteCore, type KernelLiteCoreService } from "@seqyuan/kernel-lite-core";
 import { resolveReplayToken } from "@/lib/replay-token-store";
+import { apiErrorResponse } from "@/lib/api-error";
 
 export const dynamic = "force-dynamic";
 
@@ -41,6 +42,6 @@ export async function POST(req: Request) {
       artifacts: result.artifacts,
     });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "POST /api/plot-kernels/save" });
   }
 }

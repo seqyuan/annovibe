@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { enforcePlotKernelIdleTimeout, getPlotKernelStatus } from "@/lib/plot-kernel-status";
+import { apiErrorResponse } from "@/lib/api-error";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +13,6 @@ export async function GET(req: Request) {
     const status = await getPlotKernelStatus({ cwd, sessionId });
     return NextResponse.json(status);
   } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "GET /api/plot-kernels/status", status: 500, expose: true });
   }
 }

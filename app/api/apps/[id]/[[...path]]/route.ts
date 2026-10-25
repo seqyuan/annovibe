@@ -3,6 +3,7 @@ import {
   waitForExternalAppReady,
   type ExternalAppInstance,
 } from "@/lib/external-app-manager";
+import { errorDetail } from "@/lib/api-error-message";
 
 export const dynamic = "force-dynamic";
 
@@ -129,7 +130,7 @@ async function proxy(req: Request, appId: string, segments?: string[]) {
         redirect: "manual",
       });
     } else {
-      return appUnavailable(app, error instanceof Error ? error.message : String(error));
+      return appUnavailable(app, errorDetail(error));
     }
   }
 

@@ -8,6 +8,7 @@ import { readProjectImConfig, isUserAllowed, pairUserIfCodeMatches, pairingInstr
 import { applyProjectImModel, resolveImSessionForProject } from "@/lib/im/session";
 import { runImTurn, type ImTurnEvent } from "@/lib/im/turn";
 import { verifyGatewayToken } from "@/lib/im/gateway-auth";
+import { errorDetail } from "@/lib/api-error-message";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 600; // 10 minutes
@@ -108,7 +109,7 @@ export async function POST(request: NextRequest) {
         sendSSE({
           type: "done",
           ok: false,
-          reply: error instanceof Error ? error.message : String(error),
+          reply: errorDetail(error),
           sessionId,
         });
       } finally {

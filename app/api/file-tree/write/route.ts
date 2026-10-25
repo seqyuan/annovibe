@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import fs from "fs";
 import { getAllowedFileRoots, isNewFilePathAllowed } from "@/lib/file-access";
 import path from "path";
+import { apiErrorResponse } from "@/lib/api-error";
 
 export const dynamic = "force-dynamic";
 
@@ -34,12 +35,11 @@ export async function POST(request: NextRequest) {
     try {
       fs.writeFileSync(filePath, body.content ?? "", "utf-8");
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return NextResponse.json({ error: message }, { status: 403 });
+      return apiErrorResponse(error, { context: "POST /api/file-tree/write", status: 403 });
     }
 
     return NextResponse.json({ success: true, path: filePath });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "POST /api/file-tree/write" });
   }
 }

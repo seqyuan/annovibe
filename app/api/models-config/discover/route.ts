@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { convertToPiModels, enrichModelsWithRemoteMetadata, fetchModelsFromBaseUrl, normalizeBaseUrl } from "@/lib/model-discovery";
+import { errorDetail } from "@/lib/api-error-message";
 
 export const dynamic = "force-dynamic";
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return errorDetail(error);
 }
 
 export async function POST(req: NextRequest) {

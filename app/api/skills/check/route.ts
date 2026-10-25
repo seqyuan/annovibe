@@ -3,6 +3,7 @@ import { checkSkillUpdates } from "@/lib/skill-updates";
 import { loadSkillsWithInstallInfo } from "@/lib/skills-service";
 import type { SkillInstallScope } from "@/lib/skill-lock";
 import { getAllowedFileRoots, isExistingFilePathAllowed } from "@/lib/file-access";
+import { errorDetail } from "@/lib/api-error-message";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -52,7 +53,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ updates }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : String(error) },
+      { error: errorDetail(error) },
       { status: 500 },
     );
   }

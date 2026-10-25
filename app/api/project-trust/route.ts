@@ -3,6 +3,7 @@ import { statSync } from "fs";
 import { isAbsolute } from "path";
 import { getProjectTrustStatus, trustProject } from "@/lib/project-trust";
 import { destroyIdleRpcSessionsForCwd } from "@/lib/rpc-manager";
+import { apiErrorResponse } from "@/lib/api-error";
 
 export const dynamic = "force-dynamic";
 
@@ -41,6 +42,6 @@ export async function POST(request: NextRequest) {
     const { destroyed, busy } = destroyIdleRpcSessionsForCwd(cwd);
     return NextResponse.json({ ...status, destroyed, busy });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "POST /api/project-trust" });
   }
 }

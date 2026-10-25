@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { stopPlotKernel, stopPlotKernelByPid, type PlotKernelLanguage } from "@/lib/plot-kernel-status";
+import { apiErrorResponse } from "@/lib/api-error";
 
 export const dynamic = "force-dynamic";
 
@@ -35,6 +36,6 @@ export async function POST(req: Request) {
     });
     return NextResponse.json({ success: true });
   } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status: 409 });
+    return apiErrorResponse(error, { context: "POST /api/plot-kernels/stop", status: 409, expose: true });
   }
 }

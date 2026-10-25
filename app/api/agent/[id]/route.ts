@@ -3,6 +3,7 @@ import { statSync } from "fs";
 import { resolveSessionPath } from "@/lib/session-reader";
 import { startRpcSession, getRpcSession, isSessionBusyError } from "@/lib/rpc-manager";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { apiErrorResponse } from "@/lib/api-error";
 
 export const dynamic = "force-dynamic";
 
@@ -56,7 +57,7 @@ export async function POST(
     if (isSessionBusyError(error)) {
       return NextResponse.json({ error: error.message, code: error.code }, { status: 409 });
     }
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "POST /api/agent/[id]" });
   }
 }
 
@@ -76,6 +77,6 @@ export async function GET(
     const state = await session.send({ type: "get_state" });
     return NextResponse.json({ running: session.isBusy(), state });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "GET /api/agent/[id]" });
   }
 }

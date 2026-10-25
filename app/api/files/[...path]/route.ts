@@ -6,6 +6,7 @@ import {
   isExistingFilePathAllowed,
 } from "@/lib/file-access";
 import { isWindowsAbsolutePath, normalizeSlashes } from "@/lib/path-security";
+import { apiErrorResponse } from "@/lib/api-error";
 
 export const dynamic = "force-dynamic";
 
@@ -433,7 +434,7 @@ export async function GET(
 
     return NextResponse.json({ entries, path: filePath });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "GET /api/files/[...path]" });
   }
 }
 
@@ -482,7 +483,7 @@ export async function PUT(
     fs.writeFileSync(filePath, body.content, "utf-8");
     return NextResponse.json({ success: true, mtime: fs.statSync(filePath).mtime.toISOString() });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "PUT /api/files/[...path]" });
   }
 }
 
@@ -572,11 +573,14 @@ export async function POST(
           failed.push({ name: originalName, error: "Could not find an available file name" });
         }
       } catch (error) {
+        console.error("[api] upload file failed:", error);
         const message = error instanceof Error ? error.message : String(error);
         if (message.includes("EACCES") || message.includes("EPERM")) {
           failed.push({ name: originalName, error: "No write permission" });
+        } else if (message.includes("ENOSPC")) {
+          failed.push({ name: originalName, error: "No space left on device" });
         } else {
-          failed.push({ name: originalName, error: message });
+          failed.push({ name: originalName, error: "Could not save file" });
         }
       }
     }
@@ -587,6 +591,6 @@ export async function POST(
       failed,
     }, { status: uploaded.length > 0 ? 200 : 400 });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "POST /api/files/[...path]" });
   }
 }

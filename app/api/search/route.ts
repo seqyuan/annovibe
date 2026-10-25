@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getSessionEntries, listAllSessions } from "@/lib/session-reader";
 import type { SessionEntry, SessionInfo } from "@/lib/types";
 import type { TextContent } from "@/lib/types";
+import { apiErrorResponse } from "@/lib/api-error";
 
 interface SearchMatch {
   entryId: string;
@@ -117,6 +118,6 @@ export async function GET(req: Request) {
 
     return NextResponse.json({ results, totalMatches, truncated });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "GET /api/search" });
   }
 }

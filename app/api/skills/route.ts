@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "fs";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
 import { loadSkillsWithInstallInfo } from "@/lib/skills-service";
 import { isLoadedSkillPath } from "@/lib/skills-path-guard";
+import { apiErrorResponse } from "@/lib/api-error";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +19,7 @@ export async function GET(req: Request) {
     const { skills, diagnostics } = await loadSkillsWithInstallInfo(cwd);
     return NextResponse.json({ skills, diagnostics });
   } catch (e) {
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return apiErrorResponse(e, { context: "GET /api/skills" });
   }
 }
 
@@ -68,6 +69,6 @@ export async function PATCH(req: Request) {
     writeFileSync(filePath, updated, "utf8");
     return NextResponse.json({ success: true });
   } catch (e) {
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return apiErrorResponse(e, { context: "PATCH /api/skills" });
   }
 }

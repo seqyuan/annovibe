@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { statSync } from "fs";
 import { getCachedSessionContext, getSessionEntries, resolveSessionPath } from "@/lib/session-reader";
 import type { AgentMessage, SessionEntry } from "@/lib/types";
+import { apiErrorResponse } from "@/lib/api-error";
 
 export const dynamic = "force-dynamic";
 
@@ -91,7 +92,7 @@ export async function GET(
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "GET /api/sessions/[id]/media" });
   }
 }
 

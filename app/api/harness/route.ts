@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync } from "fs";
 import { dirname, join } from "path";
 import { homedir } from "os";
 import { getCanonicalGlobalHarnessPath, getGlobalHarnessPath } from "@/lib/context-files";
+import { apiErrorResponse } from "@/lib/api-error";
 
 function getHarnessPath(): string {
   const agentDir = process.env.PI_CODING_AGENT_DIR
@@ -25,7 +26,7 @@ export async function GET() {
     const content = readFileSync(path, "utf-8");
     return NextResponse.json({ content, exists: true, size: Buffer.byteLength(content, "utf-8") });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "GET /api/harness" });
   }
 }
 
@@ -41,6 +42,6 @@ export async function PUT(req: Request) {
     writeFileSync(path, body.content, "utf-8");
     return NextResponse.json({ success: true });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "PUT /api/harness" });
   }
 }

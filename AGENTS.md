@@ -259,6 +259,14 @@ assembled message. `lib/stream-session-manager.ts` separately accumulates text/t
 - `lib/session-reader.ts` derives `messages` and `entryIds` from the same SDK `buildContextEntries()` list, so
   `custom_message`, `branch_summary`, and compaction entries can never shift the mapping.
 
+### API error responses
+Never return `String(error)`. Route handlers use `apiErrorResponse(error, { context })`
+(`lib/api-error.ts`): the real message goes to the server log, the client gets a
+status-specific generic message plus an optional `code`. Pass `expose: true` only for
+domain errors the user must see (kernel/npm/provider failures, IM reply text); set
+`ANNOVIBE_VERBOSE_ERRORS=1` to add a `detail` field while debugging.
+`lib/api-error-message.ts` holds the (unit-tested) message policy and has no imports.
+
 ### Member-based write boundaries
 Not every write target can be expressed as a root (`PATCH /api/skills` must reach
 `~/.pi/agent/skills`, package skills, `.agents/skills`, and settings paths). For those,

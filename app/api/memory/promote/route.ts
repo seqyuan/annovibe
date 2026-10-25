@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { promoteMemoryRecord } from "@/lib/memory-runtime";
+import { errorDetail } from "@/lib/api-error-message";
+import { apiErrorResponse } from "@/lib/api-error";
 
 interface PromoteBody {
   cwd?: string;
@@ -23,8 +25,11 @@ export async function POST(req: Request) {
     const result = await promoteMemoryRecord(body.cwd, body.memoryId, body.target);
     return NextResponse.json({ success: true, result });
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    const status = message.includes("not found") ? 404 : 500;
-    return NextResponse.json({ error: message }, { status });
+    const notFound = errorDetail(error).includes("not found");
+    return apiErrorResponse(error, {
+      context: "POST /api/memory/promote",
+      status: notFound ? 404 : 500,
+      expose: notFound,
+    });
   }
 }

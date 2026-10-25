@@ -4,6 +4,7 @@ import { getRunningRpcSessionIds } from "@/lib/rpc-manager";
 import { getCachedSessionList, setCachedSessionListIfCurrent } from "@/lib/session-list-cache";
 import { probeIndex, ensureIndexWatch, type IndexTarget } from "@/lib/session-index-watch";
 import type { SessionInfo } from "@/lib/types";
+import { apiErrorResponse } from "@/lib/api-error";
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
@@ -37,7 +38,8 @@ async function stableSessionSnapshot(cwd: string, force: boolean, attempt = 0): 
     try {
       sessions = await listSessionsForCwd(cwd, { force });
     } catch (error) {
-      return { revision: null, sessions: [], stale: true, retryAfterMs: retryAfterMs(attempt), error: String(error) };
+      console.error("[api] GET /api/sessions: listSessionsForCwd failed:", error);
+      return { revision: null, sessions: [], stale: true, retryAfterMs: retryAfterMs(attempt), error: "Failed to list sessions" };
     }
   }
 
@@ -115,6 +117,6 @@ export async function GET(request: NextRequest) {
       { headers: NO_STORE },
     );
   } catch (error) {
-    return NextResponse.json({ error: String(error), stale: true }, { status: 500, headers: NO_STORE });
+    return apiErrorResponse(error, { context: "GET /api/sessions", extra: { stale: true }, headers: NO_STORE });
   }
 }

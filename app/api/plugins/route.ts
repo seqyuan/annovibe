@@ -5,6 +5,7 @@ import {
   getAgentDir,
 } from "@earendil-works/pi-coding-agent";
 import { destroyIdleRpcSessionsForCwd } from "@/lib/rpc-manager";
+import { apiErrorResponse } from "@/lib/api-error";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
@@ -60,7 +61,7 @@ export async function GET(request: NextRequest) {
       })),
     }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "GET /api/plugins" });
   }
 }
 
@@ -100,6 +101,6 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ success: true, action, source, local });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "POST /api/plugins" });
   }
 }

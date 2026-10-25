@@ -8,6 +8,7 @@ import {
   stopExternalApp,
   type ExternalAppType,
 } from "@/lib/external-app-manager";
+import { apiErrorResponse } from "@/lib/api-error";
 
 export const dynamic = "force-dynamic";
 
@@ -61,6 +62,6 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ error: "Unknown action" }, { status: 400 });
   } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "GET /api/apps", expose: true });
   }
 }
