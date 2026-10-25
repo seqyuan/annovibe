@@ -1,4 +1,11 @@
 # Changelog
+## v0.8.141 — 2026-10-25
+
+- 继续拆分巨型模块：`bashLive` / `bashRunning` / 60ms flush 从 `hooks/useAgentSession.ts` 抽到 `hooks/useBashLive.ts`（`handleEvent` + `begin`/`finish`/`isRunning`）；主 hook 累计 2116 → 1993 行（连同 `useExtensionUi`）
+- 顺带修掉 `bash_done` 后 live buffer 与 reload 之间的定时器悬挂：flush 定时器现在随 hook 卸载清理
+- `docs/component-split-plan.md` 更新已完成项与后续 4 步（ChatInput 模型菜单 → SessionSidebar → ModelsConfig → useAgentStream），并注明后续步骤需要浏览器验证
+- `tsc`、lint（0 warning）、`npm test`（150）通过；`POST {type:"bash"}` 实测 start → 4 chunk → done，`bashExecution` 正确落盘
+
 ## v0.8.140 — 2026-10-25
 
 - **pi SDK 0.84.2 → 1.4.0**（真实模型回归通过）：`npm audit` 从 3 high 降到 **0 vulnerabilities**。`PromptDisposition` / `steer|followUp` 返回值、`agent.state.systemPrompt` 变只读、`Theme()` 的 token fallback 校验均已适配；system prompt 改由 `before_agent_start` 注入（`lib/system-prompt-extension.ts`）
