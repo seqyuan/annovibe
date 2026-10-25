@@ -34,9 +34,20 @@
 验收：`POST {type:"bash"}` 实测 `bash_execution_start` → 4 个 update chunk →
 `bash_done`，session 文件写入 `bashExecution` 条目，无服务端错误。
 
+### 第 1–3 步（2026-10-25 晚）
+
+| 步骤 | 结果 |
+|---|---|
+| ChatInput 模型/推理菜单 | `components/ComposerModelMenu.tsx`（350 行），ChatInput 2421 → 2190；开关/pane/锚点状态与 outside-click/Esc 仍留在父层 |
+| SessionSidebar 树 | `components/SessionTreeItem.tsx`（242 行）+ `lib/session-sidebar-model.ts`（118 行，9 单测），SessionSidebar 1897 → 1576；顺带修掉「父子互相指向」时整棵树消失 |
+| ModelsConfig 纯逻辑 | `lib/models-config-model.ts`（8 单测），ModelsConfig 1936 → 1883；GPT-5/DeepSeek 默认值现在有测试保护 |
+
+三步都在**真实浏览器（Playwright + 生产构建）**里验证：`scripts/ui-smoke.py`，23 项检查，
+其中两项是回归守卫（无限请求循环、shell 模式）。
+
 ## 后续（建议顺序）
 
-### 2. `components/ChatInput` 的模型座位菜单（中风险，~500 行）
+### 2. ~~`components/ChatInput` 的模型座位菜单~~（已完成，见上）
 
 拆分目标：`components/ComposerModelMenu.tsx`（root/model/effort 三级面板）
 与 `components/ComposerThinkingMenu.tsx`。
@@ -45,13 +56,13 @@
 `modelMenuPane` 共同驱动，需先把「打开/关闭 + 当前 pane + 高亮 index」收敛成
 一个 `useMenuNavigation()`，再把 JSX 移出。**不要**只搬 JSX，否则键盘逻辑会分裂到两处。
 
-### 3. `components/SessionSidebar`（中风险，~700 行）
+### 3. ~~`components/SessionSidebar`~~（树部分已完成；项目切换器与页脚仍可再拆）
 
 拆分目标：`SessionTreeList`（树渲染 + 展开态）、`ProjectSwitcher`（项目下拉）、
 `SidebarFooter`（Models/Settings 入口）。侧栏的 16 个 `useState` 里有一半只服务
 树，可以在移动 JSX 时一起下移。
 
-### 4. `components/ModelsConfig`（中风险，~800 行）
+### 4. ~~`components/ModelsConfig` 纯逻辑~~（已完成；左栏树仍可再拆成组件）
 
 拆分目标：`ModelsConfigForm`（provider/model 编辑）、`ModelsConfigTree`（左栏导航）、
 `ModelsConfigTest`（连通性测试）。该文件已经接近纯表单，收益主要是可读性。

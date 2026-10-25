@@ -273,6 +273,20 @@ API unchanged — see `docs/component-split-plan.md` for what moved and what is 
 `hooks/useExtensionUi.ts` is the reference example (one `handleEvent()` entry point,
 stable callbacks destructured so React dependency arrays stay honest).
 
+### Hook callbacks must be identity-stable
+Any callback a hook returns that is listed in an effect dependency array must keep its identity.
+`useAgentSession` lists `beginBash` (from `useBashLive`) in the session effect, so an inline
+`onRunningChange` passed into the hook recreated it every render and the effect re-ran forever —
+selecting a session from the sidebar fired 3600+ `get_tools`/`get_commands` requests in seconds
+(0.8.141 regression, fixed in 0.8.142). Keep caller callbacks in a `useRef` inside the hook
+(`hooks/useBashLive.ts` is the reference) and destructure the returned functions at the call site.
+
+### Browser smoke test
+`scripts/ui-smoke.py` (Playwright + a production build) covers the composer menu, the session
+tree, the models config, shell mode, and two regression guards (request loop, `!cmd`). Run it
+before/after touching `ChatInput`, `SessionSidebar`, `ModelsConfig` or the streaming hooks;
+dev-server hydration is unreliable in headless Chromium, so always test the production build.
+
 ### API error responses
 Never return `String(error)`. Route handlers use `apiErrorResponse(error, { context })`
 (`lib/api-error.ts`): the real message goes to the server log, the client gets a

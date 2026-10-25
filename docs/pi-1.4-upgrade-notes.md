@@ -38,7 +38,19 @@
 | `compact`（短会话） | ✅ `409 {"error":"Conversation is too short to compact","code":"COMPACTION_ERROR"}` |
 | `fork` | ✅ 返回新 sessionId |
 
-未覆盖：长会话成功压缩、plot/memory 扩展工具的真实调用、子代理。
+### 长会话压缩（成功路径，2026-10-25）
+
+用真实长会话（复制一份 379 KB / 82 条消息的会话到临时 agent dir）执行 `compact`：
+
+- 结果 `{"tokensBefore":99178,"tokensAfter":19169,"reducedBy":80009}`，耗时 28s
+- 事件 `compaction_start` → `compaction_end`；会话文件追加 `compaction` 条目
+  （summary 4462 字符，`firstKeptEntryId` / `tokensBefore` 已写入）
+- 重新读取会话：`messages` 41 条、`entryIds` 41 条（对齐），首条为压缩摘要，
+  `context.compactions = [{entryId, shadowedCount:42}]`
+- `GET /api/sessions/<id>/shadowed` 返回 1 组、42 条被折叠消息
+- `get_state.isCompacting` 回到 false
+
+未覆盖：plot/memory 扩展工具的真实模型调用、子代理。
 
 ### 回归中发现并修复的两个既有 bug
 
