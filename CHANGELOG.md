@@ -1,4 +1,13 @@
 # Changelog
+## v0.8.142 — 2026-10-25
+
+- **修复 0.8.141 引入的严重回归**：从侧栏选择会话会无限重跑会话 effect——4 秒内 3600+ 次 `get_tools`/`get_commands`，界面永久停在「Loading session...」。原因：`useBashLive` 抽离时把内联的 `onRunningChange` 传进了 hook 的 `useCallback`，`beginBash` 每次渲染都变身份，而它被列在会话 effect 的依赖里。现在回调存 ref，返回的函数身份稳定（浏览器实测：整轮 39 次 API 调用）
+- `xlsx@0.18.5` → `@e965/xlsx@0.20.3`（SheetJS 0.20.3 重发布，修掉 CVE-2023-30533 / CVE-2024-22363；API 不变，仍支持 xls）
+- 巨型模块拆分继续：ChatInput → `components/ComposerModelMenu.tsx`（2421 → 2190）；SessionSidebar → `components/SessionTreeItem.tsx` + `lib/session-sidebar-model.ts`（1897 → 1576，9 单测）；ModelsConfig 纯逻辑 → `lib/models-config-model.ts`（8 单测）
+- 顺带修复：父子会话互相指向（`x → y → x`）时整棵树从侧栏消失；shell 模式的 flush 定时器随 hook 卸载清理
+- 新增 `scripts/ui-smoke.py`（Playwright + 生产构建，23 项检查，含无限请求循环与 shell 模式两个回归守卫），并在 AGENTS.md 记录「hook 回调必须身份稳定」这条陷阱
+- 验证：`tsc`、lint（0 warning）、`npm test` 167 通过、UI smoke 23/23、`npm audit` 0
+
 ## v0.8.141 — 2026-10-25
 
 - 继续拆分巨型模块：`bashLive` / `bashRunning` / 60ms flush 从 `hooks/useAgentSession.ts` 抽到 `hooks/useBashLive.ts`（`handleEvent` + `begin`/`finish`/`isRunning`）；主 hook 累计 2116 → 1993 行（连同 `useExtensionUi`）
