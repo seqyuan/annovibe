@@ -39,6 +39,16 @@ export function useBashLive({ onRunningChange, onDone, flushMs = DEFAULT_FLUSH_M
   const bufferRef = useRef("");
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  /**
+   * Callers usually pass inline callbacks. Keeping them in a ref means the
+   * returned functions stay identity-stable: if `begin`/`finish` changed on
+   * every render, any effect that lists them as a dependency would re-run
+   * forever (that produced an infinite get_tools/get_commands loop when a
+   * session was selected from the sidebar).
+   */
+  const callbacksRef = useRef({ onRunningChange, onDone });
+  callbacksRef.current = { onRunningChange, onDone };
+
   const clearTimer = useCallback(() => {
     if (timerRef.current) {
       clearTimeout(timerRef.current);
@@ -55,8 +65,8 @@ export function useBashLive({ onRunningChange, onDone, flushMs = DEFAULT_FLUSH_M
     runningRef.current = true;
     setRunning(true);
     setLive({ command, output: "" });
-    onRunningChange?.(true, command);
-  }, [clearTimer, onRunningChange]);
+    callbacksRef.current.onRunningChange?.(true, command);
+  }, [clearTimer]);
 
   /** Stop the run and drop the live panel. */
   const finish = useCallback(() => {
@@ -65,8 +75,8 @@ export function useBashLive({ onRunningChange, onDone, flushMs = DEFAULT_FLUSH_M
     runningRef.current = false;
     setRunning(false);
     setLive(null);
-    onRunningChange?.(false);
-  }, [clearTimer, onRunningChange]);
+    callbacksRef.current.onRunningChange?.(false);
+  }, [clearTimer]);
 
   const isRunning = useCallback(() => runningRef.current, []);
 
@@ -79,7 +89,7 @@ export function useBashLive({ onRunningChange, onDone, flushMs = DEFAULT_FLUSH_M
       runningRef.current = true;
       setRunning(true);
       setLive({ command, output: "" });
-      onRunningChange?.(true, command);
+      callbacksRef.current.onRunningChange?.(true, command);
       return true;
     }
 
@@ -105,13 +115,13 @@ export function useBashLive({ onRunningChange, onDone, flushMs = DEFAULT_FLUSH_M
       runningRef.current = false;
       setRunning(false);
       setLive(null);
-      onRunningChange?.(false);
-      onDone?.();
+      callbacksRef.current.onRunningChange?.(false);
+      callbacksRef.current.onDone?.();
       return true;
     }
 
     return false;
-  }, [clearTimer, flushMs, onDone, onRunningChange]);
+  }, [clearTimer, flushMs]);
 
   return { live, running, isRunning, begin, finish, handleEvent };
 }
