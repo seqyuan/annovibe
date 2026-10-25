@@ -46,6 +46,10 @@ export interface AgentSessionLike {
   readonly autoCompactionEnabled: boolean;
   readonly autoRetryEnabled: boolean;
   readonly model: ModelLike | undefined;
+  /** pi's rendered system prompt (getter; pi >= 1.4). */
+  readonly systemPrompt?: string;
+  /** Current thinking level (getter; pi >= 1.4). */
+  readonly thinkingLevel?: string;
   readonly sessionManager: SessionManager;
   readonly settingsManager: SettingsManager;
   readonly agent: { state?: { systemPrompt?: string; thinkingLevel?: string } };
@@ -53,7 +57,11 @@ export interface AgentSessionLike {
   subscribe(listener: (event: AgentSessionEvent) => void): () => void;
   prompt(text: string, options?: {
     images?: Array<{ type: "image"; data: string; mimeType: string }>;
-    preflightResult?: (success: boolean) => void;
+    /**
+     * Called only when the prompt was accepted; the disposition says how it was
+     * dispatched (pi >= 1.4). Rejections throw from prompt() instead.
+     */
+    preflightResult?: (disposition: "started" | "queued" | "handled") => void;
   }): Promise<void>;
   abort(): Promise<void>;
   setModel(model: ModelLike): Promise<void>;
@@ -66,8 +74,16 @@ export interface AgentSessionLike {
     message: { customType: string; content: string; display: boolean; details?: unknown },
     options?: { triggerTurn?: boolean; deliverAs?: "steer" | "followUp" | "nextTurn" },
   ): Promise<void>;
-  steer(text: string, images?: Array<{ type: "image"; data: string; mimeType: string }>): Promise<void>;
-  followUp(text: string, images?: Array<{ type: "image"; data: string; mimeType: string }>): Promise<void>;
+  steer(
+    text: string,
+    images?: Array<{ type: "image"; data: string; mimeType: string }>,
+    options?: { source?: "interactive" | "rpc" | "extension" },
+  ): Promise<"handled" | "queued">;
+  followUp(
+    text: string,
+    images?: Array<{ type: "image"; data: string; mimeType: string }>,
+    options?: { source?: "interactive" | "rpc" | "extension" },
+  ): Promise<"handled" | "queued">;
   getSteeringMessages?(): readonly string[];
   getFollowUpMessages?(): readonly string[];
   clearQueue?(): unknown;

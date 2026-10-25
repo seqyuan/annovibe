@@ -34,9 +34,9 @@
     "test": "node --experimental-strip-types --test \"lib/**/*.test.mjs\""
   },
   "dependencies": {
-    "@earendil-works/pi-agent-core": "0.84.2",
-    "@earendil-works/pi-ai": "0.84.2",
-    "@earendil-works/pi-coding-agent": "0.84.2",
+    "@earendil-works/pi-agent-core": "1.4.0",
+    "@earendil-works/pi-ai": "1.4.0",
+    "@earendil-works/pi-coding-agent": "1.4.0",
     "@seqyuan/kernel-lite-core": "^0.2.1",
     "@seqyuan/pi-kernel-plot": "^0.2.1",
     "bcryptjs": "^3.0.3",

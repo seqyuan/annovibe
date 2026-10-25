@@ -36,6 +36,12 @@ import { parseWorkbenchKernelState, buildKernelStateSummary } from "./workbench-
 import { planEventReplay } from "./sse-replay";
 import { installStreamReadErrorRetryCompat } from "./agent-retry-compat";
 import { projectClientEvent } from "./agent-event-wire";
+import {
+  attachSystemPromptBox,
+  createSystemPromptBox,
+  getSystemPromptBox,
+  registerAnnovibeSystemPromptExtension,
+} from "./system-prompt-extension";
 
 const localRequire = createRequire(import.meta.url);
 
@@ -151,13 +157,17 @@ export interface RuntimeStatus {
 // ============================================================================
 
 // Extensions require a complete Theme; the web UI applies its own styling.
+//
+// Theme() resolves token fallbacks at construction time and throws when a
+// fallback target is missing (`Theme token scrollbarTrack has unresolved
+// fallback muted` — hit on the pi 1.4 upgrade). The targets currently in
+// `theme-tokens.js` are muted, text, selectedBg and thinkingXhigh; re-check
+// that file when bumping the SDK.
 class PlainTextTheme extends Theme {
   constructor() {
     super(
-      // `text` is required by Theme's searchMatchText fallback; leaving it out
-      // makes fgAnsi() receive undefined and throws during module evaluation.
-      { text: "", thinkingXhigh: "" } as ConstructorParameters<typeof Theme>[0],
-      { selectedBg: "" } as ConstructorParameters<typeof Theme>[1],
+      { text: "", muted: "", accent: "", thinkingXhigh: "" } as ConstructorParameters<typeof Theme>[0],
+      { selectedBg: "", userMessageBg: "", searchMatchBg: "" } as ConstructorParameters<typeof Theme>[1],
       "truecolor",
     );
   }
@@ -175,7 +185,43 @@ class PlainTextTheme extends Theme {
   override getBashModeBorderColor(): (text: string) => string { return (text) => text; }
 }
 
-const PLAIN_TEXT_THEME = new PlainTextTheme();
+/**
+ * Lazily constructed so a future SDK theme token cannot crash module
+ * evaluation for every route. Styling is discarded by the web bridge, so a
+ * stub theme is an acceptable degradation.
+ */
+let plainTextTheme: Theme | null = null;
+
+function createStubTheme(): Theme {
+  const identity = (text: string) => text;
+  const stub = {
+    fg: identity,
+    bg: identity,
+    bold: identity,
+    italic: identity,
+    underline: identity,
+    inverse: identity,
+    strikethrough: identity,
+    getFgAnsi: () => "",
+    getBgAnsi: () => "",
+    getThinkingBorderColor: () => identity,
+    getBashModeBorderColor: () => identity,
+    colors: {},
+    name: "plain-text",
+  };
+  return stub as unknown as Theme;
+}
+
+function getPlainTextTheme(): Theme {
+  if (plainTextTheme) return plainTextTheme;
+  try {
+    plainTextTheme = new PlainTextTheme();
+  } catch (error) {
+    console.error("[annovibe] theme init failed; extensions run unstyled:", error);
+    plainTextTheme = createStubTheme();
+  }
+  return plainTextTheme;
+}
 
 interface PendingExtensionUi {
   respond: (response: Record<string, unknown>) => void;
@@ -545,7 +591,7 @@ export class AgentSessionWrapper {
       addAutocompleteProvider: () => {},
       setEditorComponent: () => {},
       getEditorComponent: () => undefined,
-      get theme() { return PLAIN_TEXT_THEME; },
+      get theme() { return getPlainTextTheme(); },
       getAllThemes: () => [],
       getTheme: () => undefined,
       setTheme: () => ({ success: false, error: "Theme switching is not supported in AnnoVibe extension UI yet" }),
@@ -668,9 +714,9 @@ export class AgentSessionWrapper {
 
           const prompt = this.inner.prompt(command.message as string, {
             ...(safeImages?.length ? { images: safeImages } : {}),
-            preflightResult: (success) => {
-              if (success) acceptPreflight();
-            },
+            // pi >= 1.4 calls this only after the prompt is accepted, with a
+            // disposition ("started" | "queued" | "handled"). Rejections throw.
+            preflightResult: () => acceptPreflight(),
           });
 
           void prompt
@@ -766,7 +812,7 @@ export class AgentSessionWrapper {
       case "get_state": {
         const model = this.inner.model;
         const contextUsage = this.inner.getContextUsage();
-        const systemPrompt = this.inner.agent.state?.systemPrompt ?? "";
+        const systemPrompt = getSessionSystemPrompt(this.inner);
         const settings = readAnnoVibeSettings();
         const sessionMeta = getSessionMeta(this.inner.sessionId);
         const runtimeStatus = this.getRuntimeStatus();
@@ -795,7 +841,7 @@ export class AgentSessionWrapper {
             ? { percent: contextUsage.percent, contextWindow: contextUsage.contextWindow, tokens: contextUsage.tokens }
             : null,
           systemPrompt: settings.generativeUI ? systemPrompt : stripWidgetPromptBlocks(systemPrompt),
-          thinkingLevel: this.inner.agent.state?.thinkingLevel ?? "off",
+          thinkingLevel: this.inner.thinkingLevel ?? "off",
           extensionStatuses: [...this.extensionStatuses.entries()].map(([key, text]) => ({ key, text })),
           extensionWidgets: [...this.extensionWidgets.entries()].map(([key, widget]) => ({
             key,
@@ -812,7 +858,7 @@ export class AgentSessionWrapper {
         return {
           id: model.id,
           provider: model.provider,
-          thinkingLevel: this.inner.agent.state?.thinkingLevel ?? "off",
+          thinkingLevel: this.inner.thinkingLevel ?? "off",
         };
       }
 
@@ -1088,12 +1134,9 @@ export class AgentSessionWrapper {
   }
 
   private applyThinkingLevel(level: string): void {
+    // Agent state is getter-only in pi 1.4, so the level goes through the
+    // session setter; the DeepSeek xhigh compat mapping lives inside pi.
     this.inner.setThinkingLevel(level);
-    // DeepSeek exposes xhigh through its reasoning-effort compatibility map even
-    // when the generic capability check would otherwise clamp it to high.
-    if (level === "xhigh" && (this.inner.model as { compat?: { thinkingFormat?: string } } | null)?.compat?.thinkingFormat === "deepseek" && this.inner.agent?.state) {
-      this.inner.agent.state.thinkingLevel = "xhigh";
-    }
   }
 
   private preparePromptContext(message: string): void {
@@ -1242,7 +1285,9 @@ export class AgentSessionWrapper {
     const settings = readAnnoVibeSettings();
     const activeToolNames = this.inner.getActiveToolNames();
     const plotMode = hasPlotModeTool(activeToolNames);
-    const currentPrompt = getSessionSystemPrompt(this.inner);
+    // Strip from pi's own prompt, not from our previous override, so repeated
+    // runs are idempotent.
+    const currentPrompt = getSessionBaseSystemPrompt(this.inner);
 
     // Build the desired prompt and compare — skip rewrite if identical
     let cacheMtime = 0;
@@ -1271,7 +1316,7 @@ export class AgentSessionWrapper {
     const kernelCacheKey = kernelState ? `|mtime=${cacheMtime}` : "";
     const msgKey = message ?? "";
     const promptKey = `${plotMode}|${settings.generativeUI}|${msgKey.length > 0 ? "msg" : "no-msg"}${kernelCacheKey}`;
-    if (this._lastAppliedPromptKey === promptKey && currentPrompt.length > 0) return;
+    if (this._lastAppliedPromptKey === promptKey && getSessionSystemPrompt(this.inner).length > 0) return;
 
     if (!settings.generativeUI) {
       const basePrompt = stripPlotModePrompt(stripWidgetPromptBlocks(currentPrompt));
@@ -1321,21 +1366,26 @@ export class AgentSessionWrapper {
  * clients to assemble `assistantMessageEvent` deltas. When the SDK is upgraded,
  * replace this projection with a delta reducer (see roadmap v2 §1.2 / Phase 4).
  */
+function getSessionBaseSystemPrompt(session: AgentSessionLike): string {
+  const box = getSystemPromptBox(session);
+  if (box) return box.base;
+  return (session as { systemPrompt?: string }).systemPrompt ?? "";
+}
+
 function getSessionSystemPrompt(session: AgentSessionLike): string {
-  const internal = session as AgentSessionLike & { _baseSystemPrompt?: unknown };
-  return typeof internal._baseSystemPrompt === "string"
-    ? internal._baseSystemPrompt
-    : session.agent.state?.systemPrompt ?? "";
+  const box = getSystemPromptBox(session);
+  if (box) return box.override ?? box.base;
+  return (session as { systemPrompt?: string }).systemPrompt ?? "";
 }
 
 function setSessionSystemPrompt(session: AgentSessionLike, systemPrompt: string): void {
-  const internal = session as AgentSessionLike & { _baseSystemPrompt?: string };
-  if (typeof internal._baseSystemPrompt === "string") {
-    internal._baseSystemPrompt = systemPrompt;
+  const box = getSystemPromptBox(session);
+  if (box) {
+    box.override = systemPrompt;
+    return;
   }
-  if (session.agent.state) {
-    session.agent.state.systemPrompt = systemPrompt;
-  }
+  // No box (session created outside startRpcSession): fall back to pi's prompt.
+  console.warn("[annovibe] system prompt override without a prompt box; ignoring");
 }
 
 function getSessionCwd(session: AgentSessionLike): string | null {
@@ -1629,6 +1679,8 @@ export async function startRpcSession(
     const sessionManager = openOrCreateSessionManager(sessionFile, cwd, sessionId);
 
     const settingsManager = SettingsManager.create(cwd, agentDir);
+    // Hand-off to the before_agent_start extension; see lib/system-prompt-extension.ts.
+    const promptBox = createSystemPromptBox();
     const plotPackageRoot = resolvePackageRoot("@seqyuan/pi-kernel-plot");
     // Project-local extensions/settings/skills stay dormant until the user
     // trusts the project. Inline AnnoVibe factories are always loaded.
@@ -1640,7 +1692,12 @@ export async function startRpcSession(
       ...(trustReloadOptions ? { resourceLoaderReloadOptions: trustReloadOptions } : {}),
       resourceLoaderOptions: {
         additionalSkillPaths: plotPackageRoot ? [join(plotPackageRoot, "skills")] : [],
-        extensionFactories: [registerAnnoVibePlotKernelExtension, registerAnnoVibeMemoryExtension, registerAnnoVibeGoalModeExtension],
+        extensionFactories: [
+          registerAnnoVibePlotKernelExtension,
+          registerAnnoVibeMemoryExtension,
+          registerAnnoVibeGoalModeExtension,
+          registerAnnovibeSystemPromptExtension(promptBox),
+        ],
       },
     });
     const metaToolNames = !toolNames && sessionId ? getSessionMeta(sessionId)?.lastToolNames : undefined;
@@ -1662,6 +1719,9 @@ export async function startRpcSession(
       ...(scopedModels ? { scopedModels } : {}),
     });
 
+    attachSystemPromptBox(inner, promptBox);
+    promptBox.base = (inner as { systemPrompt?: string }).systemPrompt ?? "";
+
     const wrapper = new AgentSessionWrapper(inner, services.modelRuntime, {
       systemPromptDisabled: startupToolNames?.length === 0,
     });
@@ -1675,7 +1735,7 @@ export async function startRpcSession(
     }
 
     const settings = readAnnoVibeSettings();
-    const piSystemPrompt = inner.agent.state?.systemPrompt ?? "";
+    const piSystemPrompt = (inner as { systemPrompt?: string }).systemPrompt ?? "";
     setSessionSystemPrompt(inner, buildFinalBaseSystemPrompt({ cwd, agentDir, piSystemPrompt }));
 
     setSessionSystemPrompt(inner, buildRuntimeSystemPrompt({
