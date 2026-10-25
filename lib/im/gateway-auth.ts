@@ -1,40 +1,32 @@
 /**
  * Gateway token verification for IM API routes.
+ *
+ * The gateway runs as a child of the `annovibe` supervisor on the same machine
+ * and shares `~/.pi/agent/im/gateway.json`. Trust comes from that shared secret
+ * only — never from the request's Host header or `X-Forwarded-For`, both of
+ * which a remote client can set freely.
  */
-import { NextRequest } from "next/server";
+import type { NextRequest } from "next/server";
 import { readGatewayState } from "./config";
+import { constantTimeEqual } from "../auth-token";
 
-export function isLocalHostRequest(request: Request): boolean {
-  try {
-    const hostname = new URL(request.url).hostname.toLowerCase();
-    if (hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1") return true;
-  } catch {
-    // ignore malformed URLs
-  }
-
-  const host = (request.headers.get("host") ?? "").split(":")[0]?.toLowerCase() ?? "";
-  if (host === "localhost" || host === "127.0.0.1" || host === "::1") return true;
-
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (!forwarded) return false;
-  const first = forwarded.split(",")[0]?.trim();
-  return first === "127.0.0.1" || first === "::1";
+function expectedGatewayToken(): string {
+  const fromEnv = process.env.ANNOVIBE_GATEWAY_TOKEN?.trim();
+  if (fromEnv) return fromEnv;
+  const state = readGatewayState();
+  return state?.token?.trim() ?? "";
 }
 
-/** Verify gateway token or allow localhost without token. */
+/** Verify the gateway bearer token. No configured token means "deny". */
 export function verifyGatewayToken(request: NextRequest): boolean {
-  const state = readGatewayState();
-  const expectedToken = state?.token?.trim();
-  if (!expectedToken) {
-    // No token configured yet — allow localhost so the gateway can sync one
-    return isLocalHostRequest(request);
-  }
+  const expected = expectedGatewayToken();
+  if (!expected) return false;
 
   const authHeader = request.headers.get("authorization");
   if (!authHeader) return false;
 
   const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
-  if (!bearerMatch) return false;
+  if (!bearerMatch?.[1]) return false;
 
-  return bearerMatch[1].trim() === expectedToken;
+  return constantTimeEqual(bearerMatch[1].trim(), expected);
 }

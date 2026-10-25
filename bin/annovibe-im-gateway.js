@@ -64,7 +64,11 @@ function envFirst(...names) {
 }
 
 function getAgentDir() {
-  return envFirst("PI_AGENT_DIR") ?? path.join(os.homedir(), ".pi", "agent");
+  // Must mirror the server (pi's getAgentDir + lib/*): PI_CODING_AGENT_DIR is the
+  // documented relocation switch, PI_AGENT_DIR is the legacy name this file used
+  // to read. Diverging here splits gateway.json between two directories and makes
+  // every IM request fail with 401.
+  return envFirst("PI_CODING_AGENT_DIR", "PI_AGENT_DIR") ?? path.join(os.homedir(), ".pi", "agent");
 }
 
 function readAnnovibeState() {
@@ -105,9 +109,12 @@ function readGatewayToken() {
 
 function writeGatewayState(patch) {
   const statePath = getGatewayStatePath();
-  try { fs.mkdirSync(path.dirname(statePath), { recursive: true }); } catch {}
+  try { fs.mkdirSync(path.dirname(statePath), { recursive: true, mode: 0o700 }); } catch {}
   const state = readGatewayState();
-  fs.writeFileSync(statePath, JSON.stringify({ ...state, ...patch }, null, 2), "utf8");
+  const tmpPath = `${statePath}.${process.pid}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify({ ...state, ...patch }, null, 2), { encoding: "utf8", mode: 0o600 });
+  fs.renameSync(tmpPath, statePath);
+  try { fs.chmodSync(statePath, 0o600); } catch {}
 }
 
 // ── HTTP helpers ────────────────────────────────────────────────────
@@ -116,11 +123,11 @@ function getToken() {
   return process.env.ANNOVIBE_GATEWAY_TOKEN?.trim() || readGatewayToken();
 }
 
-function requestJsonRaw(method, pathname, body, options = {}) {
+function requestJsonRaw(method, pathname, body) {
   const url = new URL(pathname, getBaseUrl());
   const payload = body === undefined ? undefined : JSON.stringify(body);
   const lib = url.protocol === "https:" ? https : http;
-  const token = options.skipAuth ? "" : getToken();
+  const token = getToken();
 
   return new Promise((resolve, reject) => {
     const req = lib.request(
@@ -163,24 +170,12 @@ function requestJson(method, pathname, body) {
 
 function formatImApiError(statusCode, message) {
   if (statusCode === 401) {
-    return `${message}. Ensure annovibe is running in this Linux account and gateway token is synced (restart annovibe-im-gateway after saving IM settings).`;
+    return `${message}. The gateway token in ~/.pi/agent/im/gateway.json does not match the one annovibe is using; restart \`annovibe restart\` to resync.`;
   }
   if (statusCode === 403) {
-    return `${message}. annovibe-im-gateway must reach annovibe on localhost.`;
+    return `${message}. Request rejected by annovibe's host/origin check.`;
   }
   return message;
-}
-
-async function syncGatewayTokenFromServer() {
-  try {
-    const payload = await requestJsonRaw("GET", "/api/im/gateway-token", undefined, { skipAuth: true });
-    const serverToken = typeof payload.token === "string" ? payload.token.trim() : "";
-    if (!serverToken || readGatewayToken() === serverToken) return;
-    writeGatewayState({ token: serverToken });
-    console.error("[im] synced gateway token from annovibe server");
-  } catch (error) {
-    console.error(`[im] could not sync gateway token: ${String(error)}`);
-  }
 }
 
 /**
@@ -647,6 +642,72 @@ class ProjectWeComBridge {
   }
 }
 
+// ── Single-instance lock ────────────────────────────────────────────
+// Two gateways would fight over the same WeCom bot connection and clobber
+// each other's state. `gateway.json`'s pid is written per start and goes stale,
+// so the lock is a separate file created with O_EXCL plus a liveness + cmdline
+// check on the recorded pid.
+
+function getGatewayLockPath() {
+  return path.join(getAgentDir(), "im", "gateway.lock");
+}
+
+function readLockPid(lockPath) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(lockPath, "utf8"));
+    const pid = Number(raw && raw.pid);
+    return Number.isInteger(pid) && pid > 0 ? pid : null;
+  } catch {
+    return null;
+  }
+}
+
+function isLiveGatewayPid(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); } catch { return false; }
+
+  let cmdline = "";
+  try { cmdline = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " "); } catch {}
+  if (!cmdline.trim()) {
+    try {
+      cmdline = require("child_process").execFileSync("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8" });
+    } catch {}
+  }
+  // Unreadable cmdline is rare; err on the side of "alive" so a double connect
+  // cannot happen silently.
+  if (!cmdline.trim()) return true;
+  return /annovibe-im-gateway|im-gateway/i.test(cmdline);
+}
+
+function acquireGatewayLock() {
+  const lockPath = getGatewayLockPath();
+  fs.mkdirSync(path.dirname(lockPath), { recursive: true, mode: 0o700 });
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const fd = fs.openSync(lockPath, "wx", 0o600);
+      try {
+        fs.writeSync(fd, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
+      } finally {
+        fs.closeSync(fd);
+      }
+      return { ok: true, lockPath };
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      const holder = readLockPid(lockPath);
+      if (holder && isLiveGatewayPid(holder)) return { ok: false, holder };
+      try { fs.unlinkSync(lockPath); } catch {}
+    }
+  }
+  return { ok: false, holder: readLockPid(lockPath) };
+}
+
+function releaseGatewayLock() {
+  try {
+    const lockPath = getGatewayLockPath();
+    if (readLockPid(lockPath) === process.pid) fs.unlinkSync(lockPath);
+  } catch {}
+}
+
 class ImGateway {
   constructor() {
     this.bridges = new Map();
@@ -657,6 +718,16 @@ class ImGateway {
   async start() {
     console.error("[im] Annovibe IM Gateway starting...");
 
+    const lock = acquireGatewayLock();
+    if (!lock.ok) {
+      if (process.env.ANNOVIBE_IM_GATEWAY_FORCE === "1") {
+        console.error(`[im] another gateway (pid ${lock.holder}) looks alive; starting anyway (ANNOVIBE_IM_GATEWAY_FORCE=1)`);
+      } else {
+        console.error(`[im] another gateway is already running (pid ${lock.holder}); exiting. Set ANNOVIBE_IM_GATEWAY_FORCE=1 to override.`);
+        process.exit(1);
+      }
+    }
+
     // Write gateway state
     const token = readGatewayToken() || crypto.randomBytes(32).toString("hex");
     writeGatewayState({ token, startedAt: new Date().toISOString(), pid: process.pid });
@@ -664,7 +735,8 @@ class ImGateway {
     console.error(`[im] Gateway token: ${token.slice(0, 8)}...`);
     console.error(`[im] Annovibe port: ${getAnnovibePort()}`);
 
-    await syncGatewayTokenFromServer();
+    // No HTTP token sync: the token lives in ~/.pi/agent/im/gateway.json, which
+    // both this process and the annovibe server read on every request.
 
     // Start config poll
     await this.refreshProjects();
@@ -710,9 +782,13 @@ class ImGateway {
     }
     this.bridges.clear();
 
+    // Keep the token: it is a shared secret, not a liveness marker. Clearing it
+    // here made every IM request fail with 401 until someone reopened the IM
+    // settings panel (which is the only place that regenerates it).
     try {
-      writeGatewayState({ token: "" });
+      writeGatewayState({ pid: 0, stoppedAt: new Date().toISOString() });
     } catch {}
+    releaseGatewayLock();
   }
 }
 
@@ -722,6 +798,7 @@ const gateway = new ImGateway();
 
 process.on("SIGINT", () => { void gateway.stop().then(() => process.exit(0)); });
 process.on("SIGTERM", () => { void gateway.stop().then(() => process.exit(0)); });
+process.on("exit", releaseGatewayLock);
 
 void gateway.start();
 

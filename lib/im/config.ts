@@ -7,6 +7,7 @@
  * Gateway state: ~/.pi/agent/im/gateway.json
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "fs";
+import { writePrivateFileAtomicSync } from "../atomic-file";
 import { dirname, join } from "path";
 import { randomBytes } from "crypto";
 import { listProjects } from "../projects";
@@ -79,6 +80,16 @@ function writeJsonFile(path: string, value: unknown): void {
   writeFileSync(path, JSON.stringify(value, null, 2), "utf8");
 }
 
+/**
+ * Same as writeJsonFile, but for files that carry credentials
+ * (`im/gateway.json` bearer token, `im-secrets/*.json` bot secrets):
+ * temp-file + rename + 0600 so the umask never decides.
+ */
+function writePrivateJsonFile(path: string, value: unknown): void {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  writePrivateFileAtomicSync(path, JSON.stringify(value, null, 2));
+}
+
 function generatePairingCode(): string {
   const chars = "0123456789";
   let code = "";
@@ -133,7 +144,7 @@ function tryMigrateFromLegacy(cwd: string): { config: ProjectImConfig | null; se
     writeJsonFile(getProjectImConfigPath(cwd), config);
     // Write secret to separate file
     if (secret) {
-      writeJsonFile(getImSecretsPath(cwd), { botSecret: secret });
+      writePrivateJsonFile(getImSecretsPath(cwd), { botSecret: secret });
     }
     // Remove legacy config file
     unlinkSync(legacyConfigPath);
@@ -252,7 +263,7 @@ export function writeProjectImConfig(cwd: string, patch: Partial<ProjectImConfig
 
 export function writeProjectImSecrets(cwd: string, botSecret: string): ProjectImSecrets {
   const secrets = { botSecret: botSecret.trim() };
-  writeJsonFile(getImSecretsPath(cwd.trim()), secrets);
+  writePrivateJsonFile(getImSecretsPath(cwd.trim()), secrets);
 
   // Clean up legacy
   const legacyPath = getLegacyImConfigPath(cwd.trim());
@@ -308,7 +319,7 @@ export function readGatewayState(): ImGatewayState | null {
 }
 
 export function writeGatewayState(state: ImGatewayState): void {
-  writeJsonFile(getImGatewayStatePath(), state);
+  writePrivateJsonFile(getImGatewayStatePath(), state);
 }
 
 export function ensureImGatewayToken(): string {
