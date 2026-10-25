@@ -6,6 +6,7 @@ import { browsePromptHistoryBackward, browsePromptHistoryForward, isBrowsingProm
 import { clearDraft, getDraft, setDraft } from "@/lib/draft-store";
 import type { SlashCommandInfo } from "@/lib/types";
 import { ComposerModelMenu } from "@/components/ComposerModelMenu";
+import { ComposerOverflowMenu } from "@/components/ComposerOverflowMenu";
 import {
   extractAtQuery,
   filterFileEntries,
@@ -1949,100 +1950,52 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
 
             {/* Mobile: three dots after model seat */}
             {isMobile && !isStreaming && (
-              <>
-                <div ref={mobileOverflowRef} style={{ position: "relative", flexShrink: 0 }}>
-                  <button
-                    onClick={() => {
-                      setSlashDropdownOpen(false);
-                      setMemoryDropdownOpen(false);
-                      setModelDropdownOpen(false);
-                      setToolDropdownOpen(false);
-                      setThinkingDropdownOpen(false);
-                      setMobileOverflowOpen((v) => !v);
-                    }}
-                    title="更多设置"
-                    style={{
-                      display: "flex", alignItems: "center", justifyContent: "center",
-                      width: 28, height: 28, padding: 0,
-                      background: mobileOverflowOpen ? "var(--bg-hover)" : "none",
-                      border: "none",
-                      borderRadius: 8,
-                      color: mobileOverflowIconColor,
-                      cursor: "pointer",
-                      transition: "background 0.12s, color 0.12s",
-                    }}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.background = "var(--bg-hover)";
-                      e.currentTarget.style.color = "var(--text)";
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.background = mobileOverflowOpen ? "var(--bg-hover)" : "none";
-                      e.currentTarget.style.color = mobileOverflowOpen ? "var(--text)" : "var(--text-muted)";
-                    }}
-                  >
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                      <circle cx="5" cy="12" r="1.5" />
-                      <circle cx="12" cy="12" r="1.5" />
-                      <circle cx="19" cy="12" r="1.5" />
-                    </svg>
-                  </button>
-                  {mobileOverflowOpen && (
-                    <div
-                      style={{
-                        ...mobileSheetStyle,
-                        zIndex: 510,
-                        padding: "6px",
-                        display: "flex",
-                        flexDirection: "column",
-                        gap: 4,
-                      }}
-                    >
-                      <div style={{ padding: "4px 6px 2px", fontSize: 10, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.07em" }}>More</div>
-                      <div style={{ fontSize: 11, color: "var(--text-dim)", padding: "0 6px 4px" }}>模型、推理、工具等设置已收进这里。</div>
-                      <div style={{ display: "grid", gap: 4 }}>
-                        {canSelectModel && (
-                          <button
-                            onClick={() => { setMobileOverflowOpen(false); setToolDropdownOpen(false); setThinkingDropdownOpen(false); setMemoryDropdownOpen(false); setModelDropdownOpen(true); setModelMenuPane("root"); }}
-                            style={mobileCardButtonStyle}
-                          >
-                            <div style={{ fontSize: "10px", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Model</div>
-                            <div style={{ fontSize: 12, color: "var(--text)", marginTop: 2, wordBreak: "break-word", lineHeight: 1.35 }}>{mobileModelSummary}</div>
-                          </button>
-                        )}
-                        {canAdjustThinking && (
-                          <button
-                            onClick={() => { setMobileOverflowOpen(false); setToolDropdownOpen(false); setMemoryDropdownOpen(false); setThinkingDropdownOpen(false); setModelDropdownOpen(true); setModelMenuPane("effort"); }}
-                            style={mobileCardButtonStyle}
-                          >
-                            <div style={{ fontSize: "10px", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Thinking</div>
-                            <div style={{ fontSize: 12, color: "var(--text)", marginTop: 2 }}>{thinkingLabel}</div>
-                          </button>
-                        )}
-                        {canAdjustTools && (
-                          <button
-                            onClick={() => { setMobileOverflowOpen(false); setModelDropdownOpen(false); setThinkingDropdownOpen(false); setMemoryDropdownOpen(false); setToolDropdownOpen(true); }}
-                            style={mobileCardButtonStyle}
-                          >
-                            <div style={{ fontSize: "10px", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Tools</div>
-                            <div style={{ fontSize: 12, color: "var(--text)", marginTop: 2 }}>{mobileToolSummary}</div>
-                          </button>
-                        )}
-                        {canAdjustMemory && (
-                          <button
-                            onClick={() => { setMobileOverflowOpen(false); setModelDropdownOpen(false); setToolDropdownOpen(false); setThinkingDropdownOpen(false); setMemoryDropdownOpen(true); }}
-                            style={mobileCardButtonStyle}
-                          >
-                            <div style={{ fontSize: "10px", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Memory</div>
-                            <div style={{ fontSize: 12, color: activeMemoryTools.length > 0 ? "var(--accent)" : "var(--text)", marginTop: 2 }}>{displayMemoryLabel}</div>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-
-              </>
+              <ComposerOverflowMenu
+                open={mobileOverflowOpen}
+                triggerRef={mobileOverflowRef}
+                sheetStyle={mobileSheetStyle}
+                cardButtonStyle={mobileCardButtonStyle}
+                iconColor={mobileOverflowIconColor}
+                canSelectModel={canSelectModel}
+                canAdjustThinking={canAdjustThinking}
+                canAdjustTools={canAdjustTools}
+                canAdjustMemory={canAdjustMemory}
+                mobileModelSummary={mobileModelSummary}
+                thinkingLabel={thinkingLabel}
+                mobileToolSummary={mobileToolSummary}
+                displayMemoryLabel={displayMemoryLabel}
+                memoryEnabled={activeMemoryTools.length > 0}
+                onToggle={() => {
+                  setSlashDropdownOpen(false);
+                  setMemoryDropdownOpen(false);
+                  setModelDropdownOpen(false);
+                  setToolDropdownOpen(false);
+                  setThinkingDropdownOpen(false);
+                  setMobileOverflowOpen((v) => !v);
+                }}
+                onOpenModel={(pane) => {
+                  setMobileOverflowOpen(false);
+                  setToolDropdownOpen(false);
+                  setThinkingDropdownOpen(false);
+                  setMemoryDropdownOpen(false);
+                  setModelDropdownOpen(true);
+                  setModelMenuPane(pane);
+                }}
+                onOpenTools={() => {
+                  setMobileOverflowOpen(false);
+                  setModelDropdownOpen(false);
+                  setThinkingDropdownOpen(false);
+                  setMemoryDropdownOpen(false);
+                  setToolDropdownOpen(true);
+                }}
+                onOpenMemory={() => {
+                  setMobileOverflowOpen(false);
+                  setModelDropdownOpen(false);
+                  setToolDropdownOpen(false);
+                  setThinkingDropdownOpen(false);
+                  setMemoryDropdownOpen(true);
+                }}
+              />
             )}
           </div>
 

@@ -3,21 +3,10 @@
 Run against a production build (dev-server hydration in headless Chromium is
 unreliable, and `networkidle` never settles because the app keeps SSE open):
 
-    # 1) fixture agent dir with two projects, one chat session each
-    mkdir -p /tmp/ui-test/cwd-a /tmp/ui-test/cwd-b
-    cat > /tmp/ui-test/models.json <<'JSON'
-    {"providers":{"alpha":{"api":"openai-completions","baseUrl":"https://example.invalid/v1","apiKey":"x","models":[{"id":"alpha-fast","name":"Alpha Fast"},{"id":"alpha-pro","name":"Alpha Pro"}]},"beta":{"api":"openai-completions","baseUrl":"https://example.invalid/v1","apiKey":"y","models":[{"id":"beta-1","name":"Beta One"}]}}}
-    JSON
     npm run build
     PI_CODING_AGENT_DIR=/tmp/ui-test npx next start -p 31234 &
-
-    # 2) register the projects and create one session per project
-    curl -s -X POST localhost:31234/api/projects -H 'content-type: application/json' -d '{"cwd":"/tmp/ui-test/cwd-a"}'
-    curl -s -X POST localhost:31234/api/agent/new -H 'content-type: application/json' \
-      -d '{"cwd":"/tmp/ui-test/cwd-a","deferPrompt":true,"sessionName":"fixture cwd-a"}'
-
-    # 3) run (override the base URL with UI_SMOKE_BASE)
-    python3 scripts/ui-smoke.py
+    scripts/ui-fixture.sh                 # models.json + 2 projects + 1 chat
+    python3 scripts/ui-smoke.py           # UI_SMOKE_BASE overrides the URL
 
 The last two checks are regression guards: one for the request loop that made
 selecting a session spin forever, and one for shell mode (`!cmd`).
