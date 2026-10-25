@@ -5,6 +5,7 @@ import { MEMORY_TOOL_NAMES, type MemoryToolName, type ToolPreset } from "@/lib/t
 import { browsePromptHistoryBackward, browsePromptHistoryForward, isBrowsingPromptHistory, resetPromptHistoryBrowse } from "@/lib/composer-input-history";
 import { clearDraft, getDraft, setDraft } from "@/lib/draft-store";
 import type { SlashCommandInfo } from "@/lib/types";
+import { ComposerModelMenu } from "@/components/ComposerModelMenu";
 import {
   extractAtQuery,
   filterFileEntries,
@@ -95,17 +96,6 @@ const MEMORY_TOOL_META: Record<MemoryToolName, { label: string; description: str
   retain: { label: "retain", description: "保存稳定事实或决策到项目记忆" },
   recall: { label: "recall", description: "检索项目记忆中的相关上下文" },
   reflect: { label: "reflect", description: "基于已存记忆做综合回应" },
-};
-
-const THINKING_LEVELS = ["auto", "off", "minimal", "low", "medium", "high", "xhigh"] as const;
-const THINKING_LEVEL_DESC: Record<typeof THINKING_LEVELS[number], string> = {
-  auto: "沿用 pi 默认设置",
-  off: "关闭推理",
-  minimal: "最少推理",
-  low: "低强度推理",
-  medium: "中等推理",
-  high: "高强度推理",
-  xhigh: "最高强度推理",
 };
 
 interface SlashMenuItem {
@@ -1026,265 +1016,44 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     return () => document.removeEventListener("keydown", handler);
   }, [modelDropdownOpen, modelMenuPane]);
 
-  const checkIcon = (size: number) => (
-    <svg width={size} height={size} viewBox="0 0 10 10" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><polyline points="1.5 5 4 7.5 8.5 2.5" /></svg>
+
+  const renderModelSeat = () => (
+    <ComposerModelMenu
+      triggerRef={dropdownRef}
+      panelRef={modelDropdownPanelRef}
+      open={modelDropdownOpen}
+      pane={modelMenuPane}
+      anchorRect={modelDropdownRect}
+      isMobile={isMobile}
+      isStreaming={isStreaming}
+      mobileCompactButtonSize={mobileCompactButtonSize}
+      mobileCompactButtonPadding={mobileCompactButtonPadding}
+      mobileSheetStyle={mobileSheetStyle}
+      currentName={currentName}
+      mobileModelSummary={mobileModelSummary}
+      groups={modelsByProvider}
+      model={model}
+      canAdjustThinking={canAdjustThinking}
+      thinkingLabel={thinkingLabel}
+      thinkingLevel={thinkingLevel}
+      thinkingLevelMap={thinkingLevelMap}
+      availableThinkingLevels={availableThinkingLevels}
+      onToggle={(anchor) => {
+        if (anchor) setModelDropdownRect(anchor);
+        setSlashDropdownOpen(false);
+        setMemoryDropdownOpen(false);
+        setToolDropdownOpen(false);
+        setThinkingDropdownOpen(false);
+        setMobileOverflowOpen(false);
+        setModelMenuPane("root");
+        setModelDropdownOpen((v) => !v);
+      }}
+      onClose={() => { setModelDropdownOpen(false); setModelMenuPane("root"); }}
+      onPaneChange={setModelMenuPane}
+      onModelChange={onModelChange}
+      onThinkingLevelChange={onThinkingLevelChange}
+    />
   );
-  const chevronIcon = (size: number, extra?: React.CSSProperties) => (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={{ flexShrink: 0, ...extra }}><path d="M9 6l6 6-6 6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
-  );
-
-  const renderModelSeat = () => {
-    const openMenu = (e: React.MouseEvent<HTMLElement>) => {
-      if (!isMobile) {
-        const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-        setModelDropdownRect({ top: rect.top, left: rect.left, width: rect.width });
-      }
-      setSlashDropdownOpen(false);
-      setMemoryDropdownOpen(false);
-      setToolDropdownOpen(false);
-      setThinkingDropdownOpen(false);
-      setMobileOverflowOpen(false);
-      setModelMenuPane("root");
-      setModelDropdownOpen((v) => !v);
-    };
-    const closeMenu = () => { setModelDropdownOpen(false); setModelMenuPane("root"); };
-
-    const cellHover = (e: React.MouseEvent<HTMLButtonElement>) => { e.currentTarget.style.background = "var(--bg-hover)"; };
-    const cellLeave = (e: React.MouseEvent<HTMLButtonElement>) => { e.currentTarget.style.background = "transparent"; };
-    const seatCellStyle: React.CSSProperties = {
-      display: "flex", alignItems: "center", gap: 8, width: "100%", height: 40, padding: "0 10px",
-      border: "none", borderRadius: 10, background: "transparent", color: "var(--text)",
-      fontSize: 14, lineHeight: "22px", cursor: "pointer", textAlign: "left", fontFamily: "inherit",
-    };
-    const seatOptionStyle: React.CSSProperties = {
-      display: "flex", alignItems: "center", gap: 8, width: "100%", minHeight: 38, padding: "6px 8px",
-      border: "none", borderRadius: 10, background: "transparent", color: "var(--text)",
-      textAlign: "left", cursor: "pointer", fontFamily: "inherit",
-    };
-    const seatGroupTitleStyle: React.CSSProperties = {
-      position: "sticky", top: 0, zIndex: 1, padding: "5px 8px 3px",
-      background: "var(--bg-panel)", color: "var(--text-dim)",
-      fontSize: 12, lineHeight: "18px", fontWeight: 500,
-    };
-    const effortLevels = THINKING_LEVELS.filter((level) => {
-      if (!availableThinkingLevels) return true;
-      if (level === "auto") return true;
-      return availableThinkingLevels.includes(level);
-    });
-    const moveSeatFocus = (offset: number) => {
-      const panel = modelDropdownPanelRef.current;
-      if (!panel) return;
-      const items = Array.from(panel.querySelectorAll<HTMLButtonElement>('button[role="menuitem"], button[role="menuitemradio"]'));
-      if (items.length === 0) return;
-      const active = items.findIndex((el) => el === document.activeElement);
-      const next = (Math.max(active, 0) + offset + items.length) % items.length;
-      items[next]?.focus();
-    };
-
-    const panes = (
-      <>
-        {modelMenuPane === "root" && (
-          <>
-            <button
-              onClick={() => setModelMenuPane("model")}
-              role="menuitem"
-              style={seatCellStyle}
-              onMouseEnter={cellHover}
-              onMouseLeave={cellLeave}
-            >
-              <span style={{ flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>模型</span>
-              <span style={{ flex: "0 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--text-dim)", fontSize: 13 }}>{mobileModelSummary}</span>
-              {chevronIcon(14, { color: "var(--text-dim)" })}
-            </button>
-            {canAdjustThinking && currentName && (
-              <button
-                onClick={() => setModelMenuPane("effort")}
-                role="menuitem"
-                style={seatCellStyle}
-                onMouseEnter={cellHover}
-                onMouseLeave={cellLeave}
-              >
-                <span style={{ flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>推理强度</span>
-                <span style={{ flex: "0 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--text-dim)", fontSize: 13 }}>{thinkingLabel}</span>
-                {chevronIcon(14, { color: "var(--text-dim)" })}
-              </button>
-            )}
-          </>
-        )}
-        {modelMenuPane === "model" && (
-          <div style={{ minHeight: 0, overflowY: "auto" }}>
-            {modelsByProvider.map((group) => (
-              <div key={group.provider}>
-                <div style={seatGroupTitleStyle}>{group.provider}</div>
-                {group.options.map((opt) => {
-                  const isActive = opt.modelId === model?.modelId && opt.provider === model?.provider;
-                  const capabilities = opt.input && opt.input.length > 0 ? opt.input.join(" · ") : undefined;
-                  return (
-                    <button
-                      key={`${opt.provider}:${opt.modelId}`}
-                      onClick={() => { closeMenu(); if (!isActive) onModelChange!(opt.provider, opt.modelId); }}
-                      role="menuitemradio"
-                      aria-checked={isActive}
-                      style={seatOptionStyle}
-                      onMouseEnter={cellHover}
-                      onMouseLeave={cellLeave}
-                    >
-                      <span style={{ display: "flex", flex: 1, flexDirection: "column", minWidth: 0 }}>
-                        <span style={{ overflow: "hidden", color: "inherit", fontSize: 14, lineHeight: "20px", fontWeight: 500, textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{opt.name}</span>
-                        {capabilities !== undefined && (
-                          <span style={{ overflow: "hidden", color: "var(--text-dim)", fontSize: 12, lineHeight: "18px", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{capabilities}</span>
-                        )}
-                      </span>
-                      <span style={{ display: "grid", placeItems: "center", flex: "0 0 18px", color: "var(--text)" }}>
-                        {isActive ? checkIcon(14) : null}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
-          </div>
-        )}
-        {modelMenuPane === "effort" && canAdjustThinking && (
-          <div style={{ minHeight: 0, overflowY: "auto" }}>
-            {effortLevels.map((level) => {
-              const isActive = (thinkingLevel ?? "auto") === level;
-              const mappedValue = level !== "auto" ? thinkingLevelMap?.[level] : undefined;
-              const displayLabel = level === "auto"
-                ? "Default"
-                : mappedValue != null && mappedValue !== level ? mappedValue : level;
-              const showOriginal = level !== "auto" && mappedValue != null && mappedValue !== level;
-              return (
-                <button
-                  key={level}
-                  onClick={() => { closeMenu(); if (!isActive) onThinkingLevelChange?.(level); }}
-                  role="menuitemradio"
-                  aria-checked={isActive}
-                  style={seatOptionStyle}
-                  onMouseEnter={cellHover}
-                  onMouseLeave={cellLeave}
-                >
-                  <span style={{ display: "flex", flex: 1, flexDirection: "column", minWidth: 0 }}>
-                    <span style={{ overflow: "hidden", color: "inherit", fontSize: 14, lineHeight: "20px", fontWeight: 500, textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {displayLabel}
-                      {showOriginal && <span style={{ fontSize: 10, color: "var(--text-dim)", fontFamily: "var(--font-mono)", marginLeft: 5 }}>({level})</span>}
-                    </span>
-                    <span style={{ overflow: "hidden", color: "var(--text-dim)", fontSize: 12, lineHeight: "18px", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{THINKING_LEVEL_DESC[level]}</span>
-                  </span>
-                  <span style={{ display: "grid", placeItems: "center", flex: "0 0 18px", color: "var(--text)" }}>
-                    {isActive ? checkIcon(14) : null}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </>
-    );
-
-    const vw = typeof window !== "undefined" ? (window.visualViewport?.width ?? window.innerWidth) : 0;
-    const vh = typeof window !== "undefined" ? (window.visualViewport?.height ?? window.innerHeight) : 0;
-    const bottom = modelDropdownRect ? vh - modelDropdownRect.top + 6 : 0;
-    const maxH = modelDropdownRect ? Math.max(120, Math.min(modelDropdownRect.top - 8, vh * 0.6)) : 240;
-    const menuRight = modelDropdownRect ? Math.max(8, vw - (modelDropdownRect.left + modelDropdownRect.width)) : 0;
-
-    return (
-      <div ref={dropdownRef} style={{ position: "relative", flex: isMobile ? "1 1 160px" : undefined, minWidth: 0 }}>
-        <button
-          onClick={openMenu}
-          disabled={isStreaming}
-          title="选择模型与推理强度"
-          style={{
-            display: "flex", alignItems: "center", gap: 4,
-            height: isMobile ? mobileCompactButtonSize : 28,
-            padding: isMobile ? mobileCompactButtonPadding : "0 4px 0 8px",
-            width: isMobile ? "100%" : undefined,
-            maxWidth: isMobile ? "100%" : 220,
-            overflow: "hidden",
-            background: modelDropdownOpen ? "var(--bg-hover)" : "transparent",
-            border: "none",
-            borderRadius: 24,
-            color: "var(--text-muted)",
-            cursor: isStreaming ? "not-allowed" : "pointer",
-            fontSize: isMobile ? 11 : 13,
-            lineHeight: isMobile ? undefined : "20px",
-            fontWeight: isMobile ? undefined : 500,
-            opacity: isStreaming ? 0.5 : 1,
-            transition: "background 0.12s, color 0.12s",
-          }}
-          onMouseEnter={(e) => {
-            if (isStreaming) return;
-            e.currentTarget.style.background = "var(--bg-hover)";
-            e.currentTarget.style.color = "var(--text)";
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.background = modelDropdownOpen ? "var(--bg-hover)" : "transparent";
-            e.currentTarget.style.color = "var(--text-muted)";
-          }}
-        >
-          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>{currentName ?? "Select model"}</span>
-          {canAdjustThinking && currentName && (
-            <span style={{ flex: "0 0 auto", color: "var(--text-dim)" }}>{thinkingLabel}</span>
-          )}
-          <svg
-            width="12" height="12" viewBox="0 0 12 12" fill="none" style={{ flex: "0 0 auto", color: "var(--text-dim)", transform: modelDropdownOpen ? "rotate(180deg)" : "none", transition: "transform 120ms ease" }}
-          >
-            <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </button>
-        {modelDropdownOpen && (isMobile ? (
-          <div ref={modelDropdownPanelRef} style={{ ...mobileSheetStyle, display: "flex", flexDirection: "column" }}>
-            <div style={{ padding: "8px 12px 6px", borderBottom: "1px solid var(--border)", background: "var(--bg-panel)" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                {modelMenuPane !== "root" && (
-                  <button
-                    onClick={() => setModelMenuPane("root")}
-                    aria-label="返回"
-                    style={{
-                      display: "flex", alignItems: "center", justifyContent: "center",
-                      width: 24, height: 24, padding: 0, flexShrink: 0,
-                      background: "none", border: "none", borderRadius: 6, color: "var(--text-muted)",
-                      cursor: "pointer",
-                    }}
-                    onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
-                    onMouseLeave={(e) => { e.currentTarget.style.background = "none"; }}
-                  >
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M15 6l-6 6 6 6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
-                  </button>
-                )}
-                <div style={{ fontSize: 10, fontWeight: 600, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.07em" }}>
-                  {modelMenuPane === "model" ? "Models" : modelMenuPane === "effort" ? "推理强度" : "模型"}
-                </div>
-              </div>
-              <div style={{ fontSize: 12, color: "var(--text)", marginTop: 2 }}>{modelMenuPane === "effort" ? thinkingLabel : mobileModelSummary}</div>
-            </div>
-            {panes}
-          </div>
-        ) : modelDropdownRect && (
-          <div
-            ref={modelDropdownPanelRef}
-            role="menu"
-            aria-label="模型与推理等级"
-            onKeyDown={(e) => {
-              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                e.preventDefault();
-                moveSeatFocus(e.key === "ArrowDown" ? 1 : -1);
-              }
-            }}
-            style={{
-              position: "fixed", bottom, right: menuRight,
-              zIndex: 500, background: "var(--bg-panel)", border: "1px solid var(--border)",
-              borderRadius: 12, boxShadow: "0 12px 28px -10px rgba(0,0,0,0.28)",
-              width: "min(240px, calc(100vw - 32px))", maxHeight: maxH,
-              overflow: "hidden", display: "flex", flexDirection: "column", padding: 4,
-            }}
-          >
-            {panes}
-          </div>
-        ))}
-      </div>
-    );
-  };
 
 
   return (
