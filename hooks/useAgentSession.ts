@@ -30,14 +30,12 @@ import {
 import { AgentCommandError, sendAgentCommand } from "@/lib/agent-client";
 import { useExtensionUi } from "@/hooks/useExtensionUi";
 import { useBashLive } from "@/hooks/useBashLive";
+import { useAgentStream } from "@/hooks/useAgentStream";
 import { uploadChatImages, imageContentFromUpload } from "@/lib/image-upload-client";
-import { createSSEReader, type SSEReaderHandle } from "@/lib/sse-reader";
 import { subscribeRunningSessionIds } from "@/lib/running-session-feed";
 import {
   applyAgentEvent,
-  ensureStreamActive,
   markStreamReconnect,
-  setStreamConnectionState,
   registerStreamErrorCallback,
   clearStreamSnapshot,
   getStreamSnapshot,
@@ -294,8 +292,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessages>({ steering: [], followUp: [] });
   const [agentError, setAgentError] = useState<string | null>(null);
 
-  const sseReaderRef = useRef<SSEReaderHandle | null>(null);
   const sessionIdRef = useRef<string | null>(session?.id ?? null);
+
+  // SSE lifecycle (connect/replay/reconnect) lives in its own hook; the event
+  // sink and reconnect callback are read through refs declared below.
+  const agentStream = useAgentStream({
+    sessionIdRef,
+    onEvent: (event) => handleAgentEventRef.current?.(event),
+    onReconnect: (sid) => reconcileAgentStateRef.current?.(sid, "sse_reconnected"),
+  });
+  const { disconnect: disconnectStream, isActive: isStreamActive } = agentStream;
+  const sseReaderRef = agentStream.readerRef;
 
   // Extension statuses/widgets/dialogs/notices live in their own hook: see
   // hooks/useExtensionUi.ts.
@@ -795,67 +802,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, []);
 
-  const connectEvents = useCallback((sid: string, options: { replay?: boolean; requireConnected?: boolean; timeoutMs?: number } = {}): Promise<void> => {
-    sseReaderRef.current?.close();
-    sseReaderRef.current = null;
-
-    const url = `/api/agent/${encodeURIComponent(sid)}/events${options.replay ? "?replay=1" : ""}`;
-    ensureStreamActive(sid);
-
-    return new Promise<void>((resolve, reject) => {
-      let settled = false;
-      let hasConnected = false;
-      let reader: SSEReaderHandle | null = null;
-      const settle = (error?: Error) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timeout);
-        if (error) {
-          reader?.close();
-          if (sseReaderRef.current === reader) sseReaderRef.current = null;
-          reject(error);
-          return;
-        }
-        resolve();
-      };
-      const timeout = setTimeout(() => {
-        if (options.requireConnected) {
-          settle(new Error("Timed out waiting for event stream connection"));
-        } else {
-          settle();
-        }
-      }, options.timeoutMs ?? 30_000);
-
-      reader = createSSEReader({
-        url,
-        onEvent: (dataStr) => {
-          try {
-            const event = JSON.parse(dataStr) as AgentEvent;
-            if (event.type === "connected") settle();
-            if (sessionIdRef.current !== sid) return;
-            handleAgentEventRef.current?.(event);
-          } catch {
-            // ignore
-          }
-        },
-        onStateChange: (state) => {
-          setStreamConnectionState(sid, state);
-          if (state === "connected") {
-            if (hasConnected) {
-              markStreamReconnect(sid);
-              reconcileAgentStateRef.current?.(sid, "sse_reconnected");
-            }
-            hasConnected = true;
-          }
-        },
-        reconnectBaseMs: 1000,
-        reconnectMaxMs: 30_000,
-      });
-
-      sseReaderRef.current = reader;
-      reader.connect();
-    });
-  }, []);
+  const connectEvents = agentStream.connect;
 
   const reconcileAgentState = useCallback(async (sid: string, reason = "manual") => {
     void reason;
@@ -884,14 +831,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         agentRunningRef.current = true;
         setAgentRunning(true);
         setAgentPhase(agentPhaseFromRuntimeState(d.state));
-        if (!sseReaderRef.current || sseReaderRef.current.state === "closed" || sseReaderRef.current.state === "error") {
+        if (!isStreamActive()) {
           markStreamReconnect(sid);
           connectEvents(sid, { replay: true });
         }
       } else {
         agentRunningRef.current = false;
-        sseReaderRef.current?.close();
-        sseReaderRef.current = null;
+        disconnectStream();
         clearStreamSnapshot(sid);
         setAgentRunning(false);
         setAgentPhase(null);
@@ -911,7 +857,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } catch {
       // Keep local state; a later focus/interval/event reconnect will retry.
     }
-  }, [connectEvents, loadSession, applyExtensionState, beginBash]);
+  }, [connectEvents, loadSession, applyExtensionState, beginBash, disconnectStream, isStreamActive]);
 
   useEffect(() => {
     reconcileAgentStateRef.current = reconcileAgentState;
@@ -1084,8 +1030,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setAgentPhase(null);
         setRetryInfo(null);
         dispatch({ type: "end" });
-        sseReaderRef.current?.close();
-        sseReaderRef.current = null;
+        disconnectStream();
         if (sid) {
           clearStreamSnapshot(sid);
           for (const [localId, pending] of pendingLocalMessagesRef.current) {
@@ -1200,7 +1145,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         }
         break;
     }
-  }, [loadSession, onAgentEnd, reconcileAgentState, handleExtensionEvent, handleBashEvent]);
+  }, [loadSession, onAgentEnd, reconcileAgentState, handleExtensionEvent, handleBashEvent, disconnectStream]);
   handleAgentEventRef.current = handleAgentEvent;
 
   const handleSend = useCallback(async (message: string, images?: AttachedImage[], documents?: AttachedDocument[], overrideToolNames?: string[]) => {
@@ -1363,8 +1308,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setAgentPhase({ kind: "waiting_model" });
         dispatch({ type: "start" });
         if (failedSid) {
-          sseReaderRef.current?.close();
-          sseReaderRef.current = null;
+          disconnectStream();
           markStreamReconnect(failedSid);
           void connectEvents(failedSid, { replay: true });
           void reconcileAgentStateRef.current?.(failedSid, "prompt_conflict");
@@ -1391,15 +1335,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         chatInputRef.current.addBase64Images?.(images.map(({ data, mimeType }) => ({ data, mimeType })));
       }
       setAgentError(e instanceof Error ? e.message : String(e));
-      sseReaderRef.current?.close();
-      sseReaderRef.current = null;
+      disconnectStream();
       if (failedSid) clearStreamSnapshot(failedSid);
       agentRunningRef.current = false;
       setAgentRunning(false);
       setAgentPhase(null);
       dispatch({ type: "end" });
     }
-  }, [isNew, newSessionCwd, newSessionModel, getPromptToolNames, thinkingLevel, session, data?.info?.cwd, agentRunning, connectEvents, onSessionCreated, buildDocumentAppendix, modelList, currentModel, prepareAgentSession, chatInputRef]);
+  }, [isNew, newSessionCwd, newSessionModel, getPromptToolNames, thinkingLevel, session, data?.info?.cwd, agentRunning, connectEvents, onSessionCreated, buildDocumentAppendix, modelList, currentModel, prepareAgentSession, chatInputRef, disconnectStream]);
 
   const handleAbort = useCallback(async () => {
     const sid = sessionIdRef.current;
@@ -1411,8 +1354,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setAgentRunning(false);
     setAgentPhase(null);
     dispatch({ type: "end" });
-    sseReaderRef.current?.close();
-    sseReaderRef.current = null;
+    disconnectStream();
     clearStreamSnapshot(sid);
     invalidateCachedSession(sid);
     try {
@@ -1424,7 +1366,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } finally {
       if (abortingBash) finishBash();
     }
-  }, [finishBash, isBashRunning, loadSession]);
+  }, [finishBash, isBashRunning, loadSession, disconnectStream]);
 
   const handleBash = useCallback(async (command: string, excludeFromContext: boolean) => {
     const sid = sessionIdRef.current;
@@ -1741,8 +1683,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         return () => {
           if (completionSyncTimerRef.current) clearTimeout(completionSyncTimerRef.current);
           completionSyncTimerRef.current = null;
-          sseReaderRef.current?.close();
-          sseReaderRef.current = null;
+          disconnectStream();
           streamErrorUnregisterRef.current?.();
           streamErrorUnregisterRef.current = null;
         };
@@ -1818,12 +1759,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       completionSyncTimerRef.current = null;
       sessionLoadRef.current?.controller.abort(sessionLoadAbortReason("Session changed", "AbortError"));
       sessionLoadRef.current = null;
-      sseReaderRef.current?.close();
-      sseReaderRef.current = null;
+      disconnectStream();
       streamErrorUnregisterRef.current?.();
       streamErrorUnregisterRef.current = null;
     };
-  }, [connectEvents, loadSession, loadTools, loadSlashCommands, onBranchDataChange, session, applyExtensionState, beginBash]);
+  }, [connectEvents, loadSession, loadTools, loadSlashCommands, onBranchDataChange, session, applyExtensionState, beginBash, disconnectStream]);
 
   // Keep the per-session stream alive while hidden. Foreground, focus, and
   // network restoration still reconcile runtime state as an additional safety net.

@@ -45,6 +45,17 @@
 三步都在**真实浏览器（Playwright + 生产构建）**里验证：`scripts/ui-smoke.py`，23 项检查，
 其中两项是回归守卫（无限请求循环、shell 模式）。
 
+### 第 4–6 步（2026-10-25 深夜）
+
+| 步骤 | 结果 |
+|---|---|
+| ChatInput 移动端 overflow 菜单 | `components/ComposerOverflowMenu.tsx`（139 行），ChatInput 2190 → 2143 |
+| SessionSidebar 项目切换器 | `components/SidebarProjectSwitcher.tsx`（252 行，含 pin 按钮与行组件），SessionSidebar 1576 → 1377 |
+| `useAgentStream`（SSE 生命周期） | `hooks/useAgentStream.ts`（128 行：connect/replay/disconnect/isActive + 重连记账），useAgentSession 1936 → 1932（连接逻辑 55 行外移） |
+
+浏览器验证扩展到 **28 项**，新增：项目下拉列出两个项目、prompt 路径确实建立 agent SSE 连接、失败 prompt 不产生页面错误。
+`scripts/ui-fixture.sh` 已入库，夹具可一键重建。
+
 ## 后续（建议顺序）
 
 ### 2. ~~`components/ChatInput` 的模型座位菜单~~（已完成，见上）

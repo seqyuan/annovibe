@@ -139,6 +139,22 @@ with sync_playwright() as p:
         page.wait_for_timeout(6000)
         check("shell mode runs and renders output", "UI-BASH-OK" in page.inner_text("body"))
 
+    # Prompt path: the fixture providers are unreachable, so this exercises the
+    # agent SSE connect + prompt_error handling without any model call.
+    marker = len(api_calls)
+    ta2 = page.locator("textarea").first
+    if ta2.count() > 0:
+        ta2.click(); ta2.type("hello there", delay=10)
+        send2 = page.get_by_role("button", name="Send")
+        if send2.count() > 0: send2.first.click()
+        else: page.keyboard.press("Enter")
+        page.wait_for_timeout(6000)
+        new_calls = api_calls[marker:]
+        check("prompt connects the agent SSE stream",
+              any("/api/agent/" in u and "/events" in u for u in new_calls),
+              f"{len(new_calls)} calls")
+        check("prompt round-trip leaves no page error", len(errors) == 0, "; ".join(errors[:2]))
+
     check("no request loop overall", len(api_calls) < 400, f"{len(api_calls)} api calls")
     check("no page errors", len(errors) == 0, "; ".join(errors[:2]))
 
