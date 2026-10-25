@@ -3,6 +3,7 @@ import { randomUUID } from "crypto";
 import { join } from "path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { getSessionMetaDir, getSessionMetaPath } from "./session-paths";
+import { isSafeSessionId } from "./safe-session-id";
 import { bumpSessionIndex, bumpSessionIndexBySessionId } from "./session-index-watch";
 
 /** `workbench` is legacy read compatibility — the Workbench UI was removed,
@@ -45,8 +46,16 @@ const META_DIR = getSessionMetaDir();
 // In-memory cache of the full meta scan, invalidated on every write/delete.
 let cachedAllMeta: Record<string, SessionMeta> | null = null;
 
-function metaPath(sessionId: string): string {
-  return getSessionMetaPath(sessionId);
+/**
+ * Validate the id before it is joined into a filesystem path:
+ * `getSessionMetaPath` is a plain `join`, so an unvalidated `../../x` would
+ * escape the meta directory. Routes normally resolve the session first, but
+ * that is an implicit invariant this module should not depend on.
+ */
+export { isSafeSessionId } from "./safe-session-id";
+
+function metaPath(sessionId: string): string | null {
+  return isSafeSessionId(sessionId) ? getSessionMetaPath(sessionId) : null;
 }
 
 function ensureMetaDir(): void {
@@ -55,8 +64,10 @@ function ensureMetaDir(): void {
 
 /** Atomic write: temp file + rename. No global lock needed — per-session isolation. */
 function atomicWriteMeta(sessionId: string, meta: SessionMeta): void {
+  const resolved = metaPath(sessionId);
+  if (!resolved) return;
   ensureMetaDir();
-  const target = metaPath(sessionId);
+  const target = resolved;
   const tmp = `${target}.${randomUUID().slice(0, 8)}.tmp`;
   writeFileSync(tmp, JSON.stringify(meta));
   renameSync(tmp, target);
@@ -74,7 +85,7 @@ function migrateIfNeeded(): void {
       const meta = normalizeMeta(value);
       if (!meta) continue;
       const mp = metaPath(sessionId);
-      if (!existsSync(mp)) {
+      if (mp && !existsSync(mp)) {
         atomicWriteMeta(sessionId, meta);
       }
     }
@@ -137,7 +148,7 @@ export function loadAllSessionMeta(options: { force?: boolean } = {}): Record<st
 /** O(1) — reads exactly one per-session file. */
 export function getSessionMeta(sessionId: string): SessionMeta | null {
   const mp = metaPath(sessionId);
-  if (!existsSync(mp)) return null;
+  if (!mp || !existsSync(mp)) return null;
   try {
     const raw = JSON.parse(readFileSync(mp, "utf-8")) as unknown;
     return normalizeMeta(raw);
@@ -163,7 +174,7 @@ export async function updateSessionMeta(sessionId: string, patch: Partial<Sessio
 /** Delete one per-session file, then bumps the index. */
 export async function removeSessionMeta(sessionId: string, options: SessionMetaWriteOptions = {}): Promise<void> {
   const mp = metaPath(sessionId);
-  if (!existsSync(mp)) return;
+  if (!mp || !existsSync(mp)) return;
   try {
     unlinkSync(mp);
     cachedAllMeta = null;

@@ -1,6 +1,6 @@
 # 方案：API 认证边界加固与安全修复（v0.8.138）
 
-> 状态：draft
+> 状态：executed（Phase 0–4 已完成并验证；Phase 5 待 push 确认）
 > 日期：2026-10-25
 > 基线：`main@7915e1a`（v0.8.137）
 > 触发来源：2026-10-25 项目 review（P0 认证绕过链已实测复现）
@@ -405,3 +405,54 @@ PI_CODING_AGENT_DIR=/tmp/annovibe-verify node_modules/.bin/next dev -p 30142 -H 
    路径），改由 ADR 记录，避免后续 review 反复讨论。
 
 结论：方案可执行。执行顺序 Phase 0 → 4，每 Phase 后跑 §6.1 门禁，Phase 1/2 单独 commit。
+
+---
+
+## 11. 执行记录（与方案的差异）
+
+### 已验证结果（Phase 1 矩阵，LAN IP + 伪造头）
+
+| 请求 | 结果 |
+|---|---|
+| `GET /api/sessions` 无 cookie | 401 ✅ |
+| `Host: localhost` → `GET /api/im/gateway-token` | 401（proxy 先拦，未到已删除的路由）✅ |
+| `Host: localhost` / `XFF: 127.0.0.1` → `POST /api/im/turn` 无 Bearer | 401 ✅ |
+| 错误 Bearer → `POST /api/im/turn` / `GET /api/im/projects` | 401（路由内验签）✅ |
+| 正确 Bearer → `POST /api/im/turn` | 200 `IM not enabled for this project` ✅ |
+| `Host: localhost` → `PATCH /api/im/project` / `POST /api/memory/promote` | 401 ✅ |
+| internal token → `GET /api/internal/runtime` | 200（此前恒 401）✅ |
+| `GET /api/debug-models` 无 cookie | 401 ✅ |
+| `Host: evil.example` / 跨站 Origin | 403 ✅ |
+| 登录后 `PATCH /api/skills`（根外路径 / 真实 SKILL.md） | 403 / 200 ✅ |
+
+Next 16.4.3 上重跑同一矩阵：全部一致；`/` 307→登录、`/login` 200、带 cookie 的 `/` 200。
+
+### 执行中新增的修复（方案外，均已纳入 Phase 1）
+
+1. **gateway 读取的 agent 目录与服务端不一致**：`bin/annovibe-im-gateway.js` 只读
+   `PI_AGENT_DIR`，服务端读 `PI_CODING_AGENT_DIR`。一旦用户搬迁数据目录，两侧读不同
+   `gateway.json`，IM 永久 401。已改为 `PI_CODING_AGENT_DIR ?? PI_AGENT_DIR`。
+2. **双 gateway**：第二个实例会与第一个抢同一个 WeCom 连接，并覆盖 `gateway.json`
+   的 pid/token（本次验证时真实发生过）。已加 `im/gateway.lock`（O_EXCL + 存活/命令行校验）。
+3. **退出时清空 token**：原 `stop()` 写 `token: ""`，等于让另一个 gateway 与所有 IM 请求
+   立刻 401，直到有人打开设置页重新生成。已改为保留 token + 写 `pid: 0`/`stoppedAt`。
+4. **`/api/im/turn` 的 403 提示**不再声称「必须来自 localhost」。
+
+### 实现偏差（有意为之）
+
+| 方案 | 实现 | 原因 |
+|---|---|---|
+| api-auth 复用 `auth-token.constantTimeEqual` | 在 api-auth 内联同一算法 | `npm test` 用 `node --experimental-strip-types`，无法解析 lib 模块间的**值**相对导入（无扩展名） |
+| `isSafeSessionId` 放在 session-meta-store | 抽出 `lib/safe-session-id.ts` 并 re-export | 同上：session-meta-store 有值导入，单测无法直接加载 |
+| gateway-token 删除后应 404 | 实测 401 | 该路径已归 `session` 类，proxy 在路由前拒绝，属更好结果 |
+| `PATCH /api/skills` 需 `cwd` | 已改 UI 同传 `cwd`，并补 hook 依赖 | lint `exhaustive-deps` |
+
+### 环境注意（下次执行者）
+
+本机 `NODE_ENV=production`，`npm install` 会按 `omit=dev` 剪掉 devDependencies
+（`tsc`/`eslint`/`next` 会消失）。改依赖后必须 `npm install --include=dev` 复原。
+
+### 门禁
+
+`tsc --noEmit` ✅ ／ `npm run lint` ✅（0 warning）／ `npm test` 145/145 ✅ ／
+`npm audit` 1 critical + 7 high → 0 critical + 4 high（剩余均为 pi SDK 传递依赖）。

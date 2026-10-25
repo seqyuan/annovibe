@@ -1,4 +1,18 @@
 # Changelog
+## v0.8.138 — 2026-10-25
+
+- **安全：关闭 API 认证绕过链**。`proxy.ts` 原本把 `Host`/`X-Forwarded-For` 为 localhost 的请求当作「本机 sidecar」而跳过密码认证。远程客户端只要发送 `Host: localhost` 就能读取 IM gateway token、改写项目 IM 配置与 bot secret、用配对码把自己加入白名单，然后让 agent 在项目内执行（已在 LAN 绑定 + 已设密码的实例上复现）。
+- 新增 `lib/api-auth.ts`：`classifyApiPath()` 是唯一的路由凭据表（public / internal / gateway / memory / session，未知路径 fail-closed），`proxy.ts` 只做分支；不再由任何请求头推导信任（ADR-0004）
+- 删除 `GET /api/im/gateway-token`：gateway 与服务端本来就每请求读 `~/.pi/agent/im/gateway.json`（0600），无需 HTTP 引导；`verifyGatewayToken()` 去掉 localhost 回退并改为 timing-safe，未配置 token 即拒绝
+- `PATCH /api/skills` 增加成员白名单校验（`lib/skills-path-guard.ts`）：只允许改写 loader 为同一 cwd 返回的 SKILL.md，修掉任意文件写
+- `GET /api/internal/runtime` 在开启密码后可访问（此前恒 401，CLI 状态/自动重启静默失效）；`/api/debug-models` 移出 public 列表
+- 凭据卫生：`web-auth.json` / `im-secrets` / `im/gateway.json` 改为 0600 原子写；session token 增加 30 天服务端过期与时钟偏移校验；删除签名密钥的默认兜底值；TOTP `requireMode=untrusted` 在无法获取客户端 IP 时改为「要求验证码」并在 UI 提示；移除永远不可达的 `check-recovery` 分支
+- IM gateway：改为读取 `PI_CODING_AGENT_DIR`（此前只读 `PI_AGENT_DIR`，数据目录搬迁后 IM 永久 401）；新增单实例锁；退出时不再清空 gateway token
+- 依赖：`next` / `eslint-config-next` 16.2.1 → 16.4.3（修复影响 proxy 鉴权的 middleware bypass 等公告；`npm audit` critical 1 → 0）
+- 新增 `app/error.tsx`、`app/global-error.tsx` 错误边界；`/api/file-watch` SSE 改用 `JSON.stringify` 输出 cwd；session meta 写入前校验 sessionId
+- `.annovibe/`、`.annodex/` 纳入 .gitignore 并解除跟踪（这些运行时文件含 botId 与配对码）
+- `tsc`、lint、`npm test`（145 tests）通过；方案与两轮审核记录见 `docs/plans/2026-10-25-api-auth-hardening.md`
+
 ## v0.8.137 — 2026-10-24
 
 - 移除 Workbench UI：删除 Workbench 右侧 tab、启动器、运行时弹窗、状态条、侧栏新建入口与会话徽标；新建会话直接创建 Agent Chat

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { getTOTPConfig, isTOTPEnabled, setTOTPRequireMode, setTOTPTrustedNetworks, startTOTPSetup, activateTOTP, disableTOTP, consumeRecoveryCode } from "@/lib/auth";
-import { generateTOTPSecret, getTOTPUri, verifyTOTP, generateRecoveryCodes, verifyRecoveryCode } from "@/lib/auth-totp";
+import { getTOTPConfig, isTOTPEnabled, isProxyHeaderTrusted, setTOTPRequireMode, setTOTPTrustedNetworks, startTOTPSetup, activateTOTP, disableTOTP } from "@/lib/auth";
+import { generateTOTPSecret, getTOTPUri, verifyTOTP, generateRecoveryCodes } from "@/lib/auth-totp";
 import { logAuthEvent } from "@/lib/auth-audit";
 
 /** GET /api/auth/totp/status — return current TOTP status (no secret) */
@@ -11,6 +11,9 @@ export async function GET() {
     enabled: isTOTPEnabled(),
     requireMode: config?.requireMode ?? "always",
     trustedNetworks: config?.trustedNetworks ?? ["127.0.0.0/8", "::1", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"],
+    // `untrusted` mode can only skip TOTP when the client IP is known, which
+    // requires a trusted reverse proxy. The UI warns when this is false.
+    proxyHeaderTrusted: isProxyHeaderTrusted(),
   });
 }
 
@@ -18,26 +21,6 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     const { action } = await req.json().catch(() => ({}));
-
-    if (action === "check-recovery") {
-      // Verify a recovery code during login
-      const { recoveryCode } = await req.json() as { recoveryCode?: string };
-      if (!recoveryCode) {
-        return NextResponse.json({ error: "Recovery code required" }, { status: 400 });
-      }
-      const config = getTOTPConfig();
-      if (!config?.recoveryCodes?.length) {
-        return NextResponse.json({ error: "No recovery codes available" }, { status: 400 });
-      }
-      const matchedHash = verifyRecoveryCode(recoveryCode, config.recoveryCodes);
-      if (!matchedHash) {
-        logAuthEvent("totp_verify_fail");
-        return NextResponse.json({ error: "Invalid recovery code" }, { status: 401 });
-      }
-      // Consume the recovery code
-      consumeRecoveryCode(matchedHash);
-      return NextResponse.json({ success: true });
-    }
 
     if (action === "setup") {
       // Step 1: generate secret and return QR URI

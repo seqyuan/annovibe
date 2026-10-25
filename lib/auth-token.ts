@@ -1,6 +1,15 @@
 export const COOKIE_NAME = "annovibe-auth";
 export const LEGACY_COOKIE_NAME = "pidex-auth";
 const COOKIE_MAX_AGE = 30 * 24 * 60 * 60; // 30 days
+/**
+ * Server-side token lifetime. The cookie `Max-Age` is only honoured by the
+ * browser; without this check a copied token stayed valid until the password
+ * changed. Kept equal to the cookie lifetime so behaviour is unchanged for
+ * legitimate users.
+ */
+const TOKEN_MAX_AGE_MS = COOKIE_MAX_AGE * 1000;
+/** Tolerate small forward clock skew (another machine issuing the timestamp). */
+const TOKEN_FUTURE_SKEW_MS = 5 * 60 * 1000;
 
 function getPort(): string {
   if (process.env.PORT) return process.env.PORT;
@@ -23,8 +32,13 @@ function getLegacyCookieName(): string {
   return `pidex-auth-${getPort()}`;
 }
 
-function getSecret(): string {
-  return process.env.ANNOVIBE_AUTH_SECRET ?? process.env.PIDEX_AUTH_SECRET ?? "annovibe-default-secret";
+/**
+ * Optional operator override. Callers normally pass the password hash derived
+ * from web-auth.json; there is deliberately no hard-coded fallback secret
+ * anymore, because a known default makes every cookie forgeable.
+ */
+function environmentSecret(): string {
+  return process.env.ANNOVIBE_AUTH_SECRET ?? process.env.PIDEX_AUTH_SECRET ?? "";
 }
 
 function randomHex(bytes: number): string {
@@ -53,22 +67,33 @@ export function constantTimeEqual(a: string, b: string): boolean {
   return ok === 0;
 }
 
-export async function createAuthToken(secret?: string): Promise<string> {
-  const key = secret ?? getSecret();
+export async function createAuthToken(secret: string): Promise<string> {
+  const key = secret || environmentSecret();
+  if (!key) throw new Error("auth secret is not configured");
   const payload = `${Date.now()}:${randomHex(16)}`;
   const sig = await hmacHex(key, payload);
   return `${payload}:${sig}`;
 }
 
-export async function verifyAuthToken(token: string, secret?: string): Promise<boolean> {
+export async function verifyAuthToken(token: string, secret: string, now = Date.now()): Promise<boolean> {
   try {
-    const key = secret ?? getSecret();
+    const key = secret || environmentSecret();
+    if (!key) return false;
     const parts = token.split(":");
     const sig = parts.pop();
     const payload = parts.join(":");
     if (!sig || !payload) return false;
     const expected = await hmacHex(key, payload);
-    return constantTimeEqual(sig, expected);
+    if (!constantTimeEqual(sig, expected)) return false;
+
+    // Payload format: <issuedAtMs>:<random>
+    const issuedAt = Number.parseInt(payload.split(":", 1)[0] ?? "", 10);
+    if (!Number.isSafeInteger(issuedAt) || issuedAt <= 0) return false;
+    const age = now - issuedAt;
+    if (age > TOKEN_MAX_AGE_MS) return false;
+    if (age < -TOKEN_FUTURE_SKEW_MS) return false;
+
+    return true;
   } catch {
     return false;
   }

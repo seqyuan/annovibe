@@ -39,7 +39,7 @@ export async function GET(request: NextRequest) {
       // Send initial ping so the client knows the connection is live
       try {
         controller.enqueue(
-          new TextEncoder().encode(`event: connected\ndata: {"cwd":"${cwd}"}\n\n`),
+          new TextEncoder().encode(`event: connected\ndata: ${JSON.stringify({ cwd })}\n\n`),
         );
       } catch {
         closed = true;

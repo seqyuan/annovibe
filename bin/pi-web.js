@@ -22,6 +22,19 @@ const VERSION = pkg.version;
 const PKG_NAME = pkg.name;
 const agentDir = process.env.PI_CODING_AGENT_DIR ?? path.join(os.homedir(), ".pi", "agent");
 const authFile = path.join(agentDir, "web-auth.json");
+/**
+ * web-auth.json carries the bcrypt hash (+ TOTP secret once enabled). Write it
+ * atomically with 0600: the umask must not decide who can read it, and a crash
+ * mid-write must not leave a truncated file behind (that would disable auth).
+ */
+function writeAuthFile(payload) {
+  const dir = path.dirname(authFile);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const tmpPath = `${authFile}.${process.pid}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), { encoding: "utf8", mode: 0o600 });
+  fs.renameSync(tmpPath, authFile);
+  try { fs.chmodSync(authFile, 0o600); } catch { /* best effort on odd filesystems */ }
+}
 const stateFile = path.join(agentDir, "annovibe.json");
 const legacyStateFile = path.join(agentDir, "pidex.json");
 const logFile = path.join(agentDir, "annovibe.log");
@@ -880,9 +893,7 @@ if (firstPos === "passwd") {
       process.exit(0);
     }
     const hash = bcrypt.hashSync(pw, 10);
-    const dir = path.dirname(authFile);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(authFile, JSON.stringify({ passwordHash: hash, enabled: true }, null, 2));
+    writeAuthFile({ passwordHash: hash, enabled: true });
     console.log(exists ? "   ✅ Password changed.\n" : "   ✅ Password set. Restart won't prompt.\n");
     rl.close();
     process.exit(0);
@@ -935,9 +946,7 @@ function promptPassword() {
         return;
       }
       const hash = bcrypt.hashSync(pw1, 10);
-      const dir = path.dirname(authFile);
-      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(authFile, JSON.stringify({ passwordHash: hash, enabled: true }, null, 2));
+      writeAuthFile({ passwordHash: hash, enabled: true });
       console.log("   ✅ Password set. Restart won't prompt.\n");
       rl.close();
       resolve(true);
@@ -950,9 +959,7 @@ async function maybeSetupAuth() {
   const password = process.env.ANNOVIBE_PASSWORD ?? process.env.PIDEX_PASSWORD;
   if (password) {
     const hash = bcrypt.hashSync(password, 10);
-    const dir = path.dirname(authFile);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(authFile, JSON.stringify({ passwordHash: hash, enabled: true }, null, 2));
+    writeAuthFile({ passwordHash: hash, enabled: true });
     console.log(`   🔐 Password set from ${process.env.ANNOVIBE_PASSWORD ? "ANNOVIBE_PASSWORD" : "PIDEX_PASSWORD"} env var.`);
     return;
   }

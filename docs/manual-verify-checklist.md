@@ -78,3 +78,36 @@
 - A–D 全部通过 → 可以进入发版流程(patch 0.8.126)。
 - E 若有问题 → 先单独确认 fork-guard 是否要随本次发布,或拆分提交。
 - 任一 P0 项不过 → 先修,不发版。
+
+---
+
+## E. API 凭据矩阵(0.8.138 安全批次)
+
+> 临时实例:`PI_CODING_AGENT_DIR=/tmp/annovibe-verify`,监听 `0.0.0.0`,
+> 写入 `web-auth.json`(bcrypt)使 `authEnabled=true`,`im/gateway.json` 写入
+> `{"token":"test-token"}`。
+> 用 **LAN IP**(不是 127.0.0.1)访问,模拟远程客户端。
+
+| # | 请求 | 期望 |
+|---|---|---|
+| 1 | 无 cookie → `GET /api/sessions` | 401 |
+| 2 | `Host: localhost` → `GET /api/im/gateway-token` | 401(该端点已删除) |
+| 3 | `Host: localhost` → `POST /api/im/turn`(无 Bearer) | 401 |
+| 4 | `X-Forwarded-For: 127.0.0.1` → `POST /api/im/turn` | 401 |
+| 5 | `Host: localhost` → `PATCH /api/im/project` | 401 |
+| 6 | `Host: localhost` → `POST /api/memory/promote` | 401 |
+| 7 | 正确 Bearer → `POST /api/im/turn` | 200(`IM not enabled` 即可,证明已过鉴权) |
+| 8 | 错误 Bearer → `GET /api/im/projects` | 401(路由内验签) |
+| 9 | `x-annovibe-internal-token` → `GET /api/internal/runtime` | 200 |
+| 10 | 无凭据 → `GET /api/internal/runtime` | 401 |
+| 11 | 登录后 `PATCH /api/skills` 指向 allowed roots 外的文件 | 403 |
+| 12 | 登录后 `PATCH /api/skills` 指向 loader 返回的 `SKILL.md` | 200,文件只改 frontmatter |
+| 13 | 无 cookie → `GET /api/debug-models` | 401 |
+| 14 | `Host: evil.example` → 任意 API | 403 |
+| 15 | 跨站 `Origin` + `Sec-Fetch-Site: cross-site` → 任意 API | 403 |
+| 16 | 删除 `web-auth.json`(无密码模式)→ `GET /api/sessions` | 200 |
+| 17 | 删除 `im/gateway.json` 后启动 `node bin/annovibe-im-gateway.js` | 自生成 token,日志无 401、无 sync 请求 |
+| 18 | 同一 agent dir 启第二个 gateway | 退出并提示 `another gateway is already running` |
+
+附加检查:`stat -c %a ~/.pi/agent/web-auth.json` = `600`;TOTP 设置页在
+`requireMode=untrusted` 且未设 `ANNOVIBE_TRUST_PROXY_HEADERS` 时显示警告。

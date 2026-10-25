@@ -10,6 +10,8 @@ interface TOTPStatus {
   enabled: boolean;
   requireMode: "always" | "untrusted";
   trustedNetworks: string[];
+  /** False when ANNOVIBE_TRUST_PROXY_HEADERS is not enabled: the client IP is unknown. */
+  proxyHeaderTrusted?: boolean;
 }
 
 const DEFAULT_TRUSTED_NETWORKS = [
@@ -111,6 +113,7 @@ export function TOTPConfig() {
 
   // Scope controls
   const [requireMode, setRequireMode] = useState<"always" | "untrusted">("always");
+  const [proxyHeaderTrusted, setProxyHeaderTrusted] = useState(true);
   const [trustedNetworks, setTrustedNetworks] = useState<string[]>(DEFAULT_TRUSTED_NETWORKS);
   const [newCidr, setNewCidr] = useState("");
 
@@ -121,6 +124,7 @@ export function TOTPConfig() {
       setStatus(data);
       setRequireMode(data.requireMode ?? "always");
       setTrustedNetworks(data.trustedNetworks ?? DEFAULT_TRUSTED_NETWORKS);
+      setProxyHeaderTrusted(data.proxyHeaderTrusted !== false);
     } catch {
       // ignore
     } finally {
@@ -562,6 +566,21 @@ export function TOTPConfig() {
                 onChange={() => saveRequireMode("untrusted")}
               />
             </div>
+
+            {/* Without a trusted proxy the client IP is unknown, and unknown means
+                "ask for TOTP" — say so instead of letting the mode look active. */}
+            {requireMode === "untrusted" && !proxyHeaderTrusted && (
+              <div style={{
+                marginBottom: 10, padding: "9px 12px", borderRadius: 8,
+                border: "1px solid var(--border)", background: "var(--bg)",
+                fontSize: 12, color: "var(--text-muted)", lineHeight: 1.6,
+              }}>
+                This mode needs a trusted reverse proxy: set
+                {" "}<code style={{ fontFamily: "var(--font-mono), monospace" }}>ANNOVIBE_TRUST_PROXY_HEADERS=1</code>{" "}
+                so annovibe can read the client IP. Without it the IP is unknown and
+                TOTP is required for every sign-in, including localhost.
+              </div>
+            )}
 
             {/* Trusted networks editor (shown when "untrusted" is selected) */}
             {requireMode === "untrusted" && (

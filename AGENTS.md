@@ -21,8 +21,9 @@ Remaining roadmap and copy-paste prompts:
 - `docs/prompts/03-regression-verification.md`
 - `docs/prompts/04-release.md`
 
-The pi SDK is on `0.84.2` (see “Model runtime (pi 0.84)” below). The upgrade lives on
-`feat/pi-084-upgrade` until regression verification is complete.
+The pi SDK is on `0.84.2` (see “Model runtime (pi 0.84)” below); the upgrade was merged
+and shipped in `0.8.136`. `next` is on `16.4.3` (upgraded for the security advisories
+that affect `proxy.ts`).
 
 ## Release Rules
 
@@ -258,12 +259,37 @@ assembled message. `lib/stream-session-manager.ts` separately accumulates text/t
 - `lib/session-reader.ts` derives `messages` and `entryIds` from the same SDK `buildContextEntries()` list, so
   `custom_message`, `branch_summary`, and compaction entries can never shift the mapping.
 
+### Member-based write boundaries
+Not every write target can be expressed as a root (`PATCH /api/skills` must reach
+`~/.pi/agent/skills`, package skills, `.agents/skills`, and settings paths). For those,
+validate **membership in a server-produced set**, not a path prefix:
+`lib/skills-path-guard.ts` compares realpaths against the skills the loader returned for
+the same cwd. A bare `existsSync()` is never an authorization check.
+
 ### File access boundary
 `/api/files`, `/api/file-tree/*`, `/api/file-watch`, and `/api/images/upload` authorize through `lib/file-access.ts`; never add a route-local `startsWith` check. Roots = session cwds + project registry + `~/pi-cwd-*` + explicit `allowFileRoot()`. Existing paths use `isExistingFilePathAllowed()` (realpath, symlink-safe); new paths use `isNewFilePathAllowed()` (lexical target + realpath of nearest existing ancestor).
 `upsertProject()` and `POST /api/agent/new` call `allowFileRoot()` so a newly selected project is browsable immediately.
 
 ### Host / Origin security
 `proxy.ts` validates Host/Origin before authentication (`lib/request-security.ts`), so the password-disabled LAN workflow is protected too. Loopback names and IP literals are allowed; custom hostnames require `ANNOVIBE_ALLOWED_HOSTS` (comma-separated) or the CLI `--hostname`. `bin/pi-web.js` injects `ANNOVIBE_HOSTNAME` for the bound host. Browser API requests with an `Origin` / `Sec-Fetch-Site` must be same-origin; non-browser clients without those headers still work.
+
+### API credentials (browsers vs sidecars)
+`lib/api-auth.ts` is the **only** place that decides which credential a path needs:
+`classifyApiPath()` returns `public` / `internal` / `gateway` / `memory` / `session`, and
+`proxy.ts` is a thin switch over it. Never derive trust from `Host`, the request URL
+hostname, or `X-Forwarded-For` — all three are client-controlled. That mistake let a
+remote client send `Host: localhost`, read the IM gateway token and run the agent
+(see ADR-0004).
+- `gateway` paths (`/api/im/turn|cancel|projects`, exact matches) only prove that a
+  `Bearer` header exists; each route must call `verifyGatewayToken()` itself.
+- The gateway token is the shared secret in `~/.pi/agent/im/gateway.json` (0600),
+  read per request by both sides. There is no HTTP bootstrap endpoint; rotation needs
+  no restart. The gateway must resolve the agent dir with `PI_CODING_AGENT_DIR`.
+- Only one gateway may run (`im/gateway.lock` + liveness check). Shutdown keeps the
+  token and writes `pid: 0` / `stoppedAt` — clearing the secret on exit takes IM down.
+- `/api/internal/*` requires `ANNOVIBE_INTERNAL_TOKEN`; the supervisor injects it.
+- Session-cookie tokens carry an issued-at timestamp and expire after 30 days
+  server-side; `lib/auth-token.ts` has no default fallback secret.
 
 ### Project trust
 Opening a session must not execute `.pi/extensions`, project settings extension entries, or `.agents/skills` from the cwd. `startRpcSession()` passes `projectTrustReloadOptions()` so those stay dormant until `ProjectTrustStore` says the project is trusted (shared with the `pi` CLI). `/api/project-trust` + `ProjectTrustBanner` expose the decision; after trusting, idle wrappers for that cwd are destroyed so the next start reloads resources. Busy wrappers pick it up on their next start.

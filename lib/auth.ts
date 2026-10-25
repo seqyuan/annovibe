@@ -1,10 +1,11 @@
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from "fs";
+import { readFileSync, existsSync, mkdirSync } from "fs";
 import { join } from "path";
 import { homedir } from "os";
 import { hashSync, compareSync } from "bcryptjs";
 import { createAuthToken, verifyAuthToken } from "./auth-token";
 import { validatePassword } from "./auth-password-policy";
 import { logAuthEvent } from "./auth-audit";
+import { writePrivateFileAtomicSync } from "./atomic-file";
 
 // Re-export token functions
 export { createAuthToken, verifyAuthToken, getAuthCookieHeader, getClearCookieHeader, getClearLegacyCookieHeader, getCookieName, COOKIE_NAME, LEGACY_COOKIE_NAME } from "./auth-token";
@@ -50,10 +51,15 @@ function getAuthConfig(): AuthConfig | null {
   }
 }
 
+/**
+ * web-auth.json holds the bcrypt hash and the TOTP secret. Write it atomically
+ * with 0600 so the process umask can never widen it, and so a crash mid-write
+ * cannot leave a truncated config (which would silently disable auth).
+ */
 function saveAuthConfig(config: AuthConfig): void {
   const dir = getAgentDir();
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  writeFileSync(getAuthFile(), JSON.stringify(config, null, 2));
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writePrivateFileAtomicSync(getAuthFile(), JSON.stringify(config, null, 2));
 }
 
 // ---------- Password ----------
@@ -106,10 +112,14 @@ export function disableAuth(): void {
 
 // ---------- Auth token ----------
 
-/** Get the auth secret for token signing (derived from password hash) */
+/**
+ * Auth secret for token signing, derived from the stored password hash.
+ * Empty when no password is configured — `createAuthToken` refuses to sign
+ * with an empty secret, and `verifyAuthToken` refuses to validate.
+ */
 export function getAuthSecret(): string {
   const config = getAuthConfig();
-  return config?.passwordHash ?? "annovibe-default-secret";
+  return config?.passwordHash ?? "";
 }
 
 /** Create auth token using the stored password hash as secret */
@@ -135,8 +145,13 @@ export function isTOTPEnabled(): boolean {
 
 const TRUST_PROXY_HEADERS_RE = /^(1|true|yes|on)$/i;
 
-function trustProxyHeaders(): boolean {
+/** True when the operator declared that X-Forwarded-* come from a trusted proxy. */
+export function isProxyHeaderTrusted(): boolean {
   return TRUST_PROXY_HEADERS_RE.test(process.env.ANNOVIBE_TRUST_PROXY_HEADERS ?? "");
+}
+
+function trustProxyHeaders(): boolean {
+  return isProxyHeaderTrusted();
 }
 
 function stripWrappingQuotes(val: string): string {
@@ -237,11 +252,13 @@ function ipInCidr(ip: string, cidr: string): boolean {
 
 /**
  * Check whether a client IP is considered "trusted" (i.e. TOTP can be skipped).
- * Trusted if the IP matches any of the configured CIDR blocks, or if we can't
- * determine the IP (treat direct/local connections as trusted).
+ *
+ * An unknown IP is NOT trusted: without proxy headers we genuinely cannot tell
+ * where the request came from, so `requireMode: "untrusted"` must fail closed
+ * (ask for TOTP) instead of silently skipping the second factor for everyone.
  */
 export function isIpTrusted(ip: string | null, trustedNetworks: string[]): boolean {
-  if (!ip) return true; // direct/local connection → trusted
+  if (!ip) return false;
   for (const cidr of trustedNetworks) {
     if (ipInCidr(ip, cidr)) return true;
   }
