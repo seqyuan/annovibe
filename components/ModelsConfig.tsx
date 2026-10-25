@@ -14,6 +14,13 @@ type IconComponent = React.ComponentType<{ size?: number | string; style?: React
 
 // hasColor=true → Color icon (self-colored SVG, no wrapper)
 // hasColor=false → Mono icon (rendered with currentColor, inherits theme text color)
+import {
+  DEFAULT_PROVIDER_API,
+  hasDeepseekCompat,
+  setDeepseekCompat,
+  withGpt5ResponsesDefaults,
+} from "@/lib/models-config-model";
+
 const PROVIDER_ICONS: Record<string, { Icon: IconComponent; hasColor: boolean }> = {
   "anthropic":              { Icon: AnthropicIcon,        hasColor: false },
   "openai":                 { Icon: OpenAIIcon,           hasColor: false },
@@ -131,47 +138,6 @@ type DiscoverState =
   | { phase: "error"; message: string };
 
 const API_OPTIONS = ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"] as const;
-const DEFAULT_PROVIDER_API = "openai-completions";
-const GPT5_RESPONSES_THINKING_MAP = { off: "none", xhigh: "xhigh" };
-
-function normalizeModelToken(value?: string): string {
-  return value?.toLowerCase().replace(/\s+/g, "-") ?? "";
-}
-
-function looksLikeGpt5Series(value?: string): boolean {
-  return /(^|[^a-z0-9])gpt-5($|[.-])/.test(normalizeModelToken(value));
-}
-
-function hasEncodedThinkingLevel(value?: string): boolean {
-  return /[.-](minimal|low|medium|high|xhigh)$/.test(normalizeModelToken(value));
-}
-
-function modelPrefersOpenAIResponses(model: Pick<ModelEntry, "id" | "name">): boolean {
-  return looksLikeGpt5Series(model.id) || looksLikeGpt5Series(model.name);
-}
-
-function modelUsesNameEncodedThinking(model: Pick<ModelEntry, "id" | "name">): boolean {
-  return modelPrefersOpenAIResponses(model) && (hasEncodedThinkingLevel(model.id) || hasEncodedThinkingLevel(model.name));
-}
-
-function withGpt5ResponsesDefaults(model: ModelEntry, providerApi = DEFAULT_PROVIDER_API): ModelEntry {
-  if (!modelPrefersOpenAIResponses(model)) return model;
-
-  const api = model.api ?? (providerApi === "openai-responses" ? undefined : "openai-responses");
-  if (modelUsesNameEncodedThinking(model)) {
-    const rest = { ...model };
-    delete rest.reasoning;
-    delete rest.thinkingLevelMap;
-    return { ...rest, api };
-  }
-
-  return {
-    ...model,
-    api,
-    reasoning: model.reasoning ?? true,
-    thinkingLevelMap: model.thinkingLevelMap ?? GPT5_RESPONSES_THINKING_MAP,
-  };
-}
 
 // ── Form field helpers ────────────────────────────────────────────────────────
 
@@ -502,26 +468,6 @@ function ThinkingLevelMapEditor({
 }
 
 // ── Model detail ──────────────────────────────────────────────────────────────
-
-const DEEPSEEK_COMPAT = {
-  thinkingFormat: "deepseek",
-  requiresReasoningContentOnAssistantMessages: true,
-} as const;
-
-function hasDeepseekCompat(model: ModelEntry): boolean {
-  return model.compat?.thinkingFormat === "deepseek";
-}
-
-function setDeepseekCompat(model: ModelEntry, enabled: boolean): ModelEntry {
-  if (enabled) {
-    return { ...model, compat: { ...(model.compat ?? {}), ...DEEPSEEK_COMPAT } };
-  }
-  if (!model.compat) return model;
-  const rest = { ...model.compat };
-  delete rest.thinkingFormat;
-  delete rest.requiresReasoningContentOnAssistantMessages;
-  return { ...model, compat: Object.keys(rest).length ? rest : undefined };
-}
 
 function ModelDetail({
   providerName,
