@@ -24,15 +24,32 @@
 - 组合后的 system prompt 已生效（6651 字符，含 tool 段与 widget capability）
 - 服务端日志无 `⨯`、无扩展绑定错误
 
-## 待人工验证（需要真实模型，未在升级中执行）
+## 真实模型回归（2026-10-25，deepseek-flash，临时 agent dir + 符号链接凭据）
 
-1. 发送一条会触发**流式文本 + 工具调用**的 prompt：确认 delta 流、`toolcall_*` 事件、工具执行进度都正常。
-2. 中途 **abort**，再发一条：确认 `abort` → `agent_end` → 可继续输入。
-3. **steer / follow-up** 各一次：确认排队计数 `pendingMessageCount` 与 `clear_queue` 正常。
-4. 长会话 **compact** 一次：确认 `compaction_start/end` 与上下文重建。
-5. **fork** 一条用户消息，再切回原会话：确认 `entryIds` 映射与 wrapper 销毁逻辑没有被 1.4 的 session 事件顺序影响。
-6. 扩展面板（plot kernel / memory / goal）各调用一次工具，确认 `defineTool` 注册与结果渲染正常。
-7. 子代理（`pi-subagents` 可用时）跑一次。
+| 场景 | 结果 |
+|---|---|
+| 流式文本（`text_start`/`text_delta`/`text_end`） | ✅ delta 正确、`message_end`/`agent_settled`/`prompt_done` 齐全 |
+| 工具调用（`toolcall_*` 流 + `tool_execution_start/end`） | ✅ 读到文件内容并正确作答 |
+| 会话中途 `set_tools` 打开工具 | ✅（修复后，见下） |
+| 工具保持关闭 | ✅ prompt 无工具段，模型不再假装能读文件 |
+| 中途 `abort` | ✅ 179 个 delta 后干净回到 idle，队列为空 |
+| `steer`（流式中） | ✅ 被采纳并在本轮末尾生效，队列清空 |
+| `follow_up`（流式中） | ✅ 同一轮内追加，队列清空 |
+| `compact`（短会话） | ✅ `409 {"error":"Conversation is too short to compact","code":"COMPACTION_ERROR"}` |
+| `fork` | ✅ 返回新 sessionId |
+
+未覆盖：长会话成功压缩、plot/memory 扩展工具的真实调用、子代理。
+
+### 回归中发现并修复的两个既有 bug
+
+1. **`set_tools` 后 system prompt 的工具段是启动快照**（0.84.2 上同样复现，非升级引入）。
+   模型会输出 DeepSeek 原生 `DSML` 工具调用文本而不是真正调用工具。
+   修复：prompt 改为每轮在 `before_agent_start` 里用 pi 当轮渲染结果组合
+   （`lib/system-prompt-extension.ts` 的 `compose`），并在 handler 里按 pi 约定先对齐
+   `event.systemPromptOptions.selectedTools`；会话创建时不再传窄工具白名单
+   （否则 pi 不会为后续激活的工具生成 prompt 片段），改为创建后用 `setActiveToolsByName` 收窄。
+2. **`compact` 的领域错误被错误脱敏**（0.8.139 引入）：路由把 `CompactionError` 当 500 通用错误，
+   用户看不到「会话太短」。修复：`isCompactionError()` + `expose: true`，返回 409 + code。
 
 ## 风险与回退
 

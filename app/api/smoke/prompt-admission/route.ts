@@ -40,7 +40,7 @@ export async function GET() {
       : undefined,
     refresh: async () => undefined,
   } as ModelRuntimeLike;
-  const wrapper = new AgentSessionWrapper(fakeSession, fakeRuntime, { systemPromptDisabled: true });
+  const wrapper = new AgentSessionWrapper(fakeSession, fakeRuntime);
   const unsubscribe = wrapper.onEvent((event) => events.push({ type: event.type }));
 
   try {

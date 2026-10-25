@@ -321,6 +321,17 @@ Opening a session must not execute `.pi/extensions`, project settings extension 
 - `enabledModels` supports globs, fuzzy matching, and `:thinkingLevel` pins via `lib/model-scope.ts`. Unmatched patterns fall back to all models and return `modelScopeWarnings`.
 - Provider lists are capability-driven (`lib/provider-listing.ts` + `provider-listing-runtime.ts`), never id-hardcoded. Anthropic is dual-auth and must appear in both lists; a stored OAuth credential must not be reported as an API-key configuration.
 
+### System prompt composition
+Annovibe composes its own system prompt (SOUL/HARNESS/MEMORY + pi's prompt + widget/plot/kernel
+sections). Compose it **per turn** inside `before_agent_start` from pi's freshly rendered
+prompt (`lib/system-prompt-extension.ts`); never mutate an SDK-owned prompt field and never
+cache the startup prompt. Two traps:
+- pi fills `systemPromptOptions.selectedTools` from the live loadout *after* handlers run, so
+  align it from `getActiveToolNames()` before rendering, otherwise `set_tools` leaves the tool
+  section stale and the model emits native tool-call markup as plain text.
+- creating the session with a narrow `tools` allowlist also narrows the prompt tool snippets
+  permanently; create with the default set and narrow via `setActiveToolsByName()`.
+
 ### Prompt admission and queue visibility
 `send("prompt")` may return only after pi's synchronous validation + extension preflight accept the submission
 (`preflightResult`). Returning earlier made a rejected prompt look accepted, so the UI dropped the optimistic

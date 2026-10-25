@@ -93,6 +93,12 @@ export function isSessionBusyError(error: unknown): error is SessionBusyError {
     || (!!error && typeof error === "object" && (error as { code?: unknown }).code === "SESSION_BUSY");
 }
 
+/** Compaction failures carry a user-facing reason, so routes may show them. */
+export function isCompactionError(error: unknown): error is CompactionError {
+  return error instanceof CompactionError
+    || (!!error && typeof error === "object" && (error as { code?: unknown }).code === "COMPACTION_ERROR");
+}
+
 /** Classified compaction failure surfaced to the client for a clean message. */
 export class CompactionError extends Error {
   readonly code = "COMPACTION_ERROR";
@@ -258,7 +264,6 @@ export class AgentSessionWrapper {
   constructor(
     public readonly inner: AgentSessionLike,
     private readonly modelRuntime: ModelRuntimeLike,
-    private readonly options: { systemPromptDisabled?: boolean } = {},
   ) {
     installStreamReadErrorRetryCompat(inner);
   }
@@ -1139,10 +1144,6 @@ export class AgentSessionWrapper {
     this.inner.setThinkingLevel(level);
   }
 
-  private preparePromptContext(message: string): void {
-    this.applyRuntimePrompts(message);
-  }
-
   private finishPromptRun(promptRunId: number): void {
     if (this.activePromptRunId !== promptRunId) return;
     this.activePromptRunId = null;
@@ -1277,69 +1278,21 @@ export class AgentSessionWrapper {
     }
   }
 
-  private _lastAppliedPromptKey = "";
-  private _kernelStateCache: { mtime: number; summary: string } | null = null;
+  /**
+   * Prompt composition happens per turn inside `before_agent_start`
+   * (lib/system-prompt-extension.ts), using pi's freshly rendered prompt. The
+   * old implementation mutated a startup snapshot, so after `set_tools` the
+   * tool section still claimed no tools were available and the model emitted
+   * native tool-call markup as plain text instead of calling the tool.
+   * Here we only record the message for the next composition.
+   */
+  private preparePromptContext(message?: string): void {
+    const box = getSystemPromptBox(this.inner);
+    if (box) box.message = message;
+  }
 
   private applyRuntimePrompts(message?: string): void {
-    if (!this.inner.agent.state || this.options.systemPromptDisabled) return;
-    const settings = readAnnoVibeSettings();
-    const activeToolNames = this.inner.getActiveToolNames();
-    const plotMode = hasPlotModeTool(activeToolNames);
-    // Strip from pi's own prompt, not from our previous override, so repeated
-    // runs are idempotent.
-    const currentPrompt = getSessionBaseSystemPrompt(this.inner);
-
-    // Build the desired prompt and compare — skip rewrite if identical
-    let cacheMtime = 0;
-    if (this.sessionFile) {
-      try { cacheMtime = statSync(this.sessionFile).mtimeMs; } catch { cacheMtime = 0; }
-    }
-
-    let kernelState = null;
-    if (plotMode && this.sessionFile) {
-      // Reuse cached kernel state if mtime hasn't changed
-      if (this._kernelStateCache && this._kernelStateCache.mtime === cacheMtime) {
-        kernelState = this._kernelStateCache.summary;
-      } else {
-        const parsed = parseWorkbenchKernelState(this.sessionFile);
-        if (parsed) {
-          kernelState = buildKernelStateSummary(parsed);
-          this._kernelStateCache = { mtime: cacheMtime, summary: kernelState };
-        } else {
-          this._kernelStateCache = null;
-        }
-      }
-    } else {
-      this._kernelStateCache = null;
-    }
-
-    const kernelCacheKey = kernelState ? `|mtime=${cacheMtime}` : "";
-    const msgKey = message ?? "";
-    const promptKey = `${plotMode}|${settings.generativeUI}|${msgKey.length > 0 ? "msg" : "no-msg"}${kernelCacheKey}`;
-    if (this._lastAppliedPromptKey === promptKey && getSessionSystemPrompt(this.inner).length > 0) return;
-
-    if (!settings.generativeUI) {
-      const basePrompt = stripPlotModePrompt(stripWidgetPromptBlocks(currentPrompt));
-      const withPlot = applyPlotModePrompt(basePrompt, plotMode);
-      const withKernelState = kernelState ? `${withPlot}\n\n${kernelState}` : withPlot;
-      setSessionSystemPrompt(this.inner, withKernelState);
-      this._lastAppliedPromptKey = promptKey;
-      return;
-    }
-
-    const basePrompt = stripPlotModePrompt(stripWidgetPromptBlocks(currentPrompt));
-    const withCapability = withWidgetCapabilityPrompt(basePrompt);
-    const withPlot = applyPlotModePrompt(withCapability, plotMode);
-    let nextPrompt = message ? withWidgetGuidelinesForMessage(
-      withPlot,
-      message,
-      { force: branchHasWidgetOutput(this.inner.sessionManager) },
-    ) : withPlot;
-    if (kernelState) {
-      nextPrompt = `${nextPrompt}\n\n${kernelState}`;
-    }
-    setSessionSystemPrompt(this.inner, nextPrompt);
-    this._lastAppliedPromptKey = promptKey;
+    this.preparePromptContext(message);
   }
 
   private filterAvailableToolNames(input: unknown): string[] {
@@ -1366,26 +1319,10 @@ export class AgentSessionWrapper {
  * clients to assemble `assistantMessageEvent` deltas. When the SDK is upgraded,
  * replace this projection with a delta reducer (see roadmap v2 §1.2 / Phase 4).
  */
-function getSessionBaseSystemPrompt(session: AgentSessionLike): string {
-  const box = getSystemPromptBox(session);
-  if (box) return box.base;
-  return (session as { systemPrompt?: string }).systemPrompt ?? "";
-}
-
 function getSessionSystemPrompt(session: AgentSessionLike): string {
   const box = getSystemPromptBox(session);
   if (box) return box.override ?? box.base;
   return (session as { systemPrompt?: string }).systemPrompt ?? "";
-}
-
-function setSessionSystemPrompt(session: AgentSessionLike, systemPrompt: string): void {
-  const box = getSystemPromptBox(session);
-  if (box) {
-    box.override = systemPrompt;
-    return;
-  }
-  // No box (session created outside startRpcSession): fall back to pi's prompt.
-  console.warn("[annovibe] system prompt override without a prompt box; ignoring");
 }
 
 function getSessionCwd(session: AgentSessionLike): string | null {
@@ -1404,18 +1341,6 @@ function formatRuntimeTime(ms: number | null): string | null {
 function applyPlotModePrompt(systemPrompt: string, plotMode: boolean): string {
   const base = stripPlotModePrompt(systemPrompt);
   return plotMode ? withPlotModePrompt(base) : base;
-}
-
-function buildRuntimeSystemPrompt(input: {
-  systemPrompt: string;
-  generativeUI: boolean;
-  plotMode: boolean;
-}): string {
-  const basePrompt = stripPlotModePrompt(stripWidgetPromptBlocks(input.systemPrompt));
-  const withUi = input.generativeUI
-    ? withWidgetCapabilityPrompt(basePrompt)
-    : basePrompt;
-  return applyPlotModePrompt(withUi, input.plotMode);
 }
 
 function buildFinalBaseSystemPrompt(input: {
@@ -1712,19 +1637,21 @@ export async function startRpcSession(
       if (scope.scopedModels.length > 0) scopedModels = scope.scopedModels;
     }
 
+    // Create with the full tool set and narrow afterwards. Passing a narrow
+    // allowlist at creation also narrows the prompt's tool snippets, and pi
+    // never regenerates them — so a later `set_tools(["read"])` would activate
+    // the tool for the API while the system prompt still said no tools were
+    // available (the model then answered "I can't read files").
     const { session: inner } = await createAgentSessionFromServices({
       services,
       sessionManager,
-      tools: startupToolNames ?? DEFAULT_ACTIVE_TOOL_NAMES,
       ...(scopedModels ? { scopedModels } : {}),
     });
 
     attachSystemPromptBox(inner, promptBox);
     promptBox.base = (inner as { systemPrompt?: string }).systemPrompt ?? "";
 
-    const wrapper = new AgentSessionWrapper(inner, services.modelRuntime, {
-      systemPromptDisabled: startupToolNames?.length === 0,
-    });
+    const wrapper = new AgentSessionWrapper(inner, services.modelRuntime);
     // Bind before computing the custom prompt: extension session_start handlers
     // may set statuses/widgets, and resources_discover may add skills/prompts.
     // A broken extension must not make the session unusable.
@@ -1734,38 +1661,61 @@ export async function startRpcSession(
       console.error("[annovibe] extension binding failed:", error instanceof Error ? error.message : error);
     }
 
-    const settings = readAnnoVibeSettings();
-    const piSystemPrompt = (inner as { systemPrompt?: string }).systemPrompt ?? "";
-    setSessionSystemPrompt(inner, buildFinalBaseSystemPrompt({ cwd, agentDir, piSystemPrompt }));
+    // Narrow to the requested tools (or the default preset) before the first
+    // composition so the prompt matches the live loadout.
+    inner.setActiveToolsByName(startupToolNames ?? DEFAULT_ACTIVE_TOOL_NAMES);
 
-    setSessionSystemPrompt(inner, buildRuntimeSystemPrompt({
-      systemPrompt: getSessionSystemPrompt(inner),
-      generativeUI: settings.generativeUI,
-      plotMode: hasPlotModeTool(startupToolNames ?? inner.getActiveToolNames()),
-    }));
+    // One composer for every turn: pi's rendered prompt in, Annovibe's out.
+    let kernelCache: { mtime: number; summary: string } | null = null;
+    const composePrompt = (piBasePrompt: string): string => {
+      const settings = readAnnoVibeSettings();
+      // Derive "no tools" from the live loadout, not from the startup snapshot:
+      // `set_tools` can turn tools on/off mid-session and pi's prompt is the
+      // only place the tool list/skills section comes from.
+      const activeToolNames = inner.getActiveToolNames();
+      const toolsDisabled = activeToolNames.length === 0;
+      const base = buildFinalBaseSystemPrompt({
+        cwd,
+        agentDir,
+        piSystemPrompt: toolsDisabled ? "" : piBasePrompt,
+      });
+      const plotMode = hasPlotModeTool(activeToolNames);
+      let prompt = settings.generativeUI
+        ? applyPlotModePrompt(withWidgetCapabilityPrompt(base), plotMode)
+        : applyPlotModePrompt(base, plotMode);
 
-    // If specific tool names were requested (non-empty), narrow active tools now
-    if (startupToolNames && startupToolNames.length > 0) {
-      inner.setActiveToolsByName(startupToolNames);
-      setSessionSystemPrompt(inner, buildRuntimeSystemPrompt({
-        systemPrompt: getSessionSystemPrompt(inner),
-        generativeUI: settings.generativeUI,
-        plotMode: hasPlotModeTool(startupToolNames),
-      }));
-    }
+      if (settings.generativeUI && promptBox.message) {
+        prompt = withWidgetGuidelinesForMessage(
+          prompt,
+          promptBox.message,
+          { force: branchHasWidgetOutput(inner.sessionManager) },
+        );
+      }
 
-    // When all tools are disabled, keep the identity/constraint prompt but
-    // drop pi's generated tool/skill prompt.
-    if (startupToolNames?.length === 0) {
-      setSessionSystemPrompt(inner, buildFinalBaseSystemPrompt({ cwd, agentDir, piSystemPrompt: "" }));
-    }
+      const sessionFile = inner.sessionFile;
+      if (plotMode && sessionFile) {
+        let mtime = 0;
+        try { mtime = statSync(sessionFile).mtimeMs; } catch { mtime = 0; }
+        if (kernelCache && kernelCache.mtime === mtime) {
+          prompt = `${prompt}\n\n${kernelCache.summary}`;
+        } else {
+          const parsed = parseWorkbenchKernelState(sessionFile);
+          kernelCache = parsed ? { mtime, summary: buildKernelStateSummary(parsed) } : null;
+          if (kernelCache) prompt = `${prompt}\n\n${kernelCache.summary}`;
+        }
+      } else {
+        kernelCache = null;
+      }
+
+      if (channel === "im") prompt = injectImChannelPrompt(prompt);
+      return prompt;
+    };
+    promptBox.compose = composePrompt;
+    promptBox.getActiveToolNames = () => inner.getActiveToolNames();
+    promptBox.base = composePrompt((inner as { systemPrompt?: string }).systemPrompt ?? "");
+    promptBox.override = promptBox.base;
 
     wrapper.start();
-
-    // Inject IM channel system prompt
-    if (channel === "im") {
-      setSessionSystemPrompt(inner, injectImChannelPrompt(getSessionSystemPrompt(inner)));
-    }
 
     const realSessionId = inner.sessionId as string;
     const realSessionFile = inner.sessionFile as string | undefined;

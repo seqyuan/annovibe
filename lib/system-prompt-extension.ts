@@ -20,7 +20,23 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 export interface SystemPromptBox {
   /** pi's own rendered prompt, captured when the session starts. */
   base: string;
-  /** Annovibe's replacement for the run; null keeps pi's prompt. */
+  /**
+   * Builds Annovibe's prompt for one turn from pi's freshly rendered prompt.
+   * Using the per-turn base is what keeps the tool section in sync after
+   * `set_tools`: the startup snapshot goes stale, and the model then writes
+   * native tool-call markup as plain text instead of calling the tool.
+   */
+  compose?: (basePrompt: string) => string | null;
+  /** The user message of the current turn (drives message-specific guidelines). */
+  message?: string;
+  /**
+   * Current active tool names. pi syncs `systemPromptOptions.selectedTools`
+   * from the live loadout only *after* `before_agent_start` handlers run, so
+   * the rendered `event.systemPrompt` lags behind `set_tools()`. We align it
+   * ourselves before rendering.
+   */
+  getActiveToolNames?: () => string[];
+  /** Last composed prompt; reported by `get_state`. */
   override: string | null;
 }
 
@@ -46,9 +62,17 @@ export function getSystemPromptBox(target: object): SystemPromptBox | undefined 
 /** Inline extension factory: apply the box override for every agent run. */
 export function registerAnnovibeSystemPromptExtension(box: SystemPromptBox) {
   return (pi: ExtensionAPI): void => {
-    pi.on("before_agent_start", () => {
-      const prompt = box.override;
-      return prompt ? { systemPrompt: prompt } : undefined;
+    pi.on("before_agent_start", (event) => {
+      const activeTools = box.getActiveToolNames?.();
+      if (activeTools) {
+        // Mutating the options makes pi treat this as an explicit handler edit
+        // and re-render `event.systemPrompt` with the current tool set.
+        event.systemPromptOptions.selectedTools = activeTools;
+      }
+      const prompt = box.compose ? box.compose(event.systemPrompt) : box.override;
+      if (!prompt) return undefined;
+      box.override = prompt;
+      return { systemPrompt: prompt };
     });
   };
 }

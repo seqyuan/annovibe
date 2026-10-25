@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server";
 import { statSync } from "fs";
 import { resolveSessionPath } from "@/lib/session-reader";
-import { startRpcSession, getRpcSession, isSessionBusyError } from "@/lib/rpc-manager";
+import {
+  startRpcSession,
+  getRpcSession,
+  isSessionBusyError,
+  isCompactionError,
+} from "@/lib/rpc-manager";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { apiErrorResponse } from "@/lib/api-error";
 
@@ -56,6 +61,16 @@ export async function POST(
   } catch (error) {
     if (isSessionBusyError(error)) {
       return NextResponse.json({ error: error.message, code: error.code }, { status: 409 });
+    }
+    // Compaction failures ("conversation is too short") are domain answers the
+    // user asked for, not internal errors — the UI shows them as-is.
+    if (isCompactionError(error)) {
+      return apiErrorResponse(error, {
+        context: "POST /api/agent/[id] compact",
+        status: error.reason === "failed" ? 500 : 409,
+        code: error.code,
+        expose: true,
+      });
     }
     return apiErrorResponse(error, { context: "POST /api/agent/[id]" });
   }
