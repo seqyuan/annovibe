@@ -51,7 +51,7 @@ export function XlsxViewer({ arrayBuffer, fileName, toolbarExtra }: Props) {
       setError(null);
 
       try {
-        const XLSX = await import("xlsx");
+        const XLSX = await import("@e965/xlsx");
         const workbook = XLSX.read(arrayBuffer, { type: "array" });
 
         const sheetInfos: SheetInfo[] = workbook.SheetNames.map((name) => {

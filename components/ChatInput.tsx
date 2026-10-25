@@ -273,7 +273,7 @@ async function extractDocxText(arrayBuffer: ArrayBuffer): Promise<string> {
 }
 
 async function extractXlsxText(arrayBuffer: ArrayBuffer): Promise<string> {
-  const XLSX = await import("xlsx");
+  const XLSX = await import("@e965/xlsx");
   const workbook = XLSX.read(arrayBuffer, { type: "array" });
   return workbook.SheetNames.map((name) => {
     const sheet = workbook.Sheets[name];
