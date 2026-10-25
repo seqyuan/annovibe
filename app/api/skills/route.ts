@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { existsSync, readFileSync, writeFileSync } from "fs";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
 import { loadSkillsWithInstallInfo } from "@/lib/skills-service";
+import { isLoadedSkillPath } from "@/lib/skills-path-guard";
 
 export const dynamic = "force-dynamic";
 
@@ -22,12 +23,28 @@ export async function GET(req: Request) {
 }
 
 // PATCH /api/skills — toggle disable-model-invocation on a SKILL.md file
+//
+// The write target must be a skill the server's own loader returned for `cwd`
+// (see lib/skills-path-guard.ts). Without that check this route was an
+// arbitrary-file write: it only verified that the path exists.
 export async function PATCH(req: Request) {
   try {
-    const body = await req.json() as { filePath: string; disableModelInvocation: boolean };
+    const body = await req.json() as { cwd?: string; filePath?: string; disableModelInvocation?: boolean };
     const { filePath, disableModelInvocation } = body;
-    if (!filePath) return NextResponse.json({ error: "filePath required" }, { status: 400 });
+    const cwd = typeof body.cwd === "string" ? body.cwd.trim() : "";
+    if (!cwd) return NextResponse.json({ error: "cwd required" }, { status: 400 });
+    if (typeof filePath !== "string" || !filePath.trim()) {
+      return NextResponse.json({ error: "filePath required" }, { status: 400 });
+    }
     if (!existsSync(filePath)) return NextResponse.json({ error: "file not found" }, { status: 404 });
+
+    const { skills } = await loadSkillsWithInstallInfo(cwd);
+    if (!isLoadedSkillPath(filePath, skills)) {
+      return NextResponse.json(
+        { error: "filePath is not a skill loaded for this project" },
+        { status: 403 },
+      );
+    }
 
     const content = readFileSync(filePath, "utf8");
     const key = "disable-model-invocation";
