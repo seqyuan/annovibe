@@ -1,4 +1,12 @@
 # Changelog
+## v0.8.139 — 2026-10-25
+
+- **API 错误不再回显原始异常**：新增 `lib/api-error.ts` / `lib/api-error-message.ts`，5xx 一律返回与状态码对应的通用文案，真实信息（含绝对路径、errno）只写服务端日志（`[api] POST /api/file-tree/write failed (403): EACCES …`）；只有内核/npm/provider 这类用户必须看到的领域错误用 `expose: true` 透出。迁移 40 个路由的 60 处调用点
+- **仓库治理**：删除 `bun.lock`（CI 与文档都以 `package-lock.json` 为唯一 lockfile）；删除 `npm run release` 脚本（它会本地 `next build` + `npm publish`，绕过 tag/版本校验，发布只走 tag 触发的 GitHub Actions）
+- **模块拆分（第一步）**：扩展 UI bridge 从 `hooks/useAgentSession.ts` 抽到 `hooks/useExtensionUi.ts`（statuses/widgets/dialogs/notices + `handleEvent`/`applyFromState`/`respond`），主 hook 从 2116 行降到 2036 行；顺带修掉 notice 定时器在切会话后仍写 state 的泄漏。后续拆分顺序见 `docs/component-split-plan.md`
+- 新增 `lib/api-error-message.test.mjs`、`lib/safe-session-id.test.mjs` 等用例，`npm test` 150 通过；`tsc`、lint（0 warning）通过
+- 说明：pi SDK 1.4.0 升级（消除最后 4 个 high 传递依赖）在分支 `feat/pi-1.4-upgrade`，编译与无模型路径已验证，仍需真实模型对话回归后再合并，见 `docs/pi-1.4-upgrade-notes.md`
+
 ## v0.8.138 — 2026-10-25
 
 - **安全：关闭 API 认证绕过链**。`proxy.ts` 原本把 `Host`/`X-Forwarded-For` 为 localhost 的请求当作「本机 sidecar」而跳过密码认证。远程客户端只要发送 `Host: localhost` 就能读取 IM gateway token、改写项目 IM 配置与 bot secret、用配对码把自己加入白名单，然后让 agent 在项目内执行（已在 LAN 绑定 + 已设密码的实例上复现）。

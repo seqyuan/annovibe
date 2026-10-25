@@ -263,6 +263,12 @@ assembled message. `lib/stream-session-manager.ts` separately accumulates text/t
 - `lib/session-reader.ts` derives `messages` and `entryIds` from the same SDK `buildContextEntries()` list, so
   `custom_message`, `branch_summary`, and compaction entries can never shift the mapping.
 
+### Module size
+Giant modules are split incrementally, one cohesive unit at a time, with the public
+API unchanged — see `docs/component-split-plan.md` for what moved and what is next.
+`hooks/useExtensionUi.ts` is the reference example (one `handleEvent()` entry point,
+stable callbacks destructured so React dependency arrays stay honest).
+
 ### API error responses
 Never return `String(error)`. Route handlers use `apiErrorResponse(error, { context })`
 (`lib/api-error.ts`): the real message goes to the server log, the client gets a
