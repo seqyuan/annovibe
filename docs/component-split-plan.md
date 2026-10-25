@@ -22,16 +22,19 @@
   `extension_error` 两个 case 合并为一次委派。
 - 顺带修复：notice 的 `setTimeout` 在卸载/切会话时不再泄漏。
 
+### `hooks/useBashLive.ts`（2026-10-25）
+
+- `bashLive` / `bashRunning` / 60ms flush 与 buffer 迁出；`handleEvent()` 处理
+  `bash_execution_start|update|done`，`begin()` / `finish()` 供 `handleBash` 与
+  `abort` 使用，`isRunning()` 供 abort 判断是否走 `abort_bash`。
+- 父 hook 通过 `onRunningChange` 维护 `agentRunning` / `agentPhase`，`bash_done`
+  后的重载仍留在父层（它需要 `loadSession`）。
+- `useAgentSession` 2116 → 1993 行（累计两个 hook）。
+
+验收：`POST {type:"bash"}` 实测 `bash_execution_start` → 4 个 update chunk →
+`bash_done`，session 文件写入 `bashExecution` 条目，无服务端错误。
+
 ## 后续（建议顺序）
-
-### 1. `hooks/useBashLive.ts`（低风险，~80 行）
-
-`bashLive` / `bashRunning` / 60ms throttle 只在 `bash_execution_*` 三类事件里写，
-`handleBash()` 与 `abort_bash` 读。抽出后 `useAgentSession` 通过
-`onRunningChange` 回调维护 `agentRunning` / `agentPhase`。
-
-验收：`!echo hi` 与 `!!echo hi` 各一次，`abort_bash` 各一次；确认 live 面板
-打开/关闭与最终消息一致。
 
 ### 2. `components/ChatInput` 的模型座位菜单（中风险，~500 行）
 

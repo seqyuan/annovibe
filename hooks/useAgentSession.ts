@@ -29,6 +29,7 @@ import {
 } from "@/lib/completion-overlay";
 import { AgentCommandError, sendAgentCommand } from "@/lib/agent-client";
 import { useExtensionUi } from "@/hooks/useExtensionUi";
+import { useBashLive } from "@/hooks/useBashLive";
 import { uploadChatImages, imageContentFromUpload } from "@/lib/image-upload-client";
 import { createSSEReader, type SSEReaderHandle } from "@/lib/sse-reader";
 import { subscribeRunningSessionIds } from "@/lib/running-session-feed";
@@ -279,8 +280,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [toolPreset, setToolPreset] = useState<ToolPreset>("full");
   const [memoryTools, setMemoryTools] = useState<MemoryToolName[]>([...MEMORY_TOOL_NAMES]);
   const [slashCommands, setSlashCommands] = useState<SlashCommandInfo[]>([]);
-  const [bashLive, setBashLive] = useState<{ command: string; output: string } | null>(null);
-  const [bashRunning, setBashRunning] = useState(false);
   const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevelOption>("auto");
   const [retryInfo, setRetryInfo] = useState<{ attempt: number; maxAttempts: number; errorMessage?: string } | null>(null);
   const [contextUsage, setContextUsage] = useState<{ percent: number | null; contextWindow: number; tokens: number | null } | null>(null);
@@ -314,7 +313,26 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     sessionIdRef,
     onError: setAgentError,
   });
+
   const agentRunningRef = useRef(false);
+  // Live shell output (`!cmd` / `!!cmd`) lives in its own hook: buffer + 60 ms
+  // flush + teardown, with agent-running bookkeeping delegated back here.
+  const {
+    live: bashLive,
+    running: bashRunning,
+    isRunning: isBashRunning,
+    begin: beginBash,
+    finish: finishBash,
+    handleEvent: handleBashEvent,
+  } = useBashLive({
+    onRunningChange: (running, command) => {
+      agentRunningRef.current = running;
+      setAgentRunning(running);
+      setAgentPhase(running
+        ? { kind: "running_tools", tools: [{ id: "bash", name: "bash", args: command }] }
+        : null);
+    },
+  });
   const handleAgentEventRef = useRef<((event: AgentEvent) => void) | null>(null);
   const reconcileAgentStateRef = useRef<((sid: string, reason?: string) => void) | null>(null);
   const streamErrorUnregisterRef = useRef<(() => void) | null>(null);
@@ -355,9 +373,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // Mirrors streamState.isStreaming so the interval watchdog can read it without
   // re-subscribing to every reducer change.
   const streamIsStreamingRef = useRef(false);
-  const bashRunningRef = useRef(false);
-  const bashChunkBufferRef = useRef("");
-  const bashFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Keep activeLeafIdRef in sync so callbacks always read the latest leafId
   useEffect(() => {
@@ -892,16 +907,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (d.state?.thinkingLevel !== undefined) setThinkingLevel((d.state.thinkingLevel as ThinkingLevelOption) ?? "auto");
       if (d.state?.queuedMessages !== undefined) setQueuedMessages(normalizeQueuedMessages(d.state.queuedMessages));
       applyExtensionState(d.state);
-      if (d.state?.isBashRunning) {
-        bashRunningRef.current = true;
-        setBashRunning(true);
-        setAgentRunning(true);
-        setAgentPhase({ kind: "running_tools", tools: [{ id: "bash", name: "bash" }] });
-      }
+      if (d.state?.isBashRunning) beginBash("");
     } catch {
       // Keep local state; a later focus/interval/event reconnect will retry.
     }
-  }, [connectEvents, loadSession, applyExtensionState]);
+  }, [connectEvents, loadSession, applyExtensionState, beginBash]);
 
   useEffect(() => {
     reconcileAgentStateRef.current = reconcileAgentState;
@@ -1140,45 +1150,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         handleExtensionEvent(event);
         break;
       }
-      case "bash_execution_start": {
-        const command = String(event.command ?? "");
-        bashRunningRef.current = true;
-        setBashRunning(true);
-        setBashLive({ command, output: "" });
-        setAgentRunning(true);
-        setAgentPhase({ kind: "running_tools", tools: [{ id: "bash", name: "bash", args: command }] });
+      case "bash_execution_start":
+      case "bash_execution_update":
+        handleBashEvent(event);
         break;
-      }
-      case "bash_execution_update": {
-        const chunk = typeof event.chunk === "string" ? event.chunk : "";
-        if (!chunk) break;
-        bashChunkBufferRef.current += chunk;
-        if (!bashFlushTimerRef.current) {
-          bashFlushTimerRef.current = setTimeout(() => {
-            bashFlushTimerRef.current = null;
-            const buffered = bashChunkBufferRef.current;
-            bashChunkBufferRef.current = "";
-            if (!buffered) return;
-            setBashLive((prev) => prev ? { ...prev, output: prev.output + buffered } : prev);
-          }, 60);
-        }
-        break;
-      }
       case "bash_done": {
-        if (bashFlushTimerRef.current) {
-          clearTimeout(bashFlushTimerRef.current);
-          bashFlushTimerRef.current = null;
-        }
-        bashChunkBufferRef.current = "";
-        bashRunningRef.current = false;
-        setBashRunning(false);
-        setBashLive(null);
-        setAgentRunning(false);
-        setAgentPhase(null);
-        const sid = sessionIdRef.current;
-        if (sid) {
-          invalidateCachedSession(sid);
-          void loadSession(sid, false, false, true);
+        handleBashEvent(event);
+        // Final output comes from the reloaded session, not the live buffer.
+        const bashSessionId = sessionIdRef.current;
+        if (bashSessionId) {
+          invalidateCachedSession(bashSessionId);
+          void loadSession(bashSessionId, false, false, true);
         }
         break;
       }
@@ -1218,7 +1200,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         }
         break;
     }
-  }, [loadSession, onAgentEnd, reconcileAgentState, handleExtensionEvent]);
+  }, [loadSession, onAgentEnd, reconcileAgentState, handleExtensionEvent, handleBashEvent]);
   handleAgentEventRef.current = handleAgentEvent;
 
   const handleSend = useCallback(async (message: string, images?: AttachedImage[], documents?: AttachedDocument[], overrideToolNames?: string[]) => {
@@ -1422,10 +1404,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const handleAbort = useCallback(async () => {
     const sid = sessionIdRef.current;
     if (!sid) return;
-    const abortingBash = bashRunningRef.current;
+    const abortingBash = isBashRunning();
     agentRunningRef.current = false;
-    setBashRunning(false);
-    setBashLive(null);
+    finishBash();
     setAgentError(null);
     setAgentRunning(false);
     setAgentPhase(null);
@@ -1441,45 +1422,26 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       console.error("Failed to abort:", e);
       await loadSession(sid, false, false, true);
     } finally {
-      if (abortingBash) {
-        bashRunningRef.current = false;
-        setBashRunning(false);
-        setBashLive(null);
-      }
+      if (abortingBash) finishBash();
     }
-  }, [loadSession]);
+  }, [finishBash, isBashRunning, loadSession]);
 
   const handleBash = useCallback(async (command: string, excludeFromContext: boolean) => {
     const sid = sessionIdRef.current;
     const trimmed = command.trim();
     if (!sid || !trimmed) return;
-    bashRunningRef.current = true;
-    setBashRunning(true);
     setAgentError(null);
-    setBashLive({ command: trimmed, output: "" });
-    agentRunningRef.current = true;
-    setAgentRunning(true);
-    setAgentPhase({ kind: "running_tools", tools: [{ id: "bash", name: "bash", args: trimmed }] });
+    beginBash(trimmed);
     try {
       await sendAgentCommand(sid, { type: "bash", command: trimmed, excludeFromContext });
     } catch (e) {
       setAgentError(e instanceof Error ? e.message : String(e));
     } finally {
-      if (bashFlushTimerRef.current) {
-        clearTimeout(bashFlushTimerRef.current);
-        bashFlushTimerRef.current = null;
-      }
-      bashChunkBufferRef.current = "";
-      bashRunningRef.current = false;
-      setBashRunning(false);
-      setBashLive(null);
-      agentRunningRef.current = false;
-      setAgentRunning(false);
-      setAgentPhase(null);
+      finishBash();
       invalidateCachedSession(sid);
       await loadSession(sid, false, false, true);
     }
-  }, [loadSession]);
+  }, [beginBash, finishBash, loadSession]);
 
   const handleFork = useCallback(async (entryId: string) => {
     const sid = sessionIdRef.current;
@@ -1836,12 +1798,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           if (agentState.state.systemPrompt !== undefined) setSystemPrompt(agentState.state.systemPrompt ?? null);
           if (agentState.state.queuedMessages !== undefined) setQueuedMessages(normalizeQueuedMessages(agentState.state.queuedMessages));
           applyExtensionState(agentState.state);
-          if (agentState.state.isBashRunning) {
-            bashRunningRef.current = true;
-            setBashRunning(true);
-            setAgentRunning(true);
-            setAgentPhase({ kind: "running_tools", tools: [{ id: "bash", name: "bash" }] });
-          }
+          if (agentState.state.isBashRunning) beginBash("");
           if (agentState.state.thinkingLevel !== undefined) setThinkingLevel((agentState.state.thinkingLevel as ThinkingLevelOption) ?? "auto");
         }
         // Cold wrapper: the includeState route only reports contextUsage/thinking
@@ -1866,7 +1823,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       streamErrorUnregisterRef.current?.();
       streamErrorUnregisterRef.current = null;
     };
-  }, [connectEvents, loadSession, loadTools, loadSlashCommands, onBranchDataChange, session, applyExtensionState]);
+  }, [connectEvents, loadSession, loadTools, loadSlashCommands, onBranchDataChange, session, applyExtensionState, beginBash]);
 
   // Keep the per-session stream alive while hidden. Foreground, focus, and
   // network restoration still reconcile runtime state as an additional safety net.
