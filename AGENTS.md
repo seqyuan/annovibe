@@ -33,7 +33,11 @@ that affect `proxy.ts`).
 - Commit the release changes with a clear message.
 - Create an annotated git tag named `v<version>` and include the release notes in the tag message.
 - Push both `main` and the tag to GitHub: `git push origin main && git push origin v<version>`.
-- Do **not** use `npm run release` for this repo flow; it attempts `next build` and `npm publish`.
+- Do **not** add an `npm run release` script: publishing is driven by the tag-triggered GitHub
+  Actions workflow (`npm-publish.yml`). A local script that runs `next build` + `npm publish`
+  bypasses the version/tag checks.
+- `npm` is the only package manager here (`package-lock.json`). Do not commit `bun.lock` /
+  `pnpm-lock.yaml`; two lockfiles drift and CI only reads the npm one.
 
 ---
 

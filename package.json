@@ -31,7 +31,6 @@
     "pack:check": "node scripts/check-npm-pack.mjs",
     "smoke:generative-ui": "python3 scripts/smoke_generative_ui.py",
     "prepublishOnly": "node scripts/check-npm-pack.mjs",
-    "release": "npm version patch --no-git-tag-version && npm run build && npm run pack:check && npm publish --access public",
     "test": "node --experimental-strip-types --test \"lib/**/*.test.mjs\""
   },
   "dependencies": {
