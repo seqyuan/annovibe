@@ -33,6 +33,10 @@ that affect `proxy.ts`).
 - Commit the release changes with a clear message.
 - Create an annotated git tag named `v<version>` and include the release notes in the tag message.
 - Push both `main` and the tag to GitHub: `git push origin main && git push origin v<version>`.
+- Push one tag at a time. `npm-publish.yml` is serialized by a `concurrency` group, but a
+  replay/backfill of several tags still finishes newest-last-or-first depending on queue order;
+  after a multi-tag push check `npm dist-tags` and fix `latest` with
+  `npm dist-tag add @seqyuan/annovibe@<newest> latest` if needed.
 - Do **not** add an `npm run release` script: publishing is driven by the tag-triggered GitHub
   Actions workflow (`npm-publish.yml`). A local script that runs `next build` + `npm publish`
   bypasses the version/tag checks.

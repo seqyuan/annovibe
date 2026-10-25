@@ -8,6 +8,13 @@ on:
 env:
   ANNOVIBE_NPM_PACKAGE: "@seqyuan/annovibe"
 
+# Two tags pushed together used to race: both runs found the version missing,
+# both published, and the *older* one could win the `latest` dist-tag. Serialize
+# publishes; the second run then takes the "already published" branch.
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
+
 jobs:
   publish:
     runs-on: ubuntu-latest
