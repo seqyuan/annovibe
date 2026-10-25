@@ -1,4 +1,14 @@
 # Changelog
+## v0.8.143 — 2026-10-25
+
+- 拆分继续（全部经真实浏览器验证）：
+  - `components/ComposerOverflowMenu.tsx` — 移动端「更多」菜单（ChatInput 2190 → 2143）
+  - `components/SidebarProjectSwitcher.tsx` — 项目切换器 + pin 按钮（SessionSidebar 1576 → 1377）
+  - `hooks/useAgentStream.ts` — SSE 连接生命周期（connect/replay/disconnect/isActive + 重连记账）；回调走 ref，返回函数身份稳定（避免 0.8.141 那类 effect 循环）
+- `scripts/ui-fixture.sh` 入库：一条命令重建浏览器夹具（两个假 provider + 两个项目）
+- `scripts/ui-smoke.py` 扩到 **28 项检查**：新增项目下拉、prompt 路径确实建立 agent SSE 连接、失败 prompt 不产生页面错误
+- `tsc`、lint（0 warning）、`npm test` 167 通过、`npm audit` 0
+
 ## v0.8.142 — 2026-10-25
 
 - **修复 0.8.141 引入的严重回归**：从侧栏选择会话会无限重跑会话 effect——4 秒内 3600+ 次 `get_tools`/`get_commands`，界面永久停在「Loading session...」。原因：`useBashLive` 抽离时把内联的 `onRunningChange` 传进了 hook 的 `useCallback`，`beginBash` 每次渲染都变身份，而它被列在会话 effect 的依赖里。现在回调存 ref，返回的函数身份稳定（浏览器实测：整轮 39 次 API 调用）
