@@ -1,6 +1,6 @@
 {
   "name": "@seqyuan/annovibe",
-  "version": "0.8.139",
+  "version": "0.8.140",
   "description": "AI-native bioinformatics workspace by Annoroad",
   "license": "MIT",
   "bin": {
@@ -91,5 +91,11 @@
     "tailwindcss": "^4.2.2",
     "typescript": "5.9.3",
     "xlsx": "^0.18.5"
+  },
+  "overrides": {
+    "undici": "8.12.3",
+    "zod": "4.6.7",
+    "source-map-js": "1.2.2",
+    "baseline-browser-mapping": "2.11.32"
   }
 }

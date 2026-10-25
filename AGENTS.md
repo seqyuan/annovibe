@@ -21,9 +21,9 @@ Remaining roadmap and copy-paste prompts:
 - `docs/prompts/03-regression-verification.md`
 - `docs/prompts/04-release.md`
 
-The pi SDK is on `0.84.2` (see “Model runtime (pi 0.84)” below); the upgrade was merged
-and shipped in `0.8.136`. `next` is on `16.4.3` (upgraded for the security advisories
-that affect `proxy.ts`).
+The pi SDK is on `1.4.0` (see “Model runtime (pi 1.4)” below); the 1.4 upgrade shipped in
+`0.8.140` after a live-model regression pass (`docs/pi-1.4-upgrade-notes.md`). `next` is on
+`16.4.3` (upgraded for the security advisories that affect `proxy.ts`).
 
 ## Release Rules
 
@@ -227,7 +227,7 @@ the wrapper. Binding order matters: extension `session_start` handlers may set s
   connects are not replayed; statuses/widgets are returned by `get_state` instead.
 - `get_commands` returns extension commands + prompt templates + skills (with `disableModelInvocation`); the slash
   menu renders them under “Skills & Commands”.
-- `agent_settled` (pi 0.84) is forwarded to clients and resets runtime/UI state after retries, compaction, and follow-ups.
+- `agent_settled` (pi 0.84+) is forwarded to clients and resets runtime/UI state after retries, compaction, and follow-ups.
 
 ### Deferred context payloads (thinking / tool-result images)
 `/api/sessions/[id]` and `/context` accept `deferThinking=1` / `deferMedia=1`; the UI always requests both.
@@ -248,10 +248,10 @@ Every delta is O(delta) instead of O(message), and the 200-event replay buffer s
 `lib/streaming-message.ts` assembles the streaming assistant message on the client. It also accepts the older
 cumulative snapshot form, so raw/legacy events still render. `message_end` remains authoritative and replaces the
 assembled message. `lib/stream-session-manager.ts` separately accumulates text/tool calls from the same deltas.
-**Upgrade status**: pi SDK `0.84.2` is in place. `message_update` still carries `assistantMessageEvent.partial`;
+**Upgrade status**: pi SDK `1.4.0` is in place (see the 0.84 note kept for history). `message_update` still carries `assistantMessageEvent.partial`;
 `projectClientEvent()` keeps stripping it so the wire format stays delta-only. `agent_settled` is now forwarded.
 
-### Model runtime (pi 0.84)
+### Model runtime (pi 1.4, introduced in 0.84)
 `ModelRuntime` replaces `AuthStorage` / `ModelRegistry.create(authStorage)`:
 
 - per-request: `const modelRuntime = await ModelRuntime.create()`; `getModels()` is sync,

@@ -1,4 +1,13 @@
 # Changelog
+## v0.8.140 — 2026-10-25
+
+- **pi SDK 0.84.2 → 1.4.0**（真实模型回归通过）：`npm audit` 从 3 high 降到 **0 vulnerabilities**。`PromptDisposition` / `steer|followUp` 返回值、`agent.state.systemPrompt` 变只读、`Theme()` 的 token fallback 校验均已适配；system prompt 改由 `before_agent_start` 注入（`lib/system-prompt-extension.ts`）
+- **修复 `set_tools` 后工具段不更新**（既有缺陷，0.84.2 上同样复现）：prompt 现在每轮用 pi 当轮渲染结果组合，并在 handler 内先对齐 `systemPromptOptions.selectedTools`；会话创建不再传窄工具白名单，改为创建后用 `setActiveToolsByName` 收窄。修复前模型会在开启工具后回答「我无法读取文件」或把 DeepSeek 原生 `DSML` 调用当普通文本输出
+- **修复 compact 错误被过度脱敏**（0.8.139 引入）：`CompactionError` 重新以 409 + `code` 返回，用户能看到「会话太短」这类领域信息
+- `overrides` 固定 4 个传递依赖（undici 8.12.3 / zod 4.6.7 / source-map-js 1.2.2 / baseline-browser-mapping 2.11.32），全部为同 major 的 patch/minor，已用真实 prompt + 工具调用验证
+- 真实模型回归覆盖：流式文本、工具调用与执行、工具中途开关、abort、steer、follow-up、compact 分类、fork（`docs/pi-1.4-upgrade-notes.md`）
+- `tsc`、lint（0 warning）、`npm test`（150）通过
+
 ## v0.8.139 — 2026-10-25
 
 - **API 错误不再回显原始异常**：新增 `lib/api-error.ts` / `lib/api-error-message.ts`，5xx 一律返回与状态码对应的通用文案，真实信息（含绝对路径、errno）只写服务端日志（`[api] POST /api/file-tree/write failed (403): EACCES …`）；只有内核/npm/provider 这类用户必须看到的领域错误用 `expose: true` 透出。迁移 40 个路由的 60 处调用点
