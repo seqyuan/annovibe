@@ -1,4 +1,13 @@
 # Changelog
+## v0.8.144 — 2026-10-26
+
+- **事件处理改为纯 reducer**：`handleAgentEvent` 从约 300 行 switch 变成约 60 行分发器；状态推导集中到 `lib/agent-event-model.ts`（`reduceAgentEvent` → `{ patch, streamAction, effects }`），副作用变成数据（completion-sync / refresh-runtime / reload / clear-stream / reconcile / delegate-extension · bash / completed-message），由 hook 执行。`useAgentSession` 1932 → 1826 行
+- reducer 保住两条既有不变量：客户端认为空闲时收到 `message_update` 要重新标记 running（否则丢回复尾巴）；运行结束后到达的陈旧 `message_end` 不得重新打开 spinner
+- 新增 **22 个事件序列单测**（delta/snapshot、agent_end willRetry、agent_settled 幂等、工具 start/update/end、prompt_error、queue、auto retry、compaction、delegate、无 sessionId 不出 reload）
+- 修复最后一处测试抖动：token 篡改用例把签名末位无条件改成 `0`，若原本就是 `0` 则样本仍合法（约 1/10 概率失败）；改为翻转该位，单测连跑 20 次稳定
+- 真实模型验证成功路径（deepseek-flash）：流式渲染、`message_end` 权威追加不重复、`entryIds` 对齐、`agent_end` 收敛不停轮询
+- `tsc`、lint（0 warning）、`npm test` 189 通过、UI smoke 28/28、`npm audit` 0
+
 ## v0.8.143 — 2026-10-25
 
 - 拆分继续（全部经真实浏览器验证）：
