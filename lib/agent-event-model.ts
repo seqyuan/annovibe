@@ -1,0 +1,368 @@
+/**
+ * Pure event model for the agent SSE stream.
+ *
+ * `useAgentSession.handleAgentEvent` used to be a ~300-line switch that mixed
+ * state derivation with side effects (reloads, cache invalidation, completion
+ * syncs). Everything that can be decided from the event alone now lives here as
+ * a pure reducer: it returns a state patch, an optional streaming action and a
+ * list of effects. The hook only applies them.
+ *
+ * Runtime-neutral on purpose (only `import type`), so `npm test` can exercise
+ * event sequences without React.
+ */
+
+import type { AgentMessage } from "./types";
+import type { AgentPhase } from "./agent-runtime-phase";
+
+export interface AgentEvent {
+  type: string;
+  [key: string]: unknown;
+}
+
+export interface QueuedMessages {
+  steering: string[];
+  followUp: string[];
+}
+
+export interface RetryInfo {
+  attempt: number;
+  maxAttempts: number;
+  errorMessage?: string;
+}
+
+/** The delta shapes pi emits inside `message_update.assistantMessageEvent`. */
+export type AssistantDelta = { type: string; [key: string]: unknown };
+
+export type StreamAction =
+  | { type: "start" }
+  | { type: "end" }
+  | { type: "reset" }
+  | { type: "delta"; event: AssistantDelta }
+  | { type: "snapshot"; message: AgentMessage };
+
+export type AgentEventEffect =
+  /** Final `agent_end`: run the completion reconcile chain and notify the parent. */
+  | { type: "completion-sync"; sessionId: string }
+  /** Re-read the runtime state (contextUsage / systemPrompt / isCompacting). */
+  | { type: "refresh-runtime"; sessionId: string }
+  /** Reload the session from disk (final authority over SSE). */
+  | { type: "reload"; sessionId: string; reason: string }
+  /** Drop the local streaming snapshot and pending optimistic messages. */
+  | { type: "clear-stream"; sessionId: string }
+  /** Ask the hook to reconcile runtime state without a reload. */
+  | { type: "reconcile"; sessionId: string; reason: string }
+  /** Extension UI events are owned by hooks/useExtensionUi. */
+  | { type: "delegate-extension"; event: AgentEvent }
+  /** Shell events are owned by hooks/useBashLive. */
+  | { type: "delegate-bash"; event: AgentEvent }
+  /** `message_end` arrived: the hook appends it with its dedup caches. */
+  | { type: "completed-message"; message: AgentMessage; entryId: string | null; sessionId: string | null };
+
+export interface AgentEventState {
+  /** Whether a run is currently in flight. */
+  runtime: "idle" | "running";
+  phase: AgentPhase;
+  retry: RetryInfo | null;
+  isCompacting: boolean;
+  compactError: string | null;
+  error: string | null;
+  queued: QueuedMessages;
+}
+
+export interface AgentEventResult {
+  /** State to apply; absent keys are left untouched. */
+  patch: Partial<AgentEventState>;
+  streamAction?: StreamAction;
+  effects: AgentEventEffect[];
+}
+
+export const INITIAL_AGENT_EVENT_STATE: AgentEventState = {
+  runtime: "idle",
+  phase: null,
+  retry: null,
+  isCompacting: false,
+  compactError: null,
+  error: null,
+  queued: { steering: [], followUp: [] },
+};
+
+export function normalizeQueuedMessages(
+  value?: { steering?: string[]; followUp?: string[] } | null,
+): QueuedMessages {
+  return {
+    steering: Array.isArray(value?.steering) ? value.steering : [],
+    followUp: Array.isArray(value?.followUp) ? value.followUp : [],
+  };
+}
+
+/** Same identity rules the hook uses to dedup a completed message. */
+export function messagesMatch(left: AgentMessage, right: AgentMessage): boolean {
+  const leftTimestamp = (left as { timestamp?: unknown }).timestamp;
+  const rightTimestamp = (right as { timestamp?: unknown }).timestamp;
+  if (typeof leftTimestamp !== "number" || typeof rightTimestamp !== "number" || leftTimestamp !== rightTimestamp) {
+    return false;
+  }
+  if (left.role !== right.role) return false;
+  try {
+    return JSON.stringify(left) === JSON.stringify(right);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Decide whether a `message_end` payload still has to be appended.
+ * The file can already contain the entry (the reload won the race) and the
+ * in-memory list may already hold a copy from the streaming assembler.
+ */
+export function needsCompletedMessage(input: {
+  knownEntryIds: readonly string[];
+  messages: readonly AgentMessage[];
+  entryId: string | null;
+  message: AgentMessage;
+}): boolean {
+  if (input.entryId && input.knownEntryIds.includes(input.entryId)) return false;
+  return !input.messages.some((message) => messagesMatch(message, input.message));
+}
+
+export function compactErrorMessage(event: AgentEvent): string | null {
+  return typeof event.errorMessage === "string" && event.errorMessage.trim()
+    ? event.errorMessage
+    : null;
+}
+
+const RUNNING: Pick<AgentEventState, "runtime" | "phase"> = { runtime: "running", phase: { kind: "waiting_model" } };
+const IDLE: Pick<AgentEventState, "runtime" | "phase"> = { runtime: "idle", phase: null };
+
+export interface AgentEventContext {
+  sessionId: string | null;
+  /**
+   * Reads the latest progress line out of a tool's partial result. Injected so
+   * this module keeps no value imports (the test runner cannot resolve
+   * extensionless relative imports between lib modules).
+   */
+  toolProgress?: (partialResult: unknown) => string | undefined;
+}
+
+export function reduceAgentEvent(
+  state: AgentEventState,
+  event: AgentEvent,
+  context: AgentEventContext,
+): AgentEventResult {
+  const sid = context.sessionId;
+
+  switch (event.type) {
+    case "prompt_admitted":
+    case "agent_start":
+      return {
+        patch: { ...RUNNING, error: null },
+        streamAction: { type: "start" },
+        effects: [],
+      };
+
+    case "agent_end": {
+      if (event.willRetry === true) {
+        return { patch: RUNNING, effects: [] };
+      }
+      // Keep the stream connected: runtime idle and transport completion are
+      // separate facts, so a late final message_end must still be accepted.
+      return {
+        patch: { ...IDLE, retry: null },
+        streamAction: { type: "end" },
+        effects: sid
+          ? [
+            { type: "completion-sync", sessionId: sid },
+            { type: "refresh-runtime", sessionId: sid },
+          ]
+          : [],
+      };
+    }
+
+    case "agent_settled": {
+      // pi settles once retries/compaction/follow-ups are done; agent_end
+      // normally already finalized the run.
+      const patch: Partial<AgentEventState> = { phase: null, retry: null };
+      if (state.runtime === "running") {
+        patch.runtime = "idle";
+        return { patch, streamAction: { type: "end" }, effects: [] };
+      }
+      return { patch, effects: [] };
+    }
+
+    case "message_start":
+    case "message_update": {
+      const message = event.message as Partial<AgentMessage> | undefined;
+      if (message?.role === "user") return { patch: {}, effects: [] };
+
+      const patch: Partial<AgentEventState> = {};
+      // A stream event while the client thinks it is idle means the running flag
+      // desynced; the live event wins (otherwise the tail of the reply is lost).
+      if (state.runtime === "idle") {
+        patch.runtime = "running";
+        patch.phase = { kind: "waiting_model" };
+      } else {
+        patch.phase = null;
+      }
+
+      const delta = event.assistantMessageEvent as AssistantDelta | undefined;
+      let streamAction: StreamAction | undefined;
+      if (message?.role === "assistant") {
+        streamAction = { type: "snapshot", message: message as AgentMessage };
+      } else if (delta) {
+        streamAction = { type: "delta", event: delta };
+      }
+      return { patch, streamAction, effects: [] };
+    }
+
+    case "message_end": {
+      const completed = event.message as AgentMessage | undefined;
+      if (!completed || completed.role === "user") {
+        return { patch: {}, effects: [] };
+      }
+      const entryId = typeof event.__entryId === "string" ? event.__entryId : null;
+      const effects: AgentEventEffect[] = [
+        { type: "completed-message", message: completed, entryId, sessionId: sid },
+      ];
+      // Only reset the live bubble while the run is active: a stale
+      // message_end after the run finished must not re-open the spinner.
+      if (state.runtime === "running") {
+        return { patch: { phase: { kind: "waiting_model" } }, streamAction: { type: "reset" }, effects };
+      }
+      return { patch: {}, effects };
+    }
+
+    case "replay_gap":
+      return {
+        patch: {},
+        effects: sid ? [{ type: "reload", sessionId: sid, reason: "replay_gap" }] : [],
+      };
+
+    case "prompt_done":
+      // Fast completion signal; reconcile when a run is still marked active.
+      if (state.runtime !== "running" || !sid) return { patch: {}, effects: [] };
+      return { patch: {}, effects: [{ type: "reconcile", sessionId: sid, reason: "prompt_done" }] };
+
+    case "prompt_error": {
+      const message = typeof event.error === "string" && event.error.trim()
+        ? event.error.trim()
+        : "The model request failed before producing a response.";
+      return {
+        patch: { ...IDLE, retry: null, error: `Model request failed: ${message}` },
+        streamAction: { type: "end" },
+        effects: sid
+          ? [
+            { type: "clear-stream", sessionId: sid },
+            { type: "reload", sessionId: sid, reason: "prompt_error" },
+          ]
+          : [],
+      };
+    }
+
+    case "tool_execution_start": {
+      const id = typeof event.toolCallId === "string" ? event.toolCallId : "";
+      const name = typeof event.toolName === "string" ? event.toolName : "tool";
+      const args = event.args as Record<string, unknown> | undefined;
+      const argsText = name === "bash" && typeof args?.command === "string" ? args.command : undefined;
+      const tools = state.phase?.kind === "running_tools" ? [...state.phase.tools] : [];
+      if (id && !tools.some((tool) => tool.id === id)) {
+        tools.push({ id, name, args: argsText });
+      }
+      return { patch: { phase: { kind: "running_tools", tools } }, effects: [] };
+    }
+
+    case "tool_execution_update": {
+      const id = typeof event.toolCallId === "string" ? event.toolCallId : "";
+      if (!id) return { patch: {}, effects: [] };
+      const name = typeof event.toolName === "string" ? event.toolName : "";
+      const progress = context.toolProgress?.(event.partialResult);
+      const tools = state.phase?.kind === "running_tools" ? [...state.phase.tools] : [];
+      const existing = tools.find((tool) => tool.id === id);
+      const updated = {
+        id,
+        name: name || existing?.name || "tool",
+        args: existing?.args,
+        progress: progress ?? existing?.progress,
+      };
+      return {
+        patch: { phase: { kind: "running_tools", tools: [...tools.filter((tool) => tool.id !== id), updated] } },
+        effects: [],
+      };
+    }
+
+    case "tool_execution_end": {
+      const id = typeof event.toolCallId === "string" ? event.toolCallId : "";
+      if (state.phase?.kind !== "running_tools") return { patch: {}, effects: [] };
+      const tools = state.phase.tools.filter((tool) => tool.id !== id);
+      return {
+        patch: { phase: tools.length === 0 ? { kind: "waiting_model" } : { kind: "running_tools", tools } },
+        effects: [],
+      };
+    }
+
+    case "extension_ui_request":
+    case "extension_error":
+      return { patch: {}, effects: [{ type: "delegate-extension", event }] };
+
+    case "bash_execution_start":
+    case "bash_execution_update":
+      return { patch: {}, effects: [{ type: "delegate-bash", event }] };
+
+    case "bash_done":
+      return {
+        patch: {},
+        effects: [
+          { type: "delegate-bash", event },
+          ...(sid ? [{ type: "reload" as const, sessionId: sid, reason: "bash_done" }] : []),
+        ],
+      };
+
+    case "queue_update":
+      return {
+        patch: {
+          queued: normalizeQueuedMessages({
+            steering: Array.isArray(event.steering) ? (event.steering as string[]) : [],
+            followUp: Array.isArray(event.followUp) ? (event.followUp as string[]) : [],
+          }),
+        },
+        effects: [],
+      };
+
+    case "auto_retry_start":
+      return {
+        patch: {
+          ...RUNNING,
+          error: null,
+          retry: {
+            attempt: event.attempt as number,
+            maxAttempts: event.maxAttempts as number,
+            errorMessage: event.errorMessage as string | undefined,
+          },
+        },
+        effects: [],
+      };
+
+    case "auto_retry_end": {
+      if (event.success === false && typeof event.finalError === "string" && event.finalError.trim()) {
+        return { patch: { retry: null, error: `Model response failed after retries: ${event.finalError.trim()}` }, effects: [] };
+      }
+      return { patch: event.success === true ? { retry: null, error: null } : { retry: null }, effects: [] };
+    }
+
+    case "auto_compaction_start":
+    case "compaction_start":
+      return { patch: { isCompacting: true, compactError: null }, effects: [] };
+
+    case "auto_compaction_end":
+    case "compaction_end": {
+      const errorMessage = compactErrorMessage(event);
+      const effects: AgentEventEffect[] = [];
+      if (!errorMessage && event.aborted !== true && sid) {
+        effects.push({ type: "reload", sessionId: sid, reason: "compaction_end" });
+      }
+      return { patch: { isCompacting: false, ...(errorMessage ? { compactError: errorMessage } : {}) }, effects };
+    }
+
+    default:
+      return { patch: {}, effects: [] };
+  }
+}

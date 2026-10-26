@@ -31,6 +31,14 @@ import { AgentCommandError, sendAgentCommand } from "@/lib/agent-client";
 import { useExtensionUi } from "@/hooks/useExtensionUi";
 import { useBashLive } from "@/hooks/useBashLive";
 import { useAgentStream } from "@/hooks/useAgentStream";
+import {
+  INITIAL_AGENT_EVENT_STATE,
+  normalizeQueuedMessages,
+  reduceAgentEvent,
+  type AgentEvent,
+  type AgentEventState,
+  type QueuedMessages,
+} from "@/lib/agent-event-model";
 import { uploadChatImages, imageContentFromUpload } from "@/lib/image-upload-client";
 import { subscribeRunningSessionIds } from "@/lib/running-session-feed";
 import {
@@ -80,21 +88,9 @@ export type ModelListItem = {
   input?: string[];
 };
 
-interface AgentEvent {
-  type: string;
-  [key: string]: unknown;
-}
-
 export type { AgentPhase } from "@/lib/agent-runtime-phase";
 
-export interface QueuedMessages {
-  steering: string[];
-  followUp: string[];
-}
-
-function normalizeQueuedMessages(value?: { steering?: string[]; followUp?: string[] } | null): QueuedMessages {
-  return { steering: value?.steering ?? [], followUp: value?.followUp ?? [] };
-}
+export type { QueuedMessages } from "@/lib/agent-event-model";
 
 interface PendingLocalMessage {
   localId: string;
@@ -867,285 +863,183 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     agentRunningRef.current = agentRunning;
   }, [agentRunning]);
 
+  // The reducer reads the latest state through this mirror; keeping it in one
+  // ref avoids five separate refs and keeps the dispatcher identity-stable.
+  const eventStateRef = useRef<AgentEventState>(INITIAL_AGENT_EVENT_STATE);
+  eventStateRef.current = {
+    runtime: agentRunning ? "running" : "idle",
+    phase: agentPhase,
+    retry: retryInfo,
+    isCompacting,
+    compactError,
+    error: agentError,
+    queued: queuedMessages,
+  };
+
+  /** Apply a reducer patch to the individual state slices. */
+  const applyAgentEventPatch = useCallback((patch: Partial<AgentEventState>) => {
+    if (patch.runtime !== undefined) {
+      const running = patch.runtime === "running";
+      agentRunningRef.current = running;
+      setAgentRunning(running);
+    }
+    if (patch.phase !== undefined) setAgentPhase(patch.phase);
+    if (patch.retry !== undefined) setRetryInfo(patch.retry);
+    if (patch.isCompacting !== undefined) setIsCompacting(patch.isCompacting);
+    if (patch.compactError !== undefined) setCompactError(patch.compactError);
+    if (patch.error !== undefined) setAgentError(patch.error);
+    if (patch.queued !== undefined) setQueuedMessages(patch.queued);
+  }, []);
+
+  /** `agent_end` final: re-read the session a few times until it settles. */
+  const runCompletionSync = useCallback((sid: string) => {
+    if (completionSyncTimerRef.current) clearTimeout(completionSyncTimerRef.current);
+    const completedRunId = promptRunIdRef.current;
+    let retryIndex = 0;
+    const syncCompletedSession = async (): Promise<void> => {
+      if (sessionIdRef.current !== sid || agentRunningRef.current
+          || promptRunIdRef.current !== completedRunId) return;
+      invalidateCachedSession(sid);
+      await loadSession(sid, false, false, true);
+      const delay = COMPLETION_SYNC_RETRY_DELAYS_MS[retryIndex++];
+      if (delay === undefined || sessionIdRef.current !== sid
+          || agentRunningRef.current || promptRunIdRef.current !== completedRunId) return;
+      completionSyncTimerRef.current = setTimeout(() => {
+        completionSyncTimerRef.current = null;
+        void syncCompletedSession();
+      }, delay);
+    };
+    void syncCompletedSession();
+  }, [loadSession]);
+
+  /** Refresh context usage / system prompt / compaction flag after a run. */
+  const refreshRuntimeState = useCallback((sid: string) => {
+    fetch(`/api/agent/${encodeURIComponent(sid)}`)
+      .then((r) => r.json())
+      .then((d: { running?: boolean; state?: { contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null; systemPrompt?: string; isCompacting?: boolean } }) => {
+        if (d.state?.contextUsage !== undefined) setContextUsage(d.state.contextUsage ?? null);
+        if (d.state?.systemPrompt !== undefined) setSystemPrompt(d.state.systemPrompt ?? null);
+        if (d.state?.isCompacting !== undefined) setIsCompacting(d.state.isCompacting);
+      })
+      .catch(() => {});
+  }, []);
+
+  /** Drop optimistic messages that never got confirmed by the server. */
+  const dropPendingLocalMessages = useCallback((sid: string) => {
+    for (const [localId, pending] of pendingLocalMessagesRef.current) {
+      if (pending.sessionId === sid && pending.kind === "prompt") {
+        pendingLocalMessagesRef.current.delete(localId);
+      }
+    }
+  }, []);
+
+  /**
+   * `message_end` is authoritative. Append it idempotently — dropping the event
+   * loses the completed message (the "half reply" bug), while duplicates are
+   * filtered by entry id and by content identity.
+   */
+  const acceptCompletedMessage = useCallback((sid: string | null, completed: AgentMessage, entryId: string | null) => {
+    if (completed.role === "assistant" && completed.stopReason === "error" && completed.errorMessage?.trim()) {
+      setAgentError(`Model response failed: ${completed.errorMessage.trim()}`);
+    }
+    const normalized = normalizeToolCalls(completed);
+    const overlayKey = completionOverlayKey(normalized);
+    if (overlayKey) {
+      recentCompletedRef.current.set(overlayKey, { observedAt: Date.now(), message: normalized });
+    }
+    if (entryId && entryIdsRef.current.includes(entryId)) return;
+    if (sid && entryId) {
+      const liveEntries = liveCompletedEntryIdsRef.current.get(sid) ?? new Map<string, number>();
+      liveEntries.set(entryId, Date.now());
+      liveCompletedEntryIdsRef.current.set(sid, liveEntries);
+    }
+    setMessages((prev) => (prev.some((message) => messagesMatch(message, normalized)) ? prev : [...prev, normalized]));
+    if (entryId) {
+      setEntryIds((prev) => {
+        if (prev.includes(entryId)) return prev;
+        const next = [...prev, entryId];
+        entryIdsRef.current = next;
+        return next;
+      });
+    }
+  }, []);
+
   const handleAgentEvent = useCallback((event: AgentEvent) => {
     const sid = sessionIdRef.current;
     if (sid) applyAgentEvent(sid, event);
     if (event.type !== "heartbeat") lastStreamActivityAtRef.current = Date.now();
 
-    switch (event.type) {
-      case "prompt_admitted":
-      case "agent_start":
-        setAgentError(null);
-        agentRunningRef.current = true;
-        setAgentRunning(true);
-        setAgentPhase({ kind: "waiting_model" });
+    const result = reduceAgentEvent(eventStateRef.current, event, {
+      sessionId: sid,
+      toolProgress: (partialResult) => getToolExecutionProgress(partialResult) ?? undefined,
+    });
+    applyAgentEventPatch(result.patch);
+
+    switch (result.streamAction?.type) {
+      case "start":
         dispatch({ type: "start" });
         break;
-      case "agent_end": {
-        if (event.willRetry === true) {
-          agentRunningRef.current = true;
-          setAgentRunning(true);
-          setAgentPhase({ kind: "waiting_model" });
-          break;
-        }
-        agentRunningRef.current = false;
-        // Keep the session stream connected while this view is mounted. Runtime
-        // idle and transport completion are separate facts: a late final
-        // message_end must still be accepted after the Stop affordance clears.
-        setAgentRunning(false);
-        setAgentPhase(null);
-        setRetryInfo(null);
+      case "end":
         dispatch({ type: "end" });
-        // SSE is the live transport; the session file is the final authority.
-        // Force a network-backed refresh so a pre-run message cache cannot
-        // overwrite the completed turn on the next idle poll.
-        if (sid) {
-          if (completionSyncTimerRef.current) clearTimeout(completionSyncTimerRef.current);
-          const completedRunId = promptRunIdRef.current;
-          let retryIndex = 0;
-          const syncCompletedSession = async (): Promise<void> => {
-            if (sessionIdRef.current !== sid || agentRunningRef.current
-                || promptRunIdRef.current !== completedRunId) return;
-            invalidateCachedSession(sid);
-            await loadSession(sid, false, false, true);
-            const delay = COMPLETION_SYNC_RETRY_DELAYS_MS[retryIndex++];
-            if (delay === undefined || sessionIdRef.current !== sid
-                || agentRunningRef.current || promptRunIdRef.current !== completedRunId) return;
-            completionSyncTimerRef.current = setTimeout(() => {
-              completionSyncTimerRef.current = null;
-              void syncCompletedSession();
-            }, delay);
-          };
-          void syncCompletedSession();
-          fetch(`/api/agent/${encodeURIComponent(sid)}`)
-            .then((r) => r.json())
-            .then((d: { running?: boolean; state?: { contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null; systemPrompt?: string; isCompacting?: boolean } }) => {
-              if (d.state?.contextUsage !== undefined) setContextUsage(d.state.contextUsage ?? null);
-              if (d.state?.systemPrompt !== undefined) setSystemPrompt(d.state.systemPrompt ?? null);
-              if (d.state?.isCompacting !== undefined) setIsCompacting(d.state.isCompacting);
-            })
-            .catch(() => {});
-        }
-        onAgentEnd?.();
         break;
-      }
-      case "agent_settled": {
-        // pi 0.84: no further retry/compaction/follow-up will start.
-        // `agent_end` normally already finalized the run; this covers the
-        // reconnected/stale-state case without re-running completion sync.
-        setAgentPhase(null);
-        setRetryInfo(null);
-        if (agentRunningRef.current) {
-          agentRunningRef.current = false;
-          setAgentRunning(false);
-          dispatch({ type: "end" });
-        }
+      case "reset":
+        dispatch({ type: "reset" });
         break;
-      }
-      case "message_start":
-      case "message_update": {
-        const msg = event.message as Partial<AgentMessage> | undefined;
-        if (msg?.role === "user") break;
-        // A message_update arriving while the client believes the agent is idle
-        // means the running flag desynced (e.g. a stale reconcile response). The
-        // live event is authoritative — re-mark running instead of dropping the
-        // stream tail (the "half reply" bug).
-        if (!agentRunningRef.current) {
-          agentRunningRef.current = true;
-          setAgentRunning(true);
-          setAgentPhase({ kind: "waiting_model" });
-        }
-        const delta = event.assistantMessageEvent as ClientAssistantMessageEvent | undefined;
-        if (msg?.role === "assistant") {
-          dispatch({ type: "snapshot", message: normalizeToolCalls(msg as AgentMessage) });
-        } else if (delta) {
-          dispatch({ type: "delta", event: delta });
-        }
-        setAgentPhase(null);
+      case "delta":
+        dispatch({ type: "delta", event: result.streamAction.event as ClientAssistantMessageEvent });
         break;
-      }
-      case "message_end": {
-        const completed = event.message as AgentMessage | undefined;
-        const completedEntryId = typeof event.__entryId === "string" ? event.__entryId : null;
-        // Append idempotently regardless of the running flag: dropping this event
-        // loses the completed message (the "half reply" bug). Dedup via
-        // __entryId / messagesMatch already handles stale duplicates.
-        const wasRunning = agentRunningRef.current;
-        if (completed && completed.role !== "user") {
-          if (completed.role === "assistant" && completed.stopReason === "error" && completed.errorMessage?.trim()) {
-            setAgentError(`Model response failed: ${completed.errorMessage.trim()}`);
-          }
-          const normalized = normalizeToolCalls(completed);
-          const overlayKey = completionOverlayKey(normalized);
-          if (overlayKey) {
-            recentCompletedRef.current.set(overlayKey, { observedAt: Date.now(), message: normalized });
-          }
-          const alreadyPresent = completedEntryId
-            ? entryIdsRef.current.includes(completedEntryId)
-            : false;
-          if (!alreadyPresent) {
-            if (sid && completedEntryId) {
-              const liveEntries = liveCompletedEntryIdsRef.current.get(sid) ?? new Map<string, number>();
-              liveEntries.set(completedEntryId, Date.now());
-              liveCompletedEntryIdsRef.current.set(sid, liveEntries);
-            }
-            setMessages((prev) => prev.some((message) => messagesMatch(message, normalized))
-              ? prev
-              : [...prev, normalized]);
-            if (completedEntryId) {
-              setEntryIds((prev) => {
-                if (prev.includes(completedEntryId)) return prev;
-                const next = [...prev, completedEntryId];
-                entryIdsRef.current = next;
-                return next;
-              });
-            }
-          }
-        }
-        // Only reset the live streaming bubble when the run is still active. A
-        // stale message_end after the run finished must not re-open a spinner.
-        if (wasRunning) {
-          dispatch({ type: "reset" });
-          setAgentPhase({ kind: "waiting_model" });
-        }
-        break;
-      }
-      case "replay_gap":
-        if (sid) {
-          invalidateCachedSession(sid);
-          void loadSession(sid, false, false, true);
-        }
-        break;
-      case "prompt_done":
-        // Fast completion signal from the server — prompt promise resolved.
-        if (!agentRunningRef.current) break;
-        void reconcileAgentState(sessionIdRef.current ?? "", "prompt_done");
-        break;
-      case "prompt_error": {
-        const message = typeof event.error === "string" && event.error.trim()
-          ? event.error.trim()
-          : "The model request failed before producing a response.";
-        agentRunningRef.current = false;
-        setAgentRunning(false);
-        setAgentPhase(null);
-        setRetryInfo(null);
-        dispatch({ type: "end" });
-        disconnectStream();
-        if (sid) {
-          clearStreamSnapshot(sid);
-          for (const [localId, pending] of pendingLocalMessagesRef.current) {
-            if (pending.sessionId === sid && pending.kind === "prompt") {
-              pendingLocalMessagesRef.current.delete(localId);
-            }
-          }
-          invalidateCachedSession(sid);
-          void loadSession(sid, false, false, true);
-        }
-        setAgentError(`Model request failed: ${message}`);
-        onAgentEnd?.();
-        break;
-      }
-      case "tool_execution_start": {
-        const id = event.toolCallId as string;
-        const name = event.toolName as string;
-        const args = event.args as Record<string, unknown> | undefined;
-        const argsStr = name === "bash" && typeof args?.command === "string"
-          ? args.command
-          : undefined;
-        setAgentPhase((prev) => {
-          const tools = prev?.kind === "running_tools" ? [...prev.tools] : [];
-          if (!tools.some((t) => t.id === id)) tools.push({ id, name, args: argsStr });
-          return { kind: "running_tools", tools };
-        });
-        break;
-      }
-      case "tool_execution_update": {
-        const id = event.toolCallId as string;
-        const name = event.toolName as string;
-        const progress = getToolExecutionProgress(event.partialResult);
-        if (!id) break;
-        setAgentPhase((prev) => {
-          const tools = prev?.kind === "running_tools" ? [...prev.tools] : [];
-          const existing = tools.find((tool) => tool.id === id);
-          const updated = {
-            id,
-            name: name || existing?.name || "tool",
-            args: existing?.args,
-            progress: progress ?? existing?.progress,
-          };
-          return {
-            kind: "running_tools",
-            tools: [...tools.filter((tool) => tool.id !== id), updated],
-          };
-        });
-        break;
-      }
-      case "tool_execution_end": {
-        const id = event.toolCallId as string;
-        setAgentPhase((prev) => {
-          if (prev?.kind !== "running_tools") return prev;
-          const tools = prev.tools.filter((t) => t.id !== id);
-          if (tools.length === 0) return { kind: "waiting_model" };
-          return { kind: "running_tools", tools };
-        });
-        break;
-      }
-      case "extension_ui_request":
-      case "extension_error": {
-        handleExtensionEvent(event);
-        break;
-      }
-      case "bash_execution_start":
-      case "bash_execution_update":
-        handleBashEvent(event);
-        break;
-      case "bash_done": {
-        handleBashEvent(event);
-        // Final output comes from the reloaded session, not the live buffer.
-        const bashSessionId = sessionIdRef.current;
-        if (bashSessionId) {
-          invalidateCachedSession(bashSessionId);
-          void loadSession(bashSessionId, false, false, true);
-        }
-        break;
-      }
-      case "queue_update":
-        setQueuedMessages(normalizeQueuedMessages({
-          steering: Array.isArray(event.steering) ? event.steering as string[] : [],
-          followUp: Array.isArray(event.followUp) ? event.followUp as string[] : [],
-        }));
-        break;
-      case "auto_retry_start":
-        setAgentError(null);
-        agentRunningRef.current = true;
-        setAgentRunning(true);
-        setAgentPhase({ kind: "waiting_model" });
-        setRetryInfo({ attempt: event.attempt as number, maxAttempts: event.maxAttempts as number, errorMessage: event.errorMessage as string | undefined });
-        break;
-      case "auto_retry_end":
-        setRetryInfo(null);
-        if (event.success === false && typeof event.finalError === "string" && event.finalError.trim()) {
-          setAgentError(`Model response failed after retries: ${event.finalError.trim()}`);
-        } else if (event.success === true) {
-          setAgentError(null);
-        }
-        break;
-      case "auto_compaction_start":
-      case "compaction_start":
-        setIsCompacting(true);
-        setCompactError(null);
-        break;
-      case "auto_compaction_end":
-      case "compaction_end":
-        setIsCompacting(false);
-        if (event.errorMessage) {
-          setCompactError(event.errorMessage as string);
-        } else if (!event.aborted) {
-          if (sessionIdRef.current) loadSession(sessionIdRef.current);
-        }
+      case "snapshot":
+        dispatch({ type: "snapshot", message: normalizeToolCalls(result.streamAction.message) });
         break;
     }
-  }, [loadSession, onAgentEnd, reconcileAgentState, handleExtensionEvent, handleBashEvent, disconnectStream]);
+
+    for (const effect of result.effects) {
+      switch (effect.type) {
+        case "completion-sync":
+          runCompletionSync(effect.sessionId);
+          break;
+        case "refresh-runtime":
+          refreshRuntimeState(effect.sessionId);
+          break;
+        case "reload":
+          invalidateCachedSession(effect.sessionId);
+          void loadSession(effect.sessionId, false, false, true);
+          break;
+        case "clear-stream":
+          disconnectStream();
+          clearStreamSnapshot(effect.sessionId);
+          dropPendingLocalMessages(effect.sessionId);
+          break;
+        case "reconcile":
+          void reconcileAgentState(effect.sessionId, effect.reason);
+          break;
+        case "delegate-extension":
+          handleExtensionEvent(effect.event);
+          break;
+        case "delegate-bash":
+          handleBashEvent(effect.event);
+          break;
+        case "completed-message":
+          acceptCompletedMessage(effect.sessionId, effect.message, effect.entryId);
+          break;
+      }
+    }
+
+    const runFinished = result.effects.some((effect) => effect.type === "completion-sync" || effect.type === "clear-stream");
+    if (runFinished) onAgentEnd?.();
+  }, [
+    loadSession,
+    onAgentEnd,
+    reconcileAgentState,
+    handleExtensionEvent,
+    handleBashEvent,
+    disconnectStream,
+    applyAgentEventPatch,
+    runCompletionSync,
+    refreshRuntimeState,
+    acceptCompletedMessage,
+    dropPendingLocalMessages,
+  ]);
   handleAgentEventRef.current = handleAgentEvent;
 
   const handleSend = useCallback(async (message: string, images?: AttachedImage[], documents?: AttachedDocument[], overrideToolNames?: string[]) => {

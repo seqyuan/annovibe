@@ -273,6 +273,16 @@ API unchanged — see `docs/component-split-plan.md` for what moved and what is 
 `hooks/useExtensionUi.ts` is the reference example (one `handleEvent()` entry point,
 stable callbacks destructured so React dependency arrays stay honest).
 
+### Agent event reducer
+`handleAgentEvent` must stay a dispatcher. Pure event → state decisions live in
+`lib/agent-event-model.ts` (`reduceAgentEvent` returns `{ patch, streamAction, effects }`);
+side effects are data (`completion-sync`, `reload`, `clear-stream`, `delegate-*`,
+`completed-message`) and the hook executes them. Keep the module free of value imports so
+`npm test` can cover event sequences; inject helpers (e.g. tool progress) through the context.
+Two invariants it encodes: a `message_update` arriving while the client thinks it is idle must
+re-mark running (otherwise the reply tail is dropped), and a stale `message_end` after the run
+finished must not re-open the spinner.
+
 ### Hook callbacks must be identity-stable
 Any callback a hook returns that is listed in an effect dependency array must keep its identity.
 `useAgentSession` lists `beginBash` (from `useBashLive`) in the session effect, so an inline
