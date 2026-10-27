@@ -5,7 +5,7 @@
 > - AnnoVibe `0.8.144`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`
 > - `npm audit` **0**；门禁：`tsc` / lint（0 warning）/ `npm test` **189** /
->   API 集成测试 `npm run test:api` **18/18** / 浏览器冒烟 `scripts/ui-smoke.mjs` **28/28**
+>   API 集成测试 `npm run test:api` **22/22** / 浏览器冒烟 `scripts/ui-smoke.mjs` **29/29**
 >
 > **下一步计划看 `docs/roadmap-0.9.md`**（工作包 A–G，含证据、验收标准与提示词索引）。
 > 已完成：**A（CI 守卫）**、**B（文档归档）**、**C（API 集成测试）**；余下 D–G 见路线图与 `docs/prompts/08`–`11`。

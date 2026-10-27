@@ -60,7 +60,7 @@ ANNOVIBE_PASSWORD=xxx annovibe # 环境变量设置密码
 - **模型配置** — 从智能体数据目录下的 `models.json` 读取可用模型，可在侧边栏的「Models」面板中编辑。
 - **文件浏览** — 侧边栏内置文件浏览器，可在标签页中查看和编辑当前工作目录下的文件。所有文件读写/删除/重命名接口只允许访问已注册项目、会话 cwd、`~/pi-cwd-*` 以及手动选择的目录，并会解析 symlink；它不是通用文件系统浏览器。
 - **项目信任** — 仓库内的 `.pi/extensions`、项目 settings 与 `.agents/skills` 默认不执行。打开此类项目时输入框上方会出现 Trust 提示，信任决定与 `pi` CLI 共享（`~/.pi/agent/trust.json`）。
-- **远程访问** — 默认只监听 localhost。绑定到 LAN 或自定义域名时，除密码外还会校验 Host/Origin；自定义域名需加入 `ANNOVIBE_ALLOWED_HOSTS`（逗号分隔）或使用 `--hostname` 启动。
+- **远程访问** — 默认只监听 localhost。绑定到 LAN 或自定义域名时，除密码外还会校验 Host/Origin；自定义域名需加入 `ANNOVIBE_ALLOWED_HOSTS`（逗号分隔）或使用 `--hostname` 启动。若前面有 HTTPS 反向代理，设置 `ANNOVIBE_HTTPS=1`（或保证代理发送 `x-forwarded-proto: https`），登录 Cookie 才会带上 `Secure`。
 - **密码存储** — `~/.pi/agent/web-auth.json`，忘记密码可删除此文件重新设置。
 - **全局上下文** — `~/.pi/agent/soul.md`（全局 persona / 语气 / 工作风格）、`~/.pi/agent/harness.md`（行为约束）首次启动自动 seed。
 
@@ -87,8 +87,8 @@ npm run lint
 npm run build
 PI_CODING_AGENT_DIR=/tmp/ui-test node_modules/.bin/next start -p 31234 &
 scripts/ui-fixture.sh
-npm run smoke:ui              # 28 项检查
-npm run test:api              # 18 项凭据/写边界断言（自己起临时实例）
+npm run smoke:ui              # 29 项检查
+npm run test:api              # 22 项凭据/写边界断言（自己起临时实例）
 ```
 
 CI 会在 PR 与 main push 上跑 typecheck、单测、lint、构建与浏览器冒烟

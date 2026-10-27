@@ -31,8 +31,8 @@ npm audit                          # 0 vulnerabilities
 npm run build
 PI_CODING_AGENT_DIR=/tmp/ui-test node_modules/.bin/next start -p 31234 -H 0.0.0.0 &
 scripts/ui-fixture.sh              # 两个假 provider + 两个项目 + 一个空会话
-npm run smoke:ui                   # 28 项检查（含请求循环、shell 模式守卫）
-npm run test:api                   # 18 项凭据/写边界断言（自己起 31299）
+npm run smoke:ui                   # 29 项检查（含请求循环、shell 模式守卫）
+npm run test:api                   # 22 项凭据/写边界断言（自己起 31299）
 ```
 
 ## 代码地图（当前规模）

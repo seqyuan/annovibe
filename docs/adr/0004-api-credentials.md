@@ -68,8 +68,17 @@ Supporting rules:
 
 ## Accepted risks
 
-- `PATCH /api/im/project` still calls `upsertProject(cwd)` without a file-root
-  check. That is the normal "pick a directory, enable IM" registration path and
-  is now cookie-only.
+- `PATCH /api/im/project` accepts any **existing directory** as a project
+  (it rejects missing/non-directory paths, 0.9). That is the normal "pick a
+  directory, enable IM" registration path and is cookie-only; it is not
+  restricted to `lib/file-access.ts` roots because registering the directory is
+  exactly how a new root is added.
 - No-password mode (`auth.enabled === false`) remains open to the LAN by
   design; Host/Origin checks still apply.
+- **CSP is deliberately CSP-lite.** `next.config.ts` sets only
+  `base-uri`/`object-src`/`frame-ancestors`/`form-action`. Widgets are
+  `srcdoc` iframes that inherit the parent document's CSP, their own meta CSP
+  needs inline scripts plus four CDNs, and Next injects an inline
+  `beforeInteractive` theme bootstrap. A nonce/`strict-dynamic` `script-src`
+  would break every widget and the theme. The smoke asserts that a widget still
+  renders with the headers in place (0.9).

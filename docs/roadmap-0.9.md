@@ -1,7 +1,8 @@
 # 0.9 路线图与执行方案
 
 > 基线（2026-10-26）：AnnoVibe `0.8.144`、pi SDK `1.4.0`、next `16.4.3`。
-> 门禁：`tsc`、lint（0 warning）、`npm test` **189**、`npm audit` **0**、`scripts/ui-smoke.mjs` **28/28**。
+> 门禁：`tsc`、lint（0 warning）、`npm test` **189**、`npm audit` **0**、`npm run test:api` **22/22**、
+> `scripts/ui-smoke.mjs` **29/29**。
 
 这份文档是**给后续 session 用的施工图**：每个工作包（A–G）都有边界、文件级步骤、验收标准与回滚方式，
 并配一条可直接粘贴的提示词（`docs/prompts/05`–`11`）。
@@ -47,7 +48,7 @@
 
 > **状态：已完成（未发版，纯 CI/测试脚本）。** `release-preflight.yml` 现有
 > `typecheck` / `lint` / `build-and-smoke` 三个 job；冒烟脚本已从 Python 移植为
-> `scripts/ui-smoke.mjs`（`npm run smoke:ui`，28 项全部保留，本地 28/28）。
+> `scripts/ui-smoke.mjs`（`npm run smoke:ui`，29 项全部保留，本地 29/29）。
 
 **背景**：CI 只跑 `tsc` 与单测。lint 曾长期不干净（0.8.135 才清零），浏览器冒烟是 0.8.142 才有的，
 两者都没进 CI。结果：0.8.141 的「选择会话 → 无限 get_tools」在本地只影响 dev 模式（未水合），生产构建才复现，
@@ -125,7 +126,8 @@
 ### C. API 集成测试
 
 > **状态：已完成（未发版）。** `scripts/api-smoke.mjs` / `npm run test:api`：临时 agent dir +
-> 生产构建，18 项断言（凭据矩阵 1–16、Host/Origin、skills 写边界、无密码模式）全部通过；
+> 生产构建，22 项断言（凭据矩阵 1–16、Host/Origin、skills 写边界、无密码模式、debug-models 缓存、
+> IM cwd 校验、Secure cookie）全部通过；
 > CI 的 `build-and-smoke` job 复用同一次构建。故意从 `GATEWAY_PATHS` 移除 `/api/im/projects`
 > 后脚本变为 17/18，已还原。
 
@@ -215,7 +217,7 @@ PI_CODING_AGENT_DIR=/tmp/ext-verify npx next start -p 31300 &
 
 **验收**
 - `AppShell` ≤ 950 行、`ChatWindow` ≤ 850 行；公共 API（导出的组件 props）不变。
-- 冒烟 28 项 + 新增 3 项（标签）全绿；`npm test` 全绿。
+- 冒烟 29 项 + 新增 3 项（标签）全绿；`npm test` 全绿。
 - 手动确认：拖拽侧栏宽度、移动端侧栏开合、设置对话框、分支导航器仍正常。
 
 **风险/回滚**：纯搬 JSX 可拆成多个提交，任一提交可单独 revert。
@@ -223,6 +225,12 @@ PI_CODING_AGENT_DIR=/tmp/ext-verify npx next start -p 31300 &
 ---
 
 ### F. 安全响应头 + CSP-lite + 收口项
+
+> **状态：已完成（待发版）。** `next.config.ts` 对 `/:path*` 下发 nosniff / Referrer-Policy /
+> X-Frame-Options SAMEORIGIN / Permissions-Policy / CSP-lite；登录 Cookie 按 `ANNOVIBE_HTTPS=1`
+> 或 `x-forwarded-proto: https` 加 `Secure`；`PATCH /api/im/project` 拒绝不存在的 cwd；
+> `/api/debug-models` 加 60s 缓存 + in-flight 合并。冒烟 **29/29**（新增 widget 渲染检查），
+> `test:api` **22/22**（新增 Secure cookie / 缓存 / IM cwd 断言）。
 
 **背景**：主文档没有任何 CSP / 安全响应头（只有导出接口自己加了 `X-Frame-Options` / `nosniff`）。
 **关键约束**：widget 是 `srcdoc` iframe，**会继承父文档 CSP**；它的 meta CSP 允许内联脚本与 4 个 CDN

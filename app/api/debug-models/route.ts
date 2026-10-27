@@ -5,14 +5,47 @@ import { join } from "path";
 
 export const dynamic = "force-dynamic";
 
+const CACHE_TTL_MS = 60_000;
+
+interface DebugModelsData {
+  configuredProviders: string[];
+  totalBuiltin: number;
+  filteredCount: number;
+  firstModel: unknown;
+  errors: string[];
+}
+
+interface DebugModelsCache {
+  data: DebugModelsData | null;
+  expiresAt: number;
+  inFlight: Promise<DebugModelsData> | null;
+}
+
+declare global {
+  var __annovibeDebugModelsCache: DebugModelsCache | undefined;
+}
+
+function getCache(): DebugModelsCache {
+  if (!globalThis.__annovibeDebugModelsCache) {
+    globalThis.__annovibeDebugModelsCache = { data: null, expiresAt: 0, inFlight: null };
+  }
+  return globalThis.__annovibeDebugModelsCache;
+}
+
 function normalizeProvider(name: string): string {
   return name.toLowerCase().replace(/-/g, "");
 }
 
-export async function GET() {
+/**
+ * Building this needs `ModelRuntime.create()` plus a full catalog walk, which is
+ * slow and hits the network for some providers. `GET /api/debug-models` is a
+ * diagnostic endpoint, so a 60s cache with in-flight coalescing (the same shape
+ * as `lib/models-cache.ts`) is enough — it is never used for a user decision.
+ */
+async function buildDebugModels(): Promise<DebugModelsData> {
   const agentDir = getAgentDir();
   const modelsJsonPath = join(agentDir, "models.json");
-  
+
   const configuredProviders: string[] = [];
   try {
     if (existsSync(modelsJsonPath)) {
@@ -21,12 +54,12 @@ export async function GET() {
     }
   } catch {}
   const configuredSet = new Set(configuredProviders.map(normalizeProvider));
-  
+
   const errors: string[] = [];
   let availableCount = 0;
   let filteredCount = 0;
   let firstModel: unknown = null;
-  
+
   try {
     const modelRuntime = await ModelRuntime.create();
     const all = await modelRuntime.getAvailable();
@@ -38,7 +71,7 @@ export async function GET() {
     if (filtered.length > 0) firstModel = { provider: filtered[0].provider, id: filtered[0].id, name: filtered[0].name };
   } catch (e) {
     errors.push("ModelRuntime failed: " + String(e));
-    
+
     // Fallback: use pi-ai compat functions directly
     try {
       const providers = configuredSet.size > 0
@@ -57,12 +90,30 @@ export async function GET() {
       errors.push("Compat fallback also failed: " + String(e2));
     }
   }
-  
-  return Response.json({
-    configuredProviders,
-    totalBuiltin: availableCount,
-    filteredCount,
-    firstModel,
-    errors,
-  });
+
+  return { configuredProviders, totalBuiltin: availableCount, filteredCount, firstModel, errors };
+}
+
+export async function GET() {
+  const cache = getCache();
+  const now = Date.now();
+  if (cache.data && cache.expiresAt > now) {
+    return Response.json(cache.data, { headers: { "x-annovibe-cache": "hit" } });
+  }
+
+  if (!cache.inFlight) {
+    const load = buildDebugModels()
+      .then((data) => {
+        cache.data = data;
+        cache.expiresAt = Date.now() + CACHE_TTL_MS;
+        return data;
+      })
+      .finally(() => {
+        if (cache.inFlight === load) cache.inFlight = null;
+      });
+    cache.inFlight = load;
+  }
+
+  const data = await cache.inFlight;
+  return Response.json(data, { headers: { "x-annovibe-cache": "miss" } });
 }

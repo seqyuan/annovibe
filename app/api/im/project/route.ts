@@ -3,6 +3,7 @@
  * botSecret is stored separately in ~/.pi/agent/im-secrets/<sha1>.json
  */
 import { NextRequest, NextResponse } from "next/server";
+import { statSync } from "fs";
 import {
   readProjectImConfig,
   writeProjectImConfig,
@@ -49,6 +50,14 @@ export async function PATCH(request: NextRequest) {
   const cwd = body.cwd?.trim();
   if (!cwd) {
     return NextResponse.json({ error: "Missing cwd" }, { status: 400 });
+  }
+
+  // `upsertProject` assumes an existing directory. Without this check a client
+  // could persist IM config/secrets for an arbitrary non-project path.
+  try {
+    if (!statSync(cwd).isDirectory()) throw new Error("not a directory");
+  } catch {
+    return NextResponse.json({ error: "cwd must be an existing directory" }, { status: 400 });
   }
 
   const existing = readProjectImConfig(cwd) ?? {

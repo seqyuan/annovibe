@@ -5,6 +5,16 @@ import { checkLoginAllowed, getLoginClientInfo, recordLoginFailure, recordLoginS
 import { logAuthEvent } from "@/lib/auth-audit";
 import { apiErrorResponse } from "@/lib/api-error";
 
+/**
+ * Only mark the cookie `Secure` when TLS is actually in play. Setting it on the
+ * documented LAN/HTTP workflow would make the login response unusable.
+ */
+function usesHttps(req: Request): boolean {
+  if (process.env.ANNOVIBE_HTTPS === "1") return true;
+  const proto = req.headers.get("x-forwarded-proto")?.split(",", 1)[0]?.trim().toLowerCase();
+  return proto === "https";
+}
+
 export async function POST(req: Request) {
   try {
     const body = await req.json() as {
@@ -41,7 +51,7 @@ export async function POST(req: Request) {
       logAuthEvent("login_success", auditIp);
       const token = await createAuthTokenFromConfig();
       const response = NextResponse.json({ success: true });
-      response.headers.set("Set-Cookie", getAuthCookieHeader(token));
+      response.headers.set("Set-Cookie", getAuthCookieHeader(token, { secure: usesHttps(req) }));
       return response;
     }
 
@@ -67,7 +77,7 @@ export async function POST(req: Request) {
         logAuthEvent("login_success", auditIp);
         const token = await createAuthTokenFromConfig();
         const response = NextResponse.json({ success: true });
-        response.headers.set("Set-Cookie", getAuthCookieHeader(token));
+        response.headers.set("Set-Cookie", getAuthCookieHeader(token, { secure: usesHttps(req) }));
         return response;
       }
 
@@ -87,7 +97,7 @@ export async function POST(req: Request) {
         logAuthEvent("login_success", auditIp);
         const token = await createAuthTokenFromConfig();
         const response = NextResponse.json({ success: true, recoveryCodeUsed: true });
-        response.headers.set("Set-Cookie", getAuthCookieHeader(token));
+        response.headers.set("Set-Cookie", getAuthCookieHeader(token, { secure: usesHttps(req) }));
         return response;
       }
 

@@ -182,6 +182,22 @@ try {
   check("no request loop overall", apiCalls.length < 400, `${apiCalls.length} api calls`);
   check("no page errors", errors.length === 0, errors.slice(0, 2).join("; "));
 
+  // --- widget rendering: CSP-lite must not break the srcdoc iframe ---
+  // The receiver is an inline script inside a srcdoc iframe, which inherits the
+  // parent CSP. If a future header adds a restrictive script-src this fails.
+  await page.goto(`${BASE}/smoke`, { waitUntil: "load" });
+  await page.waitForTimeout(2500);
+  const widgetFrame = page.frameLocator('iframe[title="Smoke Widget"]');
+  let widgetRendered = false;
+  try {
+    await widgetFrame.getByText("show-widget").first().waitFor({ state: "visible", timeout: 10000 });
+    widgetRendered = true;
+  } catch {
+    widgetRendered = false;
+  }
+  check("widget iframe still renders under the response headers", widgetRendered);
+  await page.screenshot({ path: `${SHOTS}/29-widget.png`, fullPage: true });
+
   // --- mobile ---
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const mobileErrors = [];

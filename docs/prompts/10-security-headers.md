@@ -1,5 +1,7 @@
 # 任务 F：安全响应头 + CSP-lite + 收口项
 
+> 状态：**已完成**（待发版）。仅作回溯参考，不要再执行。
+
 工作目录：`/Volumes/data/github/seqyuan/annovibe`
 
 ## 先读

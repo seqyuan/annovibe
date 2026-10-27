@@ -344,6 +344,16 @@ the same cwd. A bare `existsSync()` is never an authorization check.
 ### Host / Origin security
 `proxy.ts` validates Host/Origin before authentication (`lib/request-security.ts`), so the password-disabled LAN workflow is protected too. Loopback names and IP literals are allowed; custom hostnames require `ANNOVIBE_ALLOWED_HOSTS` (comma-separated) or the CLI `--hostname`. `bin/pi-web.js` injects `ANNOVIBE_HOSTNAME` for the bound host. Browser API requests with an `Origin` / `Sec-Fetch-Site` must be same-origin; non-browser clients without those headers still work.
 
+### Security headers are CSP-lite on purpose
+`next.config.ts` sets nosniff, `Referrer-Policy: no-referrer`, `X-Frame-Options: SAMEORIGIN`,
+a `Permissions-Policy` that disables camera/microphone/geolocation, and only `base-uri` / `object-src` /
+`frame-ancestors` / `form-action` for CSP. Do **not** add `default-src` or `script-src`:
+widgets are `srcdoc` iframes that inherit the parent CSP, their own meta CSP needs inline
+scripts plus four CDNs, and Next injects an inline theme bootstrap. `npm run smoke:ui` now
+renders `/smoke` and asserts the widget iframe still works, so a wrong header fails CI.
+The login cookie gets `Secure` only when `ANNOVIBE_HTTPS=1` or `x-forwarded-proto: https`;
+the documented LAN/HTTP workflow would break otherwise.
+
 ### API credentials (browsers vs sidecars)
 `lib/api-auth.ts` is the **only** place that decides which credential a path needs:
 `classifyApiPath()` returns `public` / `internal` / `gateway` / `memory` / `session`, and

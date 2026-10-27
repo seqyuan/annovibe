@@ -184,6 +184,11 @@ try {
   });
   const cookie = cookieFrom(login.headers["set-cookie"]);
   check("login issues a session cookie", login.status === 200 && cookie.includes("annovibe-auth"), `${login.status} ${cookie.slice(0, 20)}`);
+  check(
+    "HTTP login omits cookie Secure",
+    !/;\s*Secure/i.test(String(login.headers["set-cookie"])),
+    String(login.headers["set-cookie"]).slice(0, 80),
+  );
 
   const noAuth = (path, extraHeaders = {}, method = "GET", body) =>
     rawRequest({ method, path, headers: extraHeaders, body });
@@ -269,6 +274,26 @@ try {
 
   check("15 no cookie GET /api/debug-models -> 401", (await noAuth("/api/debug-models")).status === 401);
 
+  // --- a diagnostic endpoint must not rebuild ModelRuntime on every request ---
+  const debugFirst = await withCookie("/api/debug-models");
+  const debugSecond = await withCookie("/api/debug-models");
+  check(
+    "15b debug-models caches its result for 60s",
+    debugFirst.status === 200 &&
+      debugFirst.headers["x-annovibe-cache"] === "miss" &&
+      debugSecond.headers["x-annovibe-cache"] === "hit",
+    `${debugFirst.status}/${debugFirst.headers["x-annovibe-cache"]} -> ${debugSecond.headers["x-annovibe-cache"]}`,
+  );
+
+  // --- IM config must not be persisted for a path that is not a project dir ---
+  const badImCwd = await withCookie(
+    "/api/im/project",
+    { "content-type": "application/json" },
+    "PATCH",
+    { cwd: join(agentDir, "does-not-exist"), config: { enabled: false } },
+  );
+  check("15c PATCH /api/im/project with a missing cwd -> 400", badImCwd.status === 400, badImCwd.text.slice(0, 80));
+
   // --- password-disabled workflow: Host/Origin still apply ---
   await stopServer();
   rmSync(authFile, { force: true });
@@ -277,6 +302,26 @@ try {
   check(
     "16b no web-auth.json but Host: evil.example -> 403",
     (await rawRequest({ path: "/api/sessions", headers: { host: "evil.example" } })).status === 403,
+  );
+
+  // --- HTTPS deployments opt in to Secure cookies ---
+  await stopServer();
+  writeFileSync(
+    authFile,
+    JSON.stringify({ enabled: true, passwordHash: bcrypt.hashSync(PASSWORD, 10) }, null, 2),
+    { mode: 0o600 },
+  );
+  await startServer({ ANNOVIBE_HTTPS: "1" });
+  const secureLogin = await rawRequest({
+    method: "POST",
+    path: "/api/auth/login",
+    headers: { "content-type": "application/json" },
+    body: { password: PASSWORD },
+  });
+  check(
+    "17 ANNOVIBE_HTTPS=1 marks the cookie Secure",
+    secureLogin.status === 200 && /;\s*Secure/i.test(String(secureLogin.headers["set-cookie"])),
+    String(secureLogin.headers["set-cookie"]).slice(0, 80),
   );
 } catch (error) {
   check("api smoke completed", false, error instanceof Error ? error.message : String(error));

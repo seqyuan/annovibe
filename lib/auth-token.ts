@@ -99,8 +99,14 @@ export async function verifyAuthToken(token: string, secret: string, now = Date.
   }
 }
 
-export function getAuthCookieHeader(token: string): string {
-  return `${getCookieName()}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${COOKIE_MAX_AGE}`;
+/**
+ * Session cookie. `Secure` is opt-in: the documented local/LAN HTTP workflow
+ * would lose every login if it were always set. Callers pass `secure` when the
+ * operator declared HTTPS (`ANNOVIBE_HTTPS=1`) or a proxy terminated TLS.
+ */
+export function getAuthCookieHeader(token: string, options: { secure?: boolean } = {}): string {
+  const secure = options.secure ? "; Secure" : "";
+  return `${getCookieName()}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${COOKIE_MAX_AGE}${secure}`;
 }
 
 export function getClearCookieHeader(): string {
