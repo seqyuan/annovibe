@@ -18,12 +18,12 @@ import { ResizeHandle } from "./ResizeHandle";
 import { InteractiveAppModal } from "./InteractiveAppModal";
 import { ToolsPanel } from "./ToolsPanel";
 import { TabBar, type Tab } from "./TabBar";
-import type { FileViewerState } from "@/lib/file-viewer-state";
 import { BranchNavigator } from "./BranchNavigator";
 import { SettingsDialog, type SettingsTab } from "./SettingsDialog";
 import { AppToolbar } from "./AppToolbar";
 import { useTheme } from "@/hooks/useTheme";
 import { useResizable } from "@/hooks/useResizable";
+import { useWorkspaceTabs } from "@/hooks/useWorkspaceTabs";
 import type { SessionInfo, SessionTreeNode } from "@/lib/types";
 import type { ExternalAppType, SerializedExternalApp } from "@/lib/external-app-types";
 import type { ChatInputHandle } from "./ChatInput";
@@ -292,9 +292,17 @@ export function AppShell() {
     : null;
 
   // Right panel — files + tools + open file tabs
-  const [fileTabs, setFileTabs] = useState<Tab[]>([]);
-  const [activeRightTabId, setActiveRightTabId] = useState<string>("files");
-  const [rightPanelOpen, setRightPanelOpen] = useState(false);
+  const {
+    fileTabs,
+    activeTabId: activeRightTabId,
+    isOpen: rightPanelOpen,
+    setActiveTabId: setActiveRightTabId,
+    setIsOpen,
+    openFileTab,
+    closeTab: handleCloseFileTab,
+    openToolsTab: openWorkspaceToolsTab,
+    updateViewerState: handleFileViewerStateChange,
+  } = useWorkspaceTabs();
   const [interactiveApp, setInteractiveApp] = useState<InteractiveAppWindow | null>(null);
   const [appsRefreshKey, setAppsRefreshKey] = useState(0);
   const [filePreviewWindows, setFilePreviewWindows] = useState<FilePreviewItem[]>([]);
@@ -455,29 +463,8 @@ export function AppShell() {
       return;
     }
 
-    const tabId = `file:${filePath}`;
-    setFileTabs((prev) => {
-      if (prev.find((t) => t.id === tabId)) return prev;
-      return [...prev, { id: tabId, label: fileName, filePath }];
-    });
-    setActiveRightTabId(tabId);
-    setRightPanelOpen(true);
-  }, [currentCwd]);
-
-  const handleFileViewerStateChange = useCallback((tabId: string, state: FileViewerState) => {
-    setFileTabs((prev) => prev.map((tab) => {
-      if (tab.id !== tabId) return tab;
-      const current = tab.viewerState;
-      if (
-        current
-        && current.scrollTop === state.scrollTop
-        && current.previewMode === state.previewMode
-        && current.viewMode === state.viewMode
-        && current.wrapLines === state.wrapLines
-      ) return tab;
-      return { ...tab, viewerState: state };
-    }));
-  }, []);
+    openFileTab(filePath, fileName);
+  }, [currentCwd, openFileTab]);
 
   const handleOpenFileAtLine = useCallback((filePath: string, fileName: string, line?: number) => {
     if (line && line > 0) setPendingScrollLine(line);
@@ -491,10 +478,9 @@ export function AppShell() {
   }, [currentCwd]);
 
   const openToolsTab = useCallback(() => {
-    setActiveRightTabId("tools");
-    setRightPanelOpen(true);
+    openWorkspaceToolsTab();
     setAppsRefreshKey((key) => key + 1);
-  }, []);
+  }, [openWorkspaceToolsTab]);
 
   const handleOpenInteractiveApp = useCallback((app: SerializedExternalApp) => {
     setInteractiveApp({ mode: "existing", appType: app.appType, filePath: app.filePath, cwd: app.cwd, appId: app.id });
@@ -528,19 +514,6 @@ export function AppShell() {
       return next;
     });
   }, []);
-
-  const handleCloseFileTab = useCallback((tabId: string) => {
-    if (tabId === "files") return;
-    setFileTabs((prev) => {
-      const next = prev.filter((t) => t.id !== tabId);
-      return next;
-    });
-    setActiveRightTabId((cur) => {
-      if (cur !== tabId) return cur;
-      const remaining = fileTabs.filter((t) => t.id !== tabId);
-      return remaining.length > 0 ? remaining[remaining.length - 1].id : "files";
-    });
-  }, [fileTabs]);
 
   // Show chat area if a session is selected, or if we have a cwd to start a new session in
   const effectiveNewSessionCwd = newSessionCwd ?? (selectedSession === null && activeCwd ? activeCwd : null);
@@ -688,7 +661,7 @@ export function AppShell() {
           isDark={isDark}
           onToggleTheme={toggleTheme}
           rightPanelOpen={rightPanelOpen}
-          onToggleRightPanel={() => setRightPanelOpen((v) => !v)}
+          onToggleRightPanel={() => setIsOpen((v) => !v)}
         />
 
         {/* Chat content */}
@@ -769,7 +742,7 @@ export function AppShell() {
           <button
             type="button"
             className="right-panel-back-button"
-            onClick={() => setRightPanelOpen(false)}
+            onClick={() => setIsOpen(false)}
             title="Back to chat"
             aria-label="Back to chat"
             style={{

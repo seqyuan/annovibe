@@ -182,6 +182,28 @@ try {
   check("no request loop overall", apiCalls.length < 400, `${apiCalls.length} api calls`);
   check("no page errors", errors.length === 0, errors.slice(0, 2).join("; "));
 
+  // --- workspace tabs: open a file tab, go back to chat, close the tab ---
+  const rightPanel = page.locator(".right-panel-container");
+  await page.locator('button[title="Show right panel"]').first().click();
+  await page.waitForTimeout(1200);
+  await page.locator(".right-panel-container").getByText("README.md", { exact: true }).first().click();
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: `${SHOTS}/30-file-tab.png` });
+  const closeButtons = page.locator('.right-panel-container button[title="Close"]');
+  check("opening a file adds a tab", (await closeButtons.count()) === 1);
+  check("the file tab renders the file", (await page.innerText("body")).includes("workspace-tab smoke"));
+
+  await page.locator('button[title="Hide right panel"]').first().click();
+  await page.waitForTimeout(600);
+  check("Chat returns from the right panel", !(await rightPanel.isVisible()));
+
+  await page.locator('button[title="Show right panel"]').first().click();
+  await page.waitForTimeout(800);
+  await page.locator('.right-panel-container button[title="Close"]').first().click();
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: `${SHOTS}/31-file-tab-closed.png` });
+  check("closing the file tab returns to Files", (await page.locator('.right-panel-container button[title="Close"]').count()) === 0);
+
   // --- widget rendering: CSP-lite must not break the srcdoc iframe ---
   // The receiver is an inline script inside a srcdoc iframe, which inherits the
   // parent CSP. If a future header adds a restrictive script-src this fails.

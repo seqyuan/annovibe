@@ -14,6 +14,7 @@ BASE="${UI_SMOKE_BASE:-http://127.0.0.1:31234}"
 ROOT="${UI_FIXTURE_DIR:-/tmp/ui-test}"
 
 mkdir -p "$ROOT/cwd-a" "$ROOT/cwd-b" "${UI_SMOKE_SHOTS:-/tmp/ui-shots}"
+printf '# Fixture\n\nA file for the workspace-tab smoke.\n' > "$ROOT/cwd-a/README.md"
 
 cat > "$ROOT/models.json" <<'JSON'
 {
