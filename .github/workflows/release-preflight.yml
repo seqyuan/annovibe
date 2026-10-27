@@ -58,8 +58,11 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      # Runtime deps only: dev-only advisories in mermaid/pdfjs/katex currently
+      # have no compatible fix and would block every PR. The local release gate
+      # (`npm audit` with NODE_ENV=production) audits the same prod tree.
       - name: Audit
-        run: npm audit --audit-level=low
+        run: npm audit --omit=dev --audit-level=low
 
   # 0.8.141 shipped a production-only request loop: typecheck and unit tests were
   # green, the smoke (which needs a production build) was never in CI. Build the
