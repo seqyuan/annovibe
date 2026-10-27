@@ -32,6 +32,7 @@ npm run build
 PI_CODING_AGENT_DIR=/tmp/ui-test node_modules/.bin/next start -p 31234 -H 0.0.0.0 &
 scripts/ui-fixture.sh              # 两个假 provider + 两个项目 + 一个空会话
 npm run smoke:ui                   # 28 项检查（含请求循环、shell 模式守卫）
+npm run test:api                   # 18 项凭据/写边界断言（自己起 31299）
 ```
 
 ## 代码地图（当前规模）
@@ -47,7 +48,7 @@ lib/            rpc-manager 1722 · session-reader ~600 · agent-event-model 369
                 session-sidebar-model 118 · models-config-model 96 · api-auth / api-error /
                 path-security / file-access / request-security / atomic-file …
 bin/            pi-web.js（CLI/守护进程）· annovibe-im-gateway.js（IM sidecar）
-scripts/        check-npm-pack.mjs · ui-fixture.sh · ui-smoke.mjs
+scripts/        check-npm-pack.mjs · ui-fixture.sh · ui-smoke.mjs · api-smoke.mjs
 docs/           adr/ plans/ prompts/ archive/ + roadmap-0.9 + handoff + component-split-plan 等
                 （archive/ = 已完成/已废弃设计稿，只作历史参考）
 ```

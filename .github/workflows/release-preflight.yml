@@ -104,6 +104,9 @@ jobs:
       - name: Seed The Fixture
         run: scripts/ui-fixture.sh
 
+      - name: API Smoke
+        run: npm run test:api
+
       - name: Browser Smoke
         run: npm run smoke:ui
 

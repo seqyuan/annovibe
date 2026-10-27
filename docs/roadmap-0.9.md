@@ -124,6 +124,11 @@
 
 ### C. API 集成测试
 
+> **状态：已完成（未发版）。** `scripts/api-smoke.mjs` / `npm run test:api`：临时 agent dir +
+> 生产构建，18 项断言（凭据矩阵 1–16、Host/Origin、skills 写边界、无密码模式）全部通过；
+> CI 的 `build-and-smoke` job 复用同一次构建。故意从 `GATEWAY_PATHS` 移除 `/api/im/projects`
+> 后脚本变为 17/18，已还原。
+
 **背景**：78 个路由只有手工 curl 验证（`docs/manual-verify-checklist.md` §E 的 18 项矩阵）。
 历史上两次严重问题（`Host: localhost` 认证绕过、`PATCH /api/skills` 任意文件写）都是**路由级**的，单测覆盖不到。
 

@@ -1,5 +1,7 @@
 # 任务 C：API 集成测试（凭据矩阵 / 文件边界 / skills 写边界）
 
+> 状态：**已完成**（未发版）。仅作回溯参考，不要再执行。
+
 工作目录：`/Volumes/data/github/seqyuan/annovibe`
 
 ## 先读

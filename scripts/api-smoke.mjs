@@ -1,0 +1,290 @@
+/**
+ * API integration smoke: credential matrix, file/skills write boundaries, and
+ * the Host/Origin gate. Complements the lib unit tests, which cannot exercise
+ * `proxy.ts` or a route end to end.
+ *
+ *   npm run build          # the script starts `next start`
+ *   npm run test:api
+ *
+ * Everything runs against a throwaway agent dir under os.tmpdir(); the real
+ * `~/.pi/agent` is never touched. Port 31299 (API_SMOKE_PORT overrides).
+ */
+import bcrypt from "bcryptjs";
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const PORT = Number(process.env.API_SMOKE_PORT || 31299);
+const INTERNAL_TOKEN = "test-internal-token";
+const GATEWAY_TOKEN = "test-gateway-token";
+const PASSWORD = "test-pass";
+const BASE_HOST = `127.0.0.1:${PORT}`;
+
+const report = [];
+function check(name, ok, detail = "") {
+  ok = Boolean(ok);
+  report.push({ name, ok, detail });
+  console.log(`${ok ? "PASS" : "FAIL"} ${name}${detail ? ` | ${detail}` : ""}`);
+}
+
+function rawRequest({ method = "GET", path, headers = {}, body, timeout = 15000 }) {
+  return new Promise((resolve, reject) => {
+    const payload = body === undefined ? undefined : Buffer.from(typeof body === "string" ? body : JSON.stringify(body));
+    const req = http.request(
+      {
+        host: "127.0.0.1",
+        port: PORT,
+        method,
+        path,
+        headers: {
+          host: BASE_HOST,
+          ...headers,
+          ...(payload ? { "content-length": String(payload.length) } : {}),
+        },
+        timeout,
+      },
+      (res) => {
+        const chunks = [];
+        res.on("data", (chunk) => chunks.push(chunk));
+        res.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8");
+          resolve({ status: res.statusCode, headers: res.headers, text });
+        });
+      },
+    );
+    req.on("timeout", () => req.destroy(new Error(`timeout ${method} ${path}`)));
+    req.on("error", reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+const agentDir = mkdtempSync(join(tmpdir(), "annovibe-api-"));
+if (!agentDir.startsWith(tmpdir())) {
+  throw new Error(`refusing to run outside ${tmpdir()}: ${agentDir}`);
+}
+
+const cwd = join(agentDir, "cwd");
+const skillDir = join(agentDir, "skills", "demo");
+const outsideFile = join(agentDir, "outside.txt");
+const skillFile = join(skillDir, "SKILL.md");
+const authFile = join(agentDir, "web-auth.json");
+
+mkdirSync(cwd, { recursive: true });
+mkdirSync(skillDir, { recursive: true });
+mkdirSync(join(agentDir, "im"), { recursive: true });
+writeFileSync(outsideFile, "not a skill\n");
+writeFileSync(
+  skillFile,
+  "---\nname: demo\ndescription: api smoke fixture skill\n---\n\n# demo\n",
+  "utf8",
+);
+writeFileSync(
+  authFile,
+  JSON.stringify({ enabled: true, passwordHash: bcrypt.hashSync(PASSWORD, 10) }, null, 2),
+  { mode: 0o600 },
+);
+writeFileSync(join(agentDir, "im", "gateway.json"), JSON.stringify({ token: GATEWAY_TOKEN }), { mode: 0o600 });
+writeFileSync(
+  join(agentDir, "models.json"),
+  JSON.stringify(
+    {
+      providers: {
+        alpha: {
+          api: "openai-completions",
+          baseUrl: "https://example.invalid/v1",
+          apiKey: "fixture-a",
+          models: [{ id: "alpha-fast", name: "Alpha Fast" }],
+        },
+      },
+    },
+    null,
+    2,
+  ),
+);
+writeFileSync(
+  join(agentDir, "annovibe-projects.json"),
+  JSON.stringify({ version: 2, manualOrder: false, projects: { [cwd]: { cwd, name: "api-smoke" } } }),
+);
+
+let child = null;
+let serverLog = "";
+
+function startServer(extraEnv = {}) {
+  return new Promise((resolve, reject) => {
+    serverLog = "";
+    child = spawn(process.execPath, ["node_modules/.bin/next", "start", "-p", String(PORT)], {
+      cwd: process.cwd(),
+      env: {
+        ...process.env,
+        PORT: String(PORT),
+        PI_CODING_AGENT_DIR: agentDir,
+        ANNOVIBE_INTERNAL_TOKEN: INTERNAL_TOKEN,
+        ...extraEnv,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const collect = (chunk) => {
+      serverLog += chunk.toString();
+      if (serverLog.length > 20000) serverLog = serverLog.slice(-20000);
+    };
+    child.stdout.on("data", collect);
+    child.stderr.on("data", collect);
+    child.on("exit", (code) => {
+      if (code !== null && code !== 0) reject(new Error(`next start exited with ${code}\n${serverLog}`));
+    });
+
+    const deadline = Date.now() + 60000;
+    const poll = async () => {
+      if (Date.now() > deadline) {
+        reject(new Error(`server did not become ready in 60s\n${serverLog}`));
+        return;
+      }
+      try {
+        const res = await rawRequest({ path: "/api/auth/status" });
+        if (res.status === 200) resolve();
+        else setTimeout(poll, 500);
+      } catch {
+        setTimeout(poll, 500);
+      }
+    };
+    poll();
+  });
+}
+
+async function stopServer() {
+  if (!child) return;
+  const proc = child;
+  child = null;
+  await new Promise((resolve) => {
+    proc.once("exit", resolve);
+    proc.kill("SIGTERM");
+    setTimeout(() => {
+      proc.kill("SIGKILL");
+      resolve();
+    }, 5000).unref();
+  });
+}
+
+function cookieFrom(setCookie) {
+  const raw = Array.isArray(setCookie) ? setCookie[0] : setCookie;
+  return raw?.split(";")[0] ?? "";
+}
+
+try {
+  await startServer();
+
+  const login = await rawRequest({
+    method: "POST",
+    path: "/api/auth/login",
+    headers: { "content-type": "application/json" },
+    body: { password: PASSWORD },
+  });
+  const cookie = cookieFrom(login.headers["set-cookie"]);
+  check("login issues a session cookie", login.status === 200 && cookie.includes("annovibe-auth"), `${login.status} ${cookie.slice(0, 20)}`);
+
+  const noAuth = (path, extraHeaders = {}, method = "GET", body) =>
+    rawRequest({ method, path, headers: extraHeaders, body });
+  const withCookie = (path, extraHeaders = {}, method = "GET", body) =>
+    rawRequest({ method, path, headers: { cookie, ...extraHeaders }, body });
+
+  // --- credential matrix: request metadata must never grant access ---
+  check("1 no cookie GET /api/sessions -> 401", (await noAuth("/api/sessions")).status === 401);
+  check(
+    "2 Host: localhost GET /api/im/gateway-token -> 401",
+    (await noAuth("/api/im/gateway-token", { host: `localhost:${PORT}` })).status === 401,
+  );
+  check(
+    "3 Host: localhost POST /api/im/turn without bearer -> 401",
+    (await noAuth("/api/im/turn", { host: `localhost:${PORT}`, "content-type": "application/json" }, "POST", {})).status === 401,
+  );
+  check(
+    "4 X-Forwarded-For: 127.0.0.1 POST /api/im/turn -> 401",
+    (
+      await noAuth(
+        "/api/im/turn",
+        { "x-forwarded-for": "127.0.0.1", "content-type": "application/json" },
+        "POST",
+        {},
+      )
+    ).status === 401,
+  );
+  check(
+    "5 Host: localhost PATCH /api/im/project -> 401",
+    (await noAuth("/api/im/project", { host: `localhost:${PORT}`, "content-type": "application/json" }, "PATCH", {})).status === 401,
+  );
+  check(
+    "6 Host: localhost POST /api/memory/promote -> 401",
+    (await noAuth("/api/memory/promote", { host: `localhost:${PORT}`, "content-type": "application/json" }, "POST", {})).status === 401,
+  );
+  check(
+    "7 correct bearer GET /api/im/projects -> 200",
+    (await noAuth("/api/im/projects", { authorization: `Bearer ${GATEWAY_TOKEN}` })).status === 200,
+  );
+  check(
+    "8 wrong bearer GET /api/im/projects -> 401",
+    (await noAuth("/api/im/projects", { authorization: "Bearer nope" })).status === 401,
+  );
+  check(
+    "9 internal token GET /api/internal/runtime -> 200",
+    (await noAuth("/api/internal/runtime", { "x-annovibe-internal-token": INTERNAL_TOKEN })).status === 200,
+  );
+  check("10 no credential GET /api/internal/runtime -> 401", (await noAuth("/api/internal/runtime")).status === 401);
+
+  // --- Host / Origin gate ---
+  check("11 Host: evil.example -> 403", (await noAuth("/api/sessions", { host: "evil.example" })).status === 403);
+  check(
+    "12 cross-site Origin -> 403 even with a cookie",
+    (
+      await withCookie("/api/sessions", {
+        origin: "https://evil.example",
+        "sec-fetch-site": "cross-site",
+      })
+    ).status === 403,
+  );
+
+  // --- skills write boundary (membership allow-list, not a path prefix) ---
+  const outsideWrite = await withCookie(
+    "/api/skills",
+    { "content-type": "application/json" },
+    "PATCH",
+    { cwd, filePath: outsideFile, disableModelInvocation: true },
+  );
+  check("13 PATCH /api/skills outside the loaded set -> 403", outsideWrite.status === 403, outsideWrite.text.slice(0, 80));
+
+  const skillWrite = await withCookie(
+    "/api/skills",
+    { "content-type": "application/json" },
+    "PATCH",
+    { cwd, filePath: skillFile, disableModelInvocation: true },
+  );
+  const skillText = readFileSync(skillFile, "utf8");
+  check(
+    "14 PATCH /api/skills on a loaded SKILL.md -> 200 and frontmatter only",
+    skillWrite.status === 200 && skillText.includes("disable-model-invocation: true") && skillText.includes("name: demo"),
+    `${skillWrite.status} ${skillWrite.text.slice(0, 80)}`,
+  );
+
+  check("15 no cookie GET /api/debug-models -> 401", (await noAuth("/api/debug-models")).status === 401);
+
+  // --- password-disabled workflow: Host/Origin still apply ---
+  await stopServer();
+  rmSync(authFile, { force: true });
+  await startServer();
+  check("16 no web-auth.json GET /api/sessions -> 200", (await rawRequest({ path: "/api/sessions" })).status === 200);
+  check(
+    "16b no web-auth.json but Host: evil.example -> 403",
+    (await rawRequest({ path: "/api/sessions", headers: { host: "evil.example" } })).status === 403,
+  );
+} catch (error) {
+  check("api smoke completed", false, error instanceof Error ? error.message : String(error));
+} finally {
+  await stopServer();
+  rmSync(agentDir, { recursive: true, force: true });
+}
+
+const failed = report.filter((r) => !r.ok);
+console.log(`\n${report.length - failed.length}/${report.length} checks passed`);
+process.exit(failed.length ? 1 : 0);

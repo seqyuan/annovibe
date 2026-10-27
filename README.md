@@ -88,6 +88,7 @@ npm run build
 PI_CODING_AGENT_DIR=/tmp/ui-test node_modules/.bin/next start -p 31234 &
 scripts/ui-fixture.sh
 npm run smoke:ui              # 28 项检查
+npm run test:api              # 18 项凭据/写边界断言（自己起临时实例）
 ```
 
 CI 会在 PR 与 main push 上跑 typecheck、单测、lint、构建与浏览器冒烟

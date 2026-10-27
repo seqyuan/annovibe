@@ -317,6 +317,11 @@ streaming hooks; dev-server hydration is unreliable in headless Chromium, so alw
 production build. CI runs it on every PR and main push (`.github/workflows/release-preflight.yml`,
 `build-and-smoke` job), together with `npm run lint`.
 
+`npm run test:api` (`scripts/api-smoke.mjs`) covers the credential matrix end to end: it starts a
+production server on a throwaway `PI_CODING_AGENT_DIR`, then asserts 401/403/200 for cookies,
+gateway bearer, internal token, `Host`/`X-Forwarded-For` spoofing, cross-site origins, the skills
+write boundary, and the password-disabled workflow. It needs a fresh `npm run build`.
+
 ### API error responses
 Never return `String(error)`. Route handlers use `apiErrorResponse(error, { context })`
 (`lib/api-error.ts`): the real message goes to the server log, the client gets a
