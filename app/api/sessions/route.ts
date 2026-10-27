@@ -105,10 +105,43 @@ export async function GET(request: NextRequest) {
     }
 
     const result = await stableSessionSnapshot(cwd, force);
+
+    // Pagination is applied to the (possibly cached) full snapshot. The cache
+    // therefore stays one entry per cwd; a page request cannot poison a full
+    // request or vice versa. No `limit` keeps the pre-0.9 contract: full list.
+    const limitParam = url.searchParams.get("limit");
+    const offsetParam = url.searchParams.get("offset");
+    let limit: number | null = null;
+    if (limitParam !== null) {
+      const parsed = Number.parseInt(limitParam, 10);
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        return NextResponse.json({ error: "limit must be a positive integer" }, { status: 400, headers: NO_STORE });
+      }
+      limit = Math.min(parsed, 1000);
+    }
+    let offset = 0;
+    if (offsetParam !== null) {
+      const parsed = Number.parseInt(offsetParam, 10);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        return NextResponse.json({ error: "offset must be a non-negative integer" }, { status: 400, headers: NO_STORE });
+      }
+      offset = parsed;
+    }
+
+    const total = result.sessions.length;
+    const sessions = limit === null
+      ? result.sessions
+      : result.sessions.slice(offset, offset + limit);
+    const hasMore = limit !== null && offset + sessions.length < total;
+
     return NextResponse.json(
       {
         revision: result.revision,
-        sessions: result.sessions,
+        sessions,
+        total,
+        hasMore,
+        offset,
+        limit,
         runningSessionIds,
         stale: result.stale,
         ...(result.retryAfterMs !== undefined ? { retryAfterMs: result.retryAfterMs } : {}),

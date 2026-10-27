@@ -161,6 +161,10 @@ interface ListSessionsOptions {
   force?: boolean;
   /** Canonical cwd to filter by (handles directory-encoding collisions). */
   filterCwd?: string;
+  /** Optional page size, applied after the newest-first sort. */
+  limit?: number;
+  /** Optional page start, applied after the newest-first sort. */
+  offset?: number;
 }
 
 /**
@@ -229,10 +233,14 @@ function listSessionsFast(dirs: string[], opts: ListSessionsOptions = {}): Sessi
         if (!header.title) {
           // The newest `session_info` lives in the tail; an early one (written
           // at creation) may already be behind the tail window, so fall back to
-          // the head bytes before giving up.
-          header.title = extractSessionNameFromTail(readFileTail(filePath, SESSION_LIST_TAIL_BYTES))
-            ?? extractSessionNameFromTail(headText)
-            ?? "";
+          // the head bytes before giving up. Files smaller than the head window
+          // are fully covered by `headText`, so skip the second read entirely.
+          const fileSize = Number(identity.size);
+          header.title = fileSize <= SESSION_LIST_HEAD_BYTES
+            ? (extractSessionNameFromTail(headText) ?? "")
+            : (extractSessionNameFromTail(readFileTail(filePath, SESSION_LIST_TAIL_BYTES))
+              ?? extractSessionNameFromTail(headText)
+              ?? "");
         }
         messageCount = countMessageMarkers(headText);
         firstMessage = extractFirstUserMessage(headText) || "(no messages)";
@@ -278,6 +286,11 @@ function listSessionsFast(dirs: string[], opts: ListSessionsOptions = {}): Sessi
 
   // Sort by modified time, newest first
   result.sort((a, b) => new Date(b.modified).getTime() - new Date(a.modified).getTime());
+
+  if (opts.limit !== undefined) {
+    const offset = Math.max(0, opts.offset ?? 0);
+    return result.slice(offset, offset + Math.max(0, opts.limit));
+  }
   return result;
 }
 
