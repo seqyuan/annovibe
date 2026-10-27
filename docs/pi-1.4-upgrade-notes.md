@@ -50,7 +50,10 @@
 - `GET /api/sessions/<id>/shadowed` 返回 1 组、42 条被折叠消息
 - `get_state.isCompacting` 回到 false
 
-未覆盖：plot/memory 扩展工具的真实模型调用、子代理。
+未覆盖（2026-10-25 记录）：plot/memory 扩展工具的真实模型调用、子代理。
+2026-10-27 已用 deepseek-flash 补测：plot `kernel_plot_run`、memory、goal、subagent 均通过；
+`kernel_plot_render`/save 受 `@seqyuan/kernel-lite-core@0.2.1` 缺少 render API 限制。
+详见 `docs/extension-verification.md`。
 
 ### 回归中发现并修复的两个既有 bug
 

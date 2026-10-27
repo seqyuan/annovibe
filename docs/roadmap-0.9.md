@@ -167,9 +167,10 @@
 
 ### D. 扩展与子代理的真实模型验证
 
-> **状态：静态检查完成；真实模型验证未执行**（需要用户明确许可后调用凭据）。
-> 工具注册、路由、渲染与 `pi-subagents@0.35.1` 安装状态已核对，结论与复现步骤见
-> `docs/extension-verification.md`。5 个用例在获得许可前保持「未验证」。
+> **状态：已完成（真实模型验证）。** 用 `deepseek-flash` 跑通 plot `kernel_plot_run`、memory、
+> goal、subagent，UI 无 pageerror/console error。发现并修复：goal 未同步到 `session-meta`
+> （`lib/goal-mode-extension.ts`）。已知限制：`kernel_plot_render`/save 依赖的
+> `@seqyuan/kernel-lite-core@0.2.1`（最新）没有 render API。详见 `docs/extension-verification.md`。
 
 **背景**：`docs/pi-1.4-upgrade-notes.md` 明确写着未覆盖：plot kernel、memory、goal 工具的真实调用，以及子代理。
 这些是产品差异点，且都走 `defineTool` + 扩展 UI + 事件流，最容易在升级后静默失效。

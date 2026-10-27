@@ -1,6 +1,7 @@
 # 任务 D：扩展与子代理的真实模型验证
 
-> 状态：**静态检查完成，真实模型验证待用户许可**。见 `docs/extension-verification.md`。
+> 状态：**已完成**（2026-10-27，deepseek-flash，用户已授权）。发现并修复 goal 的 session-meta 同步；
+> render/save 受 kernel-lite-core 0.2.1 限制。见 `docs/extension-verification.md`。
 
 工作目录：`/Volumes/data/github/seqyuan/annovibe`
 

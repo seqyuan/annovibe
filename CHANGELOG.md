@@ -13,9 +13,14 @@
   断言 26 项：无 cookie / `Host: localhost` / `X-Forwarded-For` / 错误 bearer / internal token /
   Host 与跨站 Origin / skills 成员写边界 / 无密码模式 / Secure cookie / debug-models 缓存 / IM cwd 校验 / 会话分页。
   故意移除 `GATEWAY_PATHS` 中的 `/api/im/projects` 时，当时的 18 项脚本变成 17/18（已还原），CI 复用同一次构建
-- **D — 扩展与子代理**：静态核对 plot kernel / memory / goal / subagent 的注册、路由与
-  `pi-subagents@0.35.1` 安装状态；**真实模型验证未执行**（需要用户明确许可），结论见
-  `docs/extension-verification.md`
+- **D — 扩展与子代理**：用 `deepseek-flash` 完成真实模型验证（临时 agent dir + 符号链接凭据）：
+  `kernel_plot_run` 产出 PNG 并在上下文中保留/延迟正确；`retain`/`recall`/promote 落盘；
+  `goal` create/get/complete；`subagent` delegate 返回 `SLOWDONE`（9.0s，exit 0），UI Agents 面板显示
+  COMPLETED；四个会话页 0 pageerror / 0 console error。**修复**：goal 只写自定义 entry、没同步
+  `session-meta`，导致 `/api/sessions/<id>` 与 UI 徽标看不到目标——现在 create/get/complete/drop/
+  resume、turn start、agent end 都会同步（`lib/goal-mode-extension.ts`）。
+  **已知限制**：`kernel_plot_render`/save 需要 `@seqyuan/kernel-lite-core` 的 render API，而最新
+  0.2.1 没有；扩展会返回明确错误。证据与 token 用量见 `docs/extension-verification.md`
 - **F — 安全响应头**：`next.config.ts` 下发 nosniff / `Referrer-Policy: no-referrer` /
   `X-Frame-Options: SAMEORIGIN` / `Permissions-Policy`；CSP **lite**（`base-uri` / `object-src` /
   `frame-ancestors` / `form-action`），不上 `script-src`（widget 是 srcdoc iframe、会继承父 CSP）。
