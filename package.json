@@ -32,6 +32,7 @@
     "smoke:generative-ui": "python3 scripts/smoke_generative_ui.py",
     "smoke:ui": "node scripts/ui-smoke.mjs",
     "test:api": "node scripts/api-smoke.mjs",
+    "bench:sessions": "node scripts/bench-sessions.mjs",
     "prepublishOnly": "node scripts/check-npm-pack.mjs",
     "test": "node --experimental-strip-types --test \"lib/**/*.test.mjs\""
   },
