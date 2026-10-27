@@ -7,7 +7,8 @@
  * Adapted from oh-my-pi goals system.
  */
 import { Type } from "@earendil-works/pi-ai";
-import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { defineTool, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { setSessionGoal } from "./session-meta-store";
 
 // ── Types ──────────────────────────────────────────────────────────
 
@@ -133,6 +134,24 @@ export function registerAnnoVibeGoalModeExtension(pi: ExtensionAPI): void {
     pi.appendEntry("goal-mode", goal ? { ...goal } : null);
   }
 
+  /**
+   * Mirror the goal into `session-meta` so `/api/sessions/<id>` and the UI
+   * badge see it. The custom entry above is the authoritative restore path;
+   * this is the display/query copy. Best-effort: a meta write failure must not
+   * break the tool.
+   */
+  async function syncGoalMeta(ctx: ExtensionContext): Promise<void> {
+    try {
+      await setSessionGoal(
+        ctx.sessionManager.getSessionId(),
+        goal ? { ...goal } : undefined,
+        { cwd: ctx.cwd },
+      );
+    } catch {
+      // Keep the goal tool usable even if the meta store is unavailable.
+    }
+  }
+
   // Register the goal tool
   pi.registerTool(defineTool({
     name: "goal",
@@ -149,7 +168,7 @@ export function registerAnnoVibeGoalModeExtension(pi: ExtensionAPI): void {
       objective: Type.Optional(Type.String({ description: "goal objective (required for create)" })),
       token_budget: Type.Optional(Type.Number({ description: "token budget limit (optional)" })),
     }),
-    execute: async (_toolCallId, params) => {
+    execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
       const op = params.op as string;
       const objective = (params.objective as string)?.trim();
       const tokenBudget = params.token_budget as number | undefined;
@@ -174,6 +193,7 @@ export function registerAnnoVibeGoalModeExtension(pi: ExtensionAPI): void {
           accountingActive = true;
           turnBaseline = getCurrentUsage();
           persist();
+          await syncGoalMeta(ctx);
           const budgetInfo = goal.tokenBudget ? ` | budget: ${formatTokens(goal.tokenBudget)} tokens` : "";
           return { content: [{ type: "text" as const, text: `Goal set: "${objective}"${budgetInfo}` }], details: { ...goal } };
         }
@@ -183,6 +203,7 @@ export function registerAnnoVibeGoalModeExtension(pi: ExtensionAPI): void {
           flushUsage();
           const elapsed = Math.floor((now() - goal.createdAt) / 1000);
           goal.timeUsedSeconds = Math.max(goal.timeUsedSeconds, elapsed);
+          await syncGoalMeta(ctx);
           const budgetInfo = goal.tokenBudget
             ? ` | ${formatTokens(goal.tokensUsed)} / ${formatTokens(goal.tokenBudget)} tokens`
             : ` | ${formatTokens(goal.tokensUsed)} tokens`;
@@ -197,6 +218,7 @@ export function registerAnnoVibeGoalModeExtension(pi: ExtensionAPI): void {
           accountingActive = false;
           const report = completionReport(goal);
           persist();
+          await syncGoalMeta(ctx);
           return { content: [{ type: "text" as const, text: `Goal completed: "${goal.objective}"${report ? `\n${report}` : ""}` }], details: { ...goal } };
         }
 
@@ -206,6 +228,7 @@ export function registerAnnoVibeGoalModeExtension(pi: ExtensionAPI): void {
           goal.updatedAt = now();
           accountingActive = false;
           persist();
+          await syncGoalMeta(ctx);
           return { content: [{ type: "text" as const, text: `Goal dropped: "${goal.objective}"` }], details: { ...goal } };
         }
 
@@ -217,6 +240,7 @@ export function registerAnnoVibeGoalModeExtension(pi: ExtensionAPI): void {
           accountingActive = true;
           turnBaseline = getCurrentUsage();
           persist();
+          await syncGoalMeta(ctx);
           return { content: [{ type: "text" as const, text: `Goal resumed: "${goal.objective}"` }], details: { ...goal } };
         }
 
@@ -227,9 +251,10 @@ export function registerAnnoVibeGoalModeExtension(pi: ExtensionAPI): void {
   }));
 
   // Inject goal context before agent starts
-  pi.on("before_agent_start", async () => {
+  pi.on("before_agent_start", async (_event, ctx) => {
     if (!goal || goal.status !== "active") return;
     flushUsage();
+    await syncGoalMeta(ctx);
     return {
       message: {
         customType: "goal-context",
@@ -245,17 +270,19 @@ export function registerAnnoVibeGoalModeExtension(pi: ExtensionAPI): void {
   });
 
   // Account and persist on turn start
-  pi.on("turn_start", async () => {
+  pi.on("turn_start", async (_event, ctx) => {
     if (accountingActive) {
       turnBaseline = getCurrentUsage();
     }
     persist();
+    await syncGoalMeta(ctx);
   });
 
   // Reset accounting on agent end
-  pi.on("agent_end", async () => {
+  pi.on("agent_end", async (_event, ctx) => {
     flushUsage();
     persist();
+    await syncGoalMeta(ctx);
   });
 
   // Restore goal state on session start
