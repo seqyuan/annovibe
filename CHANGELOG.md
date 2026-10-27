@@ -15,12 +15,14 @@
   故意移除 `GATEWAY_PATHS` 中的 `/api/im/projects` 时，当时的 18 项脚本变成 17/18（已还原），CI 复用同一次构建
 - **D — 扩展与子代理**：用 `deepseek-flash` 完成真实模型验证（临时 agent dir + 符号链接凭据）：
   `kernel_plot_run` 产出 PNG 并在上下文中保留/延迟正确；`retain`/`recall`/promote 落盘；
-  `goal` create/get/complete；`subagent` delegate 返回 `SLOWDONE`（9.0s，exit 0），UI Agents 面板显示
-  COMPLETED；四个会话页 0 pageerror / 0 console error。**修复**：goal 只写自定义 entry、没同步
-  `session-meta`，导致 `/api/sessions/<id>` 与 UI 徽标看不到目标——现在 create/get/complete/drop/
-  resume、turn start、agent end 都会同步（`lib/goal-mode-extension.ts`）。
-  **已知限制**：`kernel_plot_render`/save 需要 `@seqyuan/kernel-lite-core` 的 render API，而最新
-  0.2.1 没有；扩展会返回明确错误。证据与 token 用量见 `docs/extension-verification.md`
+  `subagent` delegate 返回 `SLOWDONE`（9.0s，exit 0），UI Agents 面板显示 COMPLETED；四个会话页
+  0 pageerror / 0 console error。goal 先验证并修复了 `session-meta` 同步，随后按用户决定整体移除。
+  证据与 token 用量见 `docs/extension-verification.md`
+- **移除**：goal mode（`lib/goal-mode-extension.ts`、`session-meta` 的 goal 字段、UI Goal 面板、
+  `get_state.goal`）；`kernel_plot_render` 及 `POST /api/plot-kernels/save`、replay-token store、
+  `ImagePreviewWithSave`（`@seqyuan/kernel-lite-core@0.2.1` 没有 render API，链路本来不可用），以及
+  Kernels 设置页的 Save defaults（`saveFormat`/`saveDpi`/`saveWidth`/`saveHeight`）。
+  `kernel_plot_run` / `inspect` / `stop` / `artifacts` 保留；历史 `render.v1` 条目按普通图片显示
 - **F — 安全响应头**：`next.config.ts` 下发 nosniff / `Referrer-Policy: no-referrer` /
   `X-Frame-Options: SAMEORIGIN` / `Permissions-Policy`；CSP **lite**（`base-uri` / `object-src` /
   `frame-ancestors` / `form-action`），不上 `script-src`（widget 是 srcdoc iframe、会继承父 CSP）。

@@ -100,7 +100,7 @@
   （例如 `MessageList` 拆出 streaming/status 区，`AppToolbar` 用 context 或分组对象），
   否则 memo 化无从下手。
 - `AppShell` 里仍有内联箭头回调传给 `ChatWindow`（fork/session 回调），拆分组件时可一并稳定化。
-- `formatTokens` 出现了三份实现（`TopBarSessionStats`、`SessionMetaPanel`、`lib/goal-mode-extension`），
-  下次触碰任一面板时抽到 `lib/format-tokens.ts`。
+- `formatTokens` 仍有重复实现（`TopBarSessionStats`、`kernel state` 等），下次触碰时抽到
+  `lib/format-tokens.ts`。
 - `useWorkspaceTabs` 的 `withTab` 返回原数组（避免无谓 re-render）并做了 `readonly → T[]` 断言；
   调用方不得修改返回值。

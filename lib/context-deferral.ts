@@ -27,9 +27,6 @@ function stripInlineImageData(image: ImageContent): ImageContent | null {
  * slot but lose the base64 payload. Fork/navigation still use the same entry
  * ids, and the UI can fetch a block by index.
  *
- * Kernel-plot render results are intentionally left intact: their save UI
- * needs the base64 payload immediately.
- *
  * Kept dependency-free (type-only imports) so it is unit-testable under
  * `node --test`.
  */
@@ -48,8 +45,6 @@ export function applyContextDeferral(
   }
 
   if (message.role === "toolResult" && options.deferToolResultImages) {
-    const schema = (message.details as { schema?: unknown } | undefined)?.schema;
-    if (schema === "kernel-plot.render.v1") return message;
     let changed = false;
     const content = message.content.map((block) => {
       if (block.type !== "image") return block;

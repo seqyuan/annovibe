@@ -7,20 +7,9 @@ import { isSafeSessionId } from "./safe-session-id";
 import { bumpSessionIndex, bumpSessionIndexBySessionId } from "./session-index-watch";
 
 /** `workbench` is legacy read compatibility — the Workbench UI was removed,
- *  but existing session metadata must keep loading (tool names, goal, etc.). */
+ *  but existing session metadata must keep loading (tool names, etc.). */
 export type SessionKind = "workbench" | "chat";
 export type SessionCreatedBy = "launcher" | "fork" | "manual";
-
-export interface SessionGoalState {
-  id: string;
-  objective: string;
-  status: "active" | "paused" | "budget-limited" | "complete" | "dropped";
-  tokenBudget?: number;
-  tokensUsed: number;
-  timeUsedSeconds: number;
-  createdAt: number;
-  updatedAt: number;
-}
 
 export interface SessionMeta {
   sessionKind: SessionKind;
@@ -31,7 +20,6 @@ export interface SessionMeta {
   initialKernel?: "r" | "python";
   initialKernelId?: string;
   initialKernelDisplayName?: string;
-  goal?: SessionGoalState;
 }
 
 export interface SessionMetaWriteOptions {
@@ -184,22 +172,6 @@ export async function removeSessionMeta(sessionId: string, options: SessionMetaW
   }
 }
 
-export async function setSessionGoal(sessionId: string, goal: SessionGoalState | undefined, options: SessionMetaWriteOptions = {}): Promise<void> {
-  const existing = getSessionMeta(sessionId);
-  if (!existing) {
-    if (!goal) return;
-    await setSessionMeta(sessionId, {
-      sessionKind: "chat",
-      lastToolNames: [],
-      createdBy: "manual",
-      createdAt: new Date().toISOString(),
-      goal,
-    }, options);
-  } else {
-    await setSessionMeta(sessionId, { ...existing, goal }, options);
-  }
-}
-
 // ---- helpers ----
 
 function normalizeMeta(value: unknown): SessionMeta | null {
@@ -214,21 +186,5 @@ function normalizeMeta(value: unknown): SessionMeta | null {
   const initialKernel = record.initialKernel === "r" || record.initialKernel === "python" ? record.initialKernel : undefined;
   const initialKernelId = typeof record.initialKernelId === "string" && record.initialKernelId ? record.initialKernelId : undefined;
   const initialKernelDisplayName = typeof record.initialKernelDisplayName === "string" && record.initialKernelDisplayName ? record.initialKernelDisplayName : undefined;
-  let goal: SessionGoalState | undefined;
-  if (record.goal && typeof record.goal === "object") {
-    const g = record.goal as Record<string, unknown>;
-    if (typeof g.id === "string" && typeof g.objective === "string" && typeof g.status === "string") {
-      goal = {
-        id: g.id,
-        objective: g.objective,
-        status: g.status as SessionGoalState["status"],
-        tokenBudget: typeof g.tokenBudget === "number" ? g.tokenBudget : undefined,
-        tokensUsed: typeof g.tokensUsed === "number" ? g.tokensUsed : 0,
-        timeUsedSeconds: typeof g.timeUsedSeconds === "number" ? g.timeUsedSeconds : 0,
-        createdAt: typeof g.createdAt === "number" ? g.createdAt : Date.now(),
-        updatedAt: typeof g.updatedAt === "number" ? g.updatedAt : Date.now(),
-      };
-    }
-  }
-  return { sessionKind, lastToolNames, createdBy, createdAt, initialSourcePath, initialKernel, initialKernelId, initialKernelDisplayName, goal };
+  return { sessionKind, lastToolNames, createdBy, createdAt, initialSourcePath, initialKernel, initialKernelId, initialKernelDisplayName };
 }

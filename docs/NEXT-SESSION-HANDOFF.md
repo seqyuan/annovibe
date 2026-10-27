@@ -10,8 +10,8 @@
 >
 > **下一步计划看 `docs/roadmap-0.9.md`**（工作包 A–G，含证据、验收标准与提示词索引）。
 > 已完成：**A（CI 守卫）**、**B（文档归档）**、**C（API 集成测试）**、**D（真实模型验证）**、
-> **E（模块拆分）**、**F（安全响应头）**、**G（会话规模）**。D 发现并修复了 goal 未同步到
-> `session-meta` 的问题；`kernel_plot_render`/save 受 kernel-lite-core 0.2.1 限制。
+> **E（模块拆分）**、**F（安全响应头）**、**G（会话规模）**。D 验证了 plot run / memory / subagent；
+> goal 验证后按用户决定移除，`kernel_plot_render`/save 因缺少 render API 一并移除。
 > 每个工作包都有可直接粘贴的提示词：`docs/prompts/05`–`11`。
 >
 > 先读：`AGENTS.md`、`docs/roadmap-0.9.md`、`docs/prompts/00-context-primer.md`、
@@ -219,7 +219,7 @@ await storeProviderCredential(provider, credential); // 或由 CredentialStore �
 **必须保留的 AnnoVibe 逻辑**
 
 - soul / harness / memory 自定义 system prompt
-- plot-kernel / memory / goal-mode inline extensions
+- plot-kernel (run/inspect/stop/artifacts) / memory inline extensions
 - workbench kernel state / GenUI prompt
 - IM channel prompt
 - session index / projection cache / live refresh

@@ -41,10 +41,6 @@ interface SaveResponse extends PlotKernelsState {
 interface SettingsResponse {
   settings?: {
     plotIdleTimeoutMs?: number;
-    saveFormat?: string;
-    saveDpi?: number;
-    saveWidth?: number;
-    saveHeight?: number;
   };
   error?: string;
 }
@@ -182,10 +178,6 @@ export function PlotKernelsConfig({ cwd }: { cwd: string | null }) {
   const [mode, setMode] = useState<"view" | "new" | "edit">("view");
   const [draft, setDraft] = useState<KernelDraft>(() => defaultDraft("python"));
   const [idleTimeoutMs, setIdleTimeoutMs] = useState(DEFAULT_PLOT_IDLE_TIMEOUT_MS);
-  const [saveFormat, setSaveFormat] = useState<"pdf" | "png" | "svg">("pdf");
-  const [saveDpi, setSaveDpi] = useState(300);
-  const [saveWidth, setSaveWidth] = useState(800);
-  const [saveHeight, setSaveHeight] = useState(600);
   const [settingsBusy, setSettingsBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -222,12 +214,6 @@ export function PlotKernelsConfig({ cwd }: { cwd: string | null }) {
       .then((data: SettingsResponse) => {
         if (!cancelled && typeof data.settings?.plotIdleTimeoutMs === "number") {
           setIdleTimeoutMs(data.settings.plotIdleTimeoutMs);
-        }
-        if (!cancelled) {
-          if (typeof data.settings?.saveFormat === "string" && ["pdf","png","svg"].includes(data.settings.saveFormat)) setSaveFormat(data.settings.saveFormat as "pdf"|"png"|"svg");
-          if (typeof data.settings?.saveDpi === "number") setSaveDpi(data.settings.saveDpi);
-          if (typeof data.settings?.saveWidth === "number") setSaveWidth(data.settings.saveWidth);
-          if (typeof data.settings?.saveHeight === "number") setSaveHeight(data.settings.saveHeight);
         }
       })
       .catch(() => {});
@@ -377,25 +363,6 @@ export function PlotKernelsConfig({ cwd }: { cwd: string | null }) {
     }
   }, [idleTimeoutMs]);
 
-  const saveSaveDefaults = useCallback(async () => {
-    setSettingsBusy(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/settings", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ settings: { saveFormat, saveDpi, saveWidth, saveHeight } }),
-      });
-      const data = await res.json() as SettingsResponse;
-      if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
-      setNotice("Save defaults updated.");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSettingsBusy(false);
-    }
-  }, [saveFormat, saveDpi, saveWidth, saveHeight]);
-
   return (
     <div style={{ height: "100%", minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
       <div style={{ flexShrink: 0, padding: "12px 16px", borderBottom: "1px solid var(--border)", background: "var(--bg-panel)" }}>
@@ -479,35 +446,6 @@ export function PlotKernelsConfig({ cwd }: { cwd: string | null }) {
             <line x1="5" y1="12" x2="19" y2="12" />
           </svg>
           Add kernel
-        </button>
-      </div>
-
-      <div style={{ flexShrink: 0, padding: "10px 16px", borderBottom: "1px solid var(--border)", display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-        <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text)" }}>Save defaults</span>
-        <span style={{ color: "var(--text-dim)", fontSize: 11 }}>Format</span>
-        <div style={{ display: "flex", padding: 2, border: "1px solid var(--border)", borderRadius: 7, background: "var(--bg-panel)" }}>
-          {(["pdf", "png", "svg"] as const).map((fmt) => {
-            const active = saveFormat === fmt;
-            return (
-              <button key={fmt} type="button" onClick={() => setSaveFormat(fmt)}
-                style={{ height: 24, padding: "0 8px", border: "none", borderRadius: 5, background: active ? "var(--bg)" : "transparent", color: active ? "var(--accent)" : "var(--text-muted)", cursor: "pointer", fontSize: 11, fontWeight: active ? 700 : 500 }}>
-                {fmt.toUpperCase()}
-              </button>
-            );
-          })}
-        </div>
-        <span style={{ color: "var(--text-dim)", fontSize: 11 }}>DPI</span>
-        <input type="number" value={saveDpi} onChange={(e) => setSaveDpi(Number(e.target.value) || 300)} min={72} max={1200}
-          style={{ width: 60, height: 26, padding: "0 6px", fontSize: 11, border: "1px solid var(--border)", borderRadius: 5, background: "var(--bg-panel)", color: "var(--text)" }} />
-        <span style={{ color: "var(--text-dim)", fontSize: 11 }}>W</span>
-        <input type="number" value={saveWidth} onChange={(e) => setSaveWidth(Number(e.target.value) || 800)} min={100} max={8000}
-          style={{ width: 65, height: 26, padding: "0 6px", fontSize: 11, border: "1px solid var(--border)", borderRadius: 5, background: "var(--bg-panel)", color: "var(--text)" }} />
-        <span style={{ color: "var(--text-dim)", fontSize: 11 }}>H</span>
-        <input type="number" value={saveHeight} onChange={(e) => setSaveHeight(Number(e.target.value) || 600)} min={100} max={8000}
-          style={{ width: 65, height: 26, padding: "0 6px", fontSize: 11, border: "1px solid var(--border)", borderRadius: 5, background: "var(--bg-panel)", color: "var(--text)" }} />
-        <button type="button" onClick={() => void saveSaveDefaults()} disabled={settingsBusy}
-          style={{ ...buttonBase, background: "var(--accent)", borderColor: "var(--accent)", color: "#fff", opacity: settingsBusy ? 0.6 : 1 }}>
-          {settingsBusy ? "Saving..." : "Save"}
         </button>
       </div>
 

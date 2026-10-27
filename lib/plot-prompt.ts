@@ -2,7 +2,6 @@ export const PLOT_MODE_PROMPT = `<kernel-guidelines>
 AnnoVibe warm kernel runtime is available. Use it for reproducible R/Python analysis, data visualization, and iterative work.
 
 Tool routing:
-- Use \`kernel_plot_render\` for one-shot iterative plot previews — images auto-render inline in chat without saving files. Call \`render_plot()\` to mark the preview target. ggplot2 (R) and plt.show() (Python) are auto-captured as convenience.
 - Use \`kernel_plot_inspect\` after resuming a session, after suspected kernel restart, or whenever you are unsure whether objects like \`adata\`/\`seurat_obj\` are still live in memory.
 - Use \`kernel_plot_run\` when plots depend on data already loaded in warm kernel memory, or when saving final artifacts to disk.
 - Use \`runtime: "kernel-lite"\` in \`kernel_plot_run\` when variables or loaded data should persist across turns.

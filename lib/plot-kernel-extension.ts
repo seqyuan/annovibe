@@ -4,7 +4,6 @@ import { createKernelLiteCore, type ExecuteKernelRunResult, type KernelArtifact,
 import { readFile, stat } from "fs/promises";
 import { readAnnoVibeSettings } from "./annovibe-settings";
 import { getSessionMeta } from "./session-meta-store";
-import { issueReplayToken } from "./replay-token-store";
 
 type KernelRuntime = "kernel-lite" | "worker";
 
@@ -52,16 +51,6 @@ const kernelPlotPromptGuidelines = [
   "Use kernel_plot_stop when the user is done with a large object or asks to free memory.",
 ];
 
-const kernelPlotRenderGuidelines = [
-  "Use kernel_plot_render for one-shot iterative plot previews — images render inline in chat.",
-  "Use kernel_plot_run when plots depend on objects already in warm kernel memory.",
-  "Use kernel_plot_run for final artifact saves (PDF, SVG, data files).",
-  "In kernel_plot_render code, call render_plot() to mark which plot to preview.",
-  "For ggplot2 (R) and plt.show() (Python), previews are auto-captured as a convenience.",
-  "For non-ggplot2 R plots (base, ComplexHeatmap), you MUST call render_plot() explicitly.",
-  "For Python plots without plt.show(), you MUST call render_plot() explicitly.",
-  "After a failed render, inspect stderr and rerun only the minimal corrected code.",
-];
 
 const kernelPlotInspectGuidelines = [
   "Use kernel_plot_inspect after resuming a session, after a suspected kernel restart, or when unsure whether objects like adata/seurat_obj are still in memory.",
@@ -306,71 +295,6 @@ export function registerAnnoVibePlotKernelExtension(pi: ExtensionAPI): void {
       const image = await maybeReadFirstImage(result.artifacts);
       if (image) content.push(image);
       return { content, details: runDetails(result) };
-    },
-  }));
-
-  pi.registerTool(defineTool({
-    name: "kernel_plot_render",
-    label: "Kernel Render",
-    description: "Quick one-shot R/Python plot render — returns inline preview in chat without saving to disk. Call render_plot() to mark the preview target.",
-    promptSnippet: "Render a plot inline with kernel_plot_render.",
-    promptGuidelines: kernelPlotRenderGuidelines,
-    executionMode: "sequential",
-    parameters: Type.Object({
-      language: Type.Union([Type.Literal("python"), Type.Literal("r")], {
-        description: "Runtime language.",
-      }),
-      code: Type.String({
-        description: "R or Python code. Call render_plot() to mark the preview target. ggplot2 and plt.show() are auto-captured as convenience.",
-      }),
-      kernelId: Type.Optional(Type.String({ description: "Optional configured kernel id to use for this render." })),
-      title: Type.Optional(Type.String({ description: "Short title for the run." })),
-      timeoutMs: Type.Optional(Type.Number({ description: "Execution timeout in milliseconds." })),
-    }),
-    async execute(_toolCallId: string, params: { language: KernelLanguage; code: string; kernelId?: string; title?: string; timeoutMs?: number }, signal: AbortSignal | undefined, _onUpdate: unknown, ctx: ExtensionContext) {
-      const core = await getCore();
-      // render/save are optional methods in KernelLiteCore interface; cast to access them
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const renderFn = (core as any).render as ((input: Record<string, unknown>) => Promise<Record<string, any>>) | undefined;
-      if (!renderFn) throw new Error("kernel-lite-core does not support render() — update @seqyuan/kernel-lite-core");
-
-      const result = await renderFn({
-        cwd: ctx.cwd,
-        ownerId: ownerIdFromContext(ctx),
-        language: params.language,
-        sessionKernelId: resolveKernelId(params, ctx),
-        code: params.code,
-        title: params.title,
-        timeoutMs: params.timeoutMs,
-        signal,
-      });
-
-      const content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }> = [
-        { type: "text", text: `kernel_plot_render: ${result.images.length} image(s)` },
-      ];
-      if (result.stdout.trim()) content.push({ type: "text", text: result.stdout.trim() });
-      if (result.stderr.trim()) content.push({ type: "text", text: result.stderr.trim() });
-      for (const img of result.images) content.push({ type: "image", data: img.data, mimeType: img.mimeType });
-
-      const replayToken = result.replayContext
-        ? issueReplayToken({
-            scriptPath: result.replayContext.scriptPath,
-            outputDir: result.replayContext.outputDir,
-            language: result.replayContext.language as "r" | "python",
-            saveTargetKind: result.images[0]?.saveTargetKind ?? null,
-          })
-        : null;
-
-      return {
-        content,
-        details: {
-          schema: "kernel-plot.render.v1",
-          kind: "render",
-          imageCount: result.images.length,
-          replayToken,
-          saveTargetKind: result.images[0]?.saveTargetKind ?? null,
-        },
-      };
     },
   }));
 

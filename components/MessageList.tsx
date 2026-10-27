@@ -10,13 +10,11 @@ import { SubagentFloatingPanel } from "./SubagentFloatingPanel";
 import { MessageView } from "./MessageView";
 import { ChatMinimap } from "./ChatMinimap";
 import { StreamingStatusBar } from "./StreamingStatusBar";
-import { SessionMetaPanel, type GoalState } from "./SessionMetaPanel";
 import { ProjectTrustBanner } from "./ProjectTrustBanner";
 
 interface MessageListData {
   sessionId?: string | null;
   info?: { cwd?: string | null; cwdExists?: boolean } | null;
-  sessionMeta?: { goal?: GoalState | null } | null;
 }
 
 interface Props {
@@ -146,10 +144,6 @@ export function MessageList({
           >
 
             <ProjectTrustBanner cwd={currentProjectCwd} />
-
-            <SessionMetaPanel
-              goal={data?.sessionMeta?.goal ?? null}
-            />
 
             {(() => {
               let lastUserIdx = -1;

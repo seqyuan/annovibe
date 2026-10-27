@@ -5,7 +5,6 @@ import type { SlashCommandInfo } from "./types";
 import { readAnnoVibeSettings } from "./annovibe-settings";
 import { registerAnnoVibePlotKernelExtension } from "./plot-kernel-extension";
 import { registerAnnoVibeMemoryExtension } from "./memory-extension";
-import { registerAnnoVibeGoalModeExtension } from "./goal-mode-extension";
 import {
   isVisualizationHarness,
   stripWidgetPromptBlocks,
@@ -819,7 +818,6 @@ export class AgentSessionWrapper {
         const contextUsage = this.inner.getContextUsage();
         const systemPrompt = getSessionSystemPrompt(this.inner);
         const settings = readAnnoVibeSettings();
-        const sessionMeta = getSessionMeta(this.inner.sessionId);
         const runtimeStatus = this.getRuntimeStatus();
         return {
           sessionId: this.inner.sessionId,
@@ -841,7 +839,6 @@ export class AgentSessionWrapper {
           lastEventAt: runtimeStatus.lastEventAt,
           lastEventType: runtimeStatus.lastEventType,
           errorMessage: runtimeStatus.errorMessage,
-          goal: sessionMeta?.goal ?? null,
           contextUsage: contextUsage
             ? { percent: contextUsage.percent, contextWindow: contextUsage.contextWindow, tokens: contextUsage.tokens }
             : null,
@@ -1620,7 +1617,6 @@ export async function startRpcSession(
         extensionFactories: [
           registerAnnoVibePlotKernelExtension,
           registerAnnoVibeMemoryExtension,
-          registerAnnoVibeGoalModeExtension,
           registerAnnovibeSystemPromptExtension(promptBox),
         ],
       },
