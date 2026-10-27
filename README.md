@@ -87,8 +87,12 @@ npm run lint
 npm run build
 PI_CODING_AGENT_DIR=/tmp/ui-test node_modules/.bin/next start -p 31234 &
 scripts/ui-fixture.sh
-npm run smoke:ui              # 29 项检查
+npm run smoke:ui              # 33 项检查
 npm run test:api              # 22 项凭据/写边界断言（自己起临时实例）
+
+# 会话规模（分页 / 冷启动）
+scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui
+npm run bench:sessions -- --agent-dir /tmp/ui-test --cwd /tmp/ui-test/cwd-a --cold
 ```
 
 CI 会在 PR 与 main push 上跑 typecheck、单测、lint、构建与浏览器冒烟

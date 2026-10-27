@@ -1,5 +1,7 @@
 # 任务 D：扩展与子代理的真实模型验证
 
+> 状态：**静态检查完成，真实模型验证待用户许可**。见 `docs/extension-verification.md`。
+
 工作目录：`/Volumes/data/github/seqyuan/annovibe`
 
 ## 先读

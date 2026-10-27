@@ -1,8 +1,8 @@
 # 0.9 路线图与执行方案
 
-> 基线（2026-10-26）：AnnoVibe `0.8.144`、pi SDK `1.4.0`、next `16.4.3`。
-> 门禁：`tsc`、lint（0 warning）、`npm test` **189**、`npm audit` **0**、`npm run test:api` **22/22**、
-> `scripts/ui-smoke.mjs` **29/29**。
+> 基线（2026-10-27）：AnnoVibe `0.8.145`、pi SDK `1.4.0`、next `16.4.3`。
+> 门禁：`tsc`、lint（0 warning）、`npm test` **195**、`npm audit` **0**、`npm run test:api` **22/22**、
+> `scripts/ui-smoke.mjs` **33/33**（`--many 300` 时 **36/36**）。
 
 这份文档是**给后续 session 用的施工图**：每个工作包（A–G）都有边界、文件级步骤、验收标准与回滚方式，
 并配一条可直接粘贴的提示词（`docs/prompts/05`–`11`）。
@@ -167,6 +167,10 @@
 
 ### D. 扩展与子代理的真实模型验证
 
+> **状态：静态检查完成；真实模型验证未执行**（需要用户明确许可后调用凭据）。
+> 工具注册、路由、渲染与 `pi-subagents@0.35.1` 安装状态已核对，结论与复现步骤见
+> `docs/extension-verification.md`。5 个用例在获得许可前保持「未验证」。
+
 **背景**：`docs/pi-1.4-upgrade-notes.md` 明确写着未覆盖：plot kernel、memory、goal 工具的真实调用，以及子代理。
 这些是产品差异点，且都走 `defineTool` + 扩展 UI + 事件流，最容易在升级后静默失效。
 
@@ -266,6 +270,11 @@ Next 还有 `beforeInteractive` 内联引导脚本（`app/layout.tsx` 的 `theme
 ---
 
 ### G. 会话规模（622 个会话）
+
+> **状态：已完成（待发版）。** `--many` 夹具、`bench:sessions`、服务端 `limit/offset`
+> （无 `limit` 保持全量）、侧栏 50 条 + Load more、`docs/session-scale.md`。实测冷 760ms /
+> 热 p95 24ms（1000 会话 / 5 cwd，本机 linux 容器）；单 cwd 1000 会话冷启动 872ms（已知上限）。
+> 冒烟 33/33（`--many 300` 时 36/36，含 Load more）。
 
 **背景**：622 个会话、71 个项目目录、单文件最大 51 MB。当前 `/api/sessions` 一次返回某个 cwd 的**全部**会话摘要，
 侧栏一次性渲染。数据量再翻倍会出现可感知的卡顿（尤其低配机器 + 冷启动投影缓存未命中）。

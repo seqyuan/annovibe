@@ -1,4 +1,40 @@
 # Changelog
+## v0.8.145 — 2026-10-27
+
+0.9 工作包 A–G（D 仅静态检查）。门禁：`tsc`、lint（0 warning）、`npm test` **195**、`npm audit` **0**、
+`npm run test:api` **22/22**、浏览器冒烟 **33/33**、分页冒烟 **36/36**。
+
+- **A — CI 守卫**：`release-preflight.yml` 增加 `lint` 与 `build-and-smoke`（生产构建 + `next start` +
+  `ui-fixture.sh` + 冒烟）；`scripts/ui-smoke.py` 移植为 `scripts/ui-smoke.mjs`（`npm run smoke:ui`，
+  28 项全部保留，`playwright` 进 devDependencies），CI 只需 Node 一个运行时。失败时上传截图
+- **B — 文档收敛**：25 篇已完成/已废弃的设计稿 `git mv` 到 `docs/archive/`（内容不改，附 README 说明）；
+  `AGENTS.md` 增加 Docs Index；primer/handoff 基线刷新；README 补技术栈、安全 ADR、audit 与 CI
+- **C — API 集成测试**：`scripts/api-smoke.mjs`（`npm run test:api`）在 `mkdtemp` agent dir + 生产构建上
+  断言 22 项：无 cookie / `Host: localhost` / `X-Forwarded-For` / 错误 bearer / internal token /
+  Host 与跨站 Origin / skills 成员写边界 / 无密码模式 / Secure cookie / debug-models 缓存 / IM cwd 校验。
+  故意移除 `GATEWAY_PATHS` 中的 `/api/im/projects` 会变成 17/18（已还原），CI 复用同一次构建
+- **D — 扩展与子代理**：静态核对 plot kernel / memory / goal / subagent 的注册、路由与
+  `pi-subagents@0.35.1` 安装状态；**真实模型验证未执行**（需要用户明确许可），结论见
+  `docs/extension-verification.md`
+- **F — 安全响应头**：`next.config.ts` 下发 nosniff / `Referrer-Policy: no-referrer` /
+  `X-Frame-Options: SAMEORIGIN` / `Permissions-Policy`；CSP **lite**（`base-uri` / `object-src` /
+  `frame-ancestors` / `form-action`），不上 `script-src`（widget 是 srcdoc iframe、会继承父 CSP）。
+  登录 Cookie 仅在 `ANNOVIBE_HTTPS=1` 或 `x-forwarded-proto: https` 时带 `Secure`；
+  `PATCH /api/im/project` 拒绝不存在的 cwd；`/api/debug-models` 加 60s 缓存 + in-flight 合并。
+  冒烟新增 widget 渲染检查，确认 CSP 没有打断 srcdoc 内联脚本
+- **E — 模块拆分**：`AppShell` 1283 → 894（`AppToolbar` 291 + `SessionTitleEditor` / `AutoTitleButton` /
+  `TopBarSessionStats`）；标签状态抽到 `hooks/useWorkspaceTabs.ts` + `lib/workspace-tab-model.ts`
+  （6 单测）；`ChatWindow` 1059 → 850（`MessageList` 310 + `SubagentFloatingPanel` 93）。行为不变，
+  冒烟新增 4 项文件标签检查
+- **G — 会话规模**：`GET /api/sessions` 支持 `limit`/`offset`，返回 `total`/`hasMore`；**不带 `limit`
+  仍返回全量**（旧调用兼容）。分页切片作用在缓存的完整快照上，缓存仍是一 cwd 一条。侧栏每项目加载
+  50 条 + 「Load more」。新增 `ui-fixture.sh --many N` 与 `npm run bench:sessions`；
+  1000 会话 / 5 cwd 实测冷启动 **760 ms**、热态 p95 **24 ms**（记录于 `docs/session-scale.md`）
+- **修复**：`/api/agent/new` 写在文件头部的 `session_info` 在文件超过 8 KB 尾部窗口后丢失，侧栏显示
+  「(no messages)」——现在尾部没有名字时回退扫描头部；小于 5 KB 的文件不再多读一次尾部
+- 其他：`package.json` 新增 `smoke:ui` / `test:api` / `bench:sessions`；CI 分页冒烟使用独立 agent dir
+  与端口，避免继承第一次冒烟的运行状态
+
 ## v0.8.144 — 2026-10-26
 
 - **事件处理改为纯 reducer**：`handleAgentEvent` 从约 300 行 switch 变成约 60 行分发器；状态推导集中到 `lib/agent-event-model.ts`（`reduceAgentEvent` → `{ patch, streamAction, effects }`），副作用变成数据（completion-sync / refresh-runtime / reload / clear-stream / reconcile / delegate-extension · bash / completed-message），由 hook 执行。`useAgentSession` 1932 → 1826 行

@@ -83,6 +83,12 @@ Browser                Next.js Server              AgentSession (in-process)
 **Session browsing** (read-only): reads `.jsonl` files directly via `lib/session-reader.ts` — no AgentSession created.  
 **Sending a message**: `startRpcSession()` in `lib/rpc-manager.ts` creates an AgentSession in-process.
 
+`GET /api/sessions?cwd=` is paginated (`limit`/`offset`, defaults to the full list when `limit`
+is absent for old clients; response adds `total`/`hasMore`). The slice is applied to the cached
+full per-cwd snapshot, so the cache stays one entry per cwd. The sidebar loads 50 per project and
+grows with “Load more”; `scripts/ui-fixture.sh --many N` + `npm run bench:sessions` measure it
+(see `docs/session-scale.md`).
+
 ---
 
 ## File Map
