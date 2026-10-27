@@ -2,16 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentMessage, SessionInfo, SessionTreeNode, ToolResultMessage } from "@/lib/types";
-import { MessageView } from "./MessageView";
 import { ChatInput, type ChatInputHandle, type AttachedImage, type AttachedDocument } from "./ChatInput";
-import { ChatMinimap, useMessageRefs } from "./ChatMinimap";
-import { SubagentPanel, extractSubagentRuns } from "./SubagentPanel";
-import { useAgentSession, type AgentPhase } from "@/hooks/useAgentSession";
+import { useMessageRefs } from "./ChatMinimap";
+import { MessageList } from "./MessageList";
+import { extractSubagentRuns } from "./SubagentPanel";
+import { useAgentSession } from "@/hooks/useAgentSession";
 import { useDragDrop } from "@/hooks/useDragDrop";
 import { APP_NAME } from "@/lib/brand";
-import { StreamingStatusBar } from "./StreamingStatusBar";
 import { derivePromptHistory } from "@/lib/composer-input-history";
-import { SessionMetaPanel } from "./SessionMetaPanel";
 import { ProjectTrustBanner } from "./ProjectTrustBanner";
 import { SessionMediaProvider } from "./SessionMediaContext";
 import { ExtensionDialog, ExtensionNotices, ExtensionStatusBar } from "./ExtensionUi";
@@ -63,26 +61,6 @@ function messageTextForHistory(message: AgentMessage): string {
     .join("\n");
 }
 
-function phaseLabel(phase: AgentPhase): string {
-  if (phase?.kind === "running_tools") {
-    const names = phase.tools.map((t) => t.name);
-    if (names.length === 0) return "Running tool...";
-    if (names.length === 1) {
-      const progress = phase.tools[0]?.progress;
-      if (progress) {
-        const trimmed = progress.length > 90 ? `...${progress.slice(-87)}` : progress;
-        return `Running ${names[0]}: ${trimmed}`;
-      }
-      return `Running ${names[0]}...`;
-    }
-    if (names.length <= 3) return `Running ${names.join(", ")}...`;
-    return `Running ${names.slice(0, 2).join(", ")} (+${names.length - 2})...`;
-  }
-  if (phase?.kind === "waiting_model") return "Waiting for model...";
-  return "Thinking...";
-}
-
-
 function useIsMobile(breakpoint = 768) {
   const [isMobile, setIsMobile] = useState(false);
 
@@ -115,7 +93,6 @@ const TYPEWRITER_PHRASES = [
   "draft methods.",
   "find the next analysis step.",
 ];
-
 
 interface VersionStatus {
   current: string;
@@ -694,240 +671,54 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
         </div>
       ) : (
       <>
-      <div className="relative flex flex-1 overflow-hidden">
-        <div ref={scrollContainerRef} className="flex-1 overflow-y-auto pt-4 [scrollbar-width:none]">
-          <div
-            className="mx-auto max-w-[820px] px-4"
-            style={isMobile ? { paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 128px)" } : undefined}
-          >
-
-            <ProjectTrustBanner cwd={currentProjectCwd} />
-
-            <SessionMetaPanel
-              goal={data?.sessionMeta?.goal ?? null}
-            />
-
-            {(() => {
-              let lastUserIdx = -1;
-              for (let i = messages.length - 1; i >= 0; i--) {
-                if (messages[i].role === "user") { lastUserIdx = i; break; }
-              }
-              let lastAssistantIdx = -1;
-              for (let i = messages.length - 1; i >= 0; i--) {
-                if (messages[i].role === "assistant") { lastAssistantIdx = i; break; }
-              }
-              let refIdx = 0;
-              return (
-                <>
-                  {hasMoreMessages && messages.length > 0 && (
-                    <div style={{ textAlign: "center", padding: "8px 0 4px" }}>
-                      <button
-                        onClick={() => loadMoreMessages()}
-                        style={{
-                          padding: "6px 16px",
-                          fontSize: 11,
-                          color: "var(--accent)",
-                          background: "var(--bg-panel)",
-                          border: "1px solid var(--border)",
-                          borderRadius: 6,
-                          cursor: "pointer",
-                          transition: "background 0.12s",
-                        }}
-                        onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
-                        onMouseLeave={(e) => { e.currentTarget.style.background = "var(--bg-panel)"; }}
-                      >
-                        Load {totalMessages - loadedMessagesCount} earlier message{totalMessages - loadedMessagesCount === 1 ? "" : "s"}
-                      </button>
-                    </div>
-                  )}
-                  {messages.map((msg, idx) => {
-                const prevAssistantEntryId =
-                  msg.role === "user" && idx > 0 && messages[idx - 1].role === "assistant"
-                    ? entryIds[idx - 1]
-                    : undefined;
-                const isVisible = msg.role === "user" || msg.role === "assistant";
-                const currentRefIdx = isVisible ? refIdx++ : -1;
-                let showTimestamp = false;
-                if (msg.role === "assistant") {
-                  showTimestamp = true;
-                  for (let j = idx + 1; j < messages.length; j++) {
-                    const r = messages[j].role;
-                    if (r === "user") break;
-                    if (r === "assistant") { showTimestamp = false; break; }
-                  }
-                  // Hide on the currently-streaming tail (the streaming bubble owns the live timestamp)
-                  if (showTimestamp && streamState.isStreaming && idx === messages.length - 1) {
-                    showTimestamp = false;
-                  }
-                }
-                const view = (
-                  <MessageView
-                    key={idx}
-                    message={msg}
-                    toolResults={toolResultsMap}
-                    modelNames={modelNames}
-                    entryId={entryIds[idx]}
-                    sessionId={data?.sessionId ?? session?.id ?? null}
-                    compactionShadowCount={compactionShadowCounts.get(entryIds[idx] ?? "")}
-                    onLoadShadowed={loadShadowedMessages}
-                    onFork={agentRunning || isNew || (idx === 0 && msg.role === "user") ? undefined : handleFork}
-                    forking={forkingEntryId === entryIds[idx]}
-                    onNavigate={agentRunning ? undefined : handleNavigate}
-                    prevAssistantEntryId={agentRunning ? undefined : prevAssistantEntryId}
-                    onEditContent={(content) => chatInputRef?.current?.insertIfEmpty(content)}
-                    onSendMessage={handleWidgetSendMessage}
-                    showTimestamp={showTimestamp}
-                    prevTimestamp={idx > 0 ? (messages[idx - 1] as AgentMessage & { timestamp?: number }).timestamp : undefined}
-                    renderVisualCodeBlocks={!!generativeUI}
-                    cwd={data?.info?.cwd ?? session?.cwd ?? newSessionCwd ?? undefined}
-                    onOpenImage={handleOpenImage}
-                    activeFilePath={effectiveFilePath}
-                    agentRunning={agentRunning}
-                    onApplyToFile={handleApplyToFile}
-                    onRunCode={handleRunCode}
-                    onOpenFileAtLine={onOpenFileAtLine}
-                    onAcceptDiff={handleAcceptDiff}
-                    forkFresh={
-                      showForkSuggestBanner && idx === lastAssistantIdx
-                        ? { show: true, busy: forkingFresh, error: forkError, onFork: () => void runForkFresh() }
-                        : undefined
-                    }
-                  />
-                );
-                if (!isVisible) return view;
-                return (
-                  <div key={idx} ref={(el) => {
-                    messageRefs.current[currentRefIdx] = el;
-                    if (idx === lastUserIdx) { (lastUserMsgRef as { current: HTMLDivElement | null }).current = el; }
-                  }} style={{ contentVisibility: "auto", containIntrinsicSize: "auto 100px" }}>
-                    {view}
-                  </div>
-                );
-              })}
-            </>
-          );
-            })()}
-
-            {agentRunning && (
-              <StreamingStatusBar
-                agentPhase={agentPhase}
-                startedAt={runStartedAt}
-                queuedCount={queuedMessages.steering.length + queuedMessages.followUp.length}
-                onClearQueue={handleClearQueue}
-              />
-            )}
-
-            {streamState.isStreaming && streamState.streamingMessage && (
-              <MessageView sessionId={data?.sessionId ?? session?.id ?? null} message={streamState.streamingMessage as AgentMessage} isStreaming toolResults={toolResultsMap} modelNames={modelNames} onSendMessage={handleWidgetSendMessage} renderVisualCodeBlocks={!!generativeUI} cwd={data?.info?.cwd ?? session?.cwd ?? newSessionCwd ?? undefined} activeFilePath={effectiveFilePath} agentRunning={agentRunning} onApplyToFile={handleApplyToFile} onRunCode={handleRunCode} onOpenFileAtLine={onOpenFileAtLine} onAcceptDiff={handleAcceptDiff} />
-            )}
-
-            {agentRunning && !streamState.streamingMessage && (
-              <div className="py-2 text-[13px] text-text-muted">
-                <span className="animate-[pulse_1.5s_infinite]">{phaseLabel(agentPhase)}</span>
-              </div>
-            )}
-
-            {data?.info?.cwd && data.info.cwdExists === false && (
-              <div className="my-3 rounded-[7px] border border-[rgba(248,113,113,0.35)] bg-[rgba(248,113,113,0.07)] px-3 py-2 text-[12px] leading-relaxed text-red-400">
-                Project directory no longer exists: <code className="font-mono">{data.info.cwd}</code>
-              </div>
-            )}
-
-            {agentError && (
-              <div className="my-3 rounded-[7px] border border-[rgba(248,113,113,0.35)] bg-[rgba(248,113,113,0.07)] px-3 py-2 text-[12px] leading-relaxed text-red-400">
-                {agentError}
-              </div>
-            )}
-
-            {agentRunning && (
-              <div style={{ height: scrollContainerRef.current ? scrollContainerRef.current.clientHeight : "80vh" }} />
-            )}
-
-            <div ref={messagesEndRef} />
-          </div>
-        </div>
-        {!isMobile && (
-          <ChatMinimap
-            messages={messages}
-            streamingMessage={streamState.streamingMessage}
-            scrollContainer={scrollContainerRef}
-            messageRefs={messageRefs}
-          />
-        )}
-        {subagentRuns.length > 0 && (
-          <button
-            onClick={() => setSubagentPanelOpen((v) => !v)}
-            title={subagentPanelOpen ? "Hide subagent runs" : "Show subagent runs"}
-            style={{
-              position: "absolute",
-              right: isMobile ? 8 : (subagentPanelOpen ? 260 : 40),
-              top: 8,
-              minWidth: 28,
-              height: 28,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: 6,
-              padding: activeSubagentCount > 0 || subagentRuns.length > 1 ? "0 8px" : 0,
-              background: subagentPanelOpen ? "var(--bg-selected)" : "var(--bg-panel)",
-              border: "1px solid var(--border)",
-              borderRadius: 6,
-              color: subagentPanelOpen ? "var(--accent)" : "var(--text-dim)",
-              cursor: "pointer",
-              zIndex: 30,
-              fontSize: 12,
-              transition: "right 0.2s ease, background 0.12s",
-            }}
-            onMouseEnter={(e) => { if (!subagentPanelOpen) e.currentTarget.style.color = "var(--text)"; }}
-            onMouseLeave={(e) => { if (!subagentPanelOpen) e.currentTarget.style.color = "var(--text-dim)"; }}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-              <circle cx="9" cy="7" r="4" />
-              <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
-              <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-            </svg>
-            {(activeSubagentCount > 0 || subagentRuns.length > 1) && (
-              <span style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 10, fontWeight: 700, color: activeSubagentCount > 0 ? "var(--accent)" : "var(--text-dim)" }}>
-                {activeSubagentCount > 0 && <span>{activeSubagentCount} active</span>}
-                <span>{subagentRuns.length}</span>
-              </span>
-            )}
-          </button>
-        )}
-        {subagentPanelOpen && subagentRuns.length > 0 && (
-          <div
-            style={{
-              position: "absolute",
-              right: isMobile ? 8 : 48,
-              top: 4,
-              bottom: 4,
-              width: isMobile ? "calc(100vw - 16px)" : 250,
-              background: "var(--bg)",
-              border: "1px solid var(--border)",
-              borderRadius: 8,
-              boxShadow: "-2px 0 12px rgba(0,0,0,0.08)",
-              zIndex: 25,
-              overflow: "hidden",
-            }}
-          >
-            <div style={{
-              padding: "6px 12px",
-              fontSize: 11,
-              fontWeight: 600,
-              color: "var(--text-dim)",
-              borderBottom: "1px solid var(--border)",
-              background: "var(--bg-panel)",
-              textTransform: "uppercase",
-              letterSpacing: "0.05em",
-            }}>
-              Subagents
-            </div>
-            <SubagentPanel runs={subagentRuns} />
-          </div>
-        )}
-      </div>
-
+      <MessageList
+        data={data}
+        session={session}
+        newSessionCwd={newSessionCwd}
+        messages={messages}
+        entryIds={entryIds}
+        streamState={streamState}
+        agentRunning={agentRunning}
+        agentPhase={agentPhase}
+        agentError={agentError}
+        isNew={isNew}
+        isMobile={isMobile}
+        generativeUI={!!generativeUI}
+        effectiveFilePath={effectiveFilePath}
+        modelNames={modelNames}
+        toolResultsMap={toolResultsMap}
+        compactionShadowCounts={compactionShadowCounts}
+        activeSubagentCount={activeSubagentCount}
+        subagentRuns={subagentRuns}
+        subagentPanelOpen={subagentPanelOpen}
+        onToggleSubagentPanel={() => setSubagentPanelOpen((v) => !v)}
+        hasMoreMessages={hasMoreMessages}
+        loadMoreMessages={loadMoreMessages}
+        totalMessages={totalMessages}
+        loadedMessagesCount={loadedMessagesCount}
+        loadShadowedMessages={loadShadowedMessages}
+        onFork={agentRunning || isNew ? undefined : handleFork}
+        forkingEntryId={forkingEntryId}
+        onNavigate={agentRunning ? undefined : handleNavigate}
+        onEditContent={(content: string) => chatInputRef?.current?.insertIfEmpty(content)}
+        onSendMessage={handleWidgetSendMessage}
+        onOpenImage={handleOpenImage}
+        onApplyToFile={handleApplyToFile}
+        onRunCode={handleRunCode}
+        onOpenFileAtLine={onOpenFileAtLine}
+        onAcceptDiff={handleAcceptDiff}
+        showForkSuggestBanner={showForkSuggestBanner}
+        forkingFresh={forkingFresh}
+        forkError={forkError}
+        onForkFresh={() => void runForkFresh()}
+        runStartedAt={runStartedAt}
+        queuedMessages={queuedMessages}
+        onClearQueue={handleClearQueue}
+        scrollContainerRef={scrollContainerRef}
+        messagesEndRef={messagesEndRef}
+        messageRefs={messageRefs}
+        lastUserMsgRef={lastUserMsgRef as React.RefObject<HTMLDivElement | null>}
+      />
       <div className="relative">
         {bashLive && (
           <div className="mx-auto w-full max-w-[820px] px-4 pb-2">

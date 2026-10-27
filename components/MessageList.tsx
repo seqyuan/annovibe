@@ -1,0 +1,310 @@
+"use client";
+
+import type { RefObject } from "react";
+import type { AgentMessage, SessionInfo, ToolResultMessage } from "@/lib/types";
+import type { StreamingState } from "@/lib/streaming-message";
+import type { AgentPhase } from "@/lib/agent-runtime-phase";
+import type { QueuedMessages } from "@/lib/agent-event-model";
+import type { SubagentRun } from "./SubagentPanel";
+import { SubagentFloatingPanel } from "./SubagentFloatingPanel";
+import { MessageView } from "./MessageView";
+import { ChatMinimap } from "./ChatMinimap";
+import { StreamingStatusBar } from "./StreamingStatusBar";
+import { SessionMetaPanel, type GoalState } from "./SessionMetaPanel";
+import { ProjectTrustBanner } from "./ProjectTrustBanner";
+
+interface MessageListData {
+  sessionId?: string | null;
+  info?: { cwd?: string | null; cwdExists?: boolean } | null;
+  sessionMeta?: { goal?: GoalState | null } | null;
+}
+
+interface Props {
+  data: MessageListData | null;
+  session: SessionInfo | null;
+  newSessionCwd: string | null;
+  messages: AgentMessage[];
+  entryIds: (string | undefined)[];
+  streamState: StreamingState;
+  agentRunning: boolean;
+  agentPhase: AgentPhase;
+  agentError: string | null;
+  isNew: boolean;
+  isMobile: boolean;
+  generativeUI: boolean;
+  effectiveFilePath: string | null;
+  modelNames: Record<string, string>;
+  toolResultsMap: Map<string, ToolResultMessage>;
+  compactionShadowCounts: Map<string, number>;
+  activeSubagentCount: number;
+  subagentRuns: SubagentRun[];
+  subagentPanelOpen: boolean;
+  onToggleSubagentPanel: () => void;
+  hasMoreMessages: boolean;
+  loadMoreMessages: () => void;
+  totalMessages: number;
+  loadedMessagesCount: number;
+  loadShadowedMessages: (compactionEntryId: string) => Promise<AgentMessage[]>;
+  onFork: ((entryId: string) => void) | undefined;
+  forkingEntryId: string | null;
+  onNavigate: ((entryId: string) => void) | undefined;
+  onEditContent: (content: string) => void;
+  onSendMessage: (content: string) => void;
+  onOpenImage: (src: string, title?: string, gallery?: Array<{ src: string; title?: string }>) => void;
+  onApplyToFile: (code: string, language: string, targetFile?: string) => void;
+  onRunCode: (code: string, language: string) => void;
+  onOpenFileAtLine: ((filePath: string, fileName: string, line?: number) => void) | undefined;
+  onAcceptDiff: (code: string, filePath: string | null) => void;
+  showForkSuggestBanner: boolean;
+  forkingFresh: boolean;
+  forkError: string | null;
+  onForkFresh: () => void;
+  runStartedAt: number | null;
+  queuedMessages: QueuedMessages;
+  onClearQueue: () => void;
+  scrollContainerRef: RefObject<HTMLDivElement | null>;
+  messagesEndRef: RefObject<HTMLDivElement | null>;
+  messageRefs: RefObject<(HTMLDivElement | null)[]>;
+  lastUserMsgRef: RefObject<HTMLDivElement | null>;
+}
+
+function phaseLabel(phase: AgentPhase): string {
+  if (phase?.kind === "running_tools") {
+    const names = phase.tools.map((t) => t.name);
+    if (names.length === 0) return "Running tool...";
+    if (names.length === 1) {
+      const progress = phase.tools[0]?.progress;
+      if (progress) {
+        const trimmed = progress.length > 90 ? `...${progress.slice(-87)}` : progress;
+        return `Running ${names[0]}: ${trimmed}`;
+      }
+      return `Running ${names[0]}...`;
+    }
+    if (names.length <= 3) return `Running ${names.join(", ")}...`;
+    return `Running ${names.slice(0, 2).join(", ")} (+${names.length - 2})...`;
+  }
+  if (phase?.kind === "waiting_model") return "Waiting for model...";
+  return "Thinking...";
+}
+
+export function MessageList({
+  data,
+  session,
+  newSessionCwd,
+  messages,
+  entryIds,
+  streamState,
+  agentRunning,
+  agentPhase,
+  agentError,
+  isNew,
+  isMobile,
+  generativeUI,
+  effectiveFilePath,
+  modelNames,
+  toolResultsMap,
+  compactionShadowCounts,
+  activeSubagentCount,
+  subagentRuns,
+  subagentPanelOpen,
+  onToggleSubagentPanel,
+  hasMoreMessages,
+  loadMoreMessages,
+  totalMessages,
+  loadedMessagesCount,
+  loadShadowedMessages,
+  onFork,
+  forkingEntryId,
+  onNavigate,
+  onEditContent,
+  onSendMessage,
+  onOpenImage,
+  onApplyToFile,
+  onRunCode,
+  onOpenFileAtLine,
+  onAcceptDiff,
+  showForkSuggestBanner,
+  forkingFresh,
+  forkError,
+  onForkFresh,
+  runStartedAt,
+  queuedMessages,
+  onClearQueue,
+  scrollContainerRef,
+  messagesEndRef,
+  messageRefs,
+  lastUserMsgRef,
+}: Props) {
+  const currentProjectCwd = data?.info?.cwd ?? session?.cwd ?? newSessionCwd ?? null;
+
+  return (
+      <div className="relative flex flex-1 overflow-hidden">
+        <div ref={scrollContainerRef} className="flex-1 overflow-y-auto pt-4 [scrollbar-width:none]">
+          <div
+            className="mx-auto max-w-[820px] px-4"
+            style={isMobile ? { paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 128px)" } : undefined}
+          >
+
+            <ProjectTrustBanner cwd={currentProjectCwd} />
+
+            <SessionMetaPanel
+              goal={data?.sessionMeta?.goal ?? null}
+            />
+
+            {(() => {
+              let lastUserIdx = -1;
+              for (let i = messages.length - 1; i >= 0; i--) {
+                if (messages[i].role === "user") { lastUserIdx = i; break; }
+              }
+              let lastAssistantIdx = -1;
+              for (let i = messages.length - 1; i >= 0; i--) {
+                if (messages[i].role === "assistant") { lastAssistantIdx = i; break; }
+              }
+              let refIdx = 0;
+              return (
+                <>
+                  {hasMoreMessages && messages.length > 0 && (
+                    <div style={{ textAlign: "center", padding: "8px 0 4px" }}>
+                      <button
+                        onClick={() => loadMoreMessages()}
+                        style={{
+                          padding: "6px 16px",
+                          fontSize: 11,
+                          color: "var(--accent)",
+                          background: "var(--bg-panel)",
+                          border: "1px solid var(--border)",
+                          borderRadius: 6,
+                          cursor: "pointer",
+                          transition: "background 0.12s",
+                        }}
+                        onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
+                        onMouseLeave={(e) => { e.currentTarget.style.background = "var(--bg-panel)"; }}
+                      >
+                        Load {totalMessages - loadedMessagesCount} earlier message{totalMessages - loadedMessagesCount === 1 ? "" : "s"}
+                      </button>
+                    </div>
+                  )}
+                  {messages.map((msg, idx) => {
+                const prevAssistantEntryId =
+                  msg.role === "user" && idx > 0 && messages[idx - 1].role === "assistant"
+                    ? entryIds[idx - 1]
+                    : undefined;
+                const isVisible = msg.role === "user" || msg.role === "assistant";
+                const currentRefIdx = isVisible ? refIdx++ : -1;
+                let showTimestamp = false;
+                if (msg.role === "assistant") {
+                  showTimestamp = true;
+                  for (let j = idx + 1; j < messages.length; j++) {
+                    const r = messages[j].role;
+                    if (r === "user") break;
+                    if (r === "assistant") { showTimestamp = false; break; }
+                  }
+                  // Hide on the currently-streaming tail (the streaming bubble owns the live timestamp)
+                  if (showTimestamp && streamState.isStreaming && idx === messages.length - 1) {
+                    showTimestamp = false;
+                  }
+                }
+                const view = (
+                  <MessageView
+                    key={idx}
+                    message={msg}
+                    toolResults={toolResultsMap}
+                    modelNames={modelNames}
+                    entryId={entryIds[idx]}
+                    sessionId={data?.sessionId ?? session?.id ?? null}
+                    compactionShadowCount={compactionShadowCounts.get(entryIds[idx] ?? "")}
+                    onLoadShadowed={loadShadowedMessages}
+                    onFork={agentRunning || isNew || (idx === 0 && msg.role === "user") ? undefined : onFork}
+                    forking={forkingEntryId === entryIds[idx]}
+                    onNavigate={agentRunning ? undefined : onNavigate}
+                    prevAssistantEntryId={agentRunning ? undefined : prevAssistantEntryId}
+                    onEditContent={(content) => onEditContent(content)}
+                    onSendMessage={onSendMessage}
+                    showTimestamp={showTimestamp}
+                    prevTimestamp={idx > 0 ? (messages[idx - 1] as AgentMessage & { timestamp?: number }).timestamp : undefined}
+                    renderVisualCodeBlocks={!!generativeUI}
+                    cwd={data?.info?.cwd ?? session?.cwd ?? newSessionCwd ?? undefined}
+                    onOpenImage={onOpenImage}
+                    activeFilePath={effectiveFilePath}
+                    agentRunning={agentRunning}
+                    onApplyToFile={onApplyToFile}
+                    onRunCode={onRunCode}
+                    onOpenFileAtLine={onOpenFileAtLine}
+                    onAcceptDiff={onAcceptDiff}
+                    forkFresh={
+                      showForkSuggestBanner && idx === lastAssistantIdx
+                        ? { show: true, busy: forkingFresh, error: forkError, onFork: () => void onForkFresh() }
+                        : undefined
+                    }
+                  />
+                );
+                if (!isVisible) return view;
+                return (
+                  <div key={idx} ref={(el) => {
+                    messageRefs.current[currentRefIdx] = el;
+                    if (idx === lastUserIdx) { (lastUserMsgRef as { current: HTMLDivElement | null }).current = el; }
+                  }} style={{ contentVisibility: "auto", containIntrinsicSize: "auto 100px" }}>
+                    {view}
+                  </div>
+                );
+              })}
+            </>
+          );
+            })()}
+
+            {agentRunning && (
+              <StreamingStatusBar
+                agentPhase={agentPhase}
+                startedAt={runStartedAt}
+                queuedCount={queuedMessages.steering.length + queuedMessages.followUp.length}
+                onClearQueue={onClearQueue}
+              />
+            )}
+
+            {streamState.isStreaming && streamState.streamingMessage && (
+              <MessageView sessionId={data?.sessionId ?? session?.id ?? null} message={streamState.streamingMessage as AgentMessage} isStreaming toolResults={toolResultsMap} modelNames={modelNames} onSendMessage={onSendMessage} renderVisualCodeBlocks={!!generativeUI} cwd={data?.info?.cwd ?? session?.cwd ?? newSessionCwd ?? undefined} activeFilePath={effectiveFilePath} agentRunning={agentRunning} onApplyToFile={onApplyToFile} onRunCode={onRunCode} onOpenFileAtLine={onOpenFileAtLine} onAcceptDiff={onAcceptDiff} />
+            )}
+
+            {agentRunning && !streamState.streamingMessage && (
+              <div className="py-2 text-[13px] text-text-muted">
+                <span className="animate-[pulse_1.5s_infinite]">{phaseLabel(agentPhase)}</span>
+              </div>
+            )}
+
+            {data?.info?.cwd && data.info.cwdExists === false && (
+              <div className="my-3 rounded-[7px] border border-[rgba(248,113,113,0.35)] bg-[rgba(248,113,113,0.07)] px-3 py-2 text-[12px] leading-relaxed text-red-400">
+                Project directory no longer exists: <code className="font-mono">{data.info.cwd}</code>
+              </div>
+            )}
+
+            {agentError && (
+              <div className="my-3 rounded-[7px] border border-[rgba(248,113,113,0.35)] bg-[rgba(248,113,113,0.07)] px-3 py-2 text-[12px] leading-relaxed text-red-400">
+                {agentError}
+              </div>
+            )}
+
+            {agentRunning && (
+              <div style={{ height: scrollContainerRef.current ? scrollContainerRef.current.clientHeight : "80vh" }} />
+            )}
+
+            <div ref={messagesEndRef} />
+          </div>
+        </div>
+        {!isMobile && (
+          <ChatMinimap
+            messages={messages}
+            streamingMessage={streamState.streamingMessage}
+            scrollContainer={scrollContainerRef}
+            messageRefs={messageRefs}
+          />
+        )}
+        <SubagentFloatingPanel
+          subagentRuns={subagentRuns}
+          activeSubagentCount={activeSubagentCount}
+          isMobile={isMobile}
+          open={subagentPanelOpen}
+          onToggle={onToggleSubagentPanel}
+        />
+      </div>
+  );
+}

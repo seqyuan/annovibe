@@ -1,0 +1,93 @@
+"use client";
+
+import type { SubagentRun } from "./SubagentPanel";
+import { SubagentPanel } from "./SubagentPanel";
+
+interface Props {
+  subagentRuns: SubagentRun[];
+  activeSubagentCount: number;
+  isMobile: boolean;
+  open: boolean;
+  onToggle: () => void;
+}
+
+/** Floating subagent status button + slide-over list. */
+export function SubagentFloatingPanel({ subagentRuns, activeSubagentCount, isMobile, open, onToggle }: Props) {
+  if (subagentRuns.length === 0) return null;
+  return (
+    <>
+        {subagentRuns.length > 0 && (
+          <button
+            onClick={onToggle}
+            title={open ? "Hide subagent runs" : "Show subagent runs"}
+            style={{
+              position: "absolute",
+              right: isMobile ? 8 : (open ? 260 : 40),
+              top: 8,
+              minWidth: 28,
+              height: 28,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 6,
+              padding: activeSubagentCount > 0 || subagentRuns.length > 1 ? "0 8px" : 0,
+              background: open ? "var(--bg-selected)" : "var(--bg-panel)",
+              border: "1px solid var(--border)",
+              borderRadius: 6,
+              color: open ? "var(--accent)" : "var(--text-dim)",
+              cursor: "pointer",
+              zIndex: 30,
+              fontSize: 12,
+              transition: "right 0.2s ease, background 0.12s",
+            }}
+            onMouseEnter={(e) => { if (!open) e.currentTarget.style.color = "var(--text)"; }}
+            onMouseLeave={(e) => { if (!open) e.currentTarget.style.color = "var(--text-dim)"; }}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+              <circle cx="9" cy="7" r="4" />
+              <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+              <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+            </svg>
+            {(activeSubagentCount > 0 || subagentRuns.length > 1) && (
+              <span style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 10, fontWeight: 700, color: activeSubagentCount > 0 ? "var(--accent)" : "var(--text-dim)" }}>
+                {activeSubagentCount > 0 && <span>{activeSubagentCount} active</span>}
+                <span>{subagentRuns.length}</span>
+              </span>
+            )}
+          </button>
+        )}
+        {open && subagentRuns.length > 0 && (
+          <div
+            style={{
+              position: "absolute",
+              right: isMobile ? 8 : 48,
+              top: 4,
+              bottom: 4,
+              width: isMobile ? "calc(100vw - 16px)" : 250,
+              background: "var(--bg)",
+              border: "1px solid var(--border)",
+              borderRadius: 8,
+              boxShadow: "-2px 0 12px rgba(0,0,0,0.08)",
+              zIndex: 25,
+              overflow: "hidden",
+            }}
+          >
+            <div style={{
+              padding: "6px 12px",
+              fontSize: 11,
+              fontWeight: 600,
+              color: "var(--text-dim)",
+              borderBottom: "1px solid var(--border)",
+              background: "var(--bg-panel)",
+              textTransform: "uppercase",
+              letterSpacing: "0.05em",
+            }}>
+              Subagents
+            </div>
+            <SubagentPanel runs={subagentRuns} />
+          </div>
+        )}
+    </>
+  );
+}
