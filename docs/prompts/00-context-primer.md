@@ -14,7 +14,7 @@
 
 ## 当前基线（2026-10-27）
 
-- AnnoVibe `0.8.145`，`main` 与 `origin/main` 同步（发布时打 `v0.8.145`）
+- AnnoVibe `0.8.145`，`main` 与 `origin/main` 同步，最新 tag `v0.8.145`（已发布到 npm）
 - pi SDK `1.4.0`、next `16.4.3`、React 19
 - 门禁（改完必须全绿），CI 在 PR 与 main push 上跑同一套（`.github/workflows/release-preflight.yml`）：
 
