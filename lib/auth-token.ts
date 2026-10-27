@@ -109,8 +109,9 @@ export function getAuthCookieHeader(token: string, options: { secure?: boolean }
   return `${getCookieName()}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${COOKIE_MAX_AGE}${secure}`;
 }
 
-export function getClearCookieHeader(): string {
-  return `${getCookieName()}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`;
+export function getClearCookieHeader(options: { secure?: boolean } = {}): string {
+  const secure = options.secure ? "; Secure" : "";
+  return `${getCookieName()}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secure}`;
 }
 
 export function getClearLegacyCookieHeader(): string {

@@ -133,6 +133,7 @@ lib/
   file-fuzzy.ts       @-token parsing + file ranking
   turn-written-files.ts  files written by write/edit tool calls in a turn
   models-cache.ts     60s TTL + in-flight coalescing for /api/models
+  workspace-tab-model.ts pure tab open/close/active-tab transitions (+ unit tests)
   provider-listing.ts capability-driven API-key / OAuth provider lists
   atomic-file.ts      temp + rename + 0600 writes
   request-security.ts Host/Origin checks
@@ -141,9 +142,13 @@ lib/
   system-prompt-off.ts  minimal system prompt when all tools are disabled
 
 components/
-  AppShell.tsx        layout + URL state + tab management
-  SessionSidebar.tsx  session tree + FileExplorer
-  ChatWindow.tsx      messages + streaming + SSE + fork/navigate logic
+  AppShell.tsx        layout + URL state + right-panel composition
+  AppToolbar.tsx      top bar (title/export/auto-name/stats/theme/panel toggles); small children:
+                      SessionTitleEditor.tsx · AutoTitleButton.tsx · TopBarSessionStats.tsx
+  SessionSidebar.tsx  session tree + FileExplorer + paged "Load more"
+  ChatWindow.tsx      chat orchestration (send/fork/navigate) + composer
+  MessageList.tsx     scroll container, message loop, streaming bubble, minimap mount
+  SubagentFloatingPanel.tsx  subagent status button + slide-over
   ChatInput.tsx       input bar + model/thinking/tools/compact controls + drafts/slash commands
   ExtensionUi.tsx     extension status chips/widgets/notices/dialogs
   TurnWrittenFiles.tsx  per-turn written-file chips
@@ -156,6 +161,13 @@ components/
   FileExplorer.tsx    file tree inside sidebar
   FileViewer.tsx      file content in a tab
   TabBar.tsx          tab bar (Chat + open file tabs)
+
+hooks/
+  useAgentSession.ts  load/SSE/reducer/fork/navigate
+  useWorkspaceTabs.ts right-panel file tabs (pure transitions in lib/workspace-tab-model.ts)
+  useAgentStream.ts   SSE connection lifecycle
+  useBashLive.ts      live shell output buffer
+  useExtensionUi.ts   extension dialogs/statuses
 ```
 
 ---

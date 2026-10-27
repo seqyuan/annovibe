@@ -33,7 +33,7 @@ jobs:
         run: npm ci
 
       - name: Typecheck
-        run: npx tsc --noEmit
+        run: node_modules/.bin/tsc --noEmit
 
       - name: Unit Tests
         run: npm test
@@ -57,6 +57,9 @@ jobs:
 
       - name: Lint
         run: npm run lint
+
+      - name: Audit
+        run: npm audit --audit-level=low
 
   # 0.8.141 shipped a production-only request loop: typecheck and unit tests were
   # green, the smoke (which needs a production build) was never in CI. Build the
@@ -84,6 +87,11 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: API Smoke
+        run: npm run test:api
+
+      # api-smoke starts its own production server on 31299, so run it before
+      # the long-lived UI server to avoid two live servers at once.
       - name: Start The App
         run: |
           rm -rf /tmp/ui-test /tmp/ui-shots
@@ -104,9 +112,6 @@ jobs:
       - name: Seed The Fixture
         run: scripts/ui-fixture.sh
 
-      - name: API Smoke
-        run: npm run test:api
-
       - name: Browser Smoke
         run: npm run smoke:ui
 
@@ -119,10 +124,16 @@ jobs:
           mkdir -p "$RM_DIR"
           PI_CODING_AGENT_DIR="$RM_DIR" npx next start -p 31235 -H 127.0.0.1 > "$RM_DIR/server.log" 2>&1 &
           echo $! > "$RM_DIR/server.pid"
+          ready=0
           for _ in $(seq 1 60); do
-            if curl -sf -m 2 http://127.0.0.1:31235/api/auth/status > /dev/null; then break; fi
+            if curl -sf -m 2 http://127.0.0.1:31235/api/auth/status > /dev/null; then ready=1; break; fi
             sleep 1
           done
+          if [ "$ready" != "1" ]; then
+            echo "paged server did not start within 60s" >&2
+            cat "$RM_DIR/server.log" >&2
+            exit 1
+          fi
           PI_CODING_AGENT_DIR="$RM_DIR" UI_SMOKE_BASE=http://127.0.0.1:31235 \
             UI_FIXTURE_DIR="$RM_DIR" scripts/ui-fixture.sh --many 300
           UI_SMOKE_BASE=http://127.0.0.1:31235 UI_SMOKE_MANY=1 npm run smoke:ui

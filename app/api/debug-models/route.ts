@@ -98,7 +98,7 @@ export async function GET() {
   const cache = getCache();
   const now = Date.now();
   if (cache.data && cache.expiresAt > now) {
-    return Response.json(cache.data, { headers: { "x-annovibe-cache": "hit" } });
+    return Response.json(cache.data, { headers: { "x-annovibe-cache": "hit", "Cache-Control": "no-store" } });
   }
 
   if (!cache.inFlight) {
@@ -115,5 +115,5 @@ export async function GET() {
   }
 
   const data = await cache.inFlight;
-  return Response.json(data, { headers: { "x-annovibe-cache": "miss" } });
+  return Response.json(data, { headers: { "x-annovibe-cache": "miss", "Cache-Control": "no-store" } });
 }

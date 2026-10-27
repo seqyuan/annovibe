@@ -12,7 +12,7 @@
 
 ## 基线
 
-`tsc` / lint 0 warning / `npm test` 189 / UI smoke 28/28。上一个模块（`useAgentSession`）已拆到 1826 行，
+`tsc` / lint 0 warning / `npm test` 195 / UI smoke 33/33。上一个模块（`useAgentSession`）已拆到 1826 行，
 本轮目标是最后两个大文件。
 
 ## 目标（按顺序，一步一个提交）
@@ -34,7 +34,7 @@
    ```bash
    npm run build
    PI_CODING_AGENT_DIR=/tmp/ui-test node_modules/.bin/next start -p 31234 &
-   scripts/ui-fixture.sh && npm run smoke:ui     # 期望 28/28
+   scripts/ui-fixture.sh && npm run smoke:ui     # 期望 33/33
    ```
 3. 扩展冒烟（新增 3 项，覆盖 `useWorkspaceTabs`）：从文件树打开一个文件标签 → 切回 Chat 标签 →
    关闭该文件标签；断言标签条与内容区正确。

@@ -1,7 +1,7 @@
 /**
  * Session-list latency benchmark.
  *
- *   node scripts/bench-sessions.mjs --cwd /tmp/ui-test/many-0 --requests 5
+ *   node scripts/bench-sessions.mjs --cwd /tmp/ui-test/many-1 --requests 5
  *
  * Starts a production server on a throwaway copy of the given agent dir's
  * projection cache (cold run deletes `session-projections` first), then

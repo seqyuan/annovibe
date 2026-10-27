@@ -12,6 +12,7 @@
 import bcrypt from "bcryptjs";
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -108,6 +109,24 @@ writeFileSync(
   join(agentDir, "annovibe-projects.json"),
   JSON.stringify({ version: 2, manualOrder: false, projects: { [cwd]: { cwd, name: "api-smoke" } } }),
 );
+
+// Three minimal legal sessions so the pagination checks have something to page.
+const encodedCwd = `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
+const sessionsDir = join(agentDir, "sessions", encodedCwd);
+mkdirSync(sessionsDir, { recursive: true });
+for (let i = 0; i < 3; i += 1) {
+  const id = randomUUID();
+  const stamp = new Date(Date.now() - i * 1000).toISOString();
+  const entries = [
+    { type: "session", version: 3, id, timestamp: stamp, cwd },
+    { type: "model_change", id: randomUUID().slice(0, 8), parentId: null, timestamp: stamp, provider: "alpha", modelId: "alpha-fast" },
+    { type: "message", id: randomUUID().slice(0, 8), parentId: null, timestamp: stamp, message: { role: "user", content: `api smoke session ${i}` } },
+  ];
+  writeFileSync(
+    join(sessionsDir, `${stamp.replace(/[:.]/g, "-")}_${id}.jsonl`),
+    entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n",
+  );
+}
 
 let child = null;
 let serverLog = "";
@@ -257,7 +276,13 @@ try {
     "PATCH",
     { cwd, filePath: outsideFile, disableModelInvocation: true },
   );
-  check("13 PATCH /api/skills outside the loaded set -> 403", outsideWrite.status === 403, outsideWrite.text.slice(0, 80));
+  let outsideBody = {};
+  try { outsideBody = JSON.parse(outsideWrite.text); } catch { /* keep empty */ }
+  check(
+    "13 PATCH /api/skills outside the loaded set -> 403",
+    outsideWrite.status === 403 && /not a skill loaded/.test(String(outsideBody.error ?? "")),
+    outsideWrite.text.slice(0, 80),
+  );
 
   const skillWrite = await withCookie(
     "/api/skills",
@@ -293,6 +318,48 @@ try {
     { cwd: join(agentDir, "does-not-exist"), config: { enabled: false } },
   );
   check("15c PATCH /api/im/project with a missing cwd -> 400", badImCwd.status === 400, badImCwd.text.slice(0, 80));
+
+  // --- session-list pagination (0.9) ---
+  const pageOne = await withCookie(`/api/sessions?cwd=${encodeURIComponent(cwd)}&limit=1`);
+  let pageOneBody = {};
+  try { pageOneBody = JSON.parse(pageOne.text); } catch { /* keep empty */ }
+  check(
+    "15d limit=1 returns a page with total/hasMore",
+    pageOne.status === 200
+      && Array.isArray(pageOneBody.sessions)
+      && pageOneBody.sessions.length === 1
+      && pageOneBody.total >= 3
+      && pageOneBody.hasMore === true
+      && pageOneBody.limit === 1,
+    `${pageOne.status} ${pageOne.text.slice(0, 100)}`,
+  );
+
+  const fullList = await withCookie(`/api/sessions?cwd=${encodeURIComponent(cwd)}`);
+  let fullBody = {};
+  try { fullBody = JSON.parse(fullList.text); } catch { /* keep empty */ }
+  check(
+    "15e no limit keeps the legacy full list",
+    fullList.status === 200
+      && Array.isArray(fullBody.sessions)
+      && fullBody.sessions.length === fullBody.total
+      && fullBody.hasMore === false,
+    `${fullList.status} n=${fullBody.sessions?.length} total=${fullBody.total} hasMore=${fullBody.hasMore}`,
+  );
+
+  const badLimit = await withCookie(`/api/sessions?cwd=${encodeURIComponent(cwd)}&limit=abc`);
+  check("15f invalid limit -> 400", badLimit.status === 400, `${badLimit.status}`);
+
+  const pastEnd = await withCookie(`/api/sessions?cwd=${encodeURIComponent(cwd)}&limit=1&offset=9999`);
+  let pastBody = {};
+  try { pastBody = JSON.parse(pastEnd.text); } catch { /* keep empty */ }
+  check(
+    "15g offset past the end returns an empty page",
+    pastEnd.status === 200
+      && Array.isArray(pastBody.sessions)
+      && pastBody.sessions.length === 0
+      && pastBody.hasMore === false,
+    `${pastEnd.status} ${pastEnd.text.slice(0, 80)}`,
+  );
 
   // --- password-disabled workflow: Host/Origin still apply ---
   await stopServer();

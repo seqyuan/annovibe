@@ -1,6 +1,7 @@
 # 任务 A：CI 守卫（lint + 构建 + 浏览器冒烟）
 
-> 状态：**已完成**（未发版；纯 CI/测试脚本）。仅作回溯参考，不要再执行。
+> 状态：**已完成**（0.8.145）。仅作回溯参考，不要再执行。
+> 文中的 Python 冒烟命令是当时写法；脚本已移植为 `scripts/ui-smoke.mjs`（`npm run smoke:ui`）。
 
 工作目录：`/Volumes/data/github/seqyuan/annovibe`
 

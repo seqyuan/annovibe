@@ -91,3 +91,16 @@
   顺序与幂等约束（见 AGENTS.md「SSE events are delta-only」「agent_settled」），
   拆散反而更容易漏掉顺序问题。
 - 不在同一步里既搬代码又改行为。
+
+## 0.9 之后的新债务（2026-10-27）
+
+0.9 的 E 包把最后两个大文件降到 `AppShell` 867 行、`ChatWindow` 850 行，但只是搬 JSX：
+
+- `MessageList` 46 个 props、`AppToolbar` 28 个 props，都是纯 pass-through；下一步应按职责分组
+  （例如 `MessageList` 拆出 streaming/status 区，`AppToolbar` 用 context 或分组对象），
+  否则 memo 化无从下手。
+- `AppShell` 里仍有内联箭头回调传给 `ChatWindow`（fork/session 回调），拆分组件时可一并稳定化。
+- `formatTokens` 出现了三份实现（`TopBarSessionStats`、`SessionMetaPanel`、`lib/goal-mode-extension`），
+  下次触碰任一面板时抽到 `lib/format-tokens.ts`。
+- `useWorkspaceTabs` 的 `withTab` 返回原数组（避免无谓 re-render）并做了 `readonly → T[]` 断言；
+  调用方不得修改返回值。

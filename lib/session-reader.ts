@@ -161,10 +161,6 @@ interface ListSessionsOptions {
   force?: boolean;
   /** Canonical cwd to filter by (handles directory-encoding collisions). */
   filterCwd?: string;
-  /** Optional page size, applied after the newest-first sort. */
-  limit?: number;
-  /** Optional page start, applied after the newest-first sort. */
-  offset?: number;
 }
 
 /**
@@ -284,13 +280,10 @@ function listSessionsFast(dirs: string[], opts: ListSessionsOptions = {}): Sessi
     }
   }
 
-  // Sort by modified time, newest first
+  // Sort by modified time, newest first. Pagination lives in the route, which
+  // slices the cached full snapshot — do not page here, or a page could be
+  // installed in the per-cwd list cache as if it were the full list.
   result.sort((a, b) => new Date(b.modified).getTime() - new Date(a.modified).getTime());
-
-  if (opts.limit !== undefined) {
-    const offset = Math.max(0, opts.offset ?? 0);
-    return result.slice(offset, offset + Math.max(0, opts.limit));
-  }
   return result;
 }
 

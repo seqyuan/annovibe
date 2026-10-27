@@ -83,8 +83,8 @@
 
 ## E. API 凭据矩阵(0.8.138 安全批次)
 
-> **已自动化：`npm run test:api`**（`scripts/api-smoke.mjs`，18 项；需要先 `npm run build`）。
-> CI 的 `build-and-smoke` job 会跑同一份构建产物。本矩阵保留为人工复核清单（行 17/18 的 gateway
+> **已自动化：`npm run test:api`**（`scripts/api-smoke.mjs`，26 项；需要先 `npm run build`）。
+> CI 的 `build-and-smoke` job 会跑同一份构建产物。本矩阵保留为人工复核清单（清单第 17/18 行的 gateway
 > 进程行为仍需手工执行）。
 
 > 临时实例:`PI_CODING_AGENT_DIR=/tmp/annovibe-verify`,监听 `0.0.0.0`,

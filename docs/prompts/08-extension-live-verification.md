@@ -55,7 +55,7 @@ PI_CODING_AGENT_DIR=/tmp/ext-verify node_modules/.bin/next start -p 31300 -H 0.0
 
 ```bash
 node_modules/.bin/tsc --noEmit && npm run lint && npm test
-npm run smoke:ui          # 28/28（若改了前端）
+npm run smoke:ui          # 33/33（若改了前端）
 ```
 
 清理：`kill` 掉 31300 端口进程，`rm -rf /tmp/ext-verify`（含符号链接与会话文件）。

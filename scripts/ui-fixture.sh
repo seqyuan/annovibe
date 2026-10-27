@@ -57,7 +57,8 @@ for cwd in "$ROOT/cwd-a" "$ROOT/cwd-b"; do
     -H 'content-type: application/json' -d "{\"cwd\":\"$cwd\"}" >/dev/null
 done
 
-# one empty chat per project (deferPrompt avoids any model call)
+# one empty chat in cwd-a (deferPrompt avoids any model call; cwd-b only
+# exercises the project switcher)
 existing=$(curl -sf -m 15 "$BASE/api/sessions?cwd=$ROOT/cwd-a" | grep -c '"id"' || true)
 if [ "${existing:-0}" -eq 0 ]; then
   curl -sf -m 60 -X POST "$BASE/api/agent/new" -H 'content-type: application/json' \
@@ -66,8 +67,8 @@ fi
 
 if [ "$MANY" -gt 0 ]; then
   # Minimal legal sessions for the scale benchmark and the "Load more" smoke:
-  # header + model_change + one user message, all in cwd-a so the sidebar has
-  # a project to page through. Run with UI_SMOKE_MANY=1 for the paging checks.
+  # header + model_change + one user message, spread over cwd-a and many-1..4
+  # (every fifth goes to cwd-a). Run with UI_SMOKE_MANY=1 for the paging checks.
   python3 - "$ROOT" "$MANY" <<'PYMANY'
 import datetime as dt
 import json

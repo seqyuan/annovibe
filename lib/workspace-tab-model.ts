@@ -11,6 +11,9 @@ export const FILES_TAB_ID = "files";
 
 /** Append a tab unless a tab with the same id is already open. */
 export function withTab<T extends TabLike>(tabs: readonly T[], tab: T): T[] {
+  // Re-opening an already-open tab returns the same array so React can skip the
+  // re-render. The readonly -> mutable cast is safe because callers never
+  // mutate the returned array.
   if (tabs.some((existing) => existing.id === tab.id)) return tabs as T[];
   return [...tabs, tab];
 }

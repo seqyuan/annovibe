@@ -362,6 +362,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
                 loading: false,
                 error: null,
                 stale: (prev[cwd]?.sessions?.length ?? 0) > 0,
+                total: prev[cwd]?.total,
+                hasMore: prev[cwd]?.hasMore,
               },
             }));
             scheduleRetry(`cwd:${cwd}`, live.retry++, () => void loadSessionsForCwd(cwd, false));
@@ -399,6 +401,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
             loading: false,
             error: nextError,
             stale: (prev[cwd]?.sessions?.length ?? 0) > 0,
+            total: prev[cwd]?.total,
+            hasMore: prev[cwd]?.hasMore,
           },
         }));
         scheduleRetry(`cwd:${cwd}`, live.retry++, () => void loadSessionsForCwd(cwd, false));
@@ -581,11 +585,31 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     const target = allLoaded.find((session) => session.id === restoreSessionId);
 
     if (!target) {
-      // The remembered session disappeared (deleted/moved) — give up once the
-      // project list has settled.
+      // The remembered session is not on the loaded page. With pagination that
+      // is normal for older sessions, so resolve it by id before giving up —
+      // the URL-restore path below already does the same.
       if (state?.loaded && !state.loading && !state.stale) {
         restoredWorkspaceRef.current = key;
-        onRestoreSessionDone?.();
+        const total = state.total ?? state.sessions.length;
+        if (total <= state.sessions.length) {
+          // Everything is loaded: the session really is gone.
+          onRestoreSessionDone?.();
+          return;
+        }
+        void fetch(`/api/sessions/${encodeURIComponent(restoreSessionId)}?infoOnly=1`)
+          .then((res) => res.ok ? res.json() : null)
+          .then((data: { info?: SessionInfo | null } | null) => {
+            const info = data?.info;
+            if (!info || info.cwd !== projectCwd) {
+              onRestoreSessionDone?.();
+              return;
+            }
+            setSelectedCwd(info.cwd);
+            touchProject(info.cwd);
+            onSelectSession(info, false);
+            onRestoreSessionDone?.();
+          })
+          .catch(() => onRestoreSessionDone?.());
       }
       return;
     }
@@ -725,7 +749,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
       ? [{
           cwd: effectiveCwd,
           displayName: projectNameFromCwd(effectiveCwd, homeDir),
-          chatCount: sessionsByCwd[effectiveCwd]?.sessions.length ?? 0,
+          chatCount: sessionsByCwd[effectiveCwd]?.total ?? sessionsByCwd[effectiveCwd]?.sessions.length ?? 0,
           lastAccessed: null,
           created: null,
           pinned: false,
@@ -750,9 +774,12 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
       const state = sessionsByCwd[project.cwd];
       const sessions = [...(state?.sessions ?? [])]
         .sort((a, b) => (b.modified || "").localeCompare(a.modified || ""));
-      // Loaded cwd: chatCount is the live session count; lastAccessed is the
-      // newer of the registry value and the newest loaded session.
-      const chatCount = state?.loaded ? state.sessions.length : project.chatCount;
+      // Loaded cwd: chatCount is the full server-side total (the loaded array
+      // is only one page); lastAccessed is the newer of the registry value and
+      // the newest loaded session.
+      const chatCount = state?.loaded
+        ? (state.total ?? state.sessions.length)
+        : project.chatCount;
       const lastAccessed = maxIso(
         project.lastAccessed,
         state?.loaded ? state.sessions[0]?.modified : null,

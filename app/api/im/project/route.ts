@@ -4,6 +4,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { statSync } from "fs";
+import { canonicalizeCwd } from "@/lib/session-paths";
 import {
   readProjectImConfig,
   writeProjectImConfig,
@@ -47,13 +48,17 @@ export async function PATCH(request: NextRequest) {
     cwd?: string;
     config?: Partial<ProjectImConfig> & { regeneratePairingCode?: boolean; botSecret?: string };
   };
-  const cwd = body.cwd?.trim();
-  if (!cwd) {
+  const rawCwd = body.cwd?.trim();
+  if (!rawCwd) {
     return NextResponse.json({ error: "Missing cwd" }, { status: 400 });
   }
+  // Canonicalise first: the same directory must map to the key used by
+  // `/api/sessions?cwd=` (lib/session-paths), otherwise the IM config is
+  // orphaned for paths like `/tmp/p/../p`.
+  const cwd = canonicalizeCwd(rawCwd);
 
   // `upsertProject` assumes an existing directory. Without this check a client
-  // could persist IM config/secrets for an arbitrary non-project path.
+  // could persist IM config/secrets for a missing path.
   try {
     if (!statSync(cwd).isDirectory()) throw new Error("not a directory");
   } catch {

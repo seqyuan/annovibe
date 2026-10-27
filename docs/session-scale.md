@@ -21,6 +21,7 @@ smoke has a project with >50 rows.
 ```bash
 npm run build
 node scripts/bench-sessions.mjs --agent-dir /tmp/ui-test --cwd /tmp/ui-test/cwd-a --cold
+node scripts/bench-sessions.mjs --agent-dir /tmp/ui-test --cwd /tmp/ui-test/cwd-a --limit 50
 ```
 
 The script starts its own production server (port 31298) against the given
@@ -31,16 +32,19 @@ request (cold) and 5 warm requests.
 
 | Scenario | p50 | p95 | Notes |
 |---|---|---|---|
-| cold (projections removed, 201 sessions in cwd) | 760 ms | 760 ms | first request after a fresh scan; includes the global index manifest |
+| cold (projections removed, 201 sessions in cwd) | 760 ms | 760 ms | **n=1** (first request after a fresh scan; includes the global index manifest), so this is a point sample, not a distribution |
 | warm (same cwd) | 17 ms | 24 ms | projection cache hit |
-| cold, 1000 sessions in **one** cwd (worst case) | 872 ms | 872 ms | recorded before spreading the fixture |
+| cold, 1000 sessions in **one** cwd (worst case) | 872 ms | 872 ms | **not reproducible with the current fixture** (it always spreads 5 ways); kept as the measured ceiling before the spread |
 
-Target: cold p95 ≤ 800 ms, warm p95 ≤ 200 ms. Met for the realistic 5-cwd
-fixture; the single-cwd worst case is 9% over and is the known ceiling of the
-synchronous scan. There was no pre-pagination measurement, so no before/after
-delta is claimed.
+Target: cold p95 ≤ 800 ms, warm p95 ≤ 200 ms. The warm distribution is well
+inside the target; cold has only one sample (760 ms) because the benchmark
+cannot restart the server per cold run without multiplying runtime. The
+single-cwd worst case was 9% over and is the known ceiling of the synchronous
+scan. There was no pre-pagination measurement, so no before/after delta is
+claimed.
 
-`GET /api/sessions` response size for a 201-session page at `limit=50` is ~17 KB
+`GET /api/sessions` response size for a 201-session page at `limit=50` (add `--limit 50` to the
+benchmark) is ~17 KB
 (vs ~350 KB for all 1000), which is the browser-side win.
 
 ## API
@@ -54,8 +58,9 @@ delta is claimed.
   entry and a page request cannot poison a full request.
 - `fingerprint=1` probes are unchanged.
 
-`lib/session-reader.ts` also accepts `limit`/`offset` (applied after the
-newest-first sort) for callers outside the route.
+`lib/session-reader.ts` always returns the full sorted list; the route slices it.
+Paging inside the reader would risk installing a page into the per-cwd cache as
+if it were the complete snapshot.
 
 ## Sidebar
 

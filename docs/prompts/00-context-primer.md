@@ -12,7 +12,7 @@
 4. `docs/adr/0001`–`0004` —— 文件/请求边界、项目信任、SSE 与上下文载荷、API 凭据
 5. 与你任务相关的那条提示词：`docs/prompts/05`–`11`
 
-## 当前基线（2026-10-26）
+## 当前基线（2026-10-27）
 
 - AnnoVibe `0.8.145`，`main` 与 `origin/main` 同步（发布时打 `v0.8.145`）
 - pi SDK `1.4.0`、next `16.4.3`、React 19
@@ -32,7 +32,7 @@ npm run build
 PI_CODING_AGENT_DIR=/tmp/ui-test node_modules/.bin/next start -p 31234 -H 0.0.0.0 &
 scripts/ui-fixture.sh              # 两个假 provider + 两个项目 + 一个空会话
 npm run smoke:ui                   # 33 项检查（含请求循环、shell 模式、文件标签）
-npm run test:api                   # 22 项凭据/写边界断言（自己起 31299）
+npm run test:api                   # 26 项凭据/写边界/分页断言（自己起 31299）
 scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 36 项（分页）
 ```
 
@@ -40,14 +40,16 @@ scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 36 项�
 
 ```
 app/            71 个 API route + App Router 页面
-components/     AppShell 1283 · ModelsConfig 1882 · ChatInput 2143 · SessionSidebar 1377 ·
-                ChatWindow 1059 · FileExplorer 1109
+components/     ChatInput 2143 · ModelsConfig 1882 · SessionSidebar 1449 · FileExplorer 1109 ·
+                AppShell 867 · ChatWindow 850 · MessageList 310 · AppToolbar 291
                 + 已拆出：ComposerModelMenu 350 · ComposerOverflowMenu 139 · SessionTreeItem 242 ·
-                  SidebarProjectSwitcher 252
-hooks/          useAgentSession 1826 · useAgentStream 128 · useBashLive 117 · useExtensionUi 207
-lib/            rpc-manager 1722 · session-reader ~600 · agent-event-model 369 ·
-                session-sidebar-model 118 · models-config-model 96 · api-auth / api-error /
-                path-security / file-access / request-security / atomic-file …
+                  SidebarProjectSwitcher 252 · SessionTitleEditor 135 · TopBarSessionStats 99 ·
+                  SubagentFloatingPanel 93 · AutoTitleButton 78
+hooks/          useAgentSession 1827 · useExtensionUi 207 · useAgentStream 128 · useBashLive 117 ·
+                useWorkspaceTabs 73
+lib/            rpc-manager 1732 · session-reader 611 · agent-event-model 369 ·
+                session-sidebar-model 118 · models-config-model 96 · workspace-tab-model 37 ·
+                api-auth / api-error / path-security / file-access / request-security / atomic-file …
 bin/            pi-web.js（CLI/守护进程）· annovibe-im-gateway.js（IM sidecar）
 scripts/        check-npm-pack.mjs · ui-fixture.sh · ui-smoke.mjs · api-smoke.mjs · bench-sessions.mjs
 docs/           adr/ plans/ prompts/ archive/ + roadmap-0.9 + handoff + component-split-plan 等

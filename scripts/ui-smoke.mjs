@@ -159,8 +159,16 @@ try {
       await page.waitForTimeout(1500);
       const afterLoadMore = page.getByRole("button", { name: /^Load more/ }).first();
       const after = (await afterLoadMore.count()) > 0 ? await afterLoadMore.innerText() : "";
-      // A page that reaches the end removes the button entirely.
-      check("Load more grows the page", after === "" || after !== before, `${before} -> ${after || "(all loaded)"}`);
+      const remainingOf = (text) => {
+        const match = /\((\d+) remaining\)/.exec(text);
+        return match ? Number(match[1]) : 0;
+      };
+      const leftBefore = remainingOf(before);
+      const leftAfter = remainingOf(after);
+      // The button disappearing is only success when this page reached the end;
+      // a failed refetch also drops it, so check the arithmetic.
+      const grew = after === "" ? leftBefore <= 50 : leftBefore - leftAfter === 50;
+      check("Load more grows the page", grew, `${before} -> ${after || "(all loaded)"}`);
     }
     check("no request loop after Load more", apiCalls.length < 200, `${apiCalls.length} api calls`);
   }
@@ -266,6 +274,10 @@ try {
   await browser.close();
 }
 
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 36 : 33;
+if (report.length < expectedChecks) {
+  console.error(`expected ${expectedChecks} checks, ran ${report.length} — a guarded block was skipped`);
+}
 const failed = report.filter((r) => !r.ok);
 console.log(`\n${report.length - failed.length}/${report.length} checks passed`);
-process.exit(failed.length ? 1 : 0);
+process.exit(failed.length || report.length < expectedChecks ? 1 : 0);

@@ -29,8 +29,13 @@ export interface SessionProjectionV2 {
   firstMessage: string;
 }
 
-interface ProjectionIndexV2 {
-  version: 2;
+/**
+ * Bump this when a stored field changes meaning. v3: `title` for sessions
+ * created with a name but scanned before the head fallback existed was stored
+ * as `""`; discarding v2 projections makes the scan re-read those sessions.
+ */
+interface ProjectionIndex {
+  version: 3;
   entries: Record<string, SessionProjectionV2>;
 }
 
@@ -38,24 +43,24 @@ const PROJ_DIR = join(getAgentDir(), "session-projections");
 const INDEX_PATH = join(PROJ_DIR, "index.json");
 const WRITE_DEBOUNCE_MS = 2000;
 
-let cachedIndex: ProjectionIndexV2 | null = null;
+let cachedIndex: ProjectionIndex | null = null;
 let dirty = false;
 let writeTimer: ReturnType<typeof setTimeout> | null = null;
 
-function loadIndex(): ProjectionIndexV2 {
+function loadIndex(): ProjectionIndex {
   if (cachedIndex) return cachedIndex;
   try {
     if (existsSync(INDEX_PATH)) {
-      const raw = JSON.parse(readFileSync(INDEX_PATH, "utf-8")) as Partial<ProjectionIndexV2> & { entries?: unknown };
-      if (raw && raw.version === 2 && typeof raw.entries === "object" && raw.entries !== null) {
-        cachedIndex = { version: 2, entries: raw.entries as Record<string, SessionProjectionV2> };
+      const raw = JSON.parse(readFileSync(INDEX_PATH, "utf-8")) as Partial<ProjectionIndex> & { entries?: unknown };
+      if (raw && raw.version === 3 && typeof raw.entries === "object" && raw.entries !== null) {
+        cachedIndex = { version: 3, entries: raw.entries as Record<string, SessionProjectionV2> };
         return cachedIndex;
       }
     }
   } catch {
     // Corrupt or legacy (v1) index — start empty; a later write repairs it.
   }
-  cachedIndex = { version: 2, entries: {} };
+  cachedIndex = { version: 3, entries: {} };
   return cachedIndex;
 }
 
