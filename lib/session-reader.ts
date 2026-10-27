@@ -207,8 +207,15 @@ function listSessionsFast(dirs: string[], opts: ListSessionsOptions = {}): Sessi
         // session_info entry since. Check the tail once and remember the result
         // (empty string = checked, no name) so later scans skip the read.
         if (cached.title === undefined) {
+          // `/api/agent/new` appends `session_info` near the top, so a session
+          // created with a name can outgrow the tail window before any rename
+          // happens. The tail still wins (latest rename); the head is the
+          // fallback for that early entry.
           const tailName = extractSessionNameFromTail(readFileTail(filePath, SESSION_LIST_TAIL_BYTES));
-          header.title = tailName ?? "";
+          const headName = tailName
+            ? undefined
+            : extractSessionNameFromTail(readFileHead(filePath, SESSION_LIST_HEAD_BYTES));
+          header.title = tailName ?? headName ?? "";
           setCachedProjection(filePath, { ...cached, identity, title: header.title });
         }
       } else {
@@ -220,7 +227,12 @@ function listSessionsFast(dirs: string[], opts: ListSessionsOptions = {}): Sessi
         // Fall back to a bounded tail read that mirrors getSessionName()'s
         // "latest session_info wins" semantics. Empty string = checked, none.
         if (!header.title) {
-          header.title = extractSessionNameFromTail(readFileTail(filePath, SESSION_LIST_TAIL_BYTES)) ?? "";
+          // The newest `session_info` lives in the tail; an early one (written
+          // at creation) may already be behind the tail window, so fall back to
+          // the head bytes before giving up.
+          header.title = extractSessionNameFromTail(readFileTail(filePath, SESSION_LIST_TAIL_BYTES))
+            ?? extractSessionNameFromTail(headText)
+            ?? "";
         }
         messageCount = countMessageMarkers(headText);
         firstMessage = extractFirstUserMessage(headText) || "(no messages)";
