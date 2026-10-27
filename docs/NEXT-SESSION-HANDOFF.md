@@ -1,15 +1,17 @@
-# AnnoVibe 后续工作交接（pi-web 对齐 v2）
+# AnnoVibe 工作交接
 
-> 当前基线（2026-10-25 晚）
+> 当前基线（2026-10-26）
 >
-> - AnnoVibe `0.8.141`
+> - AnnoVibe `0.8.144`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`
-> - `npm audit` 0 vulnerabilities；pi 升级、Skills 更新检查、API 凭据加固均已发版
-> - `0.8.138` 完成 API 凭据加固（ADR-0004）：`lib/api-auth.ts` 统一分类，
->   `/api/im/gateway-token` 删除，skills 写边界改为成员白名单。
->   方案与两轮审核记录见 `docs/plans/2026-10-25-api-auth-hardening.md`。
+> - `npm audit` **0**；门禁：`tsc` / lint（0 warning）/ `npm test` **189** /
+>   浏览器冒烟 `scripts/ui-smoke.py` **28/28**
 >
-> 先读：`AGENTS.md`、`docs/roadmap-pi-web-alignment-v2.md`、`docs/adr/0001`–`0003`。
+> **下一步计划看 `docs/roadmap-0.9.md`**（工作包 A–G，含证据、验收标准与提示词索引）。
+> 每个工作包都有可直接粘贴的提示词：`docs/prompts/05`–`11`。
+>
+> 先读：`AGENTS.md`、`docs/roadmap-0.9.md`、`docs/prompts/00-context-primer.md`、
+> `docs/adr/0001`–`0004`。本文余下内容是 **pi-web 对齐 v2 阶段的历史记录**，作为背景参考。
 
 ---
 
@@ -67,7 +69,13 @@ npm test   # 102 tests
 
 ---
 
-## 二、剩余工作（按推荐顺序）
+## 二、剩余工作
+
+> **本节已被 `docs/roadmap-0.9.md` 取代**（0.8.138–0.8.144 期间完成了：
+> API 凭据加固、错误脱敏、pi 1.4 升级、lockfile 治理、7+ 个模块拆分、事件 reducer、
+> 浏览器冒烟与夹具脚本）。以下保留为当时的分阶段清单，仅供回溯。
+
+### （历史）按推荐顺序
 
 ### A. Skills 更新检查（已完成）
 

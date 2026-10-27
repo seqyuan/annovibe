@@ -15,11 +15,11 @@ Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 
 Remaining roadmap and copy-paste prompts:
 
-- `docs/NEXT-SESSION-HANDOFF.md`
-- `docs/prompts/01-skills-update-check.md`
-- `docs/prompts/02-pi-084-upgrade.md`
-- `docs/prompts/03-regression-verification.md`
-- `docs/prompts/04-release.md`
+- `docs/roadmap-0.9.md` — work packages A–G with evidence, acceptance criteria and prompts
+- `docs/prompts/00-context-primer.md` — read this first in every new session
+- `docs/prompts/05-ci-guardrails.md` … `11-session-scale.md`
+- `docs/prompts/03-regression-verification.md` / `04-release.md` — still valid
+  (`01` and `02` are completed; kept for history)
 
 The pi SDK is on `1.4.0` (see “Model runtime (pi 1.4)” below); the 1.4 upgrade shipped in
 `0.8.140` after a live-model regression pass (`docs/pi-1.4-upgrade-notes.md`). `next` is on

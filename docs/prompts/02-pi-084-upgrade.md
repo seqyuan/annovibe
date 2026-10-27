@@ -1,3 +1,5 @@
+> 状态：**已完成**（0.8.136），后续又升到 pi 1.4.0（0.8.140，见 `docs/pi-1.4-upgrade-notes.md`）。仅作回溯参考。
+
 # 任务：pi SDK 0.80.2 → 0.84.2 完整升级
 
 工作目录：`/Volumes/data/github/seqyuan/annovibe`

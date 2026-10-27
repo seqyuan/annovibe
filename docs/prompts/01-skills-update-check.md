@@ -1,3 +1,5 @@
+> 状态：**已完成**（0.8.136 发版）。仅作回溯参考，不要再执行。
+
 # 任务：实现 Skills 更新检查
 
 工作目录：`/Volumes/data/github/seqyuan/annovibe`
