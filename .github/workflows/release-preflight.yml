@@ -110,6 +110,31 @@ jobs:
       - name: Browser Smoke
         run: npm run smoke:ui
 
+      # Separate agent dir + port: the paged smoke needs 300 sessions and must
+      # not inherit the running/error state the first smoke leaves behind.
+      - name: Paged List Smoke
+        run: |
+          RM_DIR=/tmp/ui-test-many
+          rm -rf "$RM_DIR"
+          mkdir -p "$RM_DIR"
+          PI_CODING_AGENT_DIR="$RM_DIR" npx next start -p 31235 -H 127.0.0.1 > "$RM_DIR/server.log" 2>&1 &
+          echo $! > "$RM_DIR/server.pid"
+          for _ in $(seq 1 60); do
+            if curl -sf -m 2 http://127.0.0.1:31235/api/auth/status > /dev/null; then break; fi
+            sleep 1
+          done
+          PI_CODING_AGENT_DIR="$RM_DIR" UI_SMOKE_BASE=http://127.0.0.1:31235 \
+            UI_FIXTURE_DIR="$RM_DIR" scripts/ui-fixture.sh --many 300
+          UI_SMOKE_BASE=http://127.0.0.1:31235 UI_SMOKE_MANY=1 npm run smoke:ui
+          kill "$(cat "$RM_DIR/server.pid")" 2>/dev/null || true
+
+      - name: Stop The Paged App
+        if: always()
+        run: |
+          if [ -f /tmp/ui-test-many/server.pid ]; then
+            kill "$(cat /tmp/ui-test-many/server.pid)" 2>/dev/null || true
+          fi
+
       - name: Upload Screenshots
         if: failure()
         uses: actions/upload-artifact@v4

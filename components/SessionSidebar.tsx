@@ -36,6 +36,7 @@ interface Props {
 type FolderPickerMode = "project" | "agent";
 
 const SESSION_TRUNCATE_LIMIT = 10;
+const SESSION_PAGE_SIZE = 50;
 const SIDEBAR_FETCH_TIMEOUT_MS = 60_000;
 const COLLAPSED_PROJECTS_KEY = "annovibe:sidebar:collapsed-projects";
 const LEGACY_COLLAPSED_PROJECTS_KEY = "pidex:sidebar:collapsed-projects";
@@ -106,6 +107,10 @@ interface ProjectSessionsState {
   loaded: boolean;
   error: string | null;
   stale?: boolean;
+  /** Server-side total for this cwd (before pagination). */
+  total?: number;
+  /** True when more sessions exist past the requested page. */
+  hasMore?: boolean;
 }
 
 const SCRAMBLE_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*";
@@ -221,6 +226,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const projectSelectSyncRef = useRef(false);
   const projectCollapseInitializedRef = useRef(false);
   const inflightSessionLoadsRef = useRef<Map<string, Promise<void>>>(new Map());
+  // Per-cwd page size; "Load more" grows it by SESSION_PAGE_SIZE.
+  const sessionLimitsRef = useRef<Map<string, number>>(new Map());
 
   // ── Live-refresh data layer ──────────────────────────────────────────────
   const projectLiveRef = useRef({ revision: null as string | null, seq: 0, retry: 0, inFlight: false });
@@ -326,12 +333,21 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
             () => controller.abort(abortTimeoutError("Chat loading timed out")),
             SIDEBAR_FETCH_TIMEOUT_MS,
           );
+          const limit = sessionLimitsRef.current.get(cwd) ?? SESSION_PAGE_SIZE;
+          const pageQuery = `&limit=${limit}`;
           const url = opts.force
-            ? `/api/sessions?cwd=${encodeURIComponent(cwd)}&force=1`
-            : `/api/sessions?cwd=${encodeURIComponent(cwd)}`;
+            ? `/api/sessions?cwd=${encodeURIComponent(cwd)}&force=1${pageQuery}`
+            : `/api/sessions?cwd=${encodeURIComponent(cwd)}${pageQuery}`;
           const sessionsRes = await fetch(url, { signal: controller.signal });
           if (!sessionsRes.ok) throw new Error(await getResponseError("sessions", sessionsRes));
-          const sessionsData = await sessionsRes.json() as { sessions: SessionInfo[]; runningSessionIds?: string[]; revision?: string | null; stale?: boolean };
+          const sessionsData = await sessionsRes.json() as {
+            sessions: SessionInfo[];
+            runningSessionIds?: string[];
+            revision?: string | null;
+            stale?: boolean;
+            total?: number;
+            hasMore?: boolean;
+          };
           if (seq !== live.seq) return;
           // Use fetched running IDs as initial fallback before SSE connects
           if (sessionsData.runningSessionIds && !sseAuthoritativeRef.current) {
@@ -362,6 +378,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
               loading: false,
               error: null,
               stale: false,
+              total: sessionsData.total,
+              hasMore: sessionsData.hasMore,
             },
           }));
         } finally {
@@ -489,6 +507,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
 
   const chooseProject = useCallback((cwd: string) => {
     projectSelectSyncRef.current = true;
+    // Switching projects resets this project's page back to the first 50.
+    sessionLimitsRef.current.set(cwd, SESSION_PAGE_SIZE);
     setSelectedCwd(cwd);
     setCustomPathError(null);
     setCollapsedProjects((prev) => {
@@ -502,6 +522,12 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     touchProject(cwd);
     void loadSessionsForCwd(cwd, false);
   }, [loadSessionsForCwd, onCwdChange, touchProject]);
+
+  const loadMoreSessions = useCallback((cwd: string) => {
+    const next = (sessionLimitsRef.current.get(cwd) ?? SESSION_PAGE_SIZE) + SESSION_PAGE_SIZE;
+    sessionLimitsRef.current.set(cwd, next);
+    void loadSessionsForCwd(cwd, false);
+  }, [loadSessionsForCwd]);
 
   // Auto-select cwd and restore session from URL on first load
   useEffect(() => {
@@ -1248,6 +1274,25 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
                       }}
                     >
                       {isExpandedSessions ? "Show less" : `Show ${Math.max(0, hiddenCount)} more`}
+                    </button>
+                  )}
+                  {group.sessionsState?.hasMore && (
+                    <button
+                      type="button"
+                      onClick={() => loadMoreSessions(group.cwd)}
+                      style={{
+                        width: "100%",
+                        padding: "6px 10px",
+                        background: "transparent",
+                        border: "none",
+                        borderTop: "1px solid var(--border)",
+                        color: "var(--accent)",
+                        cursor: "pointer",
+                        fontSize: 11,
+                        textAlign: "center",
+                      }}
+                    >
+                      Load more ({Math.max(0, (group.sessionsState?.total ?? group.sessions.length) - group.sessions.length)} remaining)
                     </button>
                   )}
                 </div>

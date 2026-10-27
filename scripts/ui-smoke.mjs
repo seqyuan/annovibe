@@ -116,8 +116,7 @@ try {
   await page.waitForTimeout(800);
 
   // project switcher: open the dropdown, see both fixture projects, pick one
-  let switcher = page.locator('button[title="/tmp/ui-test/cwd-a"]');
-  if ((await switcher.count()) === 0) switcher = page.locator('button[title="Select project"]');
+  const switcher = page.locator('button.sidebar-project-trigger');
   check("project switcher trigger exists", (await switcher.count()) > 0);
   if ((await switcher.count()) > 0) {
     await switcher.first().click();
@@ -126,7 +125,10 @@ try {
     const dropdownText = await page.innerText("body");
     check("project dropdown lists cwd-a", dropdownText.includes("cwd-a"));
     check("project dropdown lists cwd-b", dropdownText.includes("cwd-b"));
+    // A large project list puts a search input in the dropdown; Escape may only
+    // clear it, so close the menu with an outside click as well.
     await page.keyboard.press("Escape");
+    await page.mouse.click(760, 320);
     await page.waitForTimeout(400);
   }
 
@@ -146,6 +148,22 @@ try {
   );
   // Regression guard: selecting a session must not loop (was 3600+ requests)
   check("no request loop after selecting a session", apiCalls.length < 200, `${apiCalls.length} api calls`);
+
+  // Paged session list: only with `scripts/ui-fixture.sh --many N`.
+  if (process.env.UI_SMOKE_MANY === "1") {
+    const loadMore = page.getByRole("button", { name: /^Load more/ }).first();
+    check("paged session list shows Load more", (await loadMore.count()) > 0);
+    const before = (await loadMore.count()) > 0 ? await loadMore.innerText() : "";
+    if ((await loadMore.count()) > 0) {
+      await loadMore.click();
+      await page.waitForTimeout(1500);
+      const afterLoadMore = page.getByRole("button", { name: /^Load more/ }).first();
+      const after = (await afterLoadMore.count()) > 0 ? await afterLoadMore.innerText() : "";
+      // A page that reaches the end removes the button entirely.
+      check("Load more grows the page", after === "" || after !== before, `${before} -> ${after || "(all loaded)"}`);
+    }
+    check("no request loop after Load more", apiCalls.length < 200, `${apiCalls.length} api calls`);
+  }
 
   // shell mode (`!cmd`) exercises handleBash -> useBashLive begin/finish
   const ta = page.locator("textarea").first();
