@@ -37,3 +37,87 @@ jobs:
 
       - name: Unit Tests
         run: npm test
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+  # 0.8.141 shipped a production-only request loop: typecheck and unit tests were
+  # green, the smoke (which needs a production build) was never in CI. Build the
+  # app and drive it in headless Chromium so that class of bug fails a PR.
+  build-and-smoke:
+    name: Build and browser smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Build
+        run: npm run build
+
+      - name: Start The App
+        run: |
+          rm -rf /tmp/ui-test /tmp/ui-shots
+          mkdir -p /tmp/ui-test
+          PI_CODING_AGENT_DIR=/tmp/ui-test npx next start -p 31234 -H 127.0.0.1 > /tmp/ui-test/server.log 2>&1 &
+          echo $! > /tmp/ui-test/server.pid
+          for _ in $(seq 1 60); do
+            if curl -sf -m 2 http://127.0.0.1:31234/api/auth/status > /dev/null; then
+              echo "server ready"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "server did not start within 60s" >&2
+          cat /tmp/ui-test/server.log >&2
+          exit 1
+
+      - name: Seed The Fixture
+        run: scripts/ui-fixture.sh
+
+      - name: Browser Smoke
+        run: npm run smoke:ui
+
+      - name: Upload Screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-smoke-screenshots
+          path: /tmp/ui-shots
+          retention-days: 7
+
+      - name: Stop The App
+        if: always()
+        run: |
+          if [ -f /tmp/ui-test/server.pid ]; then
+            kill "$(cat /tmp/ui-test/server.pid)" 2>/dev/null || true
+          fi

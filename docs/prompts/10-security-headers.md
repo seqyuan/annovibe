@@ -8,7 +8,7 @@
 2. `docs/roadmap-0.9.md` §2.F
 3. `docs/adr/0004-api-credentials.md`（Accepted risks 段）
 4. `next.config.ts`、`app/layout.tsx`、`proxy.ts`、`lib/auth-token.ts`、`lib/widget-utils.ts:488-505`
-5. `scripts/ui-smoke.py`（本轮必须扩展：加 widget 渲染检查）
+5. `scripts/ui-smoke.mjs`（本轮必须扩展：加 widget 渲染检查）
 
 ## 关键约束（先理解再动手）
 
@@ -40,7 +40,7 @@ widget 是 `srcdoc` iframe，**会继承父文档的 CSP**；它的 meta CSP 允
    ```bash
    npm run build
    PI_CODING_AGENT_DIR=/tmp/ui-test node_modules/.bin/next start -p 31234 &
-   scripts/ui-fixture.sh && python3 scripts/ui-smoke.py
+   scripts/ui-fixture.sh && npm run smoke:ui
    ```
    并在冒烟里**新增一条 widget 检查**：打开 `/smoke`（`app/smoke/page.tsx` 是否可渲染 widget）或直接用
    一个包含 ```show-widget``` 的会话，断言 iframe 内出现内容（`frame_locator` 里查一个元素），

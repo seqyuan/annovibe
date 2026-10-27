@@ -1,7 +1,7 @@
 # 0.9 路线图与执行方案
 
 > 基线（2026-10-26）：AnnoVibe `0.8.144`、pi SDK `1.4.0`、next `16.4.3`。
-> 门禁：`tsc`、lint（0 warning）、`npm test` **189**、`npm audit` **0**、`scripts/ui-smoke.py` **28/28**。
+> 门禁：`tsc`、lint（0 warning）、`npm test` **189**、`npm audit` **0**、`scripts/ui-smoke.mjs` **28/28**。
 
 这份文档是**给后续 session 用的施工图**：每个工作包（A–G）都有边界、文件级步骤、验收标准与回滚方式，
 并配一条可直接粘贴的提示词（`docs/prompts/05`–`11`）。
@@ -45,13 +45,17 @@
 
 ### A. CI 守卫
 
+> **状态：已完成（未发版，纯 CI/测试脚本）。** `release-preflight.yml` 现有
+> `typecheck` / `lint` / `build-and-smoke` 三个 job；冒烟脚本已从 Python 移植为
+> `scripts/ui-smoke.mjs`（`npm run smoke:ui`，28 项全部保留，本地 28/28）。
+
 **背景**：CI 只跑 `tsc` 与单测。lint 曾长期不干净（0.8.135 才清零），浏览器冒烟是 0.8.142 才有的，
 两者都没进 CI。结果：0.8.141 的「选择会话 → 无限 get_tools」在本地只影响 dev 模式（未水合），生产构建才复现，
 发版后才被发现，紧接着补 0.8.142。
 
 **目标**
 1. `release-preflight.yml` 增加 `lint` job（≤1 分钟）。
-2. 增加 `ui-smoke` job：`npm run build` → `next start`（专用端口）→ `scripts/ui-fixture.sh` → `scripts/ui-smoke.py`。
+2. 增加 `ui-smoke` job：`npm run build` → `next start`（专用端口）→ `scripts/ui-fixture.sh` → `scripts/ui-smoke.mjs`。
 3. 让两个 job 在 PR 与 main push 上跑；`npm-publish.yml` 保持只做发布。
 
 **步骤**
@@ -64,10 +68,10 @@
        PI_CODING_AGENT_DIR=/tmp/ui-test npx next start -p 31234 &
        npx wait-on http://127.0.0.1:31234/api/auth/status -t 60000   # 或循环 curl
    - run: scripts/ui-fixture.sh
-   - run: python3 scripts/ui-smoke.py
+   - run: npm run smoke:ui
    ```
-   注意：`scripts/ui-smoke.py` 依赖 python 的 playwright 包（`pip install playwright`），
-   或把它改成 Node 版 `scripts/ui-smoke.mjs`（`npm i -D playwright`）——**推荐后者**，避免 CI 里两套运行时。
+   注意：冒烟脚本已经移植为 Node 版 `scripts/ui-smoke.mjs`（`playwright` 在 devDependencies），
+   CI 只需要 Node 一个运行时。
 3. `scripts/ui-fixture.sh` 支持 `UI_FIXTURE_DIR` / `UI_SMOKE_BASE`（已支持），确认在 CI 临时目录可用。
 4. README「发布校验」段补一行：CI 现在会跑 lint 与浏览器冒烟。
 
@@ -197,7 +201,7 @@ PI_CODING_AGENT_DIR=/tmp/ext-verify npx next start -p 31300 &
    接收 `messages/entryIds/streamState/scrollRefs/onFork/onContinue`。
 4. 不做：不重写发送流程（`handleSend` 依赖太多次序约束），只搬 JSX。
 
-**步骤**：一次一个模块；每步结束跑 `tsc` + `lint` + `npm test` + **浏览器冒烟**（`scripts/ui-smoke.py`）。
+**步骤**：一次一个模块；每步结束跑 `tsc` + `lint` + `npm test` + **浏览器冒烟**（`scripts/ui-smoke.mjs`）。
 冒烟需要新增检查：打开文件标签、切换标签、关闭标签（覆盖 `useWorkspaceTabs`）。
 
 **验收**
@@ -233,7 +237,7 @@ Next 还有 `beforeInteractive` 内联引导脚本（`app/layout.tsx` 的 `theme
 
 **步骤与验证**
 1. 先加响应头 + 缓存（零风险），跑 `tsc`/`lint`/`npm test`。
-2. 再上 CSP-lite，**必须**在浏览器里验证：`scripts/ui-smoke.py` 全绿 + **新增一条 widget 渲染检查**
+2. 再上 CSP-lite，**必须**在浏览器里验证：`scripts/ui-smoke.mjs` 全绿 + **新增一条 widget 渲染检查**
    （在冒烟里打开 `/smoke` 页面或直接渲染一个含 `show-widget` 的会话，确认 iframe 内出现内容）。
 3. Cookie Secure：本地 HTTP 下不应带 `Secure`（否则登录失效）；用 curl 断言 `Set-Cookie` 内容。
 4. 凭据矩阵：用 C 的 `npm run test:api` 复跑。

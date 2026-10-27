@@ -292,10 +292,12 @@ selecting a session from the sidebar fired 3600+ `get_tools`/`get_commands` requ
 (`hooks/useBashLive.ts` is the reference) and destructure the returned functions at the call site.
 
 ### Browser smoke test
-`scripts/ui-smoke.py` (Playwright + a production build) covers the composer menu, the session
-tree, the models config, shell mode, and two regression guards (request loop, `!cmd`). Run it
-before/after touching `ChatInput`, `SessionSidebar`, `ModelsConfig` or the streaming hooks;
-dev-server hydration is unreliable in headless Chromium, so always test the production build.
+`npm run smoke:ui` (`scripts/ui-smoke.mjs`, Playwright + a production build) covers the composer
+menu, the session tree, the models config, shell mode, and two regression guards (request loop,
+`!cmd`). Run it before/after touching `ChatInput`, `SessionSidebar`, `ModelsConfig` or the
+streaming hooks; dev-server hydration is unreliable in headless Chromium, so always test the
+production build. CI runs it on every PR and main push (`.github/workflows/release-preflight.yml`,
+`build-and-smoke` job), together with `npm run lint`.
 
 ### API error responses
 Never return `String(error)`. Route handlers use `apiErrorResponse(error, { context })`

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Set up a throwaway agent dir for scripts/ui-smoke.py.
+# Set up a throwaway agent dir for scripts/ui-smoke.mjs.
 #
 #   scripts/ui-fixture.sh            # create the fixture (idempotent)
 #   PI_CODING_AGENT_DIR=/tmp/ui-test npx next start -p 31234 &
-#   python3 scripts/ui-smoke.py
+#   npm run smoke:ui
 #
 # Two fake providers (so the models config has content), two projects with one
 # empty chat each (so the sidebar tree has rows). No credentials: the smoke

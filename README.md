@@ -70,7 +70,20 @@ ANNOVIBE_PASSWORD=xxx annovibe # 环境变量设置密码
 npm install
 npm run dev   # 端口 30141
 npm test      # Node 内置 runner：lib/**/*.test.mjs
+npm run lint
 ```
+
+浏览器冒烟（必须用生产构建，dev 模式在无头 Chromium 下不水合）：
+
+```bash
+npm run build
+PI_CODING_AGENT_DIR=/tmp/ui-test node_modules/.bin/next start -p 31234 &
+scripts/ui-fixture.sh
+npm run smoke:ui              # 28 项检查
+```
+
+CI 会在 PR 与 main push 上跑 typecheck、单测、lint、构建与浏览器冒烟
+（`.github/workflows/release-preflight.yml`）。
 
 - 日常开发不要运行 `npm run build` 或 `next build`；这只用于发布前验证。
 - `npm run dev` 使用开发态 `.next`，此时 `npm run pack:check` 失败是预期行为，因为它要求生产构建产物。

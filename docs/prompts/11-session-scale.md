@@ -9,7 +9,7 @@
 3. `app/api/sessions/route.ts`、`lib/session-reader.ts`（`listSessionsForCwd` / `listSessionsFast` /
    `SESSION_LIST_HEAD_BYTES` / `SESSION_LIST_TAIL_BYTES`）、`lib/session-projection-cache.ts`
 4. `components/SessionSidebar.tsx`（1576 行，项目分组与「加载」状态）
-5. `scripts/ui-fixture.sh`、`scripts/ui-smoke.py`
+5. `scripts/ui-fixture.sh`、`scripts/ui-smoke.mjs`
 
 ## 背景（证据）
 

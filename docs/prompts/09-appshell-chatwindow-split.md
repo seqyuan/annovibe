@@ -8,7 +8,7 @@
 2. `docs/roadmap-0.9.md` §2.E
 3. `docs/component-split-plan.md`（已完成 7 步的手法与教训）
 4. `components/AppShell.tsx`（1283 行）、`components/ChatWindow.tsx`（1059 行）、`hooks/useAgentSession.ts`
-5. `scripts/ui-fixture.sh`、`scripts/ui-smoke.py`
+5. `scripts/ui-fixture.sh`、`scripts/ui-smoke.mjs`
 
 ## 基线
 
@@ -34,7 +34,7 @@
    ```bash
    npm run build
    PI_CODING_AGENT_DIR=/tmp/ui-test node_modules/.bin/next start -p 31234 &
-   scripts/ui-fixture.sh && python3 scripts/ui-smoke.py     # 期望 28/28
+   scripts/ui-fixture.sh && npm run smoke:ui     # 期望 28/28
    ```
 3. 扩展冒烟（新增 3 项，覆盖 `useWorkspaceTabs`）：从文件树打开一个文件标签 → 切回 Chat 标签 →
    关闭该文件标签；断言标签条与内容区正确。

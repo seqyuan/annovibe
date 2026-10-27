@@ -42,7 +42,7 @@
 | SessionSidebar 树 | `components/SessionTreeItem.tsx`（242 行）+ `lib/session-sidebar-model.ts`（118 行，9 单测），SessionSidebar 1897 → 1576；顺带修掉「父子互相指向」时整棵树消失 |
 | ModelsConfig 纯逻辑 | `lib/models-config-model.ts`（8 单测），ModelsConfig 1936 → 1883；GPT-5/DeepSeek 默认值现在有测试保护 |
 
-三步都在**真实浏览器（Playwright + 生产构建）**里验证：`scripts/ui-smoke.py`，23 项检查，
+三步都在**真实浏览器（Playwright + 生产构建）**里验证：`scripts/ui-smoke.mjs`，23 项检查，
 其中两项是回归守卫（无限请求循环、shell 模式）。
 
 ### 第 4–6 步（2026-10-25 深夜）

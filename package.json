@@ -30,6 +30,7 @@
     "lint": "eslint .",
     "pack:check": "node scripts/check-npm-pack.mjs",
     "smoke:generative-ui": "python3 scripts/smoke_generative_ui.py",
+    "smoke:ui": "node scripts/ui-smoke.mjs",
     "prepublishOnly": "node scripts/check-npm-pack.mjs",
     "test": "node --experimental-strip-types --test \"lib/**/*.test.mjs\""
   },
@@ -84,6 +85,7 @@
     "jszip": "^3.10.1",
     "mermaid": "^11.15.0",
     "pdfjs-dist": "^5.7.284",
+    "playwright": "^1.64.1",
     "postcss": "^8",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
