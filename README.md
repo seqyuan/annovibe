@@ -64,6 +64,14 @@ ANNOVIBE_PASSWORD=xxx annovibe # 环境变量设置密码
 - **密码存储** — `~/.pi/agent/web-auth.json`，忘记密码可删除此文件重新设置。
 - **全局上下文** — `~/.pi/agent/soul.md`（全局 persona / 语气 / 工作风格）、`~/.pi/agent/harness.md`（行为约束）首次启动自动 seed。
 
+## 技术栈与安全
+
+- 运行时：Node.js 22、Next.js `16.4.3`、React 19
+- 智能体：pi SDK `1.4.0`
+- 依赖审计：`npm audit` 0 vulnerabilities
+- 安全模型（API 凭据、文件边界、项目信任、Host/Origin）见
+  [`docs/adr/0004-api-credentials.md`](docs/adr/0004-api-credentials.md) 与 [`AGENTS.md`](AGENTS.md)
+
 ## 开发
 
 ```bash
@@ -90,7 +98,8 @@ CI 会在 PR 与 main push 上跑 typecheck、单测、lint、构建与浏览器
 
 ## 发布校验
 
-发布前执行：
+发布前执行 `tsc`、`npm run lint`、`npm test`、`npm audit`（应为 0），并在生产构建上跑一遍浏览器冒烟；
+全部绿后再 bump 版本、打 tag（见 `AGENTS.md` 的 Release Rules）。打包检查：
 
 ```bash
 npm run build

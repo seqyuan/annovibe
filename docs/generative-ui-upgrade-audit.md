@@ -3,7 +3,7 @@
 基于以下设计文档的当前落实审计：
 
 - [`docs/generative-ui-upgrade-plan.md`](./generative-ui-upgrade-plan.md)
-- [`docs/generative-ui-upgrade-plan_review1.md`](./generative-ui-upgrade-plan_review1.md)
+- [`docs/archive/generative-ui-upgrade-plan_review1.md`](./archive/generative-ui-upgrade-plan_review1.md)
 
 审计时间基准：当前工作树与本地回归结果。
 

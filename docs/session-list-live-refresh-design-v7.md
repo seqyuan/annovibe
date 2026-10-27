@@ -1,7 +1,7 @@
 # 会话/项目列表实时刷新设计 v7
 
-> 基于 `session-list-live-refresh-design-v6.md` 的复审修订版。
-> 关联文档：`session-architecture-upgrade-plan.md`（总览 §1.2）、`message-completion-truncation-fix-plan.md`。
+> 基于 `archive/session-list-live-refresh-design-v6.md` 的复审修订版。
+> 关联文档：`session-architecture-upgrade-plan.md`（总览 §1.2）、`archive/message-completion-truncation-fix-plan.md`。
 > 对比对象：`/Volumes/process/tmp/agents/deepseek-harness`（dsh）。
 > 日期：2026-08-18
 

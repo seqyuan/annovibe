@@ -86,6 +86,10 @@
 
 ### B. 文档收敛与归档
 
+> **状态：已完成（纯文档，未发版）。** 25 篇移入 `docs/archive/`（含 `README.md`），`docs/` 顶层现有
+> 15 篇文件 + `adr/ plans/ prompts/ archive/`。`AGENTS.md` 新增 Docs Index；README 补技术栈/安全；
+> primer 与 handoff 基线已刷新。
+
 **背景**：`docs/` 40 篇。`workbench-*`（10 篇）对应 0.8.137 已删除的 UI；`session-list-live-refresh-design` v1–v6 是同一设计稿的 6 个旧版本（v7 是当前说明，保留）；`hello-halo-architecture-analysis*`（3 篇）是外部项目分析。新 session 要「先读」的清单太长。
 
 **目标**

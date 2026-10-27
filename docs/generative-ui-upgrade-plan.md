@@ -1,6 +1,6 @@
 # 生成式 UI 升级方案
 
-> 当前版本说明：本文件已根据 [`docs/generative-ui-upgrade-plan_review1.md`](./generative-ui-upgrade-plan_review1.md) 的修订意见和当前代码实现收敛为“实施版口径”。
+> 当前版本说明：本文件已根据 [`docs/archive/generative-ui-upgrade-plan_review1.md`](./archive/generative-ui-upgrade-plan_review1.md) 的修订意见和当前代码实现收敛为“实施版口径”。
 >
 > 不再保留已被否决的草图实现，尤其是：
 > - `Streamdown` “完全替换” `react-markdown`

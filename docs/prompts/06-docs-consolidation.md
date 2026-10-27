@@ -1,5 +1,7 @@
 # 任务 B：文档收敛与归档
 
+> 状态：**已完成**（纯文档，未发版）。仅作回溯参考，不要再执行。
+
 工作目录：`/Volumes/data/github/seqyuan/annovibe`
 
 ## 先读

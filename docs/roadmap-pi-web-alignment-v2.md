@@ -2,7 +2,7 @@
 
 > 基线：AnnoVibe `0.8.135` / pi `0.84.2`；pi-web `0.8.9` / pi `0.84.2`
 >
-> 本文替代 `docs/upgrade-plan-pi-web-alignment.md`（后者停留在 0.82.1，部分条目已落地）。
+> 本文替代 `docs/archive/upgrade-plan-pi-web-alignment.md`（后者停留在 0.82.1，部分条目已落地）。
 > 原则：**不整体 merge**。AnnoVibe 在会话索引、SSE replay、Workbench、GenUI、文档预览上更成熟；
 > pi-web 在安全边界、扩展 UI、上下文加载、模型作用域与工程化上更成熟，按模块移植。
 

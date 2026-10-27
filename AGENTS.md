@@ -19,11 +19,29 @@ Remaining roadmap and copy-paste prompts:
 - `docs/prompts/00-context-primer.md` — read this first in every new session
 - `docs/prompts/05-ci-guardrails.md` … `11-session-scale.md`
 - `docs/prompts/03-regression-verification.md` / `04-release.md` — still valid
-  (`01` and `02` are completed; kept for history)
+  (`01`, `02` and `05` are completed; kept for history)
 
 The pi SDK is on `1.4.0` (see “Model runtime (pi 1.4)” below); the 1.4 upgrade shipped in
 `0.8.140` after a live-model regression pass (`docs/pi-1.4-upgrade-notes.md`). `next` is on
 `16.4.3` (upgraded for the security advisories that affect `proxy.ts`).
+
+## Docs Index
+
+Read these first (current truth):
+
+| Path | Purpose |
+|---|---|
+| `AGENTS.md` | architecture, traps, release rules |
+| `docs/NEXT-SESSION-HANDOFF.md` | baseline + history (top section is current) |
+| `docs/roadmap-0.9.md` | remaining work packages A–G |
+| `docs/prompts/00-context-primer.md` | session primer, code map, invariants |
+| `docs/adr/0001`–`0004` | file/request boundaries, project trust, SSE/context payloads, API credentials |
+
+Supporting material: `docs/plans/` (dated work logs), `docs/prompts/` (task prompts),
+`docs/component-split-plan.md`, `docs/pi-1.4-upgrade-notes.md`, `docs/manual-verify-checklist.md`.
+
+`docs/archive/` holds finished or abandoned designs — **historical only, do not implement from it**
+(see `docs/archive/README.md`).
 
 ## Release Rules
 
