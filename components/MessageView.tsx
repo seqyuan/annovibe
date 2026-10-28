@@ -400,11 +400,12 @@ function UserMessageView({
               <MessageActionButton
                 iconOnlyOnMobile
                 onClick={() => {
+                  if (typeof window !== "undefined" && !window.confirm("确认从这条消息分叉？会创建一个独立会话，原会话不变。")) return;
                   onFork!(entryId!);
                 }}
                 disabled={forking}
                 active={!!forking}
-                title={forking ? "Creating new session…" : "New session — creates an independent copy from here"}
+                title={forking ? "Creating new session…" : "Fork from here — creates an independent session copy"}
               >
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                   <line x1="6" y1="3" x2="6" y2="15" />
@@ -412,7 +413,7 @@ function UserMessageView({
                   <circle cx="6" cy="18" r="3" />
                   <path d="M18 9a9 9 0 0 1-9 9" />
                 </svg>
-                {forking ? "Creating…" : "New session"}
+                {forking ? "Creating…" : "Fork from here"}
               </MessageActionButton>
             )}
           </MessageHoverReveal>
@@ -648,7 +649,10 @@ function AssistantMessageView({
               <span style={{ fontSize: 11, color: "#f87171" }}>{forkFresh.error}</span>
             )}
             <MessageActionButton
-              onClick={forkFresh.onFork}
+              onClick={() => {
+                if (typeof window !== "undefined" && !window.confirm("确认从这条消息分叉？会创建一个独立会话，原会话不变。")) return;
+                forkFresh.onFork?.();
+              }}
               disabled={forkFresh.busy}
               title="Fork 新会话 — 携带精简摘要，避免每次提问都等待模型 prefill 变慢"
             >

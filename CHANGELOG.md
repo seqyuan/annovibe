@@ -1,4 +1,17 @@
 # Changelog
+## v0.8.146 — 2026-10-28
+
+- **修复长会话“无意 fork”**：自动 fork 默认关闭；旧 `annovibe-settings.json` 里的 `forkEnabled: true`
+  通过 `forkSettingsVersion` 一次性迁移为关闭，升级后不会继续自动创建子会话
+- 新增 **Settings → Sessions**：
+  - “Fork suggestion”（默认开，180k tokens）：只显示建议按钮，点击并确认后才创建；
+  - “Auto-fork long sessions”（默认关，400k tokens / 20 条消息）：显式打开后才会自动 fork；
+  - 两个阈值与最小消息数可改，保存后当前会话立即生效（AppShell 重新读取设置）
+- 手动 fork 按钮 **“New session” → “Fork from here”**，并与“Fork 新会话”建议一样增加确认框，避免误触
+- 新增 5 个设置单测（默认值、旧配置迁移、读写、clamp、类型回退）；`npm test` **200**
+- 门禁：`tsc`、lint（0 warning）、`npm audit`（prod）0、API 26/26、UI 33/33、分页 36/36
+- 手工验证：默认/旧配置均显示 auto-fork 关闭、suggestion 开启；Sessions 页保存后持久化；手动 fork 取消不产生会话、确认后正常创建；0 pageerror
+
 ## v0.8.145 — 2026-10-27
 
 0.9 工作包 A–G（D 仅静态检查）。门禁：`tsc`、lint（0 warning）、`npm test` **195**、`npm audit` **0**、

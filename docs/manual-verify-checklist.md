@@ -55,12 +55,12 @@
 
 ## E. 既有「periodic-fork guard」功能(随本次发版,需确认)
 
-> 这批改动**不是本会话做的**,是工作区里既有的未提交改动。发版会一起带上,发之前需确认可用。
+> 0.8.146 的 fork guard 改动；发版前按下面逐项确认。
 
 1. 在一个上下文较大的会话(>180k tokens 输入)里,**期望**出现 fork 建议 banner(「上下文已使用 N tokens,建议 fork 新会话」)。
-2. 点击「Fork 新会话」,**期望**创建带 handoff 摘要的子会话,新会话上下文很小。
-3. 超过 autoTokens(默认 400k)且空闲时,**期望**自动 fork 一次。
-4. 设置页能改 fork 阈值(forkEnabled / suggest / auto / minMessages)。
+2. 点击「Fork 新会话」,**期望**先弹出确认框,确认后创建带 handoff 摘要的子会话,新会话上下文很小。
+3. 自动 fork **默认关闭**:设置页 → Sessions → 打开 “Auto-fork long sessions” 后,超过 autoTokens(默认 400k)且空闲时才会自动 fork 一次。
+4. 设置页 Sessions 页有两个开关（Fork suggestion / Auto-fork）和三个阈值,保存后当前会话立即生效；旧配置（无 `forkSettingsVersion`）即使写着 `forkEnabled: true` 也显示为关闭。
 
 ---
 

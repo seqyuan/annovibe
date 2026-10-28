@@ -7,8 +7,9 @@ import { PlotKernelsConfig } from "./PlotKernelsConfig";
 import { ProjectsConfig } from "./ProjectsConfig";
 import { TOTPConfig } from "./TOTPConfig";
 import { PluginsConfig } from "./PluginsConfig";
+import { SessionsConfig } from "./SessionsConfig";
 
-export type SettingsTab = "projects" | "models" | "skills" | "plugins" | "authenticator" | "generative-ui" | "kernels";
+export type SettingsTab = "projects" | "models" | "skills" | "plugins" | "authenticator" | "generative-ui" | "kernels" | "sessions";
 
 interface SettingsDialogProps {
   cwd: string | null;
@@ -19,6 +20,7 @@ interface SettingsDialogProps {
   onModelsChanged?: () => void;
   onProjectSelect?: (cwd: string, options?: { closeDialog?: boolean }) => void;
   onProjectsChanged?: () => void;
+  onForkSettingsChanged?: () => void;
 }
 
 interface TabItem {
@@ -136,6 +138,16 @@ function tabIcon(id: SettingsTab) {
       </svg>
     );
   }
+  if (id === "sessions") {
+    return (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <line x1="6" y1="3" x2="6" y2="15" />
+        <circle cx="18" cy="6" r="3" />
+        <circle cx="6" cy="18" r="3" />
+        <path d="M18 9a9 9 0 0 1-9 9" />
+      </svg>
+    );
+  }
   return (
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <path d="M3 3v18h18" />
@@ -154,6 +166,7 @@ export function SettingsDialog({
   onModelsChanged,
   onProjectSelect,
   onProjectsChanged,
+  onForkSettingsChanged,
 }: SettingsDialogProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
 
@@ -176,6 +189,7 @@ export function SettingsDialog({
     { id: "skills", label: "Skills", description: cwd ? "Project and global skills" : "Select a project first", disabled: !cwd, icon: tabIcon("skills") },
     { id: "plugins", label: "Plugins", description: cwd ? "Global and project packages" : "Global packages", icon: tabIcon("plugins") },
     { id: "generative-ui", label: "Generative UI", description: generativeUI ? "Enabled" : "Disabled", icon: tabIcon("generative-ui") },
+    { id: "sessions", label: "Sessions", description: "Auto-fork thresholds", icon: tabIcon("sessions") },
     { id: "kernels", label: "Kernels", description: cwd ? "Project R / Python kernels" : "Global R / Python kernels", icon: tabIcon("kernels") },
   ];
 
@@ -304,6 +318,7 @@ export function SettingsDialog({
               </div>
             )}
             {activeTab === "kernels" && <PlotKernelsConfig cwd={cwd} />}
+            {activeTab === "sessions" && <SessionsConfig onForkSettingsChanged={onForkSettingsChanged} />}
           </div>
         </div>
       </div>

@@ -1,7 +1,7 @@
 # 0.9 路线图与执行方案
 
 > 基线（2026-10-27）：AnnoVibe `0.8.145`、pi SDK `1.4.0`、next `16.4.3`。
-> 门禁：`tsc`、lint（0 warning）、`npm test` **195**、`npm audit` **0**、`npm run test:api` **26/26**、
+> 门禁：`tsc`、lint（0 warning）、`npm test` **200**、`npm audit` **0**、`npm run test:api` **26/26**、
 > `scripts/ui-smoke.mjs` **33/33**（`--many 300` 时 **36/36**）。
 
 这份文档是**给后续 session 用的施工图**：每个工作包（A–G）都有边界、文件级步骤、验收标准与回滚方式，

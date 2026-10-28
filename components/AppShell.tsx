@@ -31,6 +31,7 @@ import type { ChatInputHandle } from "./ChatInput";
 interface AppSettings {
   generativeUI: boolean;
   forkEnabled: boolean;
+  forkSuggestEnabled: boolean;
   forkSuggestTokens: number;
   forkAutoTokens: number;
   forkMinMessages: number;
@@ -102,7 +103,7 @@ export function AppShell() {
   const [modelsRefreshKey, setModelsRefreshKey] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("projects");
-  const [settings, setSettings] = useState<AppSettings>({ generativeUI: true, forkEnabled: true, forkSuggestTokens: 180_000, forkAutoTokens: 400_000, forkMinMessages: 20 });
+  const [settings, setSettings] = useState<AppSettings>({ generativeUI: true, forkEnabled: false, forkSuggestEnabled: true, forkSuggestTokens: 180_000, forkAutoTokens: 400_000, forkMinMessages: 20 });
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
   // Resizable panels
@@ -223,23 +224,27 @@ export function AppShell() {
     }
   }, [handleSaveTitle]);
 
-  useEffect(() => {
-    let cancelled = false;
-    fetch("/api/settings")
-      .then((res) => res.ok ? res.json() : null)
-      .then((data: { settings?: Partial<AppSettings> } | null) => {
-        if (cancelled) return;
-        setSettings((cur) => ({
-          generativeUI: typeof data?.settings?.generativeUI === "boolean" ? data.settings.generativeUI : cur.generativeUI,
-          forkEnabled: typeof data?.settings?.forkEnabled === "boolean" ? data.settings.forkEnabled : cur.forkEnabled,
-          forkSuggestTokens: typeof data?.settings?.forkSuggestTokens === "number" ? data.settings.forkSuggestTokens : cur.forkSuggestTokens,
-          forkAutoTokens: typeof data?.settings?.forkAutoTokens === "number" ? data.settings.forkAutoTokens : cur.forkAutoTokens,
-          forkMinMessages: typeof data?.settings?.forkMinMessages === "number" ? data.settings.forkMinMessages : cur.forkMinMessages,
-        }));
-      })
-      .catch(() => {});
-    return () => { cancelled = true; };
+  const reloadAppSettings = useCallback(async () => {
+    try {
+      const res = await fetch("/api/settings");
+      if (!res.ok) return;
+      const data = (await res.json()) as { settings?: Partial<AppSettings> } | null;
+      setSettings((cur) => ({
+        generativeUI: typeof data?.settings?.generativeUI === "boolean" ? data.settings.generativeUI : cur.generativeUI,
+        forkEnabled: typeof data?.settings?.forkEnabled === "boolean" ? data.settings.forkEnabled : cur.forkEnabled,
+        forkSuggestEnabled: typeof data?.settings?.forkSuggestEnabled === "boolean" ? data.settings.forkSuggestEnabled : cur.forkSuggestEnabled,
+        forkSuggestTokens: typeof data?.settings?.forkSuggestTokens === "number" ? data.settings.forkSuggestTokens : cur.forkSuggestTokens,
+        forkAutoTokens: typeof data?.settings?.forkAutoTokens === "number" ? data.settings.forkAutoTokens : cur.forkAutoTokens,
+        forkMinMessages: typeof data?.settings?.forkMinMessages === "number" ? data.settings.forkMinMessages : cur.forkMinMessages,
+      }));
+    } catch {
+      // keep the current in-memory settings when the request fails
+    }
   }, []);
+
+  useEffect(() => {
+    void reloadAppSettings();
+  }, [reloadAppSettings]);
 
   const handleGenerativeUIToggle = useCallback(() => {
     const next = !settings.generativeUI;
@@ -682,6 +687,7 @@ export function AppShell() {
               generativeUI={settings.generativeUI}
               forkSettings={{
                 enabled: settings.forkEnabled,
+                suggestEnabled: settings.forkSuggestEnabled,
                 suggestTokens: settings.forkSuggestTokens,
                 autoTokens: settings.forkAutoTokens,
                 minMessages: settings.forkMinMessages,
@@ -831,6 +837,7 @@ export function AppShell() {
         onModelsChanged={() => setModelsRefreshKey((k) => k + 1)}
         onProjectSelect={handleProjectSelect}
         onProjectsChanged={() => setRefreshKey((k) => k + 1)}
+        onForkSettingsChanged={reloadAppSettings}
         onClose={() => {
           setSettingsOpen(false);
           setModelsRefreshKey((k) => k + 1);

@@ -41,6 +41,7 @@ interface Props {
   generativeUI?: boolean;
   forkSettings?: {
     enabled: boolean;
+    suggestEnabled?: boolean;
     suggestTokens: number;
     autoTokens: number;
     minMessages: number;
@@ -250,7 +251,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
   const [forkError, setForkError] = useState<string | null>(null);
   const autoForkTriggeredRef = useRef(false);
 
-  const forkConfig = forkSettings ?? { enabled: true, suggestTokens: 180_000, autoTokens: 400_000, minMessages: 20 };
+  const forkConfig = forkSettings ?? { enabled: false, suggestEnabled: true, suggestTokens: 180_000, autoTokens: 400_000, minMessages: 20 };
 
   useEffect(() => {
     setForkError(null);
@@ -295,7 +296,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
 
   const contextTokens = contextUsage?.tokens ?? null;
   const forkVisibleCount = messages.filter((m) => m.role === "user" || m.role === "assistant").length;
-  const showForkSuggestBanner = !isNew && !agentRunning && forkConfig.enabled
+  const showForkSuggestBanner = !isNew && !agentRunning && forkConfig.suggestEnabled !== false
     && contextTokens != null && contextTokens >= forkConfig.suggestTokens
     && forkVisibleCount >= forkConfig.minMessages;
 

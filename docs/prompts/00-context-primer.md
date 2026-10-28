@@ -21,7 +21,7 @@
 ```bash
 node_modules/.bin/tsc --noEmit     # 3–5s
 npm run lint                       # 0 warning（不接受新增警告）
-npm test                           # 195 个用例，全部是 lib/**/*.test.mjs
+npm test                           # 200 个用例，全部是 lib/**/*.test.mjs
 npm audit                          # 0 vulnerabilities
 ```
 

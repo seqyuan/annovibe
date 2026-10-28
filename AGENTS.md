@@ -185,8 +185,15 @@ hooks/
 **Fix**: `send("fork")` captures `newSessionId`, then calls `this.destroy()` before returning. The next request for the original session reloads a clean AgentSession from the original file.
 
 ### Two kinds of branching — don't confuse them
-- **Fork** (Fork button on user message): creates a new independent `.jsonl` file. Shown as a child in the sidebar tree via `parentSession` header field.
+- **Fork** (“Fork from here” on a user message): creates a new independent `.jsonl` file. Shown as a child in the sidebar tree via `parentSession` header field. It asks for confirmation first.
 - **In-session branch** (Continue button / BranchNavigator): calls `navigate_tree` within the same file. Multiple entries share the same `parentId`. Switching between them calls `/api/sessions/[id]/context?leafId=`.
+
+### Fork guard defaults and the legacy migration
+`forkEnabled` is **auto-fork** and defaults to **false**; `forkSuggestEnabled` defaults to **true** and only
+shows the click-only “Fork 新会话” suggestion (with a confirmation) — do not tie the suggestion to the
+auto-fork flag. Settings → Sessions writes `forkSettingsVersion: 1`; a settings file without that marker
+(pre-0.8.146) is read as auto-fork **off** even if it contains `forkEnabled: true`, so upgrading stops the
+old invisible auto-fork. Manual “Fork from here” and the suggestion both call `window.confirm`.
 
 ### Session files can be fully rewritten
 `parentSession` in the header is **display metadata only** — has zero effect on chat content. Safe to `writeFileSync` the entire file (pi does this itself during migrations). Used when cascade-reparenting children on delete.
