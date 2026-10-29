@@ -78,7 +78,18 @@ export function readAuthConfigState(agentDir?: string): AuthConfigState {
     return { kind: "invalid", error: "web-auth.json must be a JSON object" };
   }
 
-  const passwordHash = typeof parsed.passwordHash === "string" ? parsed.passwordHash : undefined;
+  const rawHash = typeof parsed.passwordHash === "string" ? parsed.passwordHash : "";
+  // Keep a real hash verbatim (including any accidental surrounding space) so
+  // cookie verification still matches the file. Whitespace-only is empty.
+  const passwordHash = rawHash.trim().length > 0 ? rawHash : undefined;
+  // `enabled: true` with no hash is a hand-edited or corrupt file. Fail closed
+  // instead of treating it as the documented open-LAN mode.
+  if (parsed.enabled === true && !passwordHash) {
+    return {
+      kind: "invalid",
+      error: "web-auth.json enables authentication without a password hash",
+    };
+  }
   const enabled = parsed.enabled !== false && !!passwordHash;
   return {
     kind: "ok",
@@ -100,6 +111,7 @@ export function authStatusFromState(state: AuthConfigState): { authEnabled: bool
  * Public paths (`/login`, `/api/auth/login`, `/api/auth/status`) stay up when
  * the file is unreadable so the operator can see the breakage. Every other
  * path fail-closes. Missing file and `enabled: false` stay open-LAN.
+ * `enabled: true` without a password hash is `invalid` (see the reader).
  */
 export function decideProxyAuth(access: ApiAccessClass, state: AuthConfigState): ProxyAuthGate {
   if (access === "public") return { action: "allow" };
