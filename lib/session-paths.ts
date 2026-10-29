@@ -1,4 +1,4 @@
-import { resolve, join } from "path";
+import { parse, resolve, join } from "path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 
 /**
@@ -20,6 +20,15 @@ export function getSessionMetaPath(sessionId: string): string {
 }
 
 /**
+ * Strip trailing separators without collapsing a filesystem root.
+ * `C:\` and `\\server\share\` must stay intact; `C:\a\` becomes `C:\a`.
+ */
+export function stripTrailingSeparators(resolved: string, root: string): string {
+  if (resolved === root) return resolved;
+  return resolved.replace(/[/\\]+$/, "");
+}
+
+/**
  * Canonical cwd: trim, lexical-normalize via `path.resolve`, strip trailing
  * separators. Deliberately does NOT call `realpath` (a legal symlink cwd must
  * not be silently merged) and does not case-fold.
@@ -28,11 +37,7 @@ export function canonicalizeCwd(input: string): string {
   const trimmed = input.trim();
   if (!trimmed) return trimmed;
   const resolved = resolve(trimmed);
-  // Strip a single trailing separator but keep the root ("/" → "/").
-  if (resolved.length > 1 && (resolved.endsWith("/") || resolved.endsWith("\\"))) {
-    return resolved.slice(0, -1);
-  }
-  return resolved;
+  return stripTrailingSeparators(resolved, parse(resolved).root);
 }
 
 /**
