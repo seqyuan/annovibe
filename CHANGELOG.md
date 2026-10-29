@@ -15,7 +15,7 @@
 - **ChatWindow 计时**：`runStartedAt` 收进 `useAgentSession`，去掉每帧覆盖的 ref 包装
 - **错误响应 / safeStringify / internal token**：events 与 auto-name 走 `apiErrorResponse`；JSON close 不再 O(n²) 回扫
 - **侧栏 messageCount**：头 5KB 计数标 `~N msgs`；prepend 缓存同页 entryId 去重
-- 门禁：`tsc`、lint（0 warning）、`npm test` **350**、`npm run bench:session-open`；发版前补生产构建 / API / UI smoke / pack
+- 门禁：`tsc`、lint（0 warning）、`npm test` **350**、`npm audit`（prod）0、`npm run bench:session-open`、生产构建、`npm run test:api` **26/26**、浏览器冒烟 **33/33**、`npm run pack:check`
 
 ## v0.8.148 — 2026-10-29
 
