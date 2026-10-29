@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { MarkdownRenderer } from "@/components/MarkdownRenderer";
+import { LongContentPlainText } from "@/components/LongContentPlainText";
+import { shouldFuseMarkdown } from "@/lib/render-limits";
 import { AssistantBlockView } from "@/components/MessageViewBlocks";
 import {
   AssistantMessageBody,
@@ -43,7 +45,7 @@ import type {
   UserMessage,
 } from "@/lib/types";
 
-interface Props {
+export interface MessageViewProps {
   message: AgentMessage;
   isStreaming?: boolean;
   toolResults?: Map<string, ToolResultMessage>;
@@ -106,7 +108,7 @@ function formatTime(ts?: number): string | null {
   return `${date} ${time}`;
 }
 
-export function MessageView({
+function MessageViewImpl({
   message,
   isStreaming,
   toolResults,
@@ -133,7 +135,7 @@ export function MessageView({
   compactionShadowCount,
   onLoadShadowed,
   forkFresh,
-}: Props) {
+}: MessageViewProps) {
   if (message.role === "user") {
     return (
       <UserMessageView
@@ -364,7 +366,9 @@ function UserMessageView({
                 return (
                   <div key={i} style={{ marginBottom: 8, paddingBottom: 8, borderBottom: i === shadowedMessages.length - 1 ? "none" : "1px solid var(--border)" }}>
                     <div style={{ fontSize: 10, color: "var(--text-dim)", marginBottom: 2 }}>{label}</div>
-                    <MarkdownRenderer content={text} style={{ fontSize: 12.5 }} />
+                    {shouldFuseMarkdown(text)
+                      ? <LongContentPlainText content={text} />
+                      : <MarkdownRenderer content={text} style={{ fontSize: 12.5 }} />}
                   </div>
                 );
               })}
@@ -783,7 +787,9 @@ function CustomMessageView({
       <CustomMessageCard accent={isSubagentNotify ? "subagent" : "default"}>
         <CustomMessageIconRow icon={statusIcon}>
           <div data-message-surface="custom-body">
-            <MarkdownRenderer content={content} style={{ fontSize: 13 }} />
+            {shouldFuseMarkdown(content)
+              ? <LongContentPlainText content={content} />
+              : <MarkdownRenderer content={content} style={{ fontSize: 13 }} />}
           </div>
         </CustomMessageIconRow>
       </CustomMessageCard>
@@ -800,3 +806,58 @@ function CustomMessageView({
     </div>
   );
 }
+
+/** toolResults is a fresh Map on every reload: only compare the ids this message uses (O(blocks)). */
+function sameToolResults(a: MessageViewProps, b: MessageViewProps, message: AgentMessage): boolean {
+  if (a.toolResults === b.toolResults) return true;
+  if (!a.toolResults || !b.toolResults) return false;
+  if (message.role !== "assistant") return true;
+  for (const block of ((message as AssistantMessage).content ?? [])) {
+    if (block.type !== "toolCall") continue;
+    if (a.toolResults.get(block.toolCallId) !== b.toolResults.get(block.toolCallId)) return false;
+  }
+  return true;
+}
+
+/**
+ * MEMO_CONTRACT — whitelisted data comparison, never callback identity:
+ *  - a new prop must be judged here; if it affects rendering it has to be listed,
+ *    otherwise already-rendered messages keep stale content;
+ *  - never compare callbacks (onEditContent / forkFresh.onFork are inline arrows);
+ *    only compare "does this action exist". Everything their closures capture is
+ *    mirrored by a compared data field (activeFilePath / agentRunning /
+ *    compactionShadowCount / forkFresh.show|busy).
+ */
+export function areMessageViewPropsEqual(a: MessageViewProps, b: MessageViewProps): boolean {
+  if (a.message !== b.message) return false;
+  return a.isStreaming === b.isStreaming
+    && sameToolResults(a, b, a.message)
+    && a.modelNames === b.modelNames
+    && a.entryId === b.entryId
+    && a.sessionId === b.sessionId
+    && a.forking === b.forking
+    && a.prevAssistantEntryId === b.prevAssistantEntryId
+    && a.showTimestamp === b.showTimestamp
+    && a.prevTimestamp === b.prevTimestamp
+    && a.renderVisualCodeBlocks === b.renderVisualCodeBlocks
+    && a.cwd === b.cwd
+    && a.activeFilePath === b.activeFilePath
+    && a.agentRunning === b.agentRunning
+    && a.compactionShadowCount === b.compactionShadowCount
+    && !!a.onEditContent === !!b.onEditContent
+    && !!a.onFork === !!b.onFork
+    && !!a.onNavigate === !!b.onNavigate
+    && !!a.onLoadShadowed === !!b.onLoadShadowed
+    && !!a.onOpenImage === !!b.onOpenImage
+    && !!a.onSendMessage === !!b.onSendMessage
+    && !!a.onApplyToFile === !!b.onApplyToFile
+    && !!a.onRunCode === !!b.onRunCode
+    && !!a.onOpenFileAtLine === !!b.onOpenFileAtLine
+    && !!a.onAcceptDiff === !!b.onAcceptDiff
+    && !!a.forkFresh?.show === !!b.forkFresh?.show
+    && !!a.forkFresh?.busy === !!b.forkFresh?.busy
+    && (a.forkFresh?.error ?? null) === (b.forkFresh?.error ?? null);
+}
+
+export const MessageView = memo(MessageViewImpl, areMessageViewPropsEqual);
+MessageView.displayName = "MessageView";

@@ -20,8 +20,16 @@ import {
   INITIAL_STREAMING_STATE,
   streamReducer,
   type ClientAssistantMessageEvent,
+  type StreamAction,
 } from "@/lib/streaming-message";
+import {
+  coalesceDeltaEvents,
+  flushBeforeAgentEvent,
+  flushBeforeStreamAction,
+  planDeltaFlush,
+} from "@/lib/stream-delta-batcher";
 import { getToolExecutionProgress } from "@/lib/tool-execution-progress";
+import { reuseMessageIdentity } from "@/lib/message-identity";
 import {
   applyCompletionOverlay,
   completionOverlayKey,
@@ -189,17 +197,6 @@ function messagesMatch(left: AgentMessage, right: AgentMessage): boolean {
   }
 }
 
-function reuseMatchingMessages(current: AgentMessage[], incoming: AgentMessage[]): AgentMessage[] {
-  if (current.length !== incoming.length) return incoming;
-  let changed = false;
-  const next = incoming.map((message, index) => {
-    if (messagesMatch(current[index], message)) return current[index];
-    changed = true;
-    return message;
-  });
-  return changed ? next : current;
-}
-
 export interface UseAgentSessionOptions {
   session: SessionInfo | null;
   newSessionCwd: string | null;
@@ -264,6 +261,72 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [hasMoreMessages, setHasMoreMessages] = useState(false);
   const [loadedMessagesCount, setLoadedMessagesCount] = useState(0);
   const [streamState, dispatch] = useReducer(streamReducer, INITIAL_STREAMING_STATE);
+
+  // --- Streaming delta coalescing -----------------------------------------
+  // Dispatching one reducer action per SSE delta means ~100 renders/second on a
+  // fast model, and each render re-renders the whole history. Deltas are queued
+  // for at most DELTA_FLUSH_MS and dispatched as one action.
+  // I1/I2 (lib/stream-delta-batcher.ts): the queue is *always* drained before a
+  // non-delta event or stream action is applied, so a reload / clear-stream can
+  // never run on top of a half-applied batch.
+  const pendingDeltasRef = useRef<ClientAssistantMessageEvent[]>([]);
+  const deltaFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const dropPendingDeltas = useCallback(() => {
+    pendingDeltasRef.current = [];
+    if (deltaFlushTimerRef.current !== null) {
+      clearTimeout(deltaFlushTimerRef.current);
+      deltaFlushTimerRef.current = null;
+    }
+  }, []);
+
+  const flushPendingDeltas = useCallback(() => {
+    if (deltaFlushTimerRef.current !== null) {
+      clearTimeout(deltaFlushTimerRef.current);
+      deltaFlushTimerRef.current = null;
+    }
+    const pending = pendingDeltasRef.current;
+    if (pending.length === 0) return;
+    pendingDeltasRef.current = [];
+    dispatch({ type: "deltas", events: coalesceDeltaEvents(pending) });
+  }, []);
+
+  const enqueueDelta = useCallback((event: ClientAssistantMessageEvent) => {
+    pendingDeltasRef.current.push(event);
+    const plan = planDeltaFlush({
+      pendingCount: pendingDeltasRef.current.length,
+      timerArmed: deltaFlushTimerRef.current !== null,
+    });
+    if (plan.flushNow) {
+      flushPendingDeltas();
+      return;
+    }
+    if (plan.armTimer) {
+      deltaFlushTimerRef.current = setTimeout(() => {
+        deltaFlushTimerRef.current = null;
+        flushPendingDeltas();
+      }, plan.delayMs);
+    }
+  }, [flushPendingDeltas]);
+
+  const dispatchStream = useCallback((action: StreamAction) => {
+    if (flushBeforeStreamAction(action.type)) flushPendingDeltas();
+    dispatch(action);
+  }, [flushPendingDeltas]);
+
+  // ChatWindow is keyed by session: on unmount the reducer dies with it and the
+  // process-wide stream snapshot already holds every delta, so dropping the
+  // queued batch is safe here (and only here).
+  useEffect(() => () => dropPendingDeltas(), [dropPendingDeltas]);
+
+  // A hidden tab clamps timers; flush before the first frame the user sees.
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") flushPendingDeltas();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [flushPendingDeltas]);
   const [agentRunning, setAgentRunning] = useState(false);
   const [modelNames, setModelNames] = useState<Record<string, string>>({});
   const [modelList, setModelList] = useState<ModelListItem[]>([]);
@@ -639,7 +702,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setTotalMessages(d.totalMessages ?? d.context.messages.length);
         setHasMoreMessages(d.hasMore ?? false);
       } else {
-        setMessages((current) => reuseMatchingMessages(current, baselineMessages));
+        // Snapshot the ids *before* writing entryIdsRef: the functional updater
+        // may run later, after the ref already holds the new list.
+        const previousEntryIds = entryIdsRef.current;
+        setMessages((current) => reuseMessageIdentity(current, previousEntryIds, baselineMessages, finalEntryIds));
         entryIdsRef.current = finalEntryIds;
         setEntryIds(finalEntryIds);
         if (includeState) {
@@ -766,7 +832,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const pendingForDisplay = [...pendingLocalMessagesRef.current.values()]
         .filter((p) => pendingBelongsToContext(p, sid, fileEntryIds))
         .map((p) => p.message);
-      setMessages(pendingForDisplay.length > 0 ? [...fileMessages, ...pendingForDisplay] : fileMessages);
+      const previousEntryIds = entryIdsRef.current;
+      const nextMessages = pendingForDisplay.length > 0 ? [...fileMessages, ...pendingForDisplay] : fileMessages;
+      // Pending bubbles have no entryId: they reuse by position when the lengths
+      // match, otherwise they are kept as-is (only 1–2 of them).
+      setMessages((current) => reuseMessageIdentity(current, previousEntryIds, nextMessages, fileEntryIds));
       entryIdsRef.current = fileEntryIds;
       setEntryIds(fileEntryIds);
     } catch (e) {
@@ -837,7 +907,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setAgentRunning(false);
         setAgentPhase(null);
         setRetryInfo(null);
-        dispatch({ type: "end" });
+        dispatchStream({ type: "end" });
         invalidateCachedSession(sid);
         await loadSession(sid, false, false, true);
       }
@@ -852,7 +922,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } catch {
       // Keep local state; a later focus/interval/event reconnect will retry.
     }
-  }, [connectEvents, loadSession, applyExtensionState, beginBash, disconnectStream, isStreamActive]);
+  }, [connectEvents, loadSession, applyExtensionState, beginBash, disconnectStream, isStreamActive, dispatchStream]);
 
   useEffect(() => {
     reconcileAgentStateRef.current = reconcileAgentState;
@@ -965,6 +1035,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   const handleAgentEvent = useCallback((event: AgentEvent) => {
     const sid = sessionIdRef.current;
+    // I1: any non-`message_update` event must be applied on a drained queue.
+    if (flushBeforeAgentEvent(event.type)) flushPendingDeltas();
     if (sid) applyAgentEvent(sid, event);
     if (event.type !== "heartbeat") lastStreamActivityAtRef.current = Date.now();
 
@@ -976,19 +1048,19 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
     switch (result.streamAction?.type) {
       case "start":
-        dispatch({ type: "start" });
+        dispatchStream({ type: "start" });
         break;
       case "end":
-        dispatch({ type: "end" });
+        dispatchStream({ type: "end" });
         break;
       case "reset":
-        dispatch({ type: "reset" });
+        dispatchStream({ type: "reset" });
         break;
       case "delta":
-        dispatch({ type: "delta", event: result.streamAction.event as ClientAssistantMessageEvent });
+        enqueueDelta(result.streamAction.event as ClientAssistantMessageEvent);
         break;
       case "snapshot":
-        dispatch({ type: "snapshot", message: normalizeToolCalls(result.streamAction.message) });
+        dispatchStream({ type: "snapshot", message: normalizeToolCalls(result.streamAction.message) });
         break;
     }
 
@@ -1038,6 +1110,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     refreshRuntimeState,
     acceptCompletedMessage,
     dropPendingLocalMessages,
+    flushPendingDeltas,
+    enqueueDelta,
+    dispatchStream,
   ]);
   handleAgentEventRef.current = handleAgentEvent;
 
@@ -1095,7 +1170,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     agentRunningRef.current = true;
     setAgentRunning(true);
     setAgentPhase({ kind: "waiting_model" });
-    dispatch({ type: "start" });
+    dispatchStream({ type: "start" });
     pendingScrollToUserRef.current = true;
 
     const currentModelInput = modelList.find(
@@ -1199,7 +1274,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         agentRunningRef.current = true;
         setAgentRunning(true);
         setAgentPhase({ kind: "waiting_model" });
-        dispatch({ type: "start" });
+        dispatchStream({ type: "start" });
         if (failedSid) {
           disconnectStream();
           markStreamReconnect(failedSid);
@@ -1233,9 +1308,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       agentRunningRef.current = false;
       setAgentRunning(false);
       setAgentPhase(null);
-      dispatch({ type: "end" });
+      dispatchStream({ type: "end" });
     }
-  }, [isNew, newSessionCwd, newSessionModel, getPromptToolNames, thinkingLevel, session, data?.info?.cwd, agentRunning, connectEvents, onSessionCreated, buildDocumentAppendix, modelList, currentModel, prepareAgentSession, chatInputRef, disconnectStream]);
+  }, [isNew, newSessionCwd, newSessionModel, getPromptToolNames, thinkingLevel, session, data?.info?.cwd, agentRunning, connectEvents, onSessionCreated, buildDocumentAppendix, modelList, currentModel, prepareAgentSession, chatInputRef, disconnectStream, dispatchStream]);
 
   const handleAbort = useCallback(async () => {
     const sid = sessionIdRef.current;
@@ -1246,7 +1321,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setAgentError(null);
     setAgentRunning(false);
     setAgentPhase(null);
-    dispatch({ type: "end" });
+    dispatchStream({ type: "end" });
     disconnectStream();
     clearStreamSnapshot(sid);
     invalidateCachedSession(sid);
@@ -1259,7 +1334,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } finally {
       if (abortingBash) finishBash();
     }
-  }, [finishBash, isBashRunning, loadSession, disconnectStream]);
+  }, [finishBash, isBashRunning, loadSession, disconnectStream, dispatchStream]);
 
   const handleBash = useCallback(async (command: string, excludeFromContext: boolean) => {
     const sid = sessionIdRef.current;
@@ -1592,7 +1667,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         agentRunningRef.current = true;
         setAgentRunning(true);
         setAgentPhase({ kind: "waiting_model" });
-        dispatch({ type: "start" });
+        dispatchStream({ type: "start" });
       }
 
       void (async () => {
@@ -1607,7 +1682,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           agentRunningRef.current = true;
           setAgentRunning(true);
           setAgentPhase(agentPhaseFromRuntimeState(agentState.state));
-          dispatch({ type: "start" });
+          dispatchStream({ type: "start" });
           connectEvents(session.id, { replay: true });
           streamErrorUnregisterRef.current?.();
           streamErrorUnregisterRef.current = registerStreamErrorCallback(session.id, () => {
@@ -1621,7 +1696,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           agentRunningRef.current = false;
           setAgentRunning(false);
           setAgentPhase(null);
-          dispatch({ type: "end" });
+          dispatchStream({ type: "end" });
           clearStreamSnapshot(session.id);
         } else if (!agentState && existingSnapshot?.phase === "active") {
           void reconcileAgentStateRef.current?.(session.id, "mount_state_load_failed");
@@ -1656,7 +1731,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       streamErrorUnregisterRef.current?.();
       streamErrorUnregisterRef.current = null;
     };
-  }, [connectEvents, loadSession, loadTools, loadSlashCommands, onBranchDataChange, session, applyExtensionState, beginBash, disconnectStream]);
+  }, [connectEvents, loadSession, loadTools, loadSlashCommands, onBranchDataChange, session, applyExtensionState, beginBash, disconnectStream, dispatchStream]);
 
   // Keep the per-session stream alive while hidden. Foreground, focus, and
   // network restoration still reconcile runtime state as an additional safety net.

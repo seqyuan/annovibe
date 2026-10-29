@@ -10,6 +10,7 @@ import {
   ToolCallOutput,
 } from "@/components/ToolCallContent";
 import type { ToolStatus } from "@/components/ToolStatusBadge";
+import { TOOL_PREVIEW_SCAN_CHARS, TOOL_PREVIEW_SCAN_OVERLAP } from "@/lib/render-limits";
 import { summarizeToolInput } from "@/lib/tool-presenter";
 import type { ToolCallContent, ToolResultMessage } from "@/lib/types";
 
@@ -152,8 +153,17 @@ export function ToolCall({
 }: ToolCallProps) {
   const [expanded, setExpanded] = useState(false);
   const contentModel = useMemo(
-    () => buildToolCallContentModel({ input: tool.input, result, cwd }),
-    [cwd, result, tool.input],
+    () => buildToolCallContentModel({
+      input: tool.input,
+      result,
+      cwd,
+      // Notebook bash output stays open, so a head-only limit would miss paths
+      // at the end of a long log. Expanding a collapsible tool still scans all.
+      scanLimit: notebookStyle || !expanded ? TOOL_PREVIEW_SCAN_CHARS : undefined,
+      scanTail: notebookStyle,
+      scanOverlap: TOOL_PREVIEW_SCAN_OVERLAP,
+    }),
+    [cwd, expanded, notebookStyle, result, tool.input],
   );
 
   // Notebook style: inline code-block + output, no collapsible header

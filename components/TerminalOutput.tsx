@@ -1,8 +1,18 @@
 "use client";
 
 import Ansi from "ansi-to-react";
+import { useMemo, useState } from "react";
 import { hasAnsi } from "@/lib/ansi-detector";
 import { CodeBlockContent } from "@/components/CodeBlock";
+import { countLines, sliceHead } from "@/lib/text-window";
+import {
+  CODE_COLLAPSED_VISIBLE_LINES,
+  shouldCollapseTerminal,
+  TERMINAL_ANSI_MAX_CHARS,
+  TERMINAL_COLLAPSED_CHARS,
+  TERMINAL_EXPANDED_CHUNK_CHARS,
+  terminalCollapsedLabel,
+} from "@/lib/render-limits";
 
 interface TerminalOutputProps {
   text: string;
@@ -17,6 +27,10 @@ interface TerminalOutputProps {
  * Renders terminal output. Detects ANSI escape codes automatically —
  * if present it renders through ansi-to-react, otherwise falls back
  * to a plain <pre>. Supports optional collapsible wrapping for long output.
+ *
+ * Only the slice that is actually visible is mounted: a collapsed 2 MB log puts
+ * ~10 lines / 8k characters into the DOM instead of every line, and the
+ * expanded body grows in `TERMINAL_EXPANDED_CHUNK_CHARS` steps.
  */
 export function TerminalOutput({
   text,
@@ -26,11 +40,26 @@ export function TerminalOutput({
   background = "var(--bg)",
   empty = false,
 }: TerminalOutputProps) {
-  const normalized = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  const lines = normalized.split("\n");
-  const hasAnsiCodes = hasAnsi(text);
+  const [expanded, setExpanded] = useState(false);
+  const [chunks, setChunks] = useState(1);
 
-  const body = hasAnsiCodes ? (
+  const normalized = useMemo(() => (text.includes("\r") ? text.replace(/\r\n?/g, "\n") : text), [text]);
+  const lineCount = useMemo(() => countLines(normalized), [normalized]);
+  const collapsibleBody = shouldCollapseTerminal(lineCount, normalized.length, collapsible);
+
+  const visibleText = useMemo(() => {
+    if (!collapsibleBody) return normalized;
+    if (!expanded) return sliceHead(normalized, CODE_COLLAPSED_VISIBLE_LINES, TERMINAL_COLLAPSED_CHARS);
+    return normalized.slice(0, chunks * TERMINAL_EXPANDED_CHUNK_CHARS);
+  }, [chunks, collapsibleBody, expanded, normalized]);
+
+  // Very large expanded output drops colouring instead of creating 100k spans.
+  const useAnsiCodes = hasAnsi(visibleText) && !(expanded && visibleText.length > TERMINAL_ANSI_MAX_CHARS);
+  // Slicing can cut an ANSI sequence in half: drop a trailing, incomplete
+  // ESC[<params> so the collapsed preview never renders stray characters.
+  const ansiText = useMemo(() => visibleText.replace(/\x1B\[[0-9;?]*$/, ""), [visibleText]);
+
+  const body = useAnsiCodes ? (
     <div
       style={{
         fontFamily: "var(--font-mono)",
@@ -48,7 +77,7 @@ export function TerminalOutput({
         fontStyle: empty ? "italic" : "normal",
       }}
     >
-      <Ansi>{text}</Ansi>
+      <Ansi>{ansiText}</Ansi>
     </div>
   ) : (
     <pre
@@ -69,22 +98,56 @@ export function TerminalOutput({
         color: textColor,
       }}
     >
-      {normalized}
+      {visibleText}
     </pre>
   );
 
-  if (!collapsible || lines.length <= 20) {
+  if (!collapsibleBody) {
     return <>{body}</>;
   }
 
+  const remaining = normalized.length - visibleText.length;
+
   return (
-    <CodeBlockContent
-      totalLines={lines.length}
-      expandedMaxHeight={maxHeight}
-      overlayBackground={background}
-      footerBackground={background}
-    >
-      {body}
-    </CodeBlockContent>
+    <>
+      <CodeBlockContent
+        totalLines={lineCount}
+        expandedMaxHeight={maxHeight}
+        overlayBackground={background}
+        footerBackground={background}
+        expanded={expanded}
+        forceToggle
+        collapsedLabel={terminalCollapsedLabel(lineCount, normalized.length)}
+        onToggle={() => {
+          setExpanded((value) => !value);
+          setChunks(1);
+        }}
+      >
+        {body}
+      </CodeBlockContent>
+      {expanded && remaining > 0 && (
+        <button
+          type="button"
+          onClick={() => setChunks((value) => value + 1)}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 4,
+            width: "100%",
+            minHeight: 28,
+            padding: "4px 8px",
+            background,
+            border: "none",
+            borderTop: "1px solid var(--border)",
+            color: "var(--text-dim)",
+            cursor: "pointer",
+            fontSize: 11,
+          }}
+        >
+          Show next {Math.min(remaining, TERMINAL_EXPANDED_CHUNK_CHARS).toLocaleString()} characters
+        </button>
+      )}
+    </>
   );
 }

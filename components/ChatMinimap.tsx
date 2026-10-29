@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useCallback, useMemo, RefObject } from "react";
+import { memo, useEffect, useRef, useState, useCallback, useMemo, RefObject } from "react";
 import type { AgentMessage, AssistantMessage, TextContent } from "@/lib/types";
 
 interface Props {
@@ -64,7 +64,7 @@ interface NodeInfo {
   index: number;
 }
 
-export function ChatMinimap({ messages, streamingMessage, scrollContainer, messageRefs }: Props) {
+function ChatMinimapImpl({ messages, streamingMessage, scrollContainer, messageRefs }: Props) {
   const [scrollRatio, setScrollRatio] = useState(0);
   const [viewportRatio, setViewportRatio] = useState(1);
   const [visible, setVisible] = useState(false);
@@ -372,6 +372,16 @@ export function ChatMinimap({ messages, streamingMessage, scrollContainer, messa
     </div>
   );
 }
+
+export const ChatMinimap = memo(ChatMinimapImpl, (prev, next) =>
+  prev.messages === next.messages
+  && prev.scrollContainer === next.scrollContainer
+  && prev.messageRefs === next.messageRefs
+  // The streaming tail text may lag one flush behind: `nodes` is only rebuilt on
+  // scroll / resize / message-count changes, so only the *fact* of a tail matters.
+  && (!!prev.streamingMessage === !!next.streamingMessage),
+);
+ChatMinimap.displayName = "ChatMinimap";
 
 // Hook to create a stable array of refs for messages
 export function useMessageRefs(count: number): RefObject<(HTMLDivElement | null)[]> {

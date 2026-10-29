@@ -9,6 +9,7 @@ import {
   uniqueImagePaths,
   visibleToolResultText,
 } from "@/components/ToolResultPreview";
+import { scanWindows } from "@/lib/text-window";
 import type { ImageContent, ToolResultMessage } from "@/lib/types";
 
 export interface ToolCallContentModel {
@@ -26,6 +27,16 @@ interface BuildToolCallContentModelOptions {
   input: unknown;
   result?: ToolResultMessage;
   cwd?: string;
+  /**
+   * Only scan this many characters for local image paths. Collapsed previews
+   * pass `TOOL_PREVIEW_SCAN_CHARS` so a multi-megabyte log does not run the
+   * path regexes (twice) on every reload; expansion omits it.
+   */
+  scanLimit?: number;
+  /** With `scanLimit` set, also scan the tail window. Used by always-open bash output. */
+  scanTail?: boolean;
+  /** Passed to the tail window. Ignored when `scanLimit` is omitted. */
+  scanOverlap?: number;
 }
 
 interface ToolCallCollapsedPreviewProps {
@@ -68,6 +79,9 @@ export function buildToolCallContentModel({
   input,
   result,
   cwd,
+  scanLimit,
+  scanTail,
+  scanOverlap,
 }: BuildToolCallContentModelOptions): ToolCallContentModel {
   const inputText = getToolCallInputText(input);
   const resultText = result
@@ -87,8 +101,17 @@ export function buildToolCallContentModel({
   const resultIsEmpty = displayResultText === null
     ? false
     : (displayResultText.trim() === "(no output)" || displayResultText.trim() === "");
-  const inputImagePaths = extractLocalImagePreviewPaths(inputText, cwd);
-  const resultImagePaths = extractLocalImagePreviewPaths(displayResultText, cwd);
+  const pieces = (value: string | null | undefined): string[] => {
+    if (!value) return [];
+    if (scanLimit == null) return [value];
+    return scanWindows(value, scanLimit, { tail: scanTail, overlap: scanOverlap });
+  };
+  const inputImagePaths = uniqueImagePaths(
+    pieces(inputText).flatMap((part) => extractLocalImagePreviewPaths(part, cwd)),
+  );
+  const resultImagePaths = uniqueImagePaths(
+    pieces(displayResultText).flatMap((part) => extractLocalImagePreviewPaths(part, cwd)),
+  );
   const mergedImagePaths = uniqueImagePaths([...resultImagePaths, ...inputImagePaths]);
   const collapsedPreviewPaths = resultImagePaths.length > 0 ? resultImagePaths : inputImagePaths;
 

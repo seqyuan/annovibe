@@ -21,6 +21,13 @@ export interface CodeBlockContentProps {
   expandedMaxHeight?: number | string;
   overlayBackground?: string;
   footerBackground?: string;
+  /** Controlled open state; omit to let CollapsibleCodeBody own it. */
+  expanded?: boolean;
+  onToggle?: () => void;
+  /** Render the toggle even when totalLines is within CODE_COLLAPSE_LINES. */
+  forceToggle?: boolean;
+  /** Replaces "Show all N lines" when the mounted body is not the full text. */
+  collapsedLabel?: string;
 }
 
 export interface CodeBlockHeaderActionProps {
@@ -84,6 +91,10 @@ export function CodeBlockContent({
   expandedMaxHeight,
   overlayBackground,
   footerBackground,
+  expanded,
+  onToggle,
+  forceToggle,
+  collapsedLabel,
 }: CodeBlockContentProps) {
   return (
     <CollapsibleCodeBody
@@ -91,6 +102,10 @@ export function CodeBlockContent({
       expandedMaxHeight={expandedMaxHeight}
       overlayBackground={overlayBackground}
       footerBackground={footerBackground}
+      expanded={expanded}
+      onToggle={onToggle}
+      forceToggle={forceToggle}
+      collapsedLabel={collapsedLabel}
     >
       {children}
     </CollapsibleCodeBody>

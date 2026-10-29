@@ -179,6 +179,14 @@ export function MessageList({
                     </div>
                   )}
                   {messages.map((msg, idx) => {
+                // Stable key: "Load earlier messages" prepends, so an index key
+                // remounted every row. The fallback only covers id-less optimistic
+                // tail bubbles (a timestamp fallback would collide within a second).
+                // NOTE: rows must stay unmemoized and keep re-attaching the inline
+                // ref below — messageRefs.current[currentRefIdx] relies on every
+                // render re-running the ref callback, so a stable key plus a memo'd
+                // row would silently shift the minimap/scroll indexes.
+                const rowKey = entryIds[idx] ?? `i${idx}`;
                 const prevAssistantEntryId =
                   msg.role === "user" && idx > 0 && messages[idx - 1].role === "assistant"
                     ? entryIds[idx - 1]
@@ -200,7 +208,7 @@ export function MessageList({
                 }
                 const view = (
                   <MessageView
-                    key={idx}
+                    key={rowKey}
                     message={msg}
                     toolResults={toolResultsMap}
                     modelNames={modelNames}
@@ -234,7 +242,7 @@ export function MessageList({
                 );
                 if (!isVisible) return view;
                 return (
-                  <div key={idx} ref={(el) => {
+                  <div key={rowKey} ref={(el) => {
                     messageRefs.current[currentRefIdx] = el;
                     if (idx === lastUserIdx) { (lastUserMsgRef as { current: HTMLDivElement | null }).current = el; }
                   }} style={{ contentVisibility: "auto", containIntrinsicSize: "auto 100px" }}>

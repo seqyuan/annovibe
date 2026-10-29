@@ -661,8 +661,13 @@ export function MarkdownRenderer({
   onAcceptDiff,
 }: Props) {
   const { isDark } = useTheme();
-  const galleryContent = enableImageGallery ? preprocessImageGalleries(content) : content;
-  const renderedContent = onOpenFileAtLine ? autolinkFileLineRefs(galleryContent) : galleryContent;
+  // Both post-processing passes are pure but expensive; re-running them on every
+  // streaming tick was the largest single cost of rendering a long history.
+  const renderedContent = useMemo(() => {
+    if (!enableImageGallery && !onOpenFileAtLine) return content;
+    const withGalleries = enableImageGallery ? preprocessImageGalleries(content) : content;
+    return onOpenFileAtLine ? autolinkFileLineRefs(withGalleries) : withGalleries;
+  }, [content, enableImageGallery, onOpenFileAtLine]);
   const streamdownPlugins = useMemo(
     () => (isStreaming
       ? { cjk, math, mermaid }

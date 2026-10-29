@@ -2,6 +2,8 @@
 
 import { useMemo } from "react";
 import { MarkdownRenderer } from "@/components/MarkdownRenderer";
+import { LongContentPlainText } from "@/components/LongContentPlainText";
+import { shouldFuseMarkdown } from "@/lib/render-limits";
 import { SurfaceShimmer } from "@/components/Shimmer";
 import { Thinking } from "@/components/ThinkingPanel";
 import { ToolCall } from "@/components/ToolCallPanel";
@@ -119,6 +121,11 @@ function TextBlock({
   onAcceptDiff?: (code: string, filePath: string | null) => void;
 }) {
   const displayText = block.text;
+  // Long-content fuse: skip parseShowWidgets / markdown / mermaid / diff / Shiki
+  // entirely (no hooks run before this point, so the early return is safe).
+  if (shouldFuseMarkdown(displayText)) {
+    return <LongContentPlainText content={displayText} followTail={isStreaming} />;
+  }
   const segments = parseShowWidgets(displayText);
   const hasWidgets = segments.some((segment) => segment.type === "widget");
 

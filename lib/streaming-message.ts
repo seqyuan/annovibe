@@ -40,6 +40,8 @@ export type StreamAction =
   | { type: "start" }
   | { type: "snapshot"; message: AgentMessage }
   | { type: "delta"; event: ClientAssistantMessageEvent }
+  /** A coalesced batch of deltas (see lib/stream-delta-batcher.ts). */
+  | { type: "deltas"; events: ClientAssistantMessageEvent[] }
   | { type: "end" }
   | { type: "reset" };
 
@@ -194,6 +196,11 @@ export function streamReducer(state: StreamingState, action: StreamAction): Stre
         : state;
     case "delta":
       return applyDelta(state, action.event);
+    case "deltas": {
+      let next = state;
+      for (const event of action.events) next = applyDelta(next, event);
+      return next;
+    }
     case "end":
     case "reset":
       return INITIAL_STREAMING_STATE;
