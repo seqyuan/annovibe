@@ -967,18 +967,18 @@ git worktree add /Volumes/data/github/seqyuan/annovibe-w2-skeleton perf/skeleton
 
 ## 19. 交付清单（可直接勾选）
 
-- [ ] W0 合并 v0.8.148 到 large-session 分支，336 测试 + build/API/UI/pack
-- [ ] W1 auth 语义决策并落地（若选 A）
-- [ ] W2 skeleton 缓存 `entry` 裁剪 + 字节预算 + bench 断言
-- [ ] W3 `authorizeProjectCwd` 接入五个写/执行入口
-- [ ] W4 Windows 盘根修复 + 纯函数测试
-- [ ] W5 `ws` 直接依赖 + pack allowlist
-- [ ] W6 search 扫描预算 + 响应字段
-- [ ] W7 ChatWindow `runStartedAt` 收进 hook
-- [ ] W8 events/auto-name/internal token/safeStringify
-- [ ] W9 messageCount 近似 + pending 去重
-- [ ] W10 死代码第一批删除；第二批外部合同确认
-- [ ] W11 useMediaQuery / primitives / floating window / pending / Shiki / atomic
-- [ ] W12 smoke gating + legacy seed 清理
-- [ ] W13 新增单测 / API / UI / bench
-- [ ] W14 发布 0.8.149；0.8.150 清理版
+- [x] W0 合并 v0.8.148 到 large-session 分支（`017e48f`）；`tsc`/lint/test=336 绿（build/API/UI/pack 留给发版）
+- [x] W1 auth 方案 A（`83f6218`）
+- [x] W2 skeleton 缓存 `entry` 裁剪 + 字节预算 + bench（`c65dba1`；~15.5MB → ~1.06MB retained）
+- [x] W3 `authorizeProjectCwd` 接入五个写/执行入口（`7e77538`；outside-root api-smoke 待 build）
+- [x] W4 Windows 盘根修复 + 纯函数测试（`16d2f97`）
+- [x] W5 `ws` 直接依赖 + pack allowlist（`aabd4f6`）
+- [x] W6 search 扫描预算 + 响应字段（`b156d6b`）
+- [x] W7 ChatWindow `runStartedAt` 收进 hook（`e058c57`）
+- [x] W8 events/auto-name/internal token/safeStringify（`56e7f4f`）
+- [x] W9 messageCount 近似 + pending 去重（`e1a31ae`）
+- [ ] W10 死代码第一批删除；第二批外部合同确认（→ 0.8.150）
+- [ ] W11 useMediaQuery / primitives / floating window / pending / Shiki / atomic（→ 0.8.150）
+- [ ] W12 smoke gating + legacy seed 清理（→ 0.8.150）
+- [ ] W13 发版前补：`npm run build` + `test:api`（含 outside-root 403）+ `smoke:ui` + `pack:check`
+- [ ] W14 发布 0.8.149（bump/CHANGELOG/tag/push **需用户确认**）；0.8.150 清理版
