@@ -1,4 +1,26 @@
 # Changelog
+## v0.8.147 — 2026-10-29
+
+大型会话（40MB+ / 5000+ entry）性能改造。对比调研见
+`docs/plans/2026-10-28-large-session-cross-repo-review.md`，审核修复见
+`docs/plans/2026-10-29-review-fixes.md`。
+
+- **会话接口瘦身**：`GET /api/sessions/[id]` 返回投影树（root / 分叉点 / 叶子 + `compressedEntryIds`）；
+  608 entry 的 51MB 会话响应 **106.9MB → 761KB**（实测）；`?treeView=full` 保留原始树用于排查
+- **去掉重复解析**：session name 从已解析 entries 推导，缓存命中不再 `SessionManager.open()` 整个文件
+  （51MB ≈ 323ms → 0）；`/context`、`/shadowed` 复用同一份 entries；实现早已被前端请求的 `?infoOnly=1`（749B）
+- **修复深树崩溃**：5000+ entry 的线性会话 `JSON.stringify(tree)` 溢出，之前每个请求都走 `tryStringify` 回退；
+  投影后树深为 2，回退路径基本退役
+- **渲染隔离**：`MessageView` 白名单 `memo`（`toolResults` 按 `toolCallId` 比较）；reload 按 entryId 复用消息对象
+  （顺带去掉每轮 `JSON.stringify` 全量比较）；列表行改稳定 key，`Load earlier` 不再全量重挂载；`ChatMinimap` 不再随每个 delta 重建
+- **流式合并**：delta 40ms 合并后 dispatch（~100 次渲染/s → ≤25）；非 `message_update` 事件与
+  `message_end`/`agent_settled` 先 flush，不会出现半截气泡（`lib/stream-delta-batcher.ts`）
+- **长内容边界**：工具输出折叠只挂 10 行 / 8k 字符、展开 200k 分块、ANSI 上限；>100k 字符消息退化为纯文本
+  （Copy 仍给全文）；折叠态图片路径扫描改为头/尾窗口
+- 门禁：`tsc`、lint（0 warning）、`npm test` **260**、`npm audit`（prod）0、浏览器冒烟 **33/33**（生产构建）
+- 手工验证（生产构建）：51MB 会话首屏 1.8s、0 pageerror；13MB/180 消息 fixture 的 `Load earlier`
+  50→100→150 正常且无 duplicate key；130k 字符回复显示 “rendered as plain text”
+
 ## v0.8.146 — 2026-10-28
 
 - **修复长会话“无意 fork”**：自动 fork 默认关闭；旧 `annovibe-settings.json` 里的 `forkEnabled: true`

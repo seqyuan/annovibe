@@ -334,6 +334,29 @@ selecting a session from the sidebar fired 3600+ `get_tools`/`get_commands` requ
 (0.8.141 regression, fixed in 0.8.142). Keep caller callbacks in a `useRef` inside the hook
 (`hooks/useBashLive.ts` is the reference) and destructure the returned functions at the call site.
 
+### Large sessions: render budget and tree projection
+Four boundaries keep a 50 MB / 5000-entry session usable; they are easy to break:
+
+- `MessageView` is `memo`'d with a **whitelist** comparator (`areMessageViewPropsEqual`). A new
+  prop that affects rendering must be added there, or already-rendered messages keep stale
+  content. Never compare callback identity (`onEditContent`, `forkFresh.onFork` are inline
+  arrows); compare only “does this action exist”. `toolResults` is compared per `toolCallId`
+  because the map is rebuilt on every reload.
+- Streaming deltas are coalesced for 40 ms in `useAgentSession` before `dispatch`
+  (`lib/stream-delta-batcher.ts`). Every non-`message_update` event and every non-delta stream
+  action flushes the queue first (I1/I2), so `reload`/`clear-stream` never run on a half-applied
+  batch. `lastStreamActivityAtRef` stays on the raw event, not on the flush — otherwise the 25 s
+  stall watchdog misfires. Unmount drops the queue; only `message_end`/`agent_settled` flush.
+- Message objects are reused across reloads by entry id (`lib/message-identity.ts`), otherwise
+  every reload re-renders the whole history. `MessageList` rows must stay **unmemoized** and keep
+  re-attaching their inline `ref`: `messageRefs.current[i]` relies on that on every render.
+- `GET /api/sessions/[id]` returns a **projected** tree (roots + branch points + leaves, chains
+  contracted into `compressedEntryIds` + `branchPreview`); `?treeView=full` serves the raw tree and
+  `?infoOnly=1` metadata only. The LRU cache always stores the **unprojected** tree and never a
+  projected one, and `tree[i].entry` must never be mutated (it is the same object as
+  `cached.entries[i]`, which media/thinking lookups depend on). Render thresholds live in
+  `lib/render-limits.ts` (100k markdown fuse, terminal 10 lines / 8k chars collapsed, 200k chunks).
+
 ### Browser smoke test
 `npm run smoke:ui` (`scripts/ui-smoke.mjs`, Playwright + a production build) covers the composer
 menu, the session tree, the models config, shell mode, and two regression guards (request loop,
