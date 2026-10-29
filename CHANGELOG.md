@@ -1,4 +1,22 @@
 # Changelog
+## v0.8.149 — 2026-10-29
+
+大会话尾窗 + review 剩余行为修复（W0–W9）。基于 v0.8.148 安全修复之上。
+
+- **尾读分页**：`limit`/`offset` 走 JSONL 倒读骨架 + 页正文 `pread`；挂载 `includeState&limit=50`；客户端 `replace` / `keep-append`；`replaceFetchLimit` 超硬顶钳到 200（不再退回全量）
+- **skeleton 缓存**：缓存前丢掉 `entry` 正文 + 字节预算；同路径只留一个 mtime 版本；15.5MB / 3000 条夹具 `retainedSkeletonBytes ≈ 1.06MB`（约 6.8%）
+- **entryIds**：compaction 多投影用 `${id}:extra:N`；Fork/Continue 经 `realEntryId()`；窗口计数不含 pending 气泡
+- **流式 markdown 前缀**：Streamdown `parseMarkdownIntoBlocks` 冻结前缀；引用定义（含 URL 另起一行）不拆
+- **auth**：`enabled: true` 且无密码 hash → fail-closed（`invalid`）；public 登录/status 仍可达并提示配置错误
+- **项目写边界**：skills install / IM project / plot-kernels / memory promote / apps start 统一校验允许根，outside → 403
+- **Windows 盘根**：`canonicalizeCwd` 保留 `C:\` / UNC 根
+- **`ws` 直接依赖** + pack allowlist
+- **`/api/search` 扫描预算**（会话数 / 时间 / 大文件跳过 + `truncated`）
+- **ChatWindow 计时**：`runStartedAt` 收进 `useAgentSession`，去掉每帧覆盖的 ref 包装
+- **错误响应 / safeStringify / internal token**：events 与 auto-name 走 `apiErrorResponse`；JSON close 不再 O(n²) 回扫
+- **侧栏 messageCount**：头 5KB 计数标 `~N msgs`；prepend 缓存同页 entryId 去重
+- 门禁：`tsc`、lint（0 warning）、`npm test` **350**、`npm run bench:session-open`；发版前补生产构建 / API / UI smoke / pack
+
 ## v0.8.148 — 2026-10-29
 
 安全修复（review v2/v3 工作包 W1）。本次不包含 large-session 尾窗改动，该改动在后续版本单独发布。
