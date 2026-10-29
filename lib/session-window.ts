@@ -78,9 +78,63 @@ export function prependOlderPageEntries<T>(
   };
 }
 
-/** Real entry id for Fork / Continue (strip `:extra:N` projection suffixes). */
+export const PENDING_ENTRY_ID_PREFIX = "pending:";
+
+export function pendingEntryId(localId: string): string {
+  return `${PENDING_ENTRY_ID_PREFIX}${localId}`;
+}
+
+export function isPendingEntryId(entryId: string | null | undefined): boolean {
+  return typeof entryId === "string" && entryId.startsWith(PENDING_ENTRY_ID_PREFIX);
+}
+
 export function realEntryId(entryId: string | undefined | null): string | null {
-  if (!entryId) return null;
+  if (!entryId || isPendingEntryId(entryId)) return null;
   const idx = entryId.indexOf(":extra:");
   return idx >= 0 ? entryId.slice(0, idx) : entryId;
+}
+
+export function fileEntryCount(entryIds: readonly string[]): number {
+  let count = 0;
+  for (const id of entryIds) {
+    if (realEntryId(id)) count += 1;
+  }
+  return count;
+}
+
+export function withOptimisticUserEntry<T>(
+  messages: readonly T[],
+  entryIds: readonly string[],
+  message: T,
+  localId: string,
+): { messages: T[]; entryIds: string[] } {
+  return {
+    messages: [...messages, message],
+    entryIds: [...entryIds, pendingEntryId(localId)],
+  };
+}
+
+export function withCompletedAssistantEntry<T>(
+  messages: readonly T[],
+  entryIds: readonly string[],
+  message: T,
+  entryId: string | null,
+): { messages: T[]; entryIds: string[] } {
+  return {
+    messages: [...messages, message],
+    entryIds: entryId ? [...entryIds, entryId] : [...entryIds],
+  };
+}
+
+export function dropOptimisticUserEntry<T>(
+  messages: readonly T[],
+  entryIds: readonly string[],
+  message: T,
+  localId: string,
+): { messages: T[]; entryIds: string[] } {
+  const placeholder = pendingEntryId(localId);
+  return {
+    messages: messages.filter((candidate) => candidate !== message),
+    entryIds: entryIds.filter((id) => id !== placeholder),
+  };
 }

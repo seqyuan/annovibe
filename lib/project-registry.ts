@@ -1,8 +1,8 @@
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { canonicalizeCwd } from "./session-paths";
-import { stableStringify, sha256Hex } from "./file-identity";
+import { canonicalizeCwd } from "./session-paths.ts";
+import { stableStringify, sha256Hex } from "./file-identity.ts";
 
 /**
  * Strict, dependency-light project registry reader shared by `lib/projects.ts`

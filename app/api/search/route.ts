@@ -4,7 +4,7 @@ import { getSessionEntries, listAllSessions } from "@/lib/session-reader";
 import type { SessionEntry, SessionInfo } from "@/lib/types";
 import type { TextContent } from "@/lib/types";
 import { apiErrorResponse } from "@/lib/api-error";
-import { MAX_SEARCH_FILE_BYTES, shouldStopSearch } from "@/lib/search-budget";
+import { shouldSkipSearchFile, shouldStopSearch, takeEntriesWithinSearchBudget } from "@/lib/search-budget";
 
 interface SearchMatch {
   entryId: string;
@@ -99,15 +99,15 @@ export async function GET(req: Request) {
         break;
       }
 
-      if (scope !== "current") {
-        try {
-          if (statSync(session.path).size > MAX_SEARCH_FILE_BYTES) {
-            skippedLarge += 1;
-            continue;
-          }
-        } catch {
-          continue;
-        }
+      let sizeBytes = 0;
+      try {
+        sizeBytes = statSync(session.path).size;
+      } catch {
+        continue;
+      }
+      if (shouldSkipSearchFile({ scope, sizeBytes })) {
+        skippedLarge += 1;
+        continue;
       }
 
       scannedSessions += 1;
@@ -116,7 +116,13 @@ export async function GET(req: Request) {
 
       try {
         const entries = getSessionEntries(session.path);
-        for (const entry of entries) {
+        const scanned = takeEntriesWithinSearchBudget(entries, {
+          startedAt,
+          now: () => Date.now(),
+          scannedSessions,
+        });
+        if (scanned.stopped) truncated = true;
+        for (const entry of scanned.entries) {
           const visible = extractVisibleText(entry);
           if (!visible?.text) continue;
           if (!visible.text.toLowerCase().includes(query.toLowerCase())) continue;

@@ -7,6 +7,7 @@ import {
 } from "@/lib/file-access";
 import { isWindowsAbsolutePath, normalizeSlashes } from "@/lib/path-security";
 import { apiErrorResponse } from "@/lib/api-error";
+import { writeFileNoFollow } from "@/lib/safe-write";
 import { applyDocumentSandbox, contentDispositionForDocument } from "@/lib/file-response-security";
 
 export const dynamic = "force-dynamic";
@@ -494,7 +495,14 @@ export async function PUT(
       return NextResponse.json({ error: `Content too large (>${formatLimit(textLimit)})` }, { status: 413 });
     }
 
-    fs.writeFileSync(filePath, body.content, "utf-8");
+    try {
+      writeFileNoFollow(filePath, body.content);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ELOOP") {
+        return NextResponse.json({ error: "Access denied" }, { status: 403 });
+      }
+      throw error;
+    }
     return NextResponse.json({ success: true, mtime: fs.statSync(filePath).mtime.toISOString() });
   } catch (error) {
     return apiErrorResponse(error, { context: "PUT /api/files/[...path]" });
@@ -569,7 +577,7 @@ export async function POST(
         for (let attempt = 0; attempt < 1000; attempt += 1) {
           const target = getUploadCandidate(dirPath, safeName, attempt);
           try {
-            fs.writeFileSync(target.path, buffer, { flag: "wx" });
+            writeFileNoFollow(target.path, buffer, { exclusive: true });
             uploaded.push({
               originalName,
               name: target.name,

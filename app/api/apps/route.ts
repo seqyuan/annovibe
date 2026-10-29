@@ -10,6 +10,7 @@ import {
 } from "@/lib/external-app-manager";
 import { apiErrorResponse } from "@/lib/api-error";
 import { assertProjectWriteAllowed, ProjectAccessDeniedError } from "@/lib/file-access";
+import { ExternalAppInputError } from "@/lib/external-app-guard";
 
 export const dynamic = "force-dynamic";
 
@@ -67,6 +68,13 @@ export async function POST(req: Request) {
     if (error instanceof ProjectAccessDeniedError) {
       return NextResponse.json({ error: "Access denied" }, { status: 403 });
     }
-    return apiErrorResponse(error, { context: "GET /api/apps", expose: true });
+    if (error instanceof ExternalAppInputError) {
+      return apiErrorResponse(error, {
+        context: "POST /api/apps",
+        status: error.status,
+        expose: true,
+      });
+    }
+    return apiErrorResponse(error, { context: "POST /api/apps" });
   }
 }

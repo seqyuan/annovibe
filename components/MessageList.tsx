@@ -188,13 +188,13 @@ export function MessageList({
                 // render re-running the ref callback, so a stable key plus a memo'd
                 // row would silently shift the minimap/scroll indexes.
                 const projectedEntryId = entryIds[idx];
-                const entryId = realEntryId(projectedEntryId) ?? projectedEntryId;
+                const entryId = realEntryId(projectedEntryId) ?? undefined;
                 // `:extra:N` already makes projected ids unique — do not fold idx
                 // into the key or Load earlier remounts every row.
                 const rowKey = projectedEntryId ?? `i${idx}`;
                 const prevAssistantEntryId =
                   msg.role === "user" && idx > 0 && messages[idx - 1].role === "assistant"
-                    ? (realEntryId(entryIds[idx - 1]) ?? entryIds[idx - 1])
+                    ? (realEntryId(entryIds[idx - 1]) ?? undefined)
                     : undefined;
                 const isVisible = msg.role === "user" || msg.role === "assistant";
                 const currentRefIdx = isVisible ? refIdx++ : -1;
@@ -221,9 +221,9 @@ export function MessageList({
                     sessionId={data?.sessionId ?? session?.id ?? null}
                     compactionShadowCount={compactionShadowCounts.get(entryId ?? "")}
                     onLoadShadowed={loadShadowedMessages}
-                    onFork={agentRunning || isNew || (idx === 0 && msg.role === "user") ? undefined : onFork}
+                    onFork={agentRunning || isNew || !entryId || (idx === 0 && msg.role === "user") ? undefined : onFork}
                     forking={forkingEntryId === entryId}
-                    onNavigate={agentRunning ? undefined : onNavigate}
+                    onNavigate={agentRunning || !entryId ? undefined : onNavigate}
                     prevAssistantEntryId={agentRunning ? undefined : prevAssistantEntryId}
                     onEditContent={(content) => onEditContent(content)}
                     onSendMessage={onSendMessage}

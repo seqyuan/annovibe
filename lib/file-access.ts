@@ -1,8 +1,8 @@
 import { readdirSync } from "fs";
 import { homedir } from "os";
 import { join } from "path";
-import { listAllSessions } from "./session-reader";
-import { readProjectRegistryStrict } from "./project-registry";
+import { listAllSessions } from "./session-reader.ts";
+import { readProjectRegistryStrict } from "./project-registry.ts";
 import {
   assertProjectPathsAllowed,
   isExistingPathWithinRoots,
@@ -10,7 +10,7 @@ import {
   isPathWithinRoots,
   normalizeSlashes,
   ProjectAccessDeniedError,
-} from "./path-security";
+} from "./path-security.ts";
 
 export { ProjectAccessDeniedError };
 

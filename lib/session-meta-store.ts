@@ -2,9 +2,9 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSyn
 import { randomUUID } from "crypto";
 import { join } from "path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { getSessionMetaDir, getSessionMetaPath } from "./session-paths";
-import { isSafeSessionId } from "./safe-session-id";
-import { bumpSessionIndex, bumpSessionIndexBySessionId } from "./session-index-watch";
+import { getSessionMetaDir, getSessionMetaPath } from "./session-paths.ts";
+import { isSafeSessionId } from "./safe-session-id.ts";
+import { bumpSessionIndex, bumpSessionIndexBySessionId } from "./session-index-watch.ts";
 
 /** `workbench` is legacy read compatibility — the Workbench UI was removed,
  *  but existing session metadata must keep loading (tool names, etc.). */
@@ -40,7 +40,7 @@ let cachedAllMeta: Record<string, SessionMeta> | null = null;
  * escape the meta directory. Routes normally resolve the session first, but
  * that is an implicit invariant this module should not depend on.
  */
-export { isSafeSessionId } from "./safe-session-id";
+export { isSafeSessionId } from "./safe-session-id.ts";
 
 function metaPath(sessionId: string): string | null {
   return isSafeSessionId(sessionId) ? getSessionMetaPath(sessionId) : null;

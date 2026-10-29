@@ -144,6 +144,14 @@ export interface AgentEventContext {
   toolProgress?: (partialResult: unknown) => string | undefined;
 }
 
+/** 把一条事件的 patch 收进下一条事件要读的状态。缺省字段保留，显式 null 覆盖。 */
+export function threadAgentEventState(
+  state: AgentEventState,
+  patch: Partial<AgentEventState>,
+): AgentEventState {
+  return { ...state, ...patch };
+}
+
 export function reduceAgentEvent(
   state: AgentEventState,
   event: AgentEvent,

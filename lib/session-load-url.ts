@@ -1,3 +1,5 @@
+import { realEntryId } from "./session-window.ts";
+
 export type SessionReadKind = "info" | "raw-tree" | "full" | "tail";
 
 export type SessionLoadMergeMode = "replace" | "keep-append";
@@ -35,6 +37,45 @@ export function decideSessionLoadMerge(input: {
   return "replace";
 }
 
+/** Query value for GET /api/sessions/:id. Null omits `leafId` and means the file tip. */
+export function leafIdForSessionFetch(entryId: string | null | undefined): string | null {
+  return realEntryId(entryId);
+}
+
+export interface LeafReloadDecision {
+  requestLeafId: string | null;
+}
+
+/** The hook clears the pin after a successful prompt. This function only reads the pin. */
+export function decideLeafReload(pinnedLeafId: string | null | undefined): LeafReloadDecision {
+  return { requestLeafId: leafIdForSessionFetch(pinnedLeafId) };
+}
+
+export interface AdoptedSessionLeaf {
+  leafId: string | null;
+  /** False：响应是另一支叶子，调用方保留屏幕上的消息和 pin。 */
+  replaceMessages: boolean;
+  nextPin: string | null;
+}
+
+export function adoptSessionLeaf(input: {
+  pinnedLeafId: string | null | undefined;
+  responseLeafId: string | null | undefined;
+}): AdoptedSessionLeaf {
+  const pin = leafIdForSessionFetch(input.pinnedLeafId);
+  if (!pin) {
+    return {
+      leafId: input.responseLeafId ?? null,
+      replaceMessages: true,
+      nextPin: null,
+    };
+  }
+  if ((input.responseLeafId ?? null) === pin) {
+    return { leafId: pin, replaceMessages: true, nextPin: pin };
+  }
+  return { leafId: pin, replaceMessages: false, nextPin: pin };
+}
+
 /**
  * Limit sent when an authoritative reload must cover the already-loaded window.
  * Past the route hard cap we still request `hardCap` (never drop `limit`) so
@@ -55,19 +96,22 @@ export function sessionFetchPath(
   sessionId: string,
   mode: "mount" | "page" | "replace",
   offsetOrWindowCount?: number,
+  leafId?: string | null,
 ): string {
+  const leaf = leafIdForSessionFetch(leafId);
+  const leafQuery = leaf ? `&leafId=${encodeURIComponent(leaf)}` : "";
   const base = `/api/sessions/${encodeURIComponent(sessionId)}`;
   if (mode === "mount") {
     // Optional window hint: remount after Load earlier should cover the
     // already-expanded client window instead of always snapping back to 50.
     const limit = replaceFetchLimit(offsetOrWindowCount ?? 50);
-    return `${base}?includeState&limit=${limit}&offset=0&${deferFlags()}`;
+    return `${base}?includeState&limit=${limit}&offset=0&${deferFlags()}${leafQuery}`;
   }
   if (mode === "replace") {
     const limit = replaceFetchLimit(offsetOrWindowCount ?? 50);
-    return `${base}?limit=${limit}&offset=0&${deferFlags()}`;
+    return `${base}?limit=${limit}&offset=0&${deferFlags()}${leafQuery}`;
   }
   const off = offsetOrWindowCount ?? 0;
-  return `${base}?limit=50&offset=${off}&${deferFlags()}`;
+  return `${base}?limit=50&offset=${off}&${deferFlags()}${leafQuery}`;
 }
 

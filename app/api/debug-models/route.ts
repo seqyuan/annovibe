@@ -1,4 +1,5 @@
 import { ModelRuntime, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { debugModelFailure } from "@/lib/api-error-message";
 import { getModels, getProviders } from "@earendil-works/pi-ai/compat";
 import { readFileSync, existsSync } from "fs";
 import { join } from "path";
@@ -70,9 +71,8 @@ async function buildDebugModels(): Promise<DebugModelsData> {
     filteredCount = filtered.length;
     if (filtered.length > 0) firstModel = { provider: filtered[0].provider, id: filtered[0].id, name: filtered[0].name };
   } catch (e) {
-    errors.push("ModelRuntime failed: " + String(e));
-
-    // Fallback: use pi-ai compat functions directly
+    console.error("[api] GET /api/debug-models ModelRuntime failed", e);
+    errors.push(debugModelFailure("runtime"));
     try {
       const providers = configuredSet.size > 0
         ? getProviders().filter((p) => configuredSet.has(normalizeProvider(p)))
@@ -87,7 +87,8 @@ async function buildDebugModels(): Promise<DebugModelsData> {
       }
       errors.push("Compat fallback used (getModels/getProviders)");
     } catch (e2) {
-      errors.push("Compat fallback also failed: " + String(e2));
+      console.error("[api] GET /api/debug-models compat fallback failed", e2);
+      errors.push(debugModelFailure("compat"));
     }
   }
 

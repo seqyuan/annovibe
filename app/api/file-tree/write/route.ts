@@ -3,6 +3,7 @@ import fs from "fs";
 import { getAllowedFileRoots, isNewFilePathAllowed } from "@/lib/file-access";
 import path from "path";
 import { apiErrorResponse } from "@/lib/api-error";
+import { writeFileNoFollow } from "@/lib/safe-write";
 
 export const dynamic = "force-dynamic";
 
@@ -33,7 +34,7 @@ export async function POST(request: NextRequest) {
 
     // Write the file (creates if not exists, overwrites if exists)
     try {
-      fs.writeFileSync(filePath, body.content ?? "", "utf-8");
+      writeFileNoFollow(filePath, body.content ?? "");
     } catch (error) {
       return apiErrorResponse(error, { context: "POST /api/file-tree/write", status: 403 });
     }

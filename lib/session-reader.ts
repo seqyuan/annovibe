@@ -2,29 +2,30 @@ import {
   buildSessionContext as piBuildSessionContext,
   getAgentDir,
 } from "@earendil-works/pi-coding-agent";
-import { contextProducingIds, projectProducingMessages } from "./session-tail";
+import { contextProducingIds, projectProducingMessages } from "./session-tail.ts";
 import type { SessionEntry, SessionInfo, SessionContext, SessionTreeNode, AssistantMessage, CompactionShadowMeta } from "./types";
 import type { SessionEntry as PiSessionEntry } from "@earendil-works/pi-coding-agent";
-import { normalizeToolCalls } from "./normalize";
+import { normalizeToolCalls } from "./normalize.ts";
 import {
   applyContextDeferral,
   hasDeferredBlocks as hasDeferredMessages,
   type ContextDeferralOptions,
-} from "./context-deferral";
-import { loadAllSessionMeta } from "./session-meta-store";
-import { getCachedProjection, setCachedProjection, findProjectionPathById, type SessionProjectionV2 } from "./session-projection-cache";
-import { existsSync, readdirSync, statSync, openSync, readSync, closeSync, fstatSync } from "fs";
-import { getSessionEntries as getSessionEntriesCached } from "./session-entries-cache";
-export { clearSessionEntriesCacheForTests } from "./session-entries-cache";
+} from "./context-deferral.ts";
+import { loadAllSessionMeta } from "./session-meta-store.ts";
+import { getCachedProjection, setCachedProjection, findProjectionPathById, type SessionProjectionV2 } from "./session-projection-cache.ts";
+import { readdirSync, openSync, readSync, closeSync, fstatSync } from "fs";
+import { isSessionChildDirectory, isSessionFileInsideRoot } from "./session-list-guard.ts";
+import { getSessionEntries as getSessionEntriesCached } from "./session-entries-cache.ts";
+export { clearSessionEntriesCacheForTests } from "./session-entries-cache.ts";
 import { join } from "path";
-import { readFileIdentity, mtimeMillis } from "./file-identity";
-import { getSessionsDir, getSessionDirForCwd, canonicalizeCwd } from "./session-paths";
+import { readFileIdentity, mtimeMillis } from "./file-identity.ts";
+import { getSessionsDir, getSessionDirForCwd, canonicalizeCwd } from "./session-paths.ts";
 
 const SESSION_LIST_HEAD_BYTES = 5120; // 5 KB — enough for header + ~10 messages
 const SESSION_LIST_TAIL_BYTES = 8192; // 8 KB — enough to cover the latest session_info rename entry
 
 export { getAgentDir };
-export { getSessionsDir, getSessionDirForCwd, canonicalizeCwd } from "./session-paths";
+export { getSessionsDir, getSessionDirForCwd, canonicalizeCwd } from "./session-paths.ts";
 export type { SessionInfo, SessionEntry, SessionContext, SessionTreeNode, AssistantMessage } from "./types";
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -168,12 +169,16 @@ interface ListSessionsOptions {
  * Replaces {@link SessionManager.listAll} which reads and parses every file in full.
  */
 function listSessionsFast(dirs: string[], opts: ListSessionsOptions = {}): SessionInfo[] {
+  const sessionsRoot = getSessionsDir();
   const files: string[] = [];
   for (const dir of dirs) {
-    if (!existsSync(dir)) continue;
+    if (!isSessionChildDirectory(sessionsRoot, dir)) continue;
     try {
       for (const entry of readdirSync(dir)) {
-        if (entry.endsWith(".jsonl")) files.push(join(dir, entry));
+        if (!entry.endsWith(".jsonl")) continue;
+        const candidate = join(dir, entry);
+        if (!isSessionFileInsideRoot(sessionsRoot, candidate)) continue;
+        files.push(candidate);
       }
     } catch {
       // skip inaccessible directories
@@ -316,14 +321,11 @@ export function rememberExactMessageCount(filePath: string, messageCount: number
 
 export async function listAllSessions(opts: ListSessionsOptions = {}): Promise<SessionInfo[]> {
   const sessionsDir = getSessionsDir();
-  // Collect all CWD subdirectories
   const dirs: string[] = [];
   try {
     for (const entry of readdirSync(sessionsDir)) {
       const full = join(sessionsDir, entry);
-      try {
-        if (statSync(full).isDirectory()) dirs.push(full);
-      } catch { /* skip */ }
+      if (isSessionChildDirectory(sessionsDir, full)) dirs.push(full);
     }
   } catch { /* sessions dir missing */ }
   return listSessionsFast(dirs, opts);
@@ -522,7 +524,7 @@ export function buildSessionContext(
  * Re-exported from a dependency-free module so the pure fold-away logic is
  * unit-testable under `node --test`.
  */
-export { buildShadowedGroups } from "./session-shadowed";
+export { buildShadowedGroups } from "./session-shadowed.ts";
 
 export function getLeafId(entries: SessionEntry[]): string | null {
   if (entries.length === 0) return null;

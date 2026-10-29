@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import { writeFileNoFollow } from "./safe-write.ts";
 
 export const ANNOVIBE_UPLOADS_DIR = ".annovibe-uploads";
 
@@ -50,6 +51,22 @@ function uploadCandidatePath(dirPath: string, fileName: string, index: number): 
 
 function ensureUploadsDir(cwd: string): string {
   const dir = uploadsDirForCwd(cwd);
+  try {
+    const st = fs.lstatSync(dir);
+    if (st.isSymbolicLink()) {
+      const error = new Error("Refusing to use a symlinked upload directory") as NodeJS.ErrnoException;
+      error.code = "ELOOP";
+      throw error;
+    }
+    if (!st.isDirectory()) {
+      const error = new Error("Upload directory is not a directory") as NodeJS.ErrnoException;
+      error.code = "ENOTDIR";
+      throw error;
+    }
+    return dir;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
@@ -72,7 +89,7 @@ export function saveBase64Images(cwd: string, files: Base64ChatImageInput[]): Sa
     for (let attempt = 0; attempt < 1000; attempt += 1) {
       const target = uploadCandidatePath(dir, fileName, attempt);
       try {
-        fs.writeFileSync(target, buffer, { flag: "wx" });
+        writeFileNoFollow(target, buffer, { exclusive: true });
         written = target;
         break;
       } catch (error) {

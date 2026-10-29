@@ -10,7 +10,7 @@ import {
 } from "fs";
 import { join, dirname, basename } from "path";
 import { randomUUID } from "crypto";
-import { getSessionsDir, getSessionDirForCwd, getSessionMetaPath, canonicalizeCwd } from "./session-paths";
+import { getSessionsDir, getSessionDirForCwd, getSessionMetaPath, canonicalizeCwd } from "./session-paths.ts";
 import {
   readFileIdentity,
   readFileIdentityOrMissing,
@@ -18,14 +18,14 @@ import {
   sha256Hex,
   isEnoent,
   type FileIdentity,
-} from "./file-identity";
-import { getCachedProjection, findProjectionPathsById } from "./session-projection-cache";
+} from "./file-identity.ts";
+import { getCachedProjection, findProjectionPathsById } from "./session-projection-cache.ts";
 import {
   readProjectRegistryStrict,
   structuralRegistryView,
   emptyRegistry,
   getProjectsPath,
-} from "./project-registry";
+} from "./project-registry.ts";
 
 /**
  * Generation-safe session/project index. This is the single source of truth for

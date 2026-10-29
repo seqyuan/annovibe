@@ -4,7 +4,8 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { completeSimple, type AssistantMessage } from "@earendil-works/pi-ai/compat";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { errorDetail } from "@/lib/api-error-message";
+import { apiErrorResponse } from "@/lib/api-error";
+import { publicModelTestError } from "@/lib/api-error-message";
 
 export const dynamic = "force-dynamic";
 
@@ -12,18 +13,6 @@ const TEST_TIMEOUT_MS = 20_000;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function errorMessage(error: unknown): string {
-  const message = errorDetail(error);
-  return explainModelConfigError(message);
-}
-
-function explainModelConfigError(message: string): string {
-  if (message.includes("Stream ended without finish_reason")) {
-    return "Stream ended without finish_reason. This usually means the model is configured as openai-completions, but the upstream returns OpenAI Responses API events. Set the provider API or this model's API override to openai-responses.";
-  }
-  return message;
 }
 
 function getAssistantText(message: AssistantMessage): string {
@@ -59,7 +48,9 @@ export async function POST(req: Request) {
 
     const modelRuntime = await ModelRuntime.create({ modelsPath });
     const loadError = modelRuntime.getError();
-    if (loadError) return NextResponse.json({ ok: false, error: loadError });
+    if (loadError) {
+      return NextResponse.json({ ok: false, error: publicModelTestError(loadError) });
+    }
 
     const model = modelRuntime.getModel(providerName, modelId);
     if (!model) return NextResponse.json({ ok: false, error: `Model not found: ${providerName}/${modelId}` });
@@ -97,7 +88,7 @@ export async function POST(req: Request) {
         const rawError = message.errorMessage ?? (controller.signal.aborted ? "Test timed out" : "Model returned an error");
         return NextResponse.json({
           ok: false,
-          error: explainModelConfigError(rawError),
+          error: publicModelTestError(rawError),
           latencyMs,
           status,
         });
@@ -113,7 +104,7 @@ export async function POST(req: Request) {
       clearTimeout(timeout);
     }
   } catch (error) {
-    return NextResponse.json({ ok: false, error: errorMessage(error) }, { status: 500 });
+    return apiErrorResponse(error, { context: "POST /api/models-config/test", status: 500 });
   } finally {
     if (tempDir) rmSync(tempDir, { recursive: true, force: true });
   }

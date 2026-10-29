@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from "fs";
+import { existsSync, lstatSync, realpathSync } from "fs";
 import path from "path";
 
 /**
@@ -74,6 +74,13 @@ export function isExistingPathWithinRoots(target: string, roots: Iterable<string
  */
 export function isNewPathWithinRoots(target: string, allowedRoots: Iterable<string>): boolean {
   if (!isPathWithinRoots(target, allowedRoots)) return false;
+
+  try {
+    if (lstatSync(target).isSymbolicLink()) return false;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT") return false;
+  }
 
   let cursor = target;
   for (let depth = 0; depth < 64; depth++) {

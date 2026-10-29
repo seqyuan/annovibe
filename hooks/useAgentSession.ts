@@ -43,6 +43,7 @@ import {
   INITIAL_AGENT_EVENT_STATE,
   normalizeQueuedMessages,
   reduceAgentEvent,
+  threadAgentEventState,
   type AgentEvent,
   type AgentEventState,
   type QueuedMessages,
@@ -62,8 +63,8 @@ import {
   prependCachedMessages,
   invalidateCachedSession,
 } from "@/lib/session-message-cache";
-import { decideSessionLoadMerge, sessionFetchPath } from "@/lib/session-load-url";
-import { appendUnseenPageEntries, prependOlderPageEntries } from "@/lib/session-window";
+import { adoptSessionLeaf, decideLeafReload, decideSessionLoadMerge, sessionFetchPath } from "@/lib/session-load-url";
+import { appendUnseenPageEntries, dropOptimisticUserEntry, fileEntryCount, prependOlderPageEntries, realEntryId, withCompletedAssistantEntry, withOptimisticUserEntry } from "@/lib/session-window";
 import type { ToolEntry } from "@/components/ToolPanel";
 import {
   getMemoryToolSelectionFromEntries,
@@ -417,6 +418,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // over a momentarily-partial file copy during the grace window.
   const recentCompletedRef = useRef<Map<string, CompletionOverlayEntry>>(new Map());
   const activeLeafIdRef = useRef<string | null>(null);
+  /** 用户点选的、还不是“发送成功之后的文件尖”的叶子。null 表示跟随文件尖。 */
+  const branchLeafPinRef = useRef<string | null>(null);
   const entryIdsRef = useRef<string[]>([]);
   // Mirrors `messages` so keep-append / Load earlier can compute the next
   // window synchronously. React 19 may defer setState updaters when the fiber
@@ -519,12 +522,18 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const replace = opts?.replace === true;
     try {
       if (showLoading) setLoading(true);
+      const { requestLeafId } = decideLeafReload(branchLeafPinRef.current);
 
       // Fast path: restore from in-memory cache for non-state loads.
       // This gives instant display when switching back to a recently-viewed session.
+      // A pinned leaf only accepts that leaf. Following the file tip only accepts
+      // a snapshot explicitly marked followsFileTip; a missing flag is a miss.
       if (!includeState && !replace && !agentRunningRef.current && !bypassCache) {
         const cached = getCachedSession(sid);
-        if (cached) {
+        const cacheOk = !!cached && (requestLeafId
+          ? cached.leafId === requestLeafId
+          : cached.followsFileTip === true);
+        if (cached && cacheOk) {
           setTotalMessages(cached.totalMessages);
           setHasMoreMessages(cached.hasMore);
           setLoadedMessagesCount(cached.loadedMessagesCount);
@@ -557,10 +566,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         loadedEarlierRef.current = cachedForMount.loadedEarlier === true;
       }
       const url = includeState
-        ? sessionFetchPath(sid, "mount", mountWindow)
+        ? sessionFetchPath(sid, "mount", mountWindow, requestLeafId)
         : replace
-          ? sessionFetchPath(sid, "replace", windowMessageCountRef.current)
-          : sessionFetchPath(sid, "page", 0);
+          ? sessionFetchPath(sid, "replace", windowMessageCountRef.current, requestLeafId)
+          : sessionFetchPath(sid, "page", 0, requestLeafId);
       // Guard against server hang: abort after 30s so the loading spinner
       // doesn't stay on screen forever when the server is under heavy I/O.
       const activeLoad = sessionLoadRef.current;
@@ -604,9 +613,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         totalMessages?: number;
         hasMore?: boolean;
       };
+      const adopted = adoptSessionLeaf({
+        pinnedLeafId: branchLeafPinRef.current,
+        responseLeafId: d.leafId,
+      });
+      branchLeafPinRef.current = adopted.nextPin;
+      if (!adopted.replaceMessages) {
+        return d.agentState ?? null;
+      }
       setData(d);
-      activeLeafIdRef.current = d.leafId;
-      setActiveLeafId(d.leafId);
+      activeLeafIdRef.current = adopted.leafId;
+      setActiveLeafId(adopted.leafId);
       // Merge pending local messages that haven't been confirmed in the file yet.
       const fileMessages = d.context.messages;
       const fileConfirmCounts = buildUserConfirmCounts(fileMessages);
@@ -699,7 +716,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           setLoadedMessagesCount(next.windowCount);
           setCachedSession(sid, {
             sessionId: sid,
-            leafId: d.leafId,
+            leafId: adopted.leafId,
+            followsFileTip: requestLeafId === null,
             messages: next.messages,
             entryIds: next.entryIds,
             totalMessages: total,
@@ -733,7 +751,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         }
         setCachedSession(sid, {
           sessionId: sid,
-          leafId: d.leafId,
+          leafId: adopted.leafId,
+          followsFileTip: requestLeafId === null,
           messages: reused,
           entryIds: finalEntryIds,
           totalMessages: d.totalMessages ?? d.context.messages.length,
@@ -778,7 +797,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const offset = windowMessageCountRef.current;
     suppressScrollRef.current = true;
     try {
-      const res = await fetch(sessionFetchPath(sid, "page", offset));
+      const { requestLeafId } = decideLeafReload(branchLeafPinRef.current);
+      const res = await fetch(sessionFetchPath(sid, "page", offset, requestLeafId));
       if (!res.ok) {
         suppressScrollRef.current = false;
         return;
@@ -787,7 +807,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         context: { messages: AgentMessage[]; entryIds: string[] };
         totalMessages?: number;
         hasMore?: boolean;
+        leafId?: string | null;
       };
+      const adopted = adoptSessionLeaf({
+        pinnedLeafId: branchLeafPinRef.current,
+        responseLeafId: d.leafId ?? null,
+      });
+      if (!adopted.replaceMessages) {
+        suppressScrollRef.current = false;
+        return;
+      }
       const olderMessages = d.context.messages;
       const olderEntryIds = d.context.entryIds ?? [];
       const next = prependOlderPageEntries(
@@ -886,6 +915,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setCachedSession(sid, {
         sessionId: sid,
         leafId,
+        followsFileTip: false,
         messages: reused,
         entryIds: fileEntryIds,
         totalMessages: len,
@@ -1001,6 +1031,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   /** Apply a reducer patch to the individual state slices. */
   const applyAgentEventPatch = useCallback((patch: Partial<AgentEventState>) => {
+    eventStateRef.current = threadAgentEventState(eventStateRef.current, patch);
     if (patch.runtime !== undefined) {
       const running = patch.runtime === "running";
       agentRunningRef.current = running;
@@ -1077,16 +1108,27 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       liveCompletedEntryIdsRef.current.set(sid, liveEntries);
     }
     if (!messagesRef.current.some((message) => messagesMatch(message, normalized))) {
-      const nextMessages = [...messagesRef.current, normalized];
-      messagesRef.current = nextMessages;
-      setMessages(nextMessages);
-    }
-    if (entryId && !entryIdsRef.current.includes(entryId)) {
+      const assistantId = entryId && !entryIdsRef.current.includes(entryId) ? entryId : null;
+      const next = withCompletedAssistantEntry(
+        messagesRef.current,
+        entryIdsRef.current,
+        normalized,
+        assistantId,
+      );
+      messagesRef.current = next.messages;
+      entryIdsRef.current = next.entryIds;
+      setMessages(next.messages);
+      setEntryIds(next.entryIds);
+      const fileCount = fileEntryCount(next.entryIds);
+      windowMessageCountRef.current = fileCount;
+      setLoadedMessagesCount(fileCount);
+    } else if (entryId && !entryIdsRef.current.includes(entryId)) {
       const nextIds = [...entryIdsRef.current, entryId];
       entryIdsRef.current = nextIds;
-      windowMessageCountRef.current = nextIds.length;
+      const fileCount = fileEntryCount(nextIds);
+      windowMessageCountRef.current = fileCount;
       setEntryIds(nextIds);
-      setLoadedMessagesCount(nextIds.length);
+      setLoadedMessagesCount(fileCount);
     }
   }, []);
 
@@ -1218,7 +1260,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const localId = generateLocalId();
     const sid = isNew ? null : session?.id ?? null;
     if (sid) invalidateCachedSession(sid);
-    const currentLeafId = activeLeafIdRef.current;
+    const currentLeafId = realEntryId(activeLeafIdRef.current);
     const confirmKey = getUserContentConfirmKey(userMsg.content);
     pendingLocalMessagesRef.current.set(localId, {
       localId,
@@ -1230,8 +1272,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       confirmKey,
       confirmCountAtCreate: isNew ? 0 : (confirmKey ? (persistedUserConfirmCountsRef.current.get(confirmKey) ?? 0) : 0),
     });
-    messagesRef.current = [...messagesRef.current, userMsg];
-    setMessages(messagesRef.current);
+    const aligned = withOptimisticUserEntry(messagesRef.current, entryIdsRef.current, userMsg, localId);
+    messagesRef.current = aligned.messages;
+    entryIdsRef.current = aligned.entryIds;
+    setMessages(aligned.messages);
+    setEntryIds(aligned.entryIds);
     setAgentError(null);
     agentRunningRef.current = true;
     setAgentRunning(true);
@@ -1330,12 +1375,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           ...(thinkingLevel !== "auto" ? { thinkingLevel } : {}),
           ...(piImages?.length ? { images: piImages } : {}),
         });
+        branchLeafPinRef.current = null;
+        invalidateCachedSession(session.id);
       }
     } catch (e) {
       const failedSid = sessionIdRef.current;
       pendingLocalMessagesRef.current.delete(localId);
-      messagesRef.current = messagesRef.current.filter((candidate) => candidate !== userMsg);
-      setMessages(messagesRef.current);
+      const rolled = dropOptimisticUserEntry(messagesRef.current, entryIdsRef.current, userMsg, localId);
+      messagesRef.current = rolled.messages;
+      entryIdsRef.current = rolled.entryIds;
+      setMessages(rolled.messages);
+      setEntryIds(rolled.entryIds);
       if (e instanceof AgentCommandError && (e.status === 409 || e.code === "SESSION_BUSY")) {
         setAgentError("This session is already running in another tab. Showing that active run instead.");
         agentRunningRef.current = true;
@@ -1422,12 +1472,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   const handleFork = useCallback(async (entryId: string) => {
     const sid = sessionIdRef.current;
-    if (!sid) return;
-    setForkingEntryId(entryId);
+    const target = realEntryId(entryId);
+    if (!sid || !target) return;
+    setForkingEntryId(target);
     try {
       const result = await sendAgentCommand<{ cancelled?: boolean; newSessionId?: string }>(sid, {
         type: "fork",
-        entryId,
+        entryId: target,
       });
       const { cancelled, newSessionId } = result ?? {};
       if (!cancelled && newSessionId) {
@@ -1502,21 +1553,26 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const handleNavigate = useCallback(async (entryId: string) => {
     const sid = sessionIdRef.current;
     if (!sid) return;
+    const target = realEntryId(entryId);
+    if (!target) return;
     liveCompletedEntryIdsRef.current.delete(sid);
     invalidateCachedSession(sid);
-    activeLeafIdRef.current = entryId;
-    setActiveLeafId(entryId);
-    await loadContext(sid, entryId);
+    branchLeafPinRef.current = target;
+    activeLeafIdRef.current = target;
+    setActiveLeafId(target);
+    await loadContext(sid, target);
   }, [loadContext]);
 
   const handleLeafChange = useCallback(async (leafId: string | null) => {
-    activeLeafIdRef.current = leafId;
-    setActiveLeafId(leafId);
+    const target = realEntryId(leafId);
+    branchLeafPinRef.current = target;
+    activeLeafIdRef.current = target;
+    setActiveLeafId(target);
     const sid = sessionIdRef.current;
     if (!sid) return;
     liveCompletedEntryIdsRef.current.delete(sid);
     invalidateCachedSession(sid);
-    await loadContext(sid, leafId);
+    await loadContext(sid, target);
   }, [loadContext]);
 
   const handleModelChange = useCallback(async (provider: string, modelId: string) => {
@@ -1710,6 +1766,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   useEffect(() => {
     if (!session) setRunStartedAt(null);
     if (session) {
+      if (sessionIdRef.current !== session.id) {
+        branchLeafPinRef.current = null;
+      }
       sessionIdRef.current = session.id;
 
       // Skip full reload for sessions just created by handleSend — the SSE

@@ -29,6 +29,11 @@ export interface CachedSessionEntry {
    * replace the window instead of keep-appending.
    */
   loadedEarlier: boolean;
+  /**
+   * True when this snapshot is the file tip (no leaf pin). A missing flag is
+   * not a file-tip hit: side-branch pages must not be restored as the tip.
+   */
+  followsFileTip?: boolean;
   loadedAt: number;       // Date.now() when last written
 }
 

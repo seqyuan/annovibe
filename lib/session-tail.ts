@@ -10,6 +10,7 @@
  */
 
 import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
+import { realEntryId } from "./session-window.ts";
 import {
   buildContextEntries,
   sessionEntryToContextMessages,
@@ -120,6 +121,9 @@ export interface ResolveTailInput {
   limit: number;
   mapMessage?: (message: LooseMessage) => LooseMessage;
   chunkBytes?: number;
+  leafId?: string | null;
+  /** 与 cachedFull 对应的叶子。请求了另一支叶子时不能切片这份缓存。 */
+  cachedLeafId?: string | null;
 }
 
 export interface ResolveTailResult {
@@ -1243,6 +1247,34 @@ function readParsedLine(fd: number, sk: EntrySkeleton, note: (size: number) => v
   return { entry, bytes: n };
 }
 
+export function resolveTailLeafId(
+  requested: string | null | undefined,
+  knownIds: readonly string[],
+  fileTipId: string | null,
+): string | null {
+  const real = realEntryId(requested);
+  if (!real) return fileTipId;
+  return knownIds.includes(real) ? real : fileTipId;
+}
+
+export function shouldUseFullContextCache(
+  cachedLeafId: string | null | undefined,
+  requestedLeafId: string | null | undefined,
+): boolean {
+  const requested = realEntryId(requestedLeafId);
+  if (!requested) return true;
+  return cachedLeafId === requested;
+}
+
+export function selectFullReadLeaf(input: {
+  fileLeafId: string | null;
+  requestedLeafId: string | null | undefined;
+  knownIds: readonly string[];
+}): { leafId: string | null; writeContextCache: boolean } {
+  const leafId = resolveTailLeafId(input.requestedLeafId, input.knownIds, input.fileLeafId);
+  return { leafId, writeContextCache: leafId === input.fileLeafId };
+}
+
 function assembleSkeletonPage(
   skeletons: EntrySkeleton[],
   header: SessionHeaderFields | null,
@@ -1254,7 +1286,12 @@ function assembleSkeletonPage(
   scanStats?: SkeletonReadStats,
 ): ResolveTailResult {
   const sdkEntries = skeletonsToSdkEntries(skeletons);
-  const leafId = skeletons.length > 0 ? skeletons[skeletons.length - 1].id : null;
+  const fileTipId = skeletons.length > 0 ? skeletons[skeletons.length - 1].id : null;
+  const leafId = resolveTailLeafId(
+    input.leafId,
+    skeletons.map((sk) => sk.id),
+    fileTipId,
+  );
   const settings = contextSettingsFromEntries(sdkEntries, leafId);
   const producingIds = contextProducingIds(sdkEntries, leafId);
   const byId = new Map(sdkEntries.map((entry) => [entry.id, entry]));
@@ -1444,7 +1481,9 @@ function fallbackResult(read: SkeletonRead): ResolveTailResult {
 }
 
 export function resolveSessionTailPage(input: ResolveTailInput): ResolveTailResult {
-  if (input.cachedFull) return sliceFullCache(input);
+  if (input.cachedFull && shouldUseFullContextCache(input.cachedLeafId, input.leafId)) {
+    return sliceFullCache(input);
+  }
   const st = statSync(input.filePath);
   const key = `${input.filePath}\0${st.mtimeMs}\0${st.size}`;
   const hit = takeSkeleton(key);

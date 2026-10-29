@@ -1,7 +1,8 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "child_process";
 import { createServer } from "net";
-import { existsSync, mkdirSync, statSync } from "fs";
-import { join, relative, resolve } from "path";
+import { existsSync, mkdirSync } from "fs";
+import { join, resolve } from "path";
+import { assertExternalAppPaths, ExternalAppInputError, scrubExternalAppEnv } from "./external-app-guard.ts";
 import { randomBytes } from "crypto";
 import { promisify } from "util";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -179,19 +180,13 @@ function titleForApp(appType: ExternalAppType): string {
 }
 
 function assertProjectFile(appType: ExternalAppType, cwdInput: string, filePathInput: string): { cwd: string; filePath: string } {
-  const cwd = resolve(cwdInput);
-  const filePath = resolve(filePathInput);
-  const rel = relative(cwd, filePath);
-  if (!rel || rel.startsWith("..") || rel.startsWith("/") || rel.startsWith("\\")) {
-    throw new Error(`${extensionLabelForApp(appType).toUpperCase()} file must be inside the active project.`);
+  if (!hasAllowedExtension(appType, filePathInput)) {
+    throw new ExternalAppInputError(
+      400,
+      `Only ${extensionLabelForApp(appType)} files can be opened with ${titleForApp(appType)}.`,
+    );
   }
-  if (!existsSync(filePath) || !statSync(filePath).isFile()) {
-    throw new Error(`${extensionLabelForApp(appType).toUpperCase()} file not found.`);
-  }
-  if (!hasAllowedExtension(appType, filePath)) {
-    throw new Error(`Only ${extensionLabelForApp(appType)} files can be opened with ${titleForApp(appType)}.`);
-  }
-  return { cwd, filePath };
+  return assertExternalAppPaths(cwdInput, filePathInput);
 }
 
 function resolveH5adexpCommand(): { command: string; argsPrefix: string[] } {
@@ -252,13 +247,12 @@ async function spawnExternalApp(app: ExternalAppInstance, origin: string): Promi
       rExpressionForStexp(app, localPackageDir),
     ], {
       cwd: app.cwd,
-      env: {
-        ...process.env,
+      env: scrubExternalAppEnv(process.env, {
         ...kernel.env,
         ANNOVIBE_APP_ID: app.id,
         ANNOVIBE_STEXP_PATH: app.filePath,
         ANNOVIBE_RDS_PATH: app.filePath,
-      },
+      }),
     });
   }
 
@@ -281,11 +275,10 @@ async function spawnExternalApp(app: ExternalAppInstance, origin: string): Promi
     runtimeHome,
   ], {
     cwd: app.cwd,
-    env: {
-      ...process.env,
+    env: scrubExternalAppEnv(process.env, {
       H5ADEXP_HOME: runtimeHome,
       ANNOVIBE_APP_ID: app.id,
-    },
+    }),
   });
 }
 

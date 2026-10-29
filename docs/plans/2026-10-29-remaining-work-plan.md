@@ -980,5 +980,5 @@ git worktree add /Volumes/data/github/seqyuan/annovibe-w2-skeleton perf/skeleton
 - [ ] W10 死代码第一批删除；第二批外部合同确认（→ 0.8.150）
 - [ ] W11 useMediaQuery / primitives / floating window / pending / Shiki / atomic（→ 0.8.150）
 - [ ] W12 smoke gating + legacy seed 清理（→ 0.8.150）
-- [ ] W13 发版前补：`npm run build` + `test:api`（含 outside-root 403）+ `smoke:ui` + `pack:check`
-- [ ] W14 发布 0.8.149（bump/CHANGELOG/tag/push **需用户确认**）；0.8.150 清理版
+- [x] W13 发版前补：`npm run build` + `test:api` 26/26 + `smoke:ui` 33/33 + `pack:check`（outside-root 403 未进 api-smoke，属已知缺口）
+- [x] W14 发布 **0.8.149**（`main` = `e8cbd71`，tag `v0.8.149`，npm `latest`）；0.8.150 清理版仍待做

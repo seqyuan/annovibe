@@ -55,3 +55,22 @@ export function resolveApiErrorMessage(
   }
   return { error: message };
 }
+
+export const MODEL_TEST_FAILED = "Model test failed";
+
+export const MODEL_TEST_RESPONSES_API_MISMATCH =
+  "Stream ended without finish_reason. This usually means the model is configured as openai-completions, but the upstream returns OpenAI Responses API events. Set the provider API or this model's API override to openai-responses.";
+
+export function publicModelTestError(raw: string): string {
+  if (raw.includes("Stream ended without finish_reason")) return MODEL_TEST_RESPONSES_API_MISMATCH;
+  return MODEL_TEST_FAILED;
+}
+
+export function debugModelFailure(kind: "runtime" | "compat"): string {
+  if (kind === "compat") return "Model catalog fallback could not be loaded";
+  return "Model catalog could not be loaded";
+}
+
+export function appProxyUnavailableMessage(): string {
+  return "The app is not reachable yet.";
+}

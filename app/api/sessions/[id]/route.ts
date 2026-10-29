@@ -15,7 +15,7 @@ import {
   rememberExactMessageCount,
 } from "@/lib/session-reader";
 import { classifySessionRead } from "@/lib/session-load-url";
-import { resolveSessionTailPage, sliceAlignedPage } from "@/lib/session-tail";
+import { resolveSessionTailPage, selectFullReadLeaf, shouldUseFullContextCache, sliceAlignedPage } from "@/lib/session-tail";
 import { normalizeToolCalls } from "@/lib/normalize";
 import { applyContextDeferral, deferralCompatible } from "@/lib/context-deferral";
 import { getRpcSession } from "@/lib/rpc-manager";
@@ -93,6 +93,7 @@ export async function GET(
     try { currentMtime = statSync(filePath).mtimeMs; } catch { /* stat failed */ }
 
     if (kind === "info" || kind === "tail") {
+      const requestedLeafId = url.searchParams.get("leafId");
       const cachedForTail = getCachedSessionContext(id, currentMtime);
       // Deferred payloads cannot be restored — reuse only when every deferred
       // kind already in the cache is also requested (thinking vs media are
@@ -102,15 +103,20 @@ export async function GET(
           deferThinking,
           deferToolResultImages,
         });
+      const useFullCache = !!cachedForTail
+        && cacheCompatible
+        && shouldUseFullContextCache(cachedForTail.leafId, requestedLeafId);
       const page = resolveSessionTailPage({
         filePath,
-        cachedFull: cacheCompatible && cachedForTail ? {
+        cachedFull: useFullCache && cachedForTail ? {
           messages: cachedForTail.context.messages,
           entryIds: cachedForTail.context.entryIds ?? [],
           thinkingLevel: cachedForTail.context.thinkingLevel,
           model: cachedForTail.context.model,
           compactions: cachedForTail.context.compactions,
         } : null,
+        cachedLeafId: cachedForTail?.leafId ?? null,
+        leafId: requestedLeafId,
         offset: kind === "info" ? 0 : offset,
         limit: kind === "info" ? 1 : limit,
         mapMessage,
@@ -225,7 +231,13 @@ export async function GET(
     }
     // `leafId` is legitimately null for an empty session; `??` would fall
     // through to the null `sm` in that case.
-    const leafId = cached ? cached.leafId : sm!.getLeafId();
+    const fileLeafId = cached ? cached.leafId : sm!.getLeafId();
+    const selectedLeaf = selectFullReadLeaf({
+      fileLeafId,
+      requestedLeafId: url.searchParams.get("leafId"),
+      knownIds: (entries as { id: string }[]).map((entry) => entry.id),
+    });
+    const leafId = selectedLeaf.leafId;
     const header = (cached
       ? (cached.header ?? SessionManager.open(filePath).getHeader())
       : sm!.getHeader()) as unknown as
@@ -237,6 +249,7 @@ export async function GET(
     let context: ReturnType<typeof buildSessionContext>;
     if (
       cached
+      && selectedLeaf.writeContextCache
       && deferralCompatible(cached.context.messages, { deferThinking, deferToolResultImages })
       && (!wantsDeferredContext || hasDeferredBlocks(cached.context))
     ) {
@@ -246,15 +259,17 @@ export async function GET(
         deferThinking,
         deferToolResultImages,
       });
-      setCachedSessionContext(id, {
-        entries: entries as never,
-        tree: rawTree as never,
-        leafId,
-        context,
-        filePath,
-        mtime: currentMtime,
-        header,
-      });
+      if (selectedLeaf.writeContextCache) {
+        setCachedSessionContext(id, {
+          entries: entries as never,
+          tree: rawTree as never,
+          leafId,
+          context,
+          filePath,
+          mtime: currentMtime,
+          header,
+        });
+      }
     }
 
     // raw-tree and a tail fallback both parsed the whole file. They still use
