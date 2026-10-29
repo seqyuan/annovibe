@@ -16,7 +16,10 @@ import { getRpcSession } from "@/lib/rpc-manager";
 import { getSessionMeta, removeSessionMeta } from "@/lib/session-meta-store";
 import { bumpSessionIndex, bumpProjectIndex } from "@/lib/session-index-watch";
 import { invalidateProjection } from "@/lib/session-projection-cache";
+import { getSessionNameFromEntries } from "@/lib/session-name";
+import { projectTreeForResponse } from "@/lib/project-tree";
 import { apiErrorResponse } from "@/lib/api-error";
+import type { SessionEntry, SessionTreeNode } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -42,6 +45,7 @@ export async function GET(
     const deferThinking = url.searchParams.get("deferThinking") === "1";
     const deferToolResultImages = url.searchParams.get("deferMedia") === "1";
     const wantsDeferredContext = deferThinking || deferToolResultImages;
+    const wantsFullTree = url.searchParams.get("treeView") === "full";
 
     // Check LRU cache before parsing the JSONL
     let currentMtime = 0;
@@ -50,7 +54,19 @@ export async function GET(
 
     const sm = cached ? null : SessionManager.open(filePath);
     const entries = (cached ? cached.entries : sm!.getEntries()) as ReturnType<ReturnType<typeof SessionManager.open>["getEntries"]>;
-    const tree = cached ? cached.tree : sm!.getTree();
+    const rawTree = (cached ? cached.tree : sm!.getTree()) as unknown as SessionTreeNode[];
+    // The cache always holds the unprojected tree: projection happens at the
+    // response boundary only, otherwise `?treeView=full` would serve a trimmed
+    // tree and a cached load would silently lose branches.
+    let tree = rawTree;
+    if (!wantsFullTree) {
+      try {
+        tree = projectTreeForResponse(rawTree);
+      } catch (error) {
+        console.warn("[sessions/[id]] tree projection failed; serving raw tree", error);
+        tree = rawTree;
+      }
+    }
     // `leafId` is legitimately null for an empty session; `??` would fall
     // through to the null `sm` in that case.
     const leafId = cached ? cached.leafId : sm!.getLeafId();
@@ -72,7 +88,7 @@ export async function GET(
       });
       setCachedSessionContext(id, {
         entries: entries as never,
-        tree: tree as never,
+        tree: rawTree as never,
         leafId,
         context,
         filePath,
@@ -112,7 +128,7 @@ export async function GET(
       parentSessionId = sessionIdFromPath(parentPath);
     }
     const sessionMeta: ReturnType<typeof getSessionMeta> = getSessionMeta(id);
-    const smName = (() => { try { return SessionManager.open(filePath).getSessionName(); } catch { return ""; } })();
+    const smName = getSessionNameFromEntries(entries as unknown as SessionEntry[]);
     const info = header ? {
       path: filePath,
       id: header.id,
@@ -135,6 +151,17 @@ export async function GET(
       sessionMeta,
     } : null;
 
+    // Lightweight metadata probe (`?infoOnly=1`): the UI uses it to locate a
+    // remembered session by id, which used to download the whole context. A
+    // caller that also asks for runtime state gets the full path instead, so
+    // multi-tab/IM reconciliation can never see a partial payload.
+    if (url.searchParams.get("infoOnly") === "1" && !url.searchParams.has("includeState")) {
+      return NextResponse.json(
+        { sessionId: id, filePath, info, sessionMeta },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
     let agentState: { running: boolean; state?: unknown } | undefined;
     if (url.searchParams.has("includeState")) {
       const rpc = getRpcSession(id);
@@ -152,6 +179,7 @@ export async function GET(
       filePath,
       info,
       tree,
+      treeProjected: !wantsFullTree,
       leafId,
       context: pageContext,
       totalMessages,
@@ -160,13 +188,13 @@ export async function GET(
       ...(agentState !== undefined ? { agentState } : {}),
     };
     try {
-      return NextResponse.json(body);
+      return NextResponse.json(body, { headers: { "Cache-Control": "no-store" } });
     } catch {
       // Fall back to iterative serializer for very deep trees
       const json = tryStringify(body);
       return new Response(json, {
         status: 200,
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
       });
     }
   } catch (error) {

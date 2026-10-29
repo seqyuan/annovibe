@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useCallback, useMemo, useRef, useEffect } from "react";
+import { buildActivePath, isActiveBranchRow } from "@/lib/branch-path";
 import type { SessionEntry, SessionTreeNode } from "@/lib/types";
 
 interface Props {
@@ -21,29 +22,16 @@ interface Props {
   embedded?: boolean;
 }
 
-// Find the set of entry IDs on the path from root to activeLeafId
-function buildActivePath(nodes: SessionTreeNode[], targetId: string | null): Set<string> {
-  if (!targetId) return new Set();
-  function search(nodes: SessionTreeNode[], path: string[]): string[] | null {
-    for (const node of nodes) {
-      const next = [...path, node.entry.id];
-      if (node.entry.id === targetId) return next;
-      const found = search(node.children, next);
-      if (found) return found;
-    }
-    return null;
-  }
-  return new Set(search(nodes, []) ?? []);
-}
-
 // Compress a linear chain into the first branching/leaf node.
 // Returns the representative node to display, plus a count of skipped nodes.
 function compress(node: SessionTreeNode): { node: SessionTreeNode; skipped: number } {
   let current = node;
-  let skipped = 0;
+  // Nodes the server contracted into this one count as skipped too, so the
+  // displayed "+N" stays identical to the pre-projection tree.
+  let skipped = current.compressedEntryIds?.length ?? 0;
   while (current.children.length === 1) {
     current = current.children[0];
-    skipped++;
+    skipped += 1 + (current.compressedEntryIds?.length ?? 0);
   }
   return { node: current, skipped };
 }
@@ -79,6 +67,7 @@ function hasBranch(nodes: SessionTreeNode[]): boolean {
 
 interface TreeNodeProps {
   node: SessionTreeNode;
+  activeLeafId: string | null;
   activePathIds: Set<string>;
   depth: number;
   isLast: boolean;
@@ -86,14 +75,20 @@ interface TreeNodeProps {
   onSelect: (id: string) => void;
 }
 
-function TreeNodeView({ node, activePathIds, depth, isLast, parentLines, onSelect }: TreeNodeProps) {
+function TreeNodeView({ node, activeLeafId, activePathIds, depth, isLast, parentLines, onSelect }: TreeNodeProps) {
   const { node: rep, skipped } = compress(node);
-  const isActive = activePathIds.has(rep.entry.id);
+  const isActive = isActiveBranchRow(rep.entry.id, activeLeafId);
   const isOnPath = activePathIds.has(node.entry.id) || activePathIds.has(rep.entry.id);
-  const label = getLabel(rep.entry);
-  const role = rep.entry.type === "message" && "message" in rep.entry
-    ? (rep.entry.message as { role: string }).role
-    : null;
+  // The representative of a contracted chain is not always a message (it can be
+  // a session_info / compaction / … entry); fall back to the server-side preview
+  // of the chain's last message instead of printing the entry type.
+  const repPreview = rep.branchPreview;
+  const label = repPreview && rep.entry.type !== "message" ? repPreview.text : getLabel(rep.entry);
+  const role = repPreview && rep.entry.type !== "message"
+    ? (repPreview.role ?? null)
+    : rep.entry.type === "message" && "message" in rep.entry
+      ? (rep.entry.message as { role: string }).role
+      : null;
 
   return (
     <div>
@@ -202,6 +197,7 @@ function TreeNodeView({ node, activePathIds, depth, isLast, parentLines, onSelec
         <TreeNodeView
           key={child.entry.id}
           node={child}
+          activeLeafId={activeLeafId}
           activePathIds={activePathIds}
           depth={depth + 1}
           isLast={idx === rep.children.length - 1}
@@ -281,6 +277,7 @@ export function BranchNavigator({ tree, activeLeafId, onLeafChange, inline, cont
               <TreeNodeView
                 key={child.entry.id}
                 node={child}
+                activeLeafId={activeLeafId}
                 activePathIds={activePathIds}
                 depth={0}
                 isLast={idx === firstNode.children.length - 1}
@@ -347,6 +344,7 @@ export function BranchNavigator({ tree, activeLeafId, onLeafChange, inline, cont
                   <TreeNodeView
                     key={child.entry.id}
                     node={child}
+                    activeLeafId={activeLeafId}
                     activePathIds={activePathIds}
                     depth={0}
                     isLast={idx === firstNode.children.length - 1}
@@ -408,6 +406,7 @@ export function BranchNavigator({ tree, activeLeafId, onLeafChange, inline, cont
                 <TreeNodeView
                   key={child.entry.id}
                   node={child}
+                  activeLeafId={activeLeafId}
                   activePathIds={activePathIds}
                   depth={0}
                   isLast={idx === firstNode.children.length - 1}

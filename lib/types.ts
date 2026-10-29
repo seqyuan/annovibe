@@ -231,10 +231,19 @@ export interface SlashCommandInfo {
   disableModelInvocation?: boolean;
 }
 
+export interface BranchPreview {
+  role?: "user" | "assistant";
+  text: string;
+}
+
 export interface SessionTreeNode {
   entry: SessionEntry;
   children: SessionTreeNode[];
   label?: string;
+  /** Entry ids contracted into this node by projectTreeForResponse. */
+  compressedEntryIds?: string[];
+  /** Preview of the last message inside a contracted chain (used when the surviving node is not a message). */
+  branchPreview?: BranchPreview;
 }
 
 export interface SessionInfo {

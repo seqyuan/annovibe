@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
-import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { resolveSessionPath, buildShadowedGroups } from "@/lib/session-reader";
+import { statSync } from "fs";
+import {
+  resolveSessionPath,
+  buildShadowedGroups,
+  getCachedSessionContext,
+  getSessionEntries,
+} from "@/lib/session-reader";
+import type { SessionEntry } from "@/lib/types";
 import { tryStringify } from "@/lib/safe-json";
 import { apiErrorResponse } from "@/lib/api-error";
 
@@ -24,8 +30,13 @@ export async function GET(
       return NextResponse.json({ error: "Session not found" }, { status: 404 });
     }
 
-    const sm = SessionManager.open(filePath);
-    const groups = buildShadowedGroups(sm.getEntries() as never, leafId);
+    // Reuse the entries parsed for the initial session load instead of
+    // re-parsing the JSONL for every "show compacted messages" click.
+    let currentMtime = 0;
+    try { currentMtime = statSync(filePath).mtimeMs; } catch { /* stat failed */ }
+    const cached = getCachedSessionContext(id, currentMtime);
+    const entries = (cached?.entries ?? getSessionEntries(filePath)) as unknown as SessionEntry[];
+    const groups = buildShadowedGroups(entries as never, leafId);
 
     try {
       return NextResponse.json({ groups });
