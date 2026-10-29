@@ -47,6 +47,7 @@ const ALLOWED_RUNTIME_DEPENDENCIES = new Set([
   "qrcode",
   "react",
   "react-dom",
+  "ws",
 ]);
 
 const packageJson = JSON.parse(readFileSync("package.json", "utf8"));
