@@ -1,37 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { exec } from "child_process";
+import { execFile } from "child_process";
 import fs from "fs";
-import { getAllowedFileRoots, isExistingFilePathAllowed } from "@/lib/file-access";
-import path from "path";
+import { promisify } from "util";
 import { apiErrorResponse } from "@/lib/api-error";
+import { getAllowedFileRoots, isExistingFilePathAllowed } from "@/lib/file-access";
+import { buildRevealInvocation } from "@/lib/reveal-command";
 
 export const dynamic = "force-dynamic";
 
-function revealPlatform(targetPath: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const platform = process.platform;
-    let command: string;
-
-    if (platform === "darwin") {
-      const isDir = fs.existsSync(targetPath) && fs.statSync(targetPath).isDirectory();
-      command = isDir
-        ? `open "${targetPath}"`
-        : `open -R "${targetPath}"`;
-    } else if (platform === "win32") {
-      command = `explorer /select,"${targetPath}"`;
-    } else {
-      // Linux: reveal containing directory
-      const stat = fs.existsSync(targetPath) ? fs.statSync(targetPath) : null;
-      const dir = stat?.isDirectory() ? targetPath : path.dirname(targetPath);
-      command = `xdg-open "${dir}"`;
-    }
-
-    exec(command, (error) => {
-      if (error) reject(error);
-      else resolve();
-    });
-  });
-}
+const execFileAsync = promisify(execFile);
 
 export async function POST(request: NextRequest) {
   try {
@@ -51,7 +28,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Access denied" }, { status: 403 });
     }
 
-    await revealPlatform(targetPath);
+    const isDir = fs.statSync(targetPath).isDirectory();
+    const { command, args } = buildRevealInvocation(process.platform, targetPath, isDir);
+    await execFileAsync(command, args);
 
     return NextResponse.json({ success: true });
   } catch (error) {

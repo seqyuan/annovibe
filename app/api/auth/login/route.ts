@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { verifyPassword, shouldRequireTOTP, getTOTPSecret, getTOTPConfig, createAuthTokenFromConfig, createTempToken, verifyTempToken, consumeRecoveryCode, getAuthCookieHeader } from "@/lib/auth";
+import { AUTH_CONFIG_INVALID_MESSAGE, readAuthConfigState } from "@/lib/auth-config";
 import { verifyTOTP, verifyRecoveryCode } from "@/lib/auth-totp";
 import { checkLoginAllowed, getLoginClientInfo, recordLoginFailure, recordLoginSuccess } from "@/lib/auth-rate-limit";
 import { logAuthEvent } from "@/lib/auth-audit";
@@ -17,6 +18,12 @@ function usesHttps(req: Request): boolean {
 
 export async function POST(req: Request) {
   try {
+    const authState = readAuthConfigState();
+    if (authState.kind === "invalid") {
+      console.error(`[auth] refusing login; web-auth.json is invalid: ${authState.error}`);
+      return NextResponse.json({ error: AUTH_CONFIG_INVALID_MESSAGE }, { status: 503 });
+    }
+
     const body = await req.json() as {
       password?: string;
       tempToken?: string;

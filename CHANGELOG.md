@@ -1,4 +1,15 @@
 # Changelog
+## v0.8.148 — 2026-10-29
+
+安全修复（review v2/v3 工作包 W1）。本次不包含 large-session 尾窗改动，该改动在后续版本单独发布。
+
+- **修复 `/api/file-tree/reveal` 命令注入**：改用 `execFile` + 参数数组，路径不再拼接进 shell；新增 Darwin / Windows / Linux 平台映射，以及引号、`$()`、反引号等 shell 元字符单测
+- **`web-auth.json` 损坏时 fail-closed**：`proxy` 与 `lib/auth` 共用 `readAuthConfigState()`；文件不可读、JSON 非法或语义错误时，受保护路由返回 503，`/api/auth/status` 返回 `authConfigError: true`，登录页提示修复配置；文件缺失仍保持现有 open-LAN 行为
+- **SVG/HTML 同源文档沙箱**：`/api/files` 对 `image/svg+xml`、`text/html`、XHTML 响应加 `Content-Security-Policy: sandbox`；`raw=1` 额外加 `Content-Disposition: attachment`，`<img>` 内联预览不受影响
+- **登录 redirect 白名单**：只允许站内相对路径，拒绝 `//`、绝对 URL、`javascript:` 和反斜杠绕过
+- 门禁：`tsc`、lint（0 warning）、`npm test` **285**、`npm audit`（prod）0、生产构建、`npm run test:api` **26/26**、浏览器冒烟 **33/33**、`npm run pack:check`
+- 手工验证：损坏 `web-auth.json` 后 `/api/sessions` 与 `/api/auth/login` 返回 503，`/api/auth/status` 返回 `{"authEnabled":true,"authConfigError":true}`，`/login` 仍可加载并显示错误提示
+
 ## v0.8.147 — 2026-10-29
 
 大型会话（40MB+ / 5000+ entry）性能改造。对比调研见
