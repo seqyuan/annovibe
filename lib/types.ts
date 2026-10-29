@@ -255,6 +255,8 @@ export interface SessionInfo {
   created: string;
   modified: string;
   messageCount: number;
+  /** True when messageCount was taken from the file head, not the whole session. */
+  messageCountApproximate?: boolean;
   firstMessage: string;
   parentSessionId?: string; // set if this session was forked from another
   sessionKind?: "workbench" | "chat";

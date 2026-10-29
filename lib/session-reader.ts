@@ -191,7 +191,9 @@ function listSessionsFast(dirs: string[], opts: ListSessionsOptions = {}): Sessi
 
       let header: ParsedSessionHeader | null;
       let messageCount: number;
+      let messageCountApproximate: boolean;
       let firstMessage: string;
+      const fileSize = Number(identity.size);
       if (cached) {
         header = {
           id: cached.id,
@@ -201,6 +203,8 @@ function listSessionsFast(dirs: string[], opts: ListSessionsOptions = {}): Sessi
           title: cached.title,
         };
         messageCount = cached.messageCount;
+        messageCountApproximate = cached.messageCountApproximate
+          ?? fileSize > SESSION_LIST_HEAD_BYTES;
         firstMessage = cached.firstMessage;
         // Projections seeded before the tail-read existed (or for never-renamed
         // sessions) carry `title: undefined` while the file may have gained a
@@ -231,7 +235,6 @@ function listSessionsFast(dirs: string[], opts: ListSessionsOptions = {}): Sessi
           // at creation) may already be behind the tail window, so fall back to
           // the head bytes before giving up. Files smaller than the head window
           // are fully covered by `headText`, so skip the second read entirely.
-          const fileSize = Number(identity.size);
           header.title = fileSize <= SESSION_LIST_HEAD_BYTES
             ? (extractSessionNameFromTail(headText) ?? "")
             : (extractSessionNameFromTail(readFileTail(filePath, SESSION_LIST_TAIL_BYTES))
@@ -239,6 +242,7 @@ function listSessionsFast(dirs: string[], opts: ListSessionsOptions = {}): Sessi
               ?? "");
         }
         messageCount = countMessageMarkers(headText);
+        messageCountApproximate = fileSize > SESSION_LIST_HEAD_BYTES;
         firstMessage = extractFirstUserMessage(headText) || "(no messages)";
         setCachedProjection(filePath, {
           identity,
@@ -248,6 +252,7 @@ function listSessionsFast(dirs: string[], opts: ListSessionsOptions = {}): Sessi
           parentSession: header.parentSession,
           title: header.title,
           messageCount,
+          messageCountApproximate,
           firstMessage,
         });
       }
@@ -267,6 +272,7 @@ function listSessionsFast(dirs: string[], opts: ListSessionsOptions = {}): Sessi
         created: header.timestamp,
         modified: new Date(mtimeMillis(identity)).toISOString(),
         messageCount,
+        messageCountApproximate,
         firstMessage,
         parentSessionId: header.parentSession ? sessionIdFromPath(header.parentSession) : undefined,
         sessionKind: sessionMeta?.sessionKind as SessionInfo["sessionKind"],
@@ -290,6 +296,23 @@ function listSessionsFast(dirs: string[], opts: ListSessionsOptions = {}): Sessi
 // ═══════════════════════════════════════════════════════════════════════════
 // Public API
 // ═══════════════════════════════════════════════════════════════════════════
+
+/** Replace a head-only count once a full skeleton or entry list is known. */
+export function rememberExactMessageCount(filePath: string, messageCount: number): void {
+  try {
+    const identity = readFileIdentity(filePath);
+    const cached = getCachedProjection(filePath, identity);
+    if (!cached) return;
+    if (cached.messageCount === messageCount && cached.messageCountApproximate === false) return;
+    setCachedProjection(filePath, {
+      ...cached,
+      messageCount,
+      messageCountApproximate: false,
+    });
+  } catch {
+    // Listing metadata is best-effort; a failed update leaves the tilde in place.
+  }
+}
 
 export async function listAllSessions(opts: ListSessionsOptions = {}): Promise<SessionInfo[]> {
   const sessionsDir = getSessionsDir();

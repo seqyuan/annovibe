@@ -64,7 +64,7 @@ function getStore(): CacheStore {
 
 function startCleanupTimer(store: CacheStore): void {
   if (store.cleanupTimer) return;
-  store.cleanupTimer = setInterval(() => {
+    store.cleanupTimer = setInterval(() => {
     const now = Date.now();
     for (const [key, entry] of store.entries) {
       if (now - entry.loadedAt > CACHE_TTL_MS) {
@@ -72,6 +72,7 @@ function startCleanupTimer(store: CacheStore): void {
       }
     }
   }, CLEANUP_INTERVAL_MS);
+    store.cleanupTimer.unref?.();
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -116,6 +117,7 @@ export function prependCachedMessages(
   for (let i = 0; i < olderMessages.length; i++) {
     const eid = olderEntryIds[i];
     if (eid && !existingIds.has(eid)) {
+      existingIds.add(eid);
       newMessages.push(olderMessages[i]);
       newEntryIds.push(eid);
     }

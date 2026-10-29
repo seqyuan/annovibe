@@ -26,6 +26,8 @@ export interface SessionProjectionV2 {
   parentSession?: string;
   title?: string;
   messageCount: number;
+  /** Absent on older projections; the reader treats a large file as approximate. */
+  messageCountApproximate?: boolean;
   firstMessage: string;
 }
 

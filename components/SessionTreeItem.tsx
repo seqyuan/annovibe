@@ -210,7 +210,7 @@ function SessionItem({
             <div style={{ fontSize: 13, fontWeight: isSelected ? 600 : 500, lineHeight: "18px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--text)" }} title={title}>{title}</div>
             <div style={{ display: "flex", gap: 8, color: "var(--text-dim)", fontSize: 11 }}>
               <span title={session.modified}>{formatRelativeTime(session.modified)}</span>
-              <span>{session.messageCount} msgs</span>
+              <span title={session.messageCountApproximate ? "Approximate count from the start of the session file" : undefined}>{session.messageCountApproximate ? `~${session.messageCount} msgs` : `${session.messageCount} msgs`}</span>
               {session.cwdExists === false && <span title={`Project path missing: ${session.cwd}`} style={{ color: "#f87171" }}>missing path</span>}
             </div>
           </div>

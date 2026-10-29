@@ -12,6 +12,7 @@ import {
   setCachedSessionContext,
   invalidateCachedSessionContext,
   hasDeferredBlocks,
+  rememberExactMessageCount,
 } from "@/lib/session-reader";
 import { classifySessionRead } from "@/lib/session-load-url";
 import { resolveSessionTailPage, sliceAlignedPage } from "@/lib/session-tail";
@@ -116,6 +117,14 @@ export async function GET(
       });
       // resolveSessionTailPage always returns cacheWrite: "none" (typed).
       if (page.source !== "fallback") {
+        const exactEntries = page.skeletons.length > 0
+          ? page.skeletons
+          : (page.source === "full-cache" && cachedForTail ? cachedForTail.entries : null);
+        if (exactEntries) {
+          let count = 0;
+          for (const entry of exactEntries) if (entry.type === "message") count += 1;
+          rememberExactMessageCount(filePath, count);
+        }
         const sessionMeta = getSessionMeta(id);
         const header = page.source === "full-cache"
           ? cachedForTail?.header
@@ -194,6 +203,13 @@ export async function GET(
 
     const sm = cached ? null : SessionManager.open(filePath);
     const entries = (cached ? cached.entries : sm!.getEntries()) as ReturnType<ReturnType<typeof SessionManager.open>["getEntries"]>;
+    {
+      let count = 0;
+      for (const entry of entries) {
+        if ((entry as { type?: string }).type === "message") count += 1;
+      }
+      rememberExactMessageCount(filePath, count);
+    }
     const rawTree = (cached ? cached.tree : sm!.getTree()) as unknown as SessionTreeNode[];
     // The cache always holds the unprojected tree: projection happens at the
     // response boundary only, otherwise `?treeView=full` would serve a trimmed
