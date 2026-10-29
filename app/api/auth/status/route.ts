@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { isAuthEnabled } from "@/lib/auth";
+import { authStatusFromState, readAuthConfigState } from "@/lib/auth-config";
 
 export async function GET() {
-  return NextResponse.json({ authEnabled: isAuthEnabled() });
+  return NextResponse.json(authStatusFromState(readAuthConfigState()));
 }

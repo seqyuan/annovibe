@@ -7,6 +7,7 @@ import {
 } from "@/lib/file-access";
 import { isWindowsAbsolutePath, normalizeSlashes } from "@/lib/path-security";
 import { apiErrorResponse } from "@/lib/api-error";
+import { applyDocumentSandbox, contentDispositionForDocument } from "@/lib/file-response-security";
 
 export const dynamic = "force-dynamic";
 
@@ -82,6 +83,8 @@ function getDocMime(filePath: string): string | null {
 const STATIC_TEXT_EXT_TO_MIME: Record<string, string> = {
   html: "text/html; charset=utf-8",
   htm: "text/html; charset=utf-8",
+  xhtml: "application/xhtml+xml",
+  xht: "application/xhtml+xml",
   css: "text/css; charset=utf-8",
   js: "text/javascript; charset=utf-8",
   mjs: "text/javascript; charset=utf-8",
@@ -214,19 +217,33 @@ function createFileBodyStream(filePath: string, range?: { start: number; end: nu
   });
 }
 
-function streamFile(filePath: string, stat: fs.Stats, contentType: string, rangeHeader: string | null): Response {
-  const headers = {
-    "Content-Type": contentType,
-    "Cache-Control": "no-cache",
-    "Accept-Ranges": "bytes",
+function streamFile(
+  filePath: string,
+  stat: fs.Stats,
+  contentType: string,
+  rangeHeader: string | null,
+  serveRaw = false,
+): Response {
+  const headersFor = (extra: Record<string, string>) => {
+    const headers = new Headers({
+      "Content-Type": contentType,
+      "Cache-Control": "no-cache",
+      "Accept-Ranges": "bytes",
+      ...extra,
+    });
+    // SVG/HTML opened as a document can run scripts. Sandbox this response
+    // only — do not add default-src to the site CSP in next.config.ts.
+    applyDocumentSandbox(headers, contentType);
+    const disposition = contentDispositionForDocument(contentType, serveRaw);
+    if (disposition) headers.set("Content-Disposition", disposition);
+    return headers;
   };
 
   if (!rangeHeader) {
     return new Response(createFileBodyStream(filePath), {
-      headers: {
-        ...headers,
+      headers: headersFor({
         "Content-Length": String(stat.size),
-      },
+      }),
     });
   }
 
@@ -234,10 +251,9 @@ function streamFile(filePath: string, stat: fs.Stats, contentType: string, range
   if (!match) {
     return new Response(null, {
       status: 416,
-      headers: {
-        ...headers,
+      headers: headersFor({
         "Content-Range": `bytes */${stat.size}`,
-      },
+      }),
     });
   }
 
@@ -252,10 +268,9 @@ function streamFile(filePath: string, stat: fs.Stats, contentType: string, range
   if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start || start >= stat.size) {
     return new Response(null, {
       status: 416,
-      headers: {
-        ...headers,
+      headers: headersFor({
         "Content-Range": `bytes */${stat.size}`,
-      },
+      }),
     });
   }
 
@@ -263,11 +278,10 @@ function streamFile(filePath: string, stat: fs.Stats, contentType: string, range
   const chunkSize = end - start + 1;
   return new Response(createFileBodyStream(filePath, { start, end }), {
     status: 206,
-    headers: {
-      ...headers,
+    headers: headersFor({
       "Content-Length": String(chunkSize),
       "Content-Range": `bytes ${start}-${end}/${stat.size}`,
-    },
+    }),
   });
 }
 
@@ -304,12 +318,12 @@ export async function GET(
           if (stat.size > IMAGE_PREVIEW_MAX_BYTES) {
             return NextResponse.json({ error: "Image too large (>10MB)" }, { status: 413 });
           }
-          return streamFile(filePath, stat, imageMime, request.headers.get("range"));
+          return streamFile(filePath, stat, imageMime, request.headers.get("range"), serveRaw);
         }
 
         const audioMime = getAudioMime(filePath);
         if (audioMime) {
-          return streamFile(filePath, stat, audioMime, request.headers.get("range"));
+          return streamFile(filePath, stat, audioMime, request.headers.get("range"), serveRaw);
         }
 
         const docMime = getDocMime(filePath);
@@ -317,7 +331,7 @@ export async function GET(
           if (stat.size > DOC_PREVIEW_MAX_BYTES) {
             return NextResponse.json({ error: "Document too large (>50MB)" }, { status: 413 });
           }
-          return streamFile(filePath, stat, docMime, request.headers.get("range"));
+          return streamFile(filePath, stat, docMime, request.headers.get("range"), serveRaw);
         }
 
         const staticTextMime = getStaticTextMime(filePath) ?? "text/plain; charset=utf-8";
@@ -325,7 +339,7 @@ export async function GET(
         if (stat.size > textPreviewLimit) {
           return NextResponse.json({ error: `File too large for preview (>${Math.round(textPreviewLimit / 1024 / 1024 * 10) / 10}MB)` }, { status: 413 });
         }
-        return streamFile(filePath, stat, staticTextMime, request.headers.get("range"));
+        return streamFile(filePath, stat, staticTextMime, request.headers.get("range"), serveRaw);
       }
 
       const imageMime = getImageMime(filePath);
@@ -333,18 +347,18 @@ export async function GET(
         if (stat.size > IMAGE_PREVIEW_MAX_BYTES) {
           return NextResponse.json({ error: "Image too large (>10MB)" }, { status: 413 });
         }
-        return streamFile(filePath, stat, imageMime, request.headers.get("range"));
+        return streamFile(filePath, stat, imageMime, request.headers.get("range"), serveRaw);
       }
       const audioMime = getAudioMime(filePath);
       if (audioMime) {
-        return streamFile(filePath, stat, audioMime, request.headers.get("range"));
+        return streamFile(filePath, stat, audioMime, request.headers.get("range"), serveRaw);
       }
       const docMime = getDocMime(filePath);
       if (docMime) {
         if (stat.size > DOC_PREVIEW_MAX_BYTES) {
           return NextResponse.json({ error: "Document too large (>50MB)" }, { status: 413 });
         }
-        return streamFile(filePath, stat, docMime, request.headers.get("range"));
+        return streamFile(filePath, stat, docMime, request.headers.get("range"), serveRaw);
       }
       const textPreviewLimit = getTextPreviewLimit(filePath);
       if (stat.size > textPreviewLimit) {

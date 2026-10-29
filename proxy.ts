@@ -1,31 +1,9 @@
-import { existsSync, readFileSync } from "fs";
-import { homedir } from "os";
-import { join } from "path";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { verifyAuthToken, getCookieName, COOKIE_NAME, LEGACY_COOKIE_NAME } from "@/lib/auth-token";
 import { isApiRequestAllowed, isApiRequestHostAllowed } from "@/lib/request-security";
 import { classifyApiPath, hasBearerCredential, hasInternalToken } from "@/lib/api-auth";
-
-interface AuthConfig {
-  passwordHash?: string;
-  enabled?: boolean;
-}
-
-function getAuthConfig(): AuthConfig | null {
-  try {
-    const agentDir = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
-    const authFile = join(agentDir, "web-auth.json");
-    if (!existsSync(authFile)) return null;
-    return JSON.parse(readFileSync(authFile, "utf8")) as AuthConfig;
-  } catch {
-    return null;
-  }
-}
-
-function isAuthEnabled(config: AuthConfig | null): config is AuthConfig & { passwordHash: string } {
-  return config?.enabled !== false && !!config?.passwordHash;
-}
+import { AUTH_CONFIG_INVALID_MESSAGE, decideProxyAuth, readAuthConfigState } from "@/lib/auth-config";
 
 /**
  * Credential policy (ADR-0004):
@@ -38,6 +16,10 @@ function isAuthEnabled(config: AuthConfig | null): config is AuthConfig & { pass
  *
  * Trust is never inferred from Host / URL hostname / X-Forwarded-For. See
  * lib/api-auth.ts for the path table.
+ *
+ * An unreadable web-auth.json fail-closes protected routes. Public paths
+ * (login page, /api/auth/login, /api/auth/status) stay reachable so the
+ * operator can see that the config is broken instead of an open LAN.
  */
 export async function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
@@ -57,12 +39,19 @@ export async function proxy(request: NextRequest) {
   }
 
   const access = classifyApiPath(pathname);
-  if (access === "public") return NextResponse.next();
+  const state = readAuthConfigState();
+  const gate = decideProxyAuth(access, state);
 
-  const authConfig = getAuthConfig();
+  if (gate.action === "unavailable") {
+    const detail = state.kind === "invalid" ? state.error : "unreadable auth config";
+    console.error(`[auth] web-auth.json is invalid: ${detail}`);
+    if (isApiRequest) {
+      return NextResponse.json({ error: AUTH_CONFIG_INVALID_MESSAGE }, { status: 503 });
+    }
+    return new NextResponse(AUTH_CONFIG_INVALID_MESSAGE, { status: 503 });
+  }
 
-  // No password configured: documented open-LAN workflow. Host/Origin still apply.
-  if (!isAuthEnabled(authConfig)) return NextResponse.next();
+  if (gate.action === "allow") return NextResponse.next();
 
   if (access === "internal" && hasInternalToken(request)) return NextResponse.next();
   if (access === "gateway" && hasBearerCredential(request)) return NextResponse.next();
@@ -71,7 +60,7 @@ export async function proxy(request: NextRequest) {
   const token = request.cookies.get(getCookieName())?.value
     ?? request.cookies.get(COOKIE_NAME)?.value
     ?? request.cookies.get(LEGACY_COOKIE_NAME)?.value;
-  if (token && await verifyAuthToken(token, authConfig.passwordHash)) {
+  if (token && await verifyAuthToken(token, gate.passwordHash)) {
     return NextResponse.next();
   }
 

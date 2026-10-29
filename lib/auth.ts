@@ -1,7 +1,6 @@
-import { readFileSync, existsSync, mkdirSync } from "fs";
-import { join } from "path";
-import { homedir } from "os";
+import { existsSync, mkdirSync } from "fs";
 import { hashSync, compareSync } from "bcryptjs";
+import { authConfigPath, readAuthConfigState, resolveAgentDir } from "./auth-config";
 import { createAuthToken, verifyAuthToken } from "./auth-token";
 import { validatePassword } from "./auth-password-policy";
 import { logAuthEvent } from "./auth-audit";
@@ -33,22 +32,22 @@ interface AuthConfig {
 }
 
 function getAgentDir(): string {
-  return process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
+  return resolveAgentDir();
 }
 
 function getAuthFile(): string {
-  return join(getAgentDir(), "web-auth.json");
+  return authConfigPath();
 }
 
-function getAuthConfig(): AuthConfig | null {
-  try {
-    const authFile = getAuthFile();
-    if (!existsSync(authFile)) return null;
-    const raw = readFileSync(authFile, "utf-8");
-    return JSON.parse(raw) as AuthConfig;
-  } catch {
-    return null;
-  }
+/**
+ * Parsed config when the file is readable. `missing` and `invalid` both yield
+ * null. That null is not permission to skip auth: proxy and login treat
+ * `kind: "invalid"` as fail-closed via `readAuthConfigState()`.
+ */
+function storedAuthConfig(): AuthConfig | null {
+  const state = readAuthConfigState();
+  if (state.kind !== "ok") return null;
+  return state.config as AuthConfig;
 }
 
 /**
@@ -64,10 +63,14 @@ function saveAuthConfig(config: AuthConfig): void {
 
 // ---------- Password ----------
 
-/** Check if password auth is enabled */
+/**
+ * True only when web-auth.json parsed and password auth is on.
+ * An unreadable file returns false here. That must not be used as the proxy
+ * gate — `kind: "invalid"` fail-closes everywhere except public auth routes.
+ */
 export function isAuthEnabled(): boolean {
-  const config = getAuthConfig();
-  return config?.enabled !== false && !!config?.passwordHash;
+  const state = readAuthConfigState();
+  return state.kind === "ok" && state.enabled;
 }
 
 /** Hash a plaintext password */
@@ -77,7 +80,7 @@ export function hashPassword(password: string): string {
 
 /** Verify password against stored hash */
 export function verifyPassword(password: string): boolean {
-  const config = getAuthConfig();
+  const config = storedAuthConfig();
   if (!config?.passwordHash) return false;
   return compareSync(password, config.passwordHash);
 }
@@ -86,7 +89,7 @@ export function verifyPassword(password: string): boolean {
 export function setPassword(password: string): string | null {
   const policy = validatePassword(password);
   if (!policy.valid) return policy.errors[0] ?? "Invalid password";
-  const config = getAuthConfig();
+  const config = storedAuthConfig();
   saveAuthConfig({
     passwordHash: hashPassword(password),
     enabled: true,
@@ -99,14 +102,12 @@ export function setPassword(password: string): string | null {
 /** Disable password auth */
 export function disableAuth(): void {
   try {
-    const authFile = getAuthFile();
-    if (existsSync(authFile)) {
-      const raw = readFileSync(authFile, "utf-8");
-      const config = JSON.parse(raw) as AuthConfig;
-      config.enabled = false;
-      saveAuthConfig(config);
-      logAuthEvent("auth_disabled");
-    }
+    const state = readAuthConfigState();
+    if (state.kind !== "ok") return;
+    const config = state.config as AuthConfig;
+    config.enabled = false;
+    saveAuthConfig(config);
+    logAuthEvent("auth_disabled");
   } catch { /* ignore */ }
 }
 
@@ -118,7 +119,7 @@ export function disableAuth(): void {
  * with an empty secret, and `verifyAuthToken` refuses to validate.
  */
 export function getAuthSecret(): string {
-  const config = getAuthConfig();
+  const config = storedAuthConfig();
   return config?.passwordHash ?? "";
 }
 
@@ -131,13 +132,13 @@ export function createAuthTokenFromConfig(): Promise<string> {
 
 /** Get current TOTP configuration */
 export function getTOTPConfig(): TOTPConfig | null {
-  const config = getAuthConfig();
+  const config = storedAuthConfig();
   return config?.totp ?? null;
 }
 
 /** Check if TOTP is enabled (status === "enabled") */
 export function isTOTPEnabled(): boolean {
-  const config = getAuthConfig();
+  const config = storedAuthConfig();
   return config?.totp?.status === "enabled";
 }
 
@@ -270,7 +271,7 @@ export function isIpTrusted(ip: string | null, trustedNetworks: string[]): boole
  * Returns false if TOTP is disabled OR if requireMode is "untrusted" and the client IP is trusted.
  */
 export function shouldRequireTOTP(req: Request): boolean {
-  const config = getAuthConfig();
+  const config = storedAuthConfig();
   if (!config?.totp || config.totp.status !== "enabled") return false;
   if (config.totp.requireMode === "always" || !config.totp.requireMode) return true;
   // requireMode === "untrusted" — check IP
@@ -281,7 +282,7 @@ export function shouldRequireTOTP(req: Request): boolean {
 
 /** Get TOTP secret (only if enabled) */
 export function getTOTPSecret(): string | null {
-  const config = getAuthConfig();
+  const config = storedAuthConfig();
   if (config?.totp?.status === "enabled" && config.totp.secret) {
     return config.totp.secret;
   }
@@ -290,7 +291,7 @@ export function getTOTPSecret(): string | null {
 
 /** Save TOTP config. Merges with existing auth config. */
 export function saveTOTPConfig(totp: TOTPConfig): void {
-  const config = getAuthConfig() ?? { passwordHash: "", enabled: true };
+  const config = storedAuthConfig() ?? { passwordHash: "", enabled: true };
   config.totp = totp;
   saveAuthConfig(config);
 }
@@ -309,7 +310,7 @@ export function startTOTPSetup(secret: string): void {
 
 /** Activate TOTP after successful verification (setup step 2) */
 export function activateTOTP(recoveryCodeHashes: string[]): void {
-  const config = getAuthConfig();
+  const config = storedAuthConfig();
   if (!config?.totp?.secret) throw new Error("No pending TOTP setup");
   config.totp.status = "enabled";
   config.totp.recoveryCodes = recoveryCodeHashes;
@@ -322,7 +323,7 @@ export function activateTOTP(recoveryCodeHashes: string[]): void {
 
 /** Update TOTP requireMode */
 export function setTOTPRequireMode(mode: TOTPRequireMode): void {
-  const config = getAuthConfig();
+  const config = storedAuthConfig();
   if (!config?.totp) return;
   config.totp.requireMode = mode;
   saveAuthConfig(config);
@@ -330,7 +331,7 @@ export function setTOTPRequireMode(mode: TOTPRequireMode): void {
 
 /** Update TOTP trustedNetworks */
 export function setTOTPTrustedNetworks(networks: string[]): void {
-  const config = getAuthConfig();
+  const config = storedAuthConfig();
   if (!config?.totp) return;
   config.totp.trustedNetworks = networks;
   saveAuthConfig(config);
@@ -338,7 +339,7 @@ export function setTOTPTrustedNetworks(networks: string[]): void {
 
 /** Disable TOTP */
 export function disableTOTP(): void {
-  const config = getAuthConfig();
+  const config = storedAuthConfig();
   if (!config?.totp) return;
   delete config.totp;
   saveAuthConfig(config);
@@ -347,7 +348,7 @@ export function disableTOTP(): void {
 
 /** Remove a used recovery code */
 export function consumeRecoveryCode(codeHash: string): void {
-  const config = getAuthConfig();
+  const config = storedAuthConfig();
   if (!config?.totp?.recoveryCodes) return;
   config.totp.recoveryCodes = config.totp.recoveryCodes.filter((h) => h !== codeHash);
   saveAuthConfig(config);

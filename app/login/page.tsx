@@ -1,7 +1,11 @@
 "use client";
 
-import { useState, Suspense } from "react";
+import { useEffect, useState, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
+import { safeRedirectTarget } from "@/lib/safe-redirect";
+
+const AUTH_CONFIG_INVALID_MESSAGE =
+  "Authentication configuration is invalid. Fix web-auth.json and try again.";
 
 export default function LoginPage() {
   return (
@@ -25,8 +29,22 @@ function LoginForm() {
   const [tempToken, setTempToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [configBroken, setConfigBroken] = useState(false);
   const searchParams = useSearchParams();
   const redirect = searchParams.get("redirect") ?? "/";
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/auth/status")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body: { authConfigError?: boolean } | null) => {
+        if (!cancelled && body?.authConfigError) setConfigBroken(true);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -47,7 +65,7 @@ function LoginForm() {
       };
 
       if (res.ok && body.success) {
-        window.location.href = redirect;
+        window.location.href = safeRedirectTarget(redirect);
         return;
       }
 
@@ -89,7 +107,7 @@ function LoginForm() {
       };
 
       if (res.ok && body.success) {
-        window.location.href = redirect;
+        window.location.href = safeRedirectTarget(redirect);
         return;
       }
 
@@ -108,6 +126,19 @@ function LoginForm() {
     setTotpCode("");
     setRecoveryCode("");
   };
+
+  const configNotice = configBroken ? (
+    <div style={{
+      fontSize: 12,
+      color: "#ef4444",
+      marginBottom: 12,
+      padding: "6px 10px",
+      background: "rgba(239,68,68,0.06)",
+      borderRadius: 6,
+    }}>
+      {AUTH_CONFIG_INVALID_MESSAGE}
+    </div>
+  ) : null;
 
   // --- TOTP step ---
   if (step === "totp") {
@@ -135,6 +166,8 @@ function LoginForm() {
               Two-factor authentication
             </div>
           </div>
+
+          {configNotice}
 
           <form onSubmit={handleTOTPSubmit}>
             <label style={{ fontSize: 12, color: "var(--text-dim)", display: "block", marginBottom: 6 }}>
@@ -307,6 +340,8 @@ function LoginForm() {
             Enter password to continue
           </div>
         </div>
+
+        {configNotice}
 
         <form onSubmit={handlePasswordSubmit}>
           <input
