@@ -1,8 +1,9 @@
 /**
  * In-memory session message cache — survives React remounts and session
- * switches via globalThis.  Enables:
- *   - Instant restore when switching back to a recently-viewed session
- *   - Background preloading of older messages after initial display
+ * switches via globalThis. Instant restore when switching back to a
+ * recently-viewed session (including an expanded Load-earlier window).
+ * Older pages are fetched on demand via limit/offset; there is no
+ * background preload.
  *
  * Entries expire after CACHE_TTL_MS of inactivity, with a periodic
  * cleanup sweep every CLEANUP_INTERVAL_MS.
@@ -22,6 +23,12 @@ export interface CachedSessionEntry {
   totalMessages: number;
   hasMore: boolean;
   loadedMessagesCount: number;
+  /**
+   * True only after an explicit Load earlier (or equivalent). Alignment that
+   * stretches the first page slightly past 50 must stay false so idle polls
+   * replace the window instead of keep-appending.
+   */
+  loadedEarlier: boolean;
   loadedAt: number;       // Date.now() when last written
 }
 
@@ -114,12 +121,15 @@ export function prependCachedMessages(
     }
   }
   if (newMessages.length === 0) return;
+  const entryIds = [...newEntryIds, ...entry.entryIds];
   store.entries.set(sessionId, {
     ...entry,
     messages: [...newMessages, ...entry.messages],
-    entryIds: [...newEntryIds, ...entry.entryIds],
+    entryIds,
     hasMore: newHasMore,
-    loadedMessagesCount: newLoadedCount,
+    // Always settle from the merged id list — callers may pass a stale offset.
+    loadedMessagesCount: entryIds.length || newLoadedCount,
+    loadedEarlier: true,
     loadedAt: Date.now(),
   });
 }

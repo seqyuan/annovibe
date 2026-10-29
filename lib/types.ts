@@ -286,7 +286,12 @@ export interface ProjectInfo {
 
 export interface SessionContext {
   messages: AgentMessage[];
-  entryIds: string[]; // parallel to messages — the session entry id for each message
+  /**
+   * Parallel to `messages`. Usually the session entry id; when one entry
+   * projects to multiple messages (compaction system + summary), extras use
+   * `${entryId}:extra:${n}` and Fork/Continue must call `realEntryId()` first.
+   */
+  entryIds: string[];
   thinkingLevel: string;
   model: { provider: string; modelId: string } | null;
   /** Compaction summaries present in the rendered context, with folded-away counts. */

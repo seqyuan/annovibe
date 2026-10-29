@@ -165,3 +165,9 @@
 验证缺口：`npm run smoke:ui` 与浏览器手测未跑（`next build` 在 dev 期间禁止），
 按本文件 §5 的 P0 验收点留待有生产构建时复核；分支面板 `+N` 的等价性由
 `lib/project-tree.test.mjs` 断言（1001 节点线性链 → `compressedEntryIds.length + 1 === 1000`）。
+
+### 2026-10-29 审定
+
+做了尾读和流式 markdown 前缀。虚拟滚动和 turn 折叠按实测不做。审核补了一处：
+compaction 的展开信息跟每一页走，不要求摘要已经出现在当前窗口里。详见
+`docs/superpowers/plans/2026-10-29-large-session-followup-approved.md`。

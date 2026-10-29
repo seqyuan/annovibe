@@ -1,10 +1,11 @@
 "use client";
 
 import type { AnchorHTMLAttributes, CSSProperties, ImgHTMLAttributes } from "react";
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Streamdown } from "streamdown";
+import { markdownRenderPlan, type MarkdownPrefixState } from "@/lib/markdown-prefix";
 import type { ExtraProps } from "streamdown";
 import { cjk } from "@streamdown/cjk";
 import { math } from "@streamdown/math";
@@ -661,13 +662,46 @@ export function MarkdownRenderer({
   onAcceptDiff,
 }: Props) {
   const { isDark } = useTheme();
-  // Both post-processing passes are pure but expensive; re-running them on every
-  // streaming tick was the largest single cost of rendering a long history.
+  const prefixStateRef = useRef<MarkdownPrefixState | null>(null);
+  // Live values for frozen Streamdown trees (memo skips components prop changes).
+  const liveRef = useRef({
+    activeFilePath,
+    agentRunning,
+    onApplyToFile,
+    onRunCode,
+    onAcceptDiff,
+    onOpenLocalFile,
+    onOpenFileAtLine,
+    onWidgetSendMessage,
+    baseFilePath,
+    cwd,
+  });
+  liveRef.current = {
+    activeFilePath,
+    agentRunning,
+    onApplyToFile,
+    onRunCode,
+    onAcceptDiff,
+    onOpenLocalFile,
+    onOpenFileAtLine,
+    onWidgetSendMessage,
+    baseFilePath,
+    cwd,
+  };
+
+  const shouldUseStreamdown =
+    renderer === "streamdown" &&
+    !baseFilePath &&
+    !enableImageGallery;
+
+  // Skip the whole-string autolink pass on the Streamdown path: split mode
+  // autolinks prefix/tail separately, and a single tree only needs the tail.
   const renderedContent = useMemo(() => {
+    if (shouldUseStreamdown) return content;
     if (!enableImageGallery && !onOpenFileAtLine) return content;
     const withGalleries = enableImageGallery ? preprocessImageGalleries(content) : content;
     return onOpenFileAtLine ? autolinkFileLineRefs(withGalleries) : withGalleries;
-  }, [content, enableImageGallery, onOpenFileAtLine]);
+  }, [content, enableImageGallery, onOpenFileAtLine, shouldUseStreamdown]);
   const streamdownPlugins = useMemo(
     () => (isStreaming
       ? { cjk, math, mermaid }
@@ -675,39 +709,47 @@ export function MarkdownRenderer({
     [isDark, isStreaming],
   );
 
-  const shouldUseStreamdown =
-    renderer === "streamdown" &&
-    !baseFilePath &&
-    !enableImageGallery;
-
   if (shouldUseStreamdown) {
-    return (
-      <div className={className} style={style}>
+    const plan = markdownRenderPlan(content, prefixStateRef.current, {
+      isStreaming,
+      gallery: enableImageGallery,
+    });
+    prefixStateRef.current = plan.state;
+    const streamdownBody = (
+      body: string,
+      mode: "static" | "streaming",
+      animating: boolean,
+      key?: string,
+      wrapperClassName?: string,
+    ) => (
+      <div className={wrapperClassName}>
         <Streamdown
-          mode={isStreaming ? "streaming" : "static"}
-          isAnimating={!!isStreaming}
+          key={key}
+          mode={mode}
+          isAnimating={animating}
           plugins={streamdownPlugins}
           components={{
             code: ({ children, className, node, ...props }) => {
               void node;
+              const live = liveRef.current;
               return (
                 <StreamdownCodeBlock
                   {...props}
                   node={node}
                   className={className}
-                  baseFilePath={baseFilePath}
-                  cwd={cwd}
-                  onOpenLocalFile={onOpenLocalFile}
-                  onWidgetSendMessage={onWidgetSendMessage}
+                  baseFilePath={live.baseFilePath}
+                  cwd={live.cwd}
+                  onOpenLocalFile={live.onOpenLocalFile}
+                  onWidgetSendMessage={live.onWidgetSendMessage}
                   renderVisualCodeBlocks={renderVisualCodeBlocks}
                   isStreaming={isStreaming}
                   testAsyncCodeDelayMs={testAsyncCodeDelayMs}
-                  activeFilePath={activeFilePath}
-                  agentRunning={agentRunning}
-                  onApplyToFile={onApplyToFile}
-                  onRunCode={onRunCode}
-                  onOpenFileAtLine={onOpenFileAtLine}
-                  onAcceptDiff={onAcceptDiff}
+                  activeFilePath={live.activeFilePath}
+                  agentRunning={live.agentRunning}
+                  onApplyToFile={live.onApplyToFile}
+                  onRunCode={live.onRunCode}
+                  onOpenFileAtLine={live.onOpenFileAtLine}
+                  onAcceptDiff={live.onAcceptDiff}
                 >
                   {children}
                 </StreamdownCodeBlock>
@@ -715,14 +757,15 @@ export function MarkdownRenderer({
             },
             a: ({ href, children, node, ...props }) => {
               void node;
+              const live = liveRef.current;
               return (
                 <MarkdownLink
                   {...props}
                   href={href}
-                  baseFilePath={baseFilePath}
-                  cwd={cwd}
-                  onOpenLocalFile={onOpenLocalFile}
-                  onOpenFileAtLine={onOpenFileAtLine}
+                  baseFilePath={live.baseFilePath}
+                  cwd={live.cwd}
+                  onOpenLocalFile={live.onOpenLocalFile}
+                  onOpenFileAtLine={live.onOpenFileAtLine}
                 >
                   {children}
                 </MarkdownLink>
@@ -730,21 +773,38 @@ export function MarkdownRenderer({
             },
             img: ({ src, alt, node, ...props }) => {
               void node;
+              const live = liveRef.current;
               return (
                 <MarkdownImage
                   {...props}
                   src={src}
                   alt={alt}
-                  baseFilePath={baseFilePath}
-                  cwd={cwd}
-                  onOpenLocalFile={onOpenLocalFile}
+                  baseFilePath={live.baseFilePath}
+                  cwd={live.cwd}
+                  onOpenLocalFile={live.onOpenLocalFile}
                 />
               );
             },
           }}
         >
-          {renderedContent}
+          {body}
         </Streamdown>
+      </div>
+    );
+    if (plan.mode === "split") {
+      const frozenAutolinked = onOpenFileAtLine ? autolinkFileLineRefs(plan.prefix) : plan.prefix;
+      const tailAutolinked = onOpenFileAtLine ? autolinkFileLineRefs(plan.tail) : plan.tail;
+      return (
+        <div className={className} style={style}>
+          {streamdownBody(frozenAutolinked, "static", false, "frozen", "mb-2")}
+          {streamdownBody(tailAutolinked, "streaming", true, "live")}
+        </div>
+      );
+    }
+    const single = onOpenFileAtLine ? autolinkFileLineRefs(plan.tail) : plan.tail;
+    return (
+      <div className={className} style={style}>
+        {streamdownBody(single, isStreaming ? "streaming" : "static", !!isStreaming)}
       </div>
     );
   }

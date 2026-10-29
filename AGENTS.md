@@ -204,6 +204,18 @@ Pi stores toolCall blocks as `{type:"toolCall", id, name, arguments}` but `ToolC
 ### entryIds must include every context-visible entry
 `lib/session-reader.ts` builds `entryIds[]` in parallel with `messages[]`. The SDK's `buildSessionContext()` also emits `custom_message` (e.g. `subagent-notify`) and `branch_summary`; if `isContextEntry()` skips them, every later `entryIds[idx]` shifts and Fork/Continue targets the wrong entry. Keep that predicate in sync with pi's `appendMessage()`.
 
+Tail pages use the same rule via `projectProducingMessages` (`lib/session-tail.ts`): when one entry projects to multiple messages (compaction system + summary), extras get `${entryId}:extra:${n}` so `entryIds[i]` stays aligned with `messages[i]`. Fork / Continue / compaction expand must call `realEntryId()` (`lib/session-window.ts`) before talking to the agent — never send an `:extra:` id to the SDK.
+
+### Session window (limit/offset + replace / keep-append)
+`GET /api/sessions/[id]?limit=&offset=` is a turn-aligned tail page (hard cap 200). Mount uses `includeState&limit=50` (or the cached window size on remount). Client merge (`lib/session-load-url.ts` `decideSessionLoadMerge`):
+
+- **replace** — mount, soft refresh before Load earlier, and authoritative reloads (`replace: true` for bash_done / compaction / stall). `replaceFetchLimit` covers the loaded window and **clamps to 200** (never drops `limit`, never falls back to a full-context download).
+- **keep-append** — idle poll after an explicit Load earlier, or while a live `message_end` entry is not in the file yet. Append unseen entryIds only; `hasMore` is `windowCount < total`, not the page's own `hasMore`.
+
+`windowMessageCountRef` / cache `loadedMessagesCount` count **file** entryIds only (pending composer bubbles do not inflate the next offset). `loadedEarlier` is stored on `CachedSessionEntry` and is set only by Load earlier (alignment past 50 alone does not count). Compute the next window from `messagesRef` / `entryIdsRef` synchronously — do not read side effects out of a `setState` updater (React 19 may defer it).
+
+Parsed session entries for a file live in an mtime-keyed LRU (`lib/session-entries-cache.ts`); media/thinking lookups reuse it so a lazy fetch does not re-parse the JSONL.
+
 ### Composer `@` file menu
 `lib/file-fuzzy.ts` parses the token immediately before the cursor (start-of-text or after whitespace;
 `user@example.com` must not trigger) and ranks entries. `/api/file-index` is allow-list guarded and prefers
@@ -334,7 +346,7 @@ selecting a session from the sidebar fired 3600+ `get_tools`/`get_commands` requ
 (0.8.141 regression, fixed in 0.8.142). Keep caller callbacks in a `useRef` inside the hook
 (`hooks/useBashLive.ts` is the reference) and destructure the returned functions at the call site.
 
-### Large sessions: render budget and tree projection
+### Large sessions: render budget, tree projection, and streaming markdown
 Four boundaries keep a 50 MB / 5000-entry session usable; they are easy to break:
 
 - `MessageView` is `memo`'d with a **whitelist** comparator (`areMessageViewPropsEqual`). A new
@@ -356,6 +368,12 @@ Four boundaries keep a 50 MB / 5000-entry session usable; they are easy to break
   projected one, and `tree[i].entry` must never be mutated (it is the same object as
   `cached.entries[i]`, which media/thinking lookups depend on). Render thresholds live in
   `lib/render-limits.ts` (100k markdown fuse, terminal 10 lines / 8k chars collapsed, 200k chunks).
+- Streaming markdown (`lib/markdown-prefix.ts`) may freeze a prefix via Streamdown's
+  `parseMarkdownIntoBlocks` while a reply is in flight. Reference definitions (including
+  CommonMark “URL on the next line”) refuse to split. Seam safety is the last
+  `UNSTABLE_TAIL_BLOCKS` left unfrozen — `isSafeFrozenPrefix` is only a fence/`$$` helper.
+- Cold open of a `limit` window uses reverse JSONL skeleton + body read (`lib/session-tail.ts`);
+  `scripts/bench-session-open.mjs` / `npm run bench:session-open` guards retained bytes.
 
 ### Browser smoke test
 `npm run smoke:ui` (`scripts/ui-smoke.mjs`, Playwright + a production build) covers the composer

@@ -1,0 +1,73 @@
+export type SessionReadKind = "info" | "raw-tree" | "full" | "tail";
+
+export type SessionLoadMergeMode = "replace" | "keep-append";
+
+export function classifySessionRead(input: {
+  infoOnly: boolean;
+  includeState: boolean;
+  treeViewFull: boolean;
+  /** Missing, NaN, or <= 0 is treated as "not a tail window". */
+  limit: number;
+}): SessionReadKind {
+  if (input.infoOnly && !input.includeState) return "info";
+  if (input.treeViewFull) return "raw-tree";
+  if (input.limit > 0) return "tail";
+  return "full";
+}
+
+/**
+ * Decide how a session fetch should land on the already-rendered list.
+ *
+ * - `replace`: the response is the new window (mount, soft refresh before any
+ *   Load earlier, and authoritative reloads like bash_done / compaction).
+ * - `keep-append`: keep the expanded window; only append entryIds the page
+ *   carries that the client has not seen yet (idle poll after Load earlier,
+ *   or a live entry that has not hit the file yet).
+ */
+export function decideSessionLoadMerge(input: {
+  replace: boolean;
+  includeState: boolean;
+  loadedEarlier: boolean;
+  missingLiveEntry: boolean;
+}): SessionLoadMergeMode {
+  if (input.replace || input.includeState) return "replace";
+  if (input.loadedEarlier || input.missingLiveEntry) return "keep-append";
+  return "replace";
+}
+
+/**
+ * Limit sent when an authoritative reload must cover the already-loaded window.
+ * Past the route hard cap we still request `hardCap` (never drop `limit`) so
+ * completion-sync cannot fall back to a full-context download.
+ */
+export function replaceFetchLimit(windowMessageCount: number, pageSize = 50, hardCap = 200): number {
+  const count = Math.max(0, Math.floor(windowMessageCount));
+  if (count <= pageSize) return pageSize;
+  if (count <= hardCap) return count;
+  return hardCap;
+}
+
+function deferFlags(): string {
+  return "deferThinking=1&deferMedia=1";
+}
+
+export function sessionFetchPath(
+  sessionId: string,
+  mode: "mount" | "page" | "replace",
+  offsetOrWindowCount?: number,
+): string {
+  const base = `/api/sessions/${encodeURIComponent(sessionId)}`;
+  if (mode === "mount") {
+    // Optional window hint: remount after Load earlier should cover the
+    // already-expanded client window instead of always snapping back to 50.
+    const limit = replaceFetchLimit(offsetOrWindowCount ?? 50);
+    return `${base}?includeState&limit=${limit}&offset=0&${deferFlags()}`;
+  }
+  if (mode === "replace") {
+    const limit = replaceFetchLimit(offsetOrWindowCount ?? 50);
+    return `${base}?limit=${limit}&offset=0&${deferFlags()}`;
+  }
+  const off = offsetOrWindowCount ?? 0;
+  return `${base}?limit=50&offset=${off}&${deferFlags()}`;
+}
+

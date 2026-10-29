@@ -7,11 +7,16 @@ import {
   resolveSessionPath,
   invalidateSessionPathCache,
   buildSessionContext,
+  buildTree,
   getCachedSessionContext,
   setCachedSessionContext,
   invalidateCachedSessionContext,
   hasDeferredBlocks,
 } from "@/lib/session-reader";
+import { classifySessionRead } from "@/lib/session-load-url";
+import { resolveSessionTailPage, sliceAlignedPage } from "@/lib/session-tail";
+import { normalizeToolCalls } from "@/lib/normalize";
+import { applyContextDeferral, deferralCompatible } from "@/lib/context-deferral";
 import { getRpcSession } from "@/lib/rpc-manager";
 import { getSessionMeta, removeSessionMeta } from "@/lib/session-meta-store";
 import { bumpSessionIndex, bumpProjectIndex } from "@/lib/session-index-watch";
@@ -19,7 +24,7 @@ import { invalidateProjection } from "@/lib/session-projection-cache";
 import { getSessionNameFromEntries } from "@/lib/session-name";
 import { projectTreeForResponse } from "@/lib/project-tree";
 import { apiErrorResponse } from "@/lib/api-error";
-import type { SessionEntry, SessionTreeNode } from "@/lib/types";
+import type { AssistantMessage, SessionEntry, SessionTreeNode } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +33,26 @@ function sessionIdFromPath(filePath: string): string | undefined {
   const base = filePath.split("/").pop() ?? "";
   const match = base.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
   return match?.[0];
+}
+
+function jsonBody(body: unknown): Response {
+  try {
+    return NextResponse.json(body, { headers: { "Cache-Control": "no-store" } });
+  } catch {
+    return new Response(tryStringify(body), {
+      status: 200,
+      headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+    });
+  }
+}
+
+function directoryExists(cwd: string): boolean {
+  if (!cwd) return false;
+  try { return statSync(cwd).isDirectory(); } catch { return false; }
+}
+
+function modifiedIso(filePath: string, fallback?: string): string {
+  try { return statSync(filePath).mtime.toISOString(); } catch { return fallback ?? new Date().toISOString(); }
 }
 
 export async function GET(
@@ -46,10 +71,125 @@ export async function GET(
     const deferToolResultImages = url.searchParams.get("deferMedia") === "1";
     const wantsDeferredContext = deferThinking || deferToolResultImages;
     const wantsFullTree = url.searchParams.get("treeView") === "full";
+    const limitParam = url.searchParams.get("limit");
+    const offsetParam = url.searchParams.get("offset");
+    const limit = limitParam ? Math.max(1, Math.min(200, Number(limitParam))) : 0;
+    const offset = offsetParam ? Math.max(0, Number(offsetParam)) : 0;
+    const kind = classifySessionRead({
+      infoOnly: url.searchParams.get("infoOnly") === "1",
+      includeState: url.searchParams.has("includeState"),
+      treeViewFull: wantsFullTree,
+      limit,
+    });
+    const mapMessage = (message: { role?: string; content?: unknown }) => (
+      applyContextDeferral(
+        normalizeToolCalls(message as AssistantMessage),
+        { deferThinking, deferToolResultImages },
+      ) as typeof message
+    );
 
-    // Check LRU cache before parsing the JSONL
     let currentMtime = 0;
     try { currentMtime = statSync(filePath).mtimeMs; } catch { /* stat failed */ }
+
+    if (kind === "info" || kind === "tail") {
+      const cachedForTail = getCachedSessionContext(id, currentMtime);
+      // Deferred payloads cannot be restored — reuse only when every deferred
+      // kind already in the cache is also requested (thinking vs media are
+      // independent). A full cache is always fine; mapMessage can still defer.
+      const cacheCompatible = !!cachedForTail
+        && deferralCompatible(cachedForTail.context.messages, {
+          deferThinking,
+          deferToolResultImages,
+        });
+      const page = resolveSessionTailPage({
+        filePath,
+        cachedFull: cacheCompatible && cachedForTail ? {
+          messages: cachedForTail.context.messages,
+          entryIds: cachedForTail.context.entryIds ?? [],
+          thinkingLevel: cachedForTail.context.thinkingLevel,
+          model: cachedForTail.context.model,
+          compactions: cachedForTail.context.compactions,
+        } : null,
+        offset: kind === "info" ? 0 : offset,
+        limit: kind === "info" ? 1 : limit,
+        mapMessage,
+      });
+      // resolveSessionTailPage always returns cacheWrite: "none" (typed).
+      if (page.source !== "fallback") {
+        const sessionMeta = getSessionMeta(id);
+        const header = page.source === "full-cache"
+          ? cachedForTail?.header
+          : page.header;
+        const cwd = header?.cwd ?? "";
+        const parentPath = (header as { parentSession?: string } | null | undefined)?.parentSession;
+        const info = header ? {
+          path: filePath,
+          id: header?.id,
+          cwd,
+          cwdExists: directoryExists(cwd),
+          name: page.source === "full-cache" && cachedForTail
+            ? getSessionNameFromEntries(cachedForTail.entries as SessionEntry[])
+            : page.name,
+          created: header?.timestamp,
+          modified: modifiedIso(filePath, header?.timestamp),
+          messageCount: page.totalMessages,
+          firstMessage: page.firstMessage || "(no messages)",
+          parentSessionId: parentPath ? sessionIdFromPath(parentPath) : undefined,
+          sessionKind: sessionMeta?.sessionKind,
+          createdBy: sessionMeta?.createdBy,
+          sessionMeta,
+        } : null;
+        if (kind === "info") {
+          return jsonBody({ sessionId: id, filePath, info, sessionMeta });
+        }
+
+        let rawTree: SessionTreeNode[];
+        if (page.source === "full-cache" && cachedForTail) {
+          rawTree = cachedForTail.tree;
+        } else {
+          rawTree = buildTree(page.treeEntries as SessionEntry[]);
+        }
+        let tree = rawTree;
+        try {
+          tree = projectTreeForResponse(rawTree);
+        } catch (error) {
+          console.warn("[sessions/[id]] tree projection failed; serving raw tree", error);
+          tree = rawTree;
+        }
+        const leafId = page.source === "full-cache" && cachedForTail ? cachedForTail.leafId : page.leafId;
+        let agentState: { running: boolean; state?: unknown } | undefined;
+        if (url.searchParams.has("includeState")) {
+          const rpc = getRpcSession(id);
+          if (rpc?.isAlive()) {
+            const state = await rpc.send({ type: "get_state" });
+            agentState = { running: rpc.isBusy(), state };
+          } else {
+            agentState = { running: false, state: {} };
+          }
+        }
+        return jsonBody({
+          sessionId: id,
+          filePath,
+          info,
+          tree,
+          treeProjected: true,
+          leafId,
+          context: {
+            messages: page.messages,
+            entryIds: page.entryIds,
+            thinkingLevel: page.thinkingLevel,
+            model: page.model,
+            ...(page.compactions ? { compactions: page.compactions } : {}),
+          },
+          totalMessages: page.totalMessages,
+          hasMore: page.hasMore,
+          sessionMeta,
+          ...(agentState !== undefined ? { agentState } : {}),
+        });
+      }
+    }
+
+    // Full / raw-tree / tail-fallback: today's SessionManager.open path.
     const cached = getCachedSessionContext(id, currentMtime);
 
     const sm = cached ? null : SessionManager.open(filePath);
@@ -75,11 +215,15 @@ export async function GET(
       : sm!.getHeader()) as unknown as
       { id?: string; cwd?: string; timestamp?: string } | undefined;
 
-    // A cached full context is reusable for a full request; a deferred cache
-    // entry is reusable for another deferred request but must be rebuilt when
-    // full thinking/media is requested.
+    // Deferred payloads cannot be restored. Reuse when the cache's deferred
+    // kinds are a subset of what this request asked for (including a full
+    // cache for a deferred request — buildSessionContext re-applies deferral).
     let context: ReturnType<typeof buildSessionContext>;
-    if (cached && !wantsDeferredContext && !hasDeferredBlocks(cached.context)) {
+    if (
+      cached
+      && deferralCompatible(cached.context.messages, { deferThinking, deferToolResultImages })
+      && (!wantsDeferredContext || hasDeferredBlocks(cached.context))
+    ) {
       context = cached.context;
     } else {
       context = buildSessionContext(entries as never, leafId, {
@@ -97,20 +241,21 @@ export async function GET(
       });
     }
 
-    // Pagination: slice messages for limit/offset
-    const limitParam = url.searchParams.get("limit");
-    const offsetParam = url.searchParams.get("offset");
-    const limit = limitParam ? Math.max(1, Math.min(200, Number(limitParam))) : 0;
-    const offset = offsetParam ? Math.max(0, Number(offsetParam)) : 0;
+    // raw-tree and a tail fallback both parsed the whole file. They still use
+    // the same turn-aligned window as a successful tail read. A full read
+    // (limit <= 0) stays unpaged.
     const totalMessages = context.messages.length;
-    const pageContext = limit > 0
-      ? {
-          ...context,
-          messages: context.messages.slice(Math.max(0, totalMessages - offset - limit), totalMessages - offset),
-          entryIds: (context.entryIds ?? []).slice(Math.max(0, totalMessages - offset - limit), totalMessages - offset),
-        }
-      : context;
-    const hasMore = offset + limit < totalMessages;
+    let pageContext = context;
+    let hasMore = false;
+    if (limit > 0) {
+      const aligned = sliceAlignedPage(context.messages.map((message) => message.role), offset, limit);
+      pageContext = {
+        ...context,
+        messages: context.messages.slice(aligned.start, aligned.end),
+        entryIds: (context.entryIds ?? []).slice(aligned.start, aligned.end),
+      };
+      hasMore = aligned.hasMore;
+    }
 
     let modified = header?.timestamp ?? new Date().toISOString();
     try { modified = statSync(filePath).mtime.toISOString(); } catch { /* use header timestamp */ }

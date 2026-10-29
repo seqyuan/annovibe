@@ -70,3 +70,33 @@ export function hasDeferredBlocks(messages: readonly AgentMessage[]): boolean {
   }
   return false;
 }
+
+/**
+ * Cached deferred payloads cannot be "undeferred". Reuse the cache only when
+ * every deferred kind already present is also requested this time. A full
+ * (non-deferred) cache is always compatible — callers can still apply deferral
+ * via `mapMessage` / `applyContextDeferral`.
+ */
+export function deferralCompatible(
+  messages: readonly AgentMessage[],
+  options: ContextDeferralOptions,
+): boolean {
+  for (const message of messages) {
+    if (message.role === "assistant") {
+      if (
+        !options.deferThinking
+        && message.content.some((block) => block.type === "thinking" && block.deferred)
+      ) {
+        return false;
+      }
+    } else if (message.role === "toolResult") {
+      if (
+        !options.deferToolResultImages
+        && message.content.some((block) => block.type === "image" && block.deferred)
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}

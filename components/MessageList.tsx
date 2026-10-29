@@ -11,6 +11,7 @@ import { MessageView } from "./MessageView";
 import { ChatMinimap } from "./ChatMinimap";
 import { StreamingStatusBar } from "./StreamingStatusBar";
 import { ProjectTrustBanner } from "./ProjectTrustBanner";
+import { realEntryId } from "@/lib/session-window";
 
 interface MessageListData {
   sessionId?: string | null;
@@ -186,10 +187,14 @@ export function MessageList({
                 // ref below — messageRefs.current[currentRefIdx] relies on every
                 // render re-running the ref callback, so a stable key plus a memo'd
                 // row would silently shift the minimap/scroll indexes.
-                const rowKey = entryIds[idx] ?? `i${idx}`;
+                const projectedEntryId = entryIds[idx];
+                const entryId = realEntryId(projectedEntryId) ?? projectedEntryId;
+                // `:extra:N` already makes projected ids unique — do not fold idx
+                // into the key or Load earlier remounts every row.
+                const rowKey = projectedEntryId ?? `i${idx}`;
                 const prevAssistantEntryId =
                   msg.role === "user" && idx > 0 && messages[idx - 1].role === "assistant"
-                    ? entryIds[idx - 1]
+                    ? (realEntryId(entryIds[idx - 1]) ?? entryIds[idx - 1])
                     : undefined;
                 const isVisible = msg.role === "user" || msg.role === "assistant";
                 const currentRefIdx = isVisible ? refIdx++ : -1;
@@ -212,12 +217,12 @@ export function MessageList({
                     message={msg}
                     toolResults={toolResultsMap}
                     modelNames={modelNames}
-                    entryId={entryIds[idx]}
+                    entryId={entryId}
                     sessionId={data?.sessionId ?? session?.id ?? null}
-                    compactionShadowCount={compactionShadowCounts.get(entryIds[idx] ?? "")}
+                    compactionShadowCount={compactionShadowCounts.get(entryId ?? "")}
                     onLoadShadowed={loadShadowedMessages}
                     onFork={agentRunning || isNew || (idx === 0 && msg.role === "user") ? undefined : onFork}
-                    forking={forkingEntryId === entryIds[idx]}
+                    forking={forkingEntryId === entryId}
                     onNavigate={agentRunning ? undefined : onNavigate}
                     prevAssistantEntryId={agentRunning ? undefined : prevAssistantEntryId}
                     onEditContent={(content) => onEditContent(content)}

@@ -1,10 +1,8 @@
 import {
-  SessionManager,
-  buildContextEntries as piBuildContextEntries,
   buildSessionContext as piBuildSessionContext,
   getAgentDir,
-  sessionEntryToContextMessages as piSessionEntryToContextMessages,
 } from "@earendil-works/pi-coding-agent";
+import { contextProducingIds, projectProducingMessages } from "./session-tail";
 import type { SessionEntry, SessionInfo, SessionContext, SessionTreeNode, AssistantMessage, CompactionShadowMeta } from "./types";
 import type { SessionEntry as PiSessionEntry } from "@earendil-works/pi-coding-agent";
 import { normalizeToolCalls } from "./normalize";
@@ -16,6 +14,8 @@ import {
 import { loadAllSessionMeta } from "./session-meta-store";
 import { getCachedProjection, setCachedProjection, findProjectionPathById, type SessionProjectionV2 } from "./session-projection-cache";
 import { existsSync, readdirSync, statSync, openSync, readSync, closeSync, fstatSync } from "fs";
+import { getSessionEntries as getSessionEntriesCached } from "./session-entries-cache";
+export { clearSessionEntriesCacheForTests } from "./session-entries-cache";
 import { join } from "path";
 import { readFileIdentity, mtimeMillis } from "./file-identity";
 import { getSessionsDir, getSessionDirForCwd, canonicalizeCwd } from "./session-paths";
@@ -368,9 +368,12 @@ export function invalidateSessionPathCache(sessionId: string): void {
   getPathCache().delete(sessionId);
 }
 
+/**
+ * Open a session file and return its entries. Delegates to the entries LRU so
+ * /context /media /shadowed can reuse a parse after a tail mount.
+ */
 export function getSessionEntries(filePath: string): SessionEntry[] {
-  const entries = SessionManager.open(filePath).getEntries();
-  return entries as unknown as SessionEntry[];
+  return getSessionEntriesCached(filePath);
 }
 
 export function buildTree(entries: SessionEntry[]): SessionTreeNode[] {
@@ -440,17 +443,10 @@ export function buildSessionContext(
     return { messages: [], entryIds: [], thinkingLevel: piCtx.thinkingLevel, model: piCtx.model };
   }
 
-  const contextEntries = piBuildContextEntries(
-    piEntries,
-    leafId,
-    byId as unknown as Map<string, PiSessionEntry>,
-  );
-  // Each context-visible entry projects to exactly one message; filter entries
-  // that project to none (label / model_change / thinking_level_change / …).
-  const messageEntries = contextEntries.filter(
-    (entry) => piSessionEntryToContextMessages(entry).length > 0,
-  );
-  const entryIds: string[] = messageEntries.map((entry) => entry.id);
+  const producingIds = contextProducingIds(piEntries, leafId);
+  const ordered = producingIds
+    .map((id) => byId.get(id))
+    .filter((entry): entry is SessionEntry => !!entry);
 
   // Shadow metadata for the expand-on-demand endpoint. This still needs the
   // full leaf path: only message entries before firstKeptEntryId are foldable.
@@ -482,32 +478,13 @@ export function buildSessionContext(
     if (shadowedCount > 0) compactions.push({ entryId: compactionId, shadowedCount });
   }
 
-  // pi injects compaction summary as {role:"compactionSummary", summary, tokensBefore}.
-  // Convert to {role:"user"} so MessageView can render it the same as before.
-  // branchSummary is rendered as a custom card (it used to be dropped silently).
-  const messages = messageEntries
-    .flatMap((entry) => piSessionEntryToContextMessages(entry))
-    .map((msg) => {
-      const raw = msg as unknown as Record<string, unknown>;
-      if (raw.role === "compactionSummary") {
-        return {
-          role: "user" as const,
-          content: `*The conversation history before this point was compacted into the following summary:*\n\n${raw.summary ?? ""}`,
-          timestamp: raw.timestamp as number | undefined,
-        };
-      }
-      if (raw.role === "branchSummary") {
-        return {
-          role: "custom" as const,
-          customType: "branch-summary",
-          content: `*The conversation briefly explored another branch and returned with this summary:*\n\n${raw.summary ?? ""}`,
-          display: true,
-          timestamp: raw.timestamp as number | undefined,
-        };
-      }
-      return normalizeToolCalls(msg as AssistantMessage);
-    })
-    .map((message) => applyContextDeferral(message, options));
+  // Message text for compaction / branch summaries lives in projectProducingMessages
+  // so the tail reader cannot drift from this full-context path.
+  const projected = projectProducingMessages(ordered as never, (message) => (
+    applyContextDeferral(normalizeToolCalls(message as AssistantMessage), options) as typeof message
+  ));
+  const entryIds = projected.entryIds;
+  const messages = projected.messages as SessionContext["messages"];
 
   return {
     messages,

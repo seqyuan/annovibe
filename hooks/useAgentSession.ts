@@ -62,6 +62,8 @@ import {
   prependCachedMessages,
   invalidateCachedSession,
 } from "@/lib/session-message-cache";
+import { decideSessionLoadMerge, sessionFetchPath } from "@/lib/session-load-url";
+import { appendUnseenPageEntries, prependOlderPageEntries } from "@/lib/session-window";
 import type { ToolEntry } from "@/components/ToolPanel";
 import {
   getMemoryToolSelectionFromEntries,
@@ -415,19 +417,23 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const recentCompletedRef = useRef<Map<string, CompletionOverlayEntry>>(new Map());
   const activeLeafIdRef = useRef<string | null>(null);
   const entryIdsRef = useRef<string[]>([]);
+  // Mirrors `messages` so keep-append / Load earlier can compute the next
+  // window synchronously. React 19 may defer setState updaters when the fiber
+  // already has a pending lane — never read updater side effects afterward.
+  const messagesRef = useRef<AgentMessage[]>([]);
   // Tracks session ids created by this component's handleSend — prevents
   // the mount effect from reloading a session we're already streaming.
   const selfCreatedSessionIdRef = useRef<string | null>(null);
   // Monotonically increasing run id — guards against stale SSE events
   // and reconciliation responses from a previous run after a new one started.
   const promptRunIdRef = useRef(0);
-  // Suppress scroll-to-bottom during background message preloads.
+  // Suppress scroll-to-bottom while older pages are being prepended.
   const suppressScrollRef = useRef(false);
-  // Tracks the full message count from the initial includeState load.
-  // Prevents the 15s auto-refresh (limit=50) from truncating the list.
-  const fullMessageCountRef = useRef(0);
-  // Prevents duplicate background preload triggers.
-  const backgroundPreloadDoneRef = useRef(false);
+  // Sole source of truth for the next Load-earlier offset and for replace
+  // fetches that must cover the already-loaded window. Kept in sync on
+  // replace / prepend / append / loadContext / acceptCompletedMessage.
+  const windowMessageCountRef = useRef(0);
+  const loadedEarlierRef = useRef(false);
   const remoteRunningObservedRef = useRef(false);
   const lastForcedIdleSyncAtRef = useRef(0);
   const completionSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -501,93 +507,59 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     return total > 0 ? { tokens } : null;
   })();
 
-  const backgroundPreloadRef = useRef(false);
-
-  const backgroundPreloadAll = useCallback(async () => {
-    const sid = sessionIdRef.current;
-    if (!sid || backgroundPreloadRef.current || backgroundPreloadDoneRef.current) return;
-    backgroundPreloadRef.current = true;
-    suppressScrollRef.current = true;
-
-    let offset = 0;
-    // Read current loadedMessagesCount from cache so we pick up where
-    // the initial load left off.
-    const cached = getCachedSession(sid);
-    if (cached) offset = cached.loadedMessagesCount;
-    else offset = 50; // initial load always fetches 50
-
-    try {
-      while (true) {
-        const limit = 100;
-        try {
-          const res = await fetch(`/api/sessions/${encodeURIComponent(sid)}?limit=${limit}&offset=${offset}&deferThinking=1&deferMedia=1`);
-          if (!res.ok) break;
-          const d = await res.json() as {
-            context: { messages: AgentMessage[]; entryIds: string[] };
-            totalMessages?: number;
-            hasMore?: boolean;
-          };
-          if (sessionIdRef.current !== sid) break;
-          const olderMessages = d.context.messages;
-          const olderEntryIds = d.context.entryIds ?? [];
-          if (olderMessages.length === 0) break;
-          setMessages((prev) => [...olderMessages, ...prev]);
-          setEntryIds((prev) => {
-            const next = [...olderEntryIds, ...prev];
-            entryIdsRef.current = next;
-            return next;
-          });
-          const newCount = offset + olderMessages.length;
-          setLoadedMessagesCount(newCount);
-          fullMessageCountRef.current = newCount;
-          setHasMoreMessages(d.hasMore ?? false);
-          prependCachedMessages(sid, olderMessages, olderEntryIds, d.hasMore ?? false, newCount);
-          offset = newCount;
-          if (!d.hasMore) break;
-          // Throttle between batches to avoid overwhelming the server
-          await new Promise((r) => setTimeout(r, 800));
-        } catch {
-          break;
-        }
-      }
-    } finally {
-      backgroundPreloadRef.current = false;
-      backgroundPreloadDoneRef.current = true;
-      suppressScrollRef.current = false;
-    }
-  }, []);
-
-  const loadSession = useCallback(async (sid: string, showLoading = false, includeState = false, bypassCache = false) => {
+  const loadSession = useCallback(async (
+    sid: string,
+    showLoading = false,
+    includeState = false,
+    bypassCache = false,
+    opts?: { replace?: boolean },
+  ) => {
     let ownedLoadController: AbortController | null = null;
+    const replace = opts?.replace === true;
     try {
       if (showLoading) setLoading(true);
 
       // Fast path: restore from in-memory cache for non-state loads.
       // This gives instant display when switching back to a recently-viewed session.
-      if (!includeState && !agentRunningRef.current && !bypassCache) {
+      if (!includeState && !replace && !agentRunningRef.current && !bypassCache) {
         const cached = getCachedSession(sid);
         if (cached) {
           setTotalMessages(cached.totalMessages);
           setHasMoreMessages(cached.hasMore);
           setLoadedMessagesCount(cached.loadedMessagesCount);
+          windowMessageCountRef.current = cached.loadedMessagesCount;
+          loadedEarlierRef.current = cached.loadedEarlier === true;
+          messagesRef.current = cached.messages;
           setMessages(cached.messages);
           entryIdsRef.current = cached.entryIds;
           setEntryIds(cached.entryIds);
           activeLeafIdRef.current = cached.leafId;
           setActiveLeafId(cached.leafId);
-          fullMessageCountRef.current = cached.loadedMessagesCount;
           if (showLoading) setLoading(false);
-          // If cache has only partial messages, start background preload
-          if (cached.hasMore && !backgroundPreloadDoneRef.current) {
-            setTimeout(() => { void backgroundPreloadAll(); }, 1500);
-          }
           return null;
         }
       }
 
+      const cachedForMount = includeState ? getCachedSession(sid) : null;
+      const mountWindow = cachedForMount?.loadedMessagesCount
+        ?? (windowMessageCountRef.current > 0 ? windowMessageCountRef.current : 50);
+      if (includeState && cachedForMount) {
+        // Remount paint: show the expanded window while includeState fetches.
+        messagesRef.current = cachedForMount.messages;
+        setMessages(cachedForMount.messages);
+        entryIdsRef.current = cachedForMount.entryIds;
+        setEntryIds(cachedForMount.entryIds);
+        setLoadedMessagesCount(cachedForMount.loadedMessagesCount);
+        windowMessageCountRef.current = cachedForMount.loadedMessagesCount;
+        setTotalMessages(cachedForMount.totalMessages);
+        setHasMoreMessages(cachedForMount.hasMore);
+        loadedEarlierRef.current = cachedForMount.loadedEarlier === true;
+      }
       const url = includeState
-        ? `/api/sessions/${encodeURIComponent(sid)}?includeState&deferThinking=1&deferMedia=1`
-        : `/api/sessions/${encodeURIComponent(sid)}?limit=50&offset=0&deferThinking=1&deferMedia=1`;
+        ? sessionFetchPath(sid, "mount", mountWindow)
+        : replace
+          ? sessionFetchPath(sid, "replace", windowMessageCountRef.current)
+          : sessionFetchPath(sid, "page", 0);
       // Guard against server hang: abort after 30s so the loading spinner
       // doesn't stay on screen forever when the server is under heavy I/O.
       const activeLoad = sessionLoadRef.current;
@@ -607,6 +579,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           setData(null);
           activeLeafIdRef.current = null;
           setActiveLeafId(null);
+          messagesRef.current = [];
           setMessages([]);
           setError(null);
         }
@@ -630,15 +603,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         totalMessages?: number;
         hasMore?: boolean;
       };
-      if (!includeState) {
-        setTotalMessages(d.totalMessages ?? d.context.messages.length);
-        setHasMoreMessages(d.hasMore ?? false);
-        setLoadedMessagesCount(d.context.messages.length);
-      } else {
-        setTotalMessages(d.totalMessages ?? d.context.messages.length);
-        setHasMoreMessages(false);
-        setLoadedMessagesCount(d.context.messages.length);
-      }
       setData(d);
       activeLeafIdRef.current = d.leafId;
       setActiveLeafId(d.leafId);
@@ -693,34 +657,88 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         liveCompletedEntryIdsRef.current.delete(sid);
       }
 
-      // Guard against the 15s auto-refresh (limit=50) truncating a full
-      // message list that was already loaded via includeState on mount, and
-      // against a temporarily stale file baseline removing a live response.
-      const newCount = baselineMessages.length;
-      if (!includeState && (fullMessageCountRef.current > newCount || missingLiveEntry)) {
-        // We already have more messages — keep them, just update metadata.
+      const mergeMode = decideSessionLoadMerge({
+        replace,
+        includeState,
+        loadedEarlier: loadedEarlierRef.current,
+        missingLiveEntry,
+      });
+
+      if (mergeMode === "keep-append") {
+        // Idle poll / missing-live: keep the expanded window, append unseen
+        // newest entryIds from this page. Never shrink back to 50.
+        // The page is offset=0 (newest N); its `hasMore` is not "older than the
+        // client window". Derive hasMore from window vs total instead.
+        const total = d.totalMessages ?? d.context.messages.length;
+        setTotalMessages(total);
+        const next = appendUnseenPageEntries(
+          messagesRef.current,
+          entryIdsRef.current,
+          baselineMessages,
+          finalEntryIds,
+        );
+        const clientHasMore = next.windowCount < total;
+        setHasMoreMessages(clientHasMore);
+        if (next.appended === 0) {
+          const cachedWindow = getCachedSession(sid);
+          if (cachedWindow) {
+            setCachedSession(sid, {
+              ...cachedWindow,
+              totalMessages: total,
+              hasMore: clientHasMore,
+              loadedEarlier: loadedEarlierRef.current,
+            });
+          }
+        } else {
+          messagesRef.current = next.messages;
+          entryIdsRef.current = next.entryIds;
+          windowMessageCountRef.current = next.windowCount;
+          setMessages(next.messages);
+          setEntryIds(next.entryIds);
+          setLoadedMessagesCount(next.windowCount);
+          setCachedSession(sid, {
+            sessionId: sid,
+            leafId: d.leafId,
+            messages: next.messages,
+            entryIds: next.entryIds,
+            totalMessages: total,
+            hasMore: clientHasMore,
+            loadedMessagesCount: next.windowCount,
+            loadedEarlier: loadedEarlierRef.current,
+          });
+        }
+      } else {
         setTotalMessages(d.totalMessages ?? d.context.messages.length);
         setHasMoreMessages(d.hasMore ?? false);
-      } else {
-        // Snapshot the ids *before* writing entryIdsRef: the functional updater
-        // may run later, after the ref already holds the new list.
+        // File entry count only — pending bubbles are not in the session file
+        // and must not inflate the Load-earlier offset.
+        const windowCount = finalEntryIds.length;
+        setLoadedMessagesCount(windowCount);
+        windowMessageCountRef.current = windowCount;
         const previousEntryIds = entryIdsRef.current;
-        setMessages((current) => reuseMessageIdentity(current, previousEntryIds, baselineMessages, finalEntryIds));
+        const reused = reuseMessageIdentity(
+          messagesRef.current,
+          previousEntryIds,
+          baselineMessages,
+          finalEntryIds,
+        );
+        messagesRef.current = reused;
         entryIdsRef.current = finalEntryIds;
+        setMessages(reused);
         setEntryIds(finalEntryIds);
-        if (includeState) {
-          fullMessageCountRef.current = newCount;
-        } else {
-          fullMessageCountRef.current = Math.max(fullMessageCountRef.current, newCount);
+        if (replace && !d.hasMore) {
+          // Caught up to the full leaf — no older pages remain.
+          loadedEarlierRef.current = false;
         }
         setCachedSession(sid, {
           sessionId: sid,
           leafId: d.leafId,
-          messages: baselineMessages,
+          messages: reused,
           entryIds: finalEntryIds,
           totalMessages: d.totalMessages ?? d.context.messages.length,
-          hasMore: includeState ? false : (d.hasMore ?? false),
-          loadedMessagesCount: d.context.messages.length,
+          hasMore: d.hasMore ?? false,
+          loadedMessagesCount: windowCount,
+          loadedEarlier: loadedEarlierRef.current,
         });
       }
       setCurrentModelOverride((selected) => {
@@ -748,7 +766,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       if (showLoading) setLoading(false);
     }
-  }, [backgroundPreloadAll]);
+  }, []);
 
   const loadMoreLockRef = useRef(false);
   const loadMoreMessages = useCallback(async () => {
@@ -756,10 +774,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     loadMoreLockRef.current = true;
     const sid = sessionIdRef.current;
     if (!sid) { loadMoreLockRef.current = false; return; }
-    const offset = loadedMessagesCount;
+    const offset = windowMessageCountRef.current;
+    suppressScrollRef.current = true;
     try {
-      const res = await fetch(`/api/sessions/${encodeURIComponent(sid)}?limit=50&offset=${offset}&deferThinking=1&deferMedia=1`);
-      if (!res.ok) return;
+      const res = await fetch(sessionFetchPath(sid, "page", offset));
+      if (!res.ok) {
+        suppressScrollRef.current = false;
+        return;
+      }
       const d = await res.json() as {
         context: { messages: AgentMessage[]; entryIds: string[] };
         totalMessages?: number;
@@ -767,22 +789,32 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       };
       const olderMessages = d.context.messages;
       const olderEntryIds = d.context.entryIds ?? [];
-      setMessages((prev) => [...olderMessages, ...prev]);
-      setEntryIds((prev) => {
-        const next = [...olderEntryIds, ...prev];
-        entryIdsRef.current = next;
-        return next;
-      });
-      setLoadedMessagesCount((prev) => prev + olderMessages.length);
+      const next = prependOlderPageEntries(
+        messagesRef.current,
+        entryIdsRef.current,
+        olderMessages,
+        olderEntryIds,
+      );
+      messagesRef.current = next.messages;
+      entryIdsRef.current = next.entryIds;
+      windowMessageCountRef.current = next.windowCount;
+      setMessages(next.messages);
+      setEntryIds(next.entryIds);
+      setLoadedMessagesCount(next.windowCount);
+      if (next.appended > 0) loadedEarlierRef.current = true;
+      prependCachedMessages(sid, olderMessages, olderEntryIds, d.hasMore ?? false, next.windowCount);
       setHasMoreMessages(d.hasMore ?? false);
-      // Update cache with the newly loaded older messages
-      prependCachedMessages(sid, olderMessages, olderEntryIds, d.hasMore ?? false, offset + olderMessages.length);
+      if (d.totalMessages != null) setTotalMessages(d.totalMessages);
+      // Only clear here when length did not change — otherwise the scroll
+      // effect consumes suppressScrollRef once and skips scroll-to-bottom.
+      if (next.appended === 0) suppressScrollRef.current = false;
     } catch {
+      suppressScrollRef.current = false;
       // silently retry on next scroll
     } finally {
       loadMoreLockRef.current = false;
     }
-  }, [loadedMessagesCount]);
+  }, []);
 
   const loadShadowedMessages = useCallback(async (compactionEntryId: string): Promise<AgentMessage[]> => {
     const sid = sessionIdRef.current;
@@ -836,9 +868,30 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const nextMessages = pendingForDisplay.length > 0 ? [...fileMessages, ...pendingForDisplay] : fileMessages;
       // Pending bubbles have no entryId: they reuse by position when the lengths
       // match, otherwise they are kept as-is (only 1–2 of them).
-      setMessages((current) => reuseMessageIdentity(current, previousEntryIds, nextMessages, fileEntryIds));
+      const reused = reuseMessageIdentity(messagesRef.current, previousEntryIds, nextMessages, fileEntryIds);
+      messagesRef.current = reused;
       entryIdsRef.current = fileEntryIds;
+      setMessages(reused);
       setEntryIds(fileEntryIds);
+      // /context is always the full leaf path — reset the 50-row window state
+      // so a subsequent Load earlier cannot prepend into an already-complete list.
+      // Window/offset counts file entries only (pending bubbles are not in the file).
+      const len = fileEntryIds.length;
+      setTotalMessages(len);
+      setLoadedMessagesCount(len);
+      setHasMoreMessages(false);
+      windowMessageCountRef.current = len;
+      loadedEarlierRef.current = false;
+      setCachedSession(sid, {
+        sessionId: sid,
+        leafId,
+        messages: reused,
+        entryIds: fileEntryIds,
+        totalMessages: len,
+        hasMore: false,
+        loadedMessagesCount: len,
+        loadedEarlier: false,
+      });
     } catch (e) {
       console.error("Failed to load context:", e);
     }
@@ -909,7 +962,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setRetryInfo(null);
         dispatchStream({ type: "end" });
         invalidateCachedSession(sid);
-        await loadSession(sid, false, false, true);
+        await loadSession(sid, false, false, true, { replace: true });
       }
 
       if (d.state?.contextUsage !== undefined) setContextUsage(d.state.contextUsage ?? null);
@@ -969,7 +1022,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (sessionIdRef.current !== sid || agentRunningRef.current
           || promptRunIdRef.current !== completedRunId) return;
       invalidateCachedSession(sid);
-      await loadSession(sid, false, false, true);
+      await loadSession(sid, false, false, true, { replace: true });
       const delay = COMPLETION_SYNC_RETRY_DELAYS_MS[retryIndex++];
       if (delay === undefined || sessionIdRef.current !== sid
           || agentRunningRef.current || promptRunIdRef.current !== completedRunId) return;
@@ -1022,14 +1075,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       liveEntries.set(entryId, Date.now());
       liveCompletedEntryIdsRef.current.set(sid, liveEntries);
     }
-    setMessages((prev) => (prev.some((message) => messagesMatch(message, normalized)) ? prev : [...prev, normalized]));
-    if (entryId) {
-      setEntryIds((prev) => {
-        if (prev.includes(entryId)) return prev;
-        const next = [...prev, entryId];
-        entryIdsRef.current = next;
-        return next;
-      });
+    if (!messagesRef.current.some((message) => messagesMatch(message, normalized))) {
+      const nextMessages = [...messagesRef.current, normalized];
+      messagesRef.current = nextMessages;
+      setMessages(nextMessages);
+    }
+    if (entryId && !entryIdsRef.current.includes(entryId)) {
+      const nextIds = [...entryIdsRef.current, entryId];
+      entryIdsRef.current = nextIds;
+      windowMessageCountRef.current = nextIds.length;
+      setEntryIds(nextIds);
+      setLoadedMessagesCount(nextIds.length);
     }
   }, []);
 
@@ -1074,7 +1130,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           break;
         case "reload":
           invalidateCachedSession(effect.sessionId);
-          void loadSession(effect.sessionId, false, false, true);
+          void loadSession(effect.sessionId, false, false, true, { replace: true });
           break;
         case "clear-stream":
           disconnectStream();
@@ -1165,7 +1221,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       confirmKey,
       confirmCountAtCreate: isNew ? 0 : (confirmKey ? (persistedUserConfirmCountsRef.current.get(confirmKey) ?? 0) : 0),
     });
-    setMessages((prev) => [...prev, userMsg]);
+    messagesRef.current = [...messagesRef.current, userMsg];
+    setMessages(messagesRef.current);
     setAgentError(null);
     agentRunningRef.current = true;
     setAgentRunning(true);
@@ -1268,7 +1325,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } catch (e) {
       const failedSid = sessionIdRef.current;
       pendingLocalMessagesRef.current.delete(localId);
-      setMessages((prev) => prev.filter((candidate) => candidate !== userMsg));
+      messagesRef.current = messagesRef.current.filter((candidate) => candidate !== userMsg);
+      setMessages(messagesRef.current);
       if (e instanceof AgentCommandError && (e.status === 409 || e.code === "SESSION_BUSY")) {
         setAgentError("This session is already running in another tab. Showing that active run instead.");
         agentRunningRef.current = true;
@@ -1327,10 +1385,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     invalidateCachedSession(sid);
     try {
       await sendAgentCommand(sid, { type: abortingBash ? "abort_bash" : "abort" });
-      await loadSession(sid, false, false, true);
+      await loadSession(sid, false, false, true, { replace: true });
     } catch (e) {
       console.error("Failed to abort:", e);
-      await loadSession(sid, false, false, true);
+      await loadSession(sid, false, false, true, { replace: true });
     } finally {
       if (abortingBash) finishBash();
     }
@@ -1349,7 +1407,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } finally {
       finishBash();
       invalidateCachedSession(sid);
-      await loadSession(sid, false, false, true);
+      await loadSession(sid, false, false, true, { replace: true });
     }
   }, [beginBash, finishBash, loadSession]);
 
@@ -1489,7 +1547,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (result?.reducedBy != null) {
         setCompactInfo(`Compacted ~${result.tokensBefore ?? "?"} → ~${result.tokensAfter ?? "?"} tokens (−${result.reducedBy})`);
       }
-      await loadSession(sid, true);
+      await loadSession(sid, true, false, true, { replace: true });
     } catch (e) {
       setCompactError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -1525,7 +1583,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       confirmKey,
       confirmCountAtCreate: confirmKey ? (persistedUserConfirmCountsRef.current.get(confirmKey) ?? 0) : 0,
     });
-    setMessages((prev) => [...prev, userMsg]);
+    messagesRef.current = [...messagesRef.current, userMsg];
+    setMessages(messagesRef.current);
     try {
       await sendAgentCommand(sid, {
         type: "steer",
@@ -1566,7 +1625,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       confirmKey,
       confirmCountAtCreate: confirmKey ? (persistedUserConfirmCountsRef.current.get(confirmKey) ?? 0) : 0,
     });
-    setMessages((prev) => [...prev, userMsg]);
+    messagesRef.current = [...messagesRef.current, userMsg];
+    setMessages(messagesRef.current);
     try {
       await sendAgentCommand(sid, {
         type: "follow_up",
@@ -1660,8 +1720,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // Restore the running affordance immediately, but load the persisted
       // message baseline before replaying events. This prevents an active
       // session remount from showing only the current assistant turn.
-      backgroundPreloadDoneRef.current = false;
-      fullMessageCountRef.current = 0;
+      loadedEarlierRef.current = false;
+      windowMessageCountRef.current = 0;
       const existingSnapshot = getStreamSnapshot(session.id);
       if (existingSnapshot?.phase === "active") {
         agentRunningRef.current = true;
@@ -1770,7 +1830,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       } else if (!isRunningRemotely && wasRunningRemotely) {
         invalidateCachedSession(sid);
         if (agentRunningRef.current) void reconcileAgentState(sid, "running_feed_stop");
-        else void loadSession(sid, false, false, true);
+        else void loadSession(sid, false, false, true, { replace: true });
       }
     });
   }, [loadSession, reconcileAgentState, session?.id]);
@@ -1793,7 +1853,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         ) {
           lastStreamActivityAtRef.current = Date.now();
           invalidateCachedSession(sid);
-          void loadSession(sid, false, false, true);
+          void loadSession(sid, false, false, true, { replace: true });
         }
       } else if (Date.now() - lastForcedIdleSyncAtRef.current >= 30_000) {
         lastForcedIdleSyncAtRef.current = Date.now();
@@ -1812,17 +1872,22 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, [data?.tree, activeLeafId, handleLeafChange, onBranchDataChange]);
 
   useEffect(() => {
-    if (messages.length > 0 && !suppressScrollRef.current) {
-      if (pendingScrollToUserRef.current) {
-        pendingScrollToUserRef.current = false;
-        initialScrollDoneRef.current = true;
-        scrollUserMsgToTop();
-      } else if (!initialScrollDoneRef.current) {
-        initialScrollDoneRef.current = true;
-        scrollToBottom("instant");
-      } else if (!agentRunningRef.current) {
-        scrollToBottom("smooth");
-      }
+    if (messages.length === 0) return;
+    // Consume once: Load earlier sets this before prepend. Passive effects and
+    // double-rAF ordering are not guaranteed relative to each other.
+    if (suppressScrollRef.current) {
+      suppressScrollRef.current = false;
+      return;
+    }
+    if (pendingScrollToUserRef.current) {
+      pendingScrollToUserRef.current = false;
+      initialScrollDoneRef.current = true;
+      scrollUserMsgToTop();
+    } else if (!initialScrollDoneRef.current) {
+      initialScrollDoneRef.current = true;
+      scrollToBottom("instant");
+    } else if (!agentRunningRef.current) {
+      scrollToBottom("smooth");
     }
   }, [messages.length, agentRunning, scrollToBottom, scrollUserMsgToTop]);
 
