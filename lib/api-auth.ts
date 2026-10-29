@@ -98,4 +98,15 @@ export function hasInternalToken(req: Pick<Request, "headers">): boolean {
   return constantTimeEqual(provided, expected);
 }
 
+/**
+ * Null when the internal token matches. 401 when the caller did not present
+ * the configured secret, 403 when a token was presented and it is wrong.
+ */
+export function internalTokenFailureStatus(req: Pick<Request, "headers">): 401 | 403 | null {
+  if (hasInternalToken(req)) return null;
+  const provided = req.headers.get("x-annovibe-internal-token")?.trim();
+  const configured = Boolean(process.env.ANNOVIBE_INTERNAL_TOKEN?.trim());
+  return configured && provided ? 403 : 401;
+}
+
 export const __testing = { PUBLIC_PATHS, GATEWAY_PATHS };

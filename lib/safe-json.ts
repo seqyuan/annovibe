@@ -44,7 +44,7 @@ export function safeStringify(value: unknown): string {
     | { t: 'val'; v: unknown }
     | { t: 'sep' }          // emit comma separator
     | { t: 'key'; k: string } // emit "key": (key + colon)
-    | { t: 'close' };       // emit closing bracket/brace
+    | { t: 'close'; token: ']' | '}' };
 
   const stack: Task[] = [{ t: 'val', v: value }];
 
@@ -67,7 +67,7 @@ export function safeStringify(value: unknown): string {
             out.push('[]');
           } else {
             out.push('[');
-            stack.push({ t: 'close' }); // will emit ']'
+            stack.push({ t: 'close', token: ']' });
             for (let i = v.length - 1; i >= 0; i--) {
               if (i < v.length - 1) stack.push({ t: 'sep' });
               stack.push({ t: 'val', v: v[i] });
@@ -79,7 +79,7 @@ export function safeStringify(value: unknown): string {
             out.push('{}');
           } else {
             out.push('{');
-            stack.push({ t: 'close' });
+            stack.push({ t: 'close', token: '}' });
             for (let i = keys.length - 1; i >= 0; i--) {
               if (i < keys.length - 1) stack.push({ t: 'sep' });
               stack.push({ t: 'val', v: v[keys[i]] });
@@ -98,25 +98,9 @@ export function safeStringify(value: unknown): string {
       case 'key':
         out.push(esc(task.k) + ':');
         break;
-      case 'close': {
-        // Determine the last structural token to match brace/bracket
-        let depth = 0;
-        let matched = false;
-        for (let i = out.length - 1; i >= 0; i--) {
-          const tok = out[i];
-          if (tok === ']' || tok === '}') depth++;
-          else if (tok === '[' || tok === '{') {
-            if (depth === 0) {
-              out.push(tok === '[' ? ']' : '}');
-              matched = true;
-              break;
-            }
-            depth--;
-          }
-        }
-        if (!matched) out.push('}');
+      case 'close':
+        out.push(task.token);
         break;
-      }
     }
   }
 

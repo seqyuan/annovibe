@@ -5,6 +5,7 @@ import { getRpcSession, startRpcSession } from "@/lib/rpc-manager";
 import { invalidateCachedSessionContext, resolveSessionPath } from "@/lib/session-reader";
 import { bumpSessionIndexBySessionId } from "@/lib/session-index-watch";
 import { errorDetail } from "@/lib/api-error-message";
+import { apiErrorResponse } from "@/lib/api-error";
 
 export async function POST(
   _req: Request,
@@ -37,9 +38,11 @@ export async function POST(
     await bumpSessionIndexBySessionId(id);
     return NextResponse.json({ title: result.title, usage: result.usage ?? null });
   } catch (error) {
-    return NextResponse.json(
-      { error: errorDetail(error) },
-      { status: 500 },
-    );
+    const closed = /session (was )?closed/i.test(errorDetail(error));
+    return apiErrorResponse(error, {
+      context: "POST /api/sessions/[id]/auto-name",
+      status: closed ? 409 : 500,
+      expose: closed,
+    });
   }
 }
