@@ -168,9 +168,6 @@ function VersionBadge({ status }: { status: VersionStatus | null }) {
 }
 
 export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked, modelsRefreshKey, chatInputRef, onBranchDataChange, onSessionStatsChange, onContextUsageChange, generativeUI, forkSettings, activeFilePath, onOpenFileAtLine }: Props) {
-  // Streaming status tracking
-  const [runStartedAt, setRunStartedAt] = useState<number | null>(null);
-
   // File context state (P2: active file as chat context)
   const [fileContextDismissed, setFileContextDismissed] = useState(false);
   const effectiveFilePath = activeFilePath && !fileContextDismissed ? activeFilePath : null;
@@ -211,7 +208,8 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     lastUserMsgRef,
     handleSend, handleAbort, handleFork, handleNavigate, handleModelChange,
     handleCompact, handleSteer, handleFollowUp, handleAbortCompaction,
-    handleToolPresetChange, handleMemoryToolsChange, handleThinkingLevelChange, handleClearQueue, handleBash, handleAgentEventRef,
+    handleToolPresetChange, handleMemoryToolsChange, handleThinkingLevelChange, handleClearQueue, handleBash,
+    runStartedAt,
     forkToNewSession,
   } = useAgentSession({
     chatInputRef,
@@ -323,28 +321,6 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       }
     })();
   }, [forkConfig.enabled, forkConfig.autoTokens, forkConfig.minMessages, isNew, agentRunning, contextUsage?.tokens, forkVisibleCount, session?.id, forkToNewSession, buildHandoff]);
-
-  // Set startedAt when agent starts or reconnects to running agent
-  useEffect(() => {
-    if (agentRunning && !runStartedAt) {
-      setRunStartedAt(Date.now());
-    }
-    if (!agentRunning) {
-      setRunStartedAt(null);
-    }
-  }, [agentRunning, runStartedAt]);
-  const origHandler = handleAgentEventRef.current;
-  useEffect(() => {
-    handleAgentEventRef.current = (event) => {
-      if (event.type === "agent_start") {
-        setRunStartedAt(Date.now());
-      }
-      if ((event.type === "agent_end" && event.willRetry !== true) || event.type === "agent_settled") {
-        setRunStartedAt(null);
-      }
-      origHandler?.(event);
-    };
-  }, [origHandler, handleAgentEventRef]);
 
   // Push session stats up to AppShell for the top bar.
   // Compare scalar fields to avoid loops from new object identity each render.

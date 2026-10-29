@@ -330,6 +330,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     return () => document.removeEventListener("visibilitychange", onVisibility);
   }, [flushPendingDeltas]);
   const [agentRunning, setAgentRunning] = useState(false);
+  const [runStartedAt, setRunStartedAt] = useState<number | null>(null);
   const [modelNames, setModelNames] = useState<Record<string, string>>({});
   const [modelList, setModelList] = useState<ModelListItem[]>([]);
   const [modelThinkingLevels, setModelThinkingLevels] = useState<Record<string, string[]>>({});
@@ -1090,6 +1091,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, []);
 
   const handleAgentEvent = useCallback((event: AgentEvent) => {
+    if (event.type === "prompt_admitted" || event.type === "agent_start") {
+      setRunStartedAt(Date.now());
+    } else if (
+      event.type === "agent_settled"
+      || (event.type === "agent_end" && event.willRetry !== true)
+    ) {
+      setRunStartedAt(null);
+    }
     const sid = sessionIdRef.current;
     // I1: any non-`message_update` event must be applied on a drained queue.
     if (flushBeforeAgentEvent(event.type)) flushPendingDeltas();
@@ -1699,11 +1708,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   // Load session on mount
   useEffect(() => {
+    if (!session) setRunStartedAt(null);
     if (session) {
       sessionIdRef.current = session.id;
 
       // Skip full reload for sessions just created by handleSend — the SSE
       // is already active and state is managed by the streaming event flow.
+      // Keep runStartedAt: prompt_admitted already started the clock.
       if (session.id === selfCreatedSessionIdRef.current) {
         selfCreatedSessionIdRef.current = null;
         // handleSend established this stream. The session effect now takes
@@ -1717,6 +1728,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         };
       }
 
+      setRunStartedAt(null);
+
       // Restore the running affordance immediately, but load the persisted
       // message baseline before replaying events. This prevents an active
       // session remount from showing only the current assistant turn.
@@ -1726,6 +1739,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (existingSnapshot?.phase === "active") {
         agentRunningRef.current = true;
         setAgentRunning(true);
+        setRunStartedAt((current) => current ?? Date.now());
         setAgentPhase({ kind: "waiting_model" });
         dispatchStream({ type: "start" });
       }
@@ -1741,6 +1755,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           // message_end handling is idempotent against the file baseline.
           agentRunningRef.current = true;
           setAgentRunning(true);
+          setRunStartedAt((current) => current ?? Date.now());
           setAgentPhase(agentPhaseFromRuntimeState(agentState.state));
           dispatchStream({ type: "start" });
           connectEvents(session.id, { replay: true });
@@ -1755,6 +1770,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           // the session is idle. A timed-out state load returns null and is retried.
           agentRunningRef.current = false;
           setAgentRunning(false);
+          setRunStartedAt(null);
           setAgentPhase(null);
           dispatchStream({ type: "end" });
           clearStreamSnapshot(session.id);
@@ -1939,7 +1955,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   return {
     // State
     data, loading, error, activeLeafId, messages, entryIds, streamState,
-    agentRunning, modelNames, modelList, modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, toolPreset, memoryTools, thinkingLevel,
+    agentRunning, runStartedAt, modelNames, modelList, modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, toolPreset, memoryTools, thinkingLevel,
     retryInfo, queuedMessages,
     extensionStatuses, extensionWidgets, extensionDialog, extensionNotices,
     bashLive, bashRunning,
