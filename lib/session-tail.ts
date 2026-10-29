@@ -22,7 +22,10 @@ export const SKELETON_PREFIX_BYTES = 8 * 1024;
 export const ALIGN_MAX_EXTRA = 40;
 export const CONTEXT_PAGE_HARD_CAP = 200;
 
-const MAX_SKELETON_FILES = 16;
+export const MAX_SKELETON_FILES = 16;
+/** Cache budget for stripped skeletons (ids, offsets, short previews). */
+export const MAX_SKELETON_BYTES = 8 * 1024 * 1024;
+const SKELETON_PREVIEW_MAX = 160;
 
 export interface BackwardLine {
   byteOffset: number;
@@ -57,9 +60,16 @@ export interface EntrySkeleton {
   customType?: string;
   name?: string;
   fromId?: string;
-  /** Full JSON.parse result. Absent for deferred long lines. */
+  /** Full JSON.parse result. Absent for deferred long lines and for cached copies. */
   entry?: SessionEntry;
   deferredBody: boolean;
+  /**
+   * At most 160 characters of message text. Used for firstMessage and tree
+   * labels only — never copied into SDK message content.
+   */
+  preview?: string;
+  /** Bytes this stripped skeleton contributes to the cache budget. */
+  retainedBytes?: number;
 }
 
 export interface SkeletonReadStats extends BackwardReadStats {
@@ -785,6 +795,9 @@ export function skeletonsToSdkEntries(skeletons: readonly EntrySkeleton[]): Sess
       timestamp: sk.timestamp,
     };
     if (sk.type === "message") {
+      // Empty placeholder. `sk.preview` must not land in content: context
+      // projection and compaction would treat it as the real body. Page text
+      // is filled from disk (pread); preview is only for firstMessage / tree.
       const role = sk.role ?? "user";
       const content = role === "assistant" || role === "toolResult" ? [] : "";
       const message: Record<string, unknown> = { role, content };
@@ -1007,6 +1020,61 @@ function messageText(message: LooseMessage | undefined): string {
   return "";
 }
 
+/** First 160 characters of a message, for sidebar / tree labels only. */
+export function previewFromEntry(entry: SessionEntry | undefined): string | undefined {
+  if (!entry || entry.type !== "message") return undefined;
+  const message = (entry as { message?: { content?: unknown } }).message;
+  if (!message) return undefined;
+  let text = "";
+  const content = message.content;
+  if (typeof content === "string") {
+    text = content;
+  } else if (Array.isArray(content)) {
+    for (const part of content) {
+      if (typeof part === "string") {
+        text += part;
+      } else if (part && typeof part === "object") {
+        const block = part as { type?: string; text?: unknown };
+        if (block.type === "text" && typeof block.text === "string") text += block.text;
+      }
+      if (text.length >= SKELETON_PREVIEW_MAX) break;
+    }
+  }
+  text = text.replace(/\s+/g, " ").trim();
+  if (!text) return undefined;
+  return text.length > SKELETON_PREVIEW_MAX ? text.slice(0, SKELETON_PREVIEW_MAX) : text;
+}
+
+function messageContentIsPlaceholder(content: unknown): boolean {
+  return content === "" || (Array.isArray(content) && content.length === 0);
+}
+
+/**
+ * Tree nodes need a short label. Fill that on a copy when the SDK entry is
+ * still an empty deferred placeholder. The SDK entries themselves stay empty
+ * so context projection never sees preview text.
+ */
+function treeEntriesFromSkeletons(
+  skeletons: readonly EntrySkeleton[],
+  sdkEntries: readonly SessionEntry[],
+): SessionEntry[] {
+  const previewById = new Map<string, string>();
+  for (const sk of skeletons) {
+    if (sk.preview) previewById.set(sk.id, sk.preview);
+  }
+  return shallowCopyEntries(sdkEntries).map((entry) => {
+    const preview = previewById.get(entry.id);
+    if (!preview || entry.type !== "message") return entry;
+    const message = (entry as { message?: { role?: string; content?: unknown } }).message;
+    if (!message || !messageContentIsPlaceholder(message.content)) return entry;
+    const role = message.role;
+    const content = role === "assistant" || role === "toolResult"
+      ? [{ type: "text", text: preview }]
+      : preview;
+    return { ...entry, message: { ...message, content } } as SessionEntry;
+  });
+}
+
 function cloneMessage(message: LooseMessage): LooseMessage {
   const copy: LooseMessage = { ...message };
   if (Array.isArray(message.content)) {
@@ -1061,7 +1129,35 @@ type SkeletonCacheItem = {
   header: SessionHeaderFields | null;
   name?: string;
   fileSize: number;
+  filePath: string;
+  retainedBytes: number;
 };
+
+/** Drop the parsed body. The current request keeps using the original skeleton. */
+function stripSkeletonForCache(sk: EntrySkeleton): EntrySkeleton {
+  const preview = sk.entry ? (previewFromEntry(sk.entry) ?? sk.preview) : sk.preview;
+  const stripped: EntrySkeleton = {
+    byteOffset: sk.byteOffset,
+    byteLength: sk.byteLength,
+    id: sk.id,
+    parentId: sk.parentId,
+    type: sk.type,
+    timestamp: sk.timestamp,
+    deferredBody: sk.entry ? true : sk.deferredBody,
+  };
+  if (sk.role) stripped.role = sk.role;
+  if (sk.firstKeptEntryId) stripped.firstKeptEntryId = sk.firstKeptEntryId;
+  if (sk.hasSystemMessage) stripped.hasSystemMessage = sk.hasSystemMessage;
+  if (sk.provider) stripped.provider = sk.provider;
+  if (sk.modelId) stripped.modelId = sk.modelId;
+  if (sk.thinkingLevel) stripped.thinkingLevel = sk.thinkingLevel;
+  if (sk.customType) stripped.customType = sk.customType;
+  if (sk.name) stripped.name = sk.name;
+  if (sk.fromId) stripped.fromId = sk.fromId;
+  if (preview) stripped.preview = preview;
+  stripped.retainedBytes = Buffer.byteLength(JSON.stringify(stripped));
+  return stripped;
+}
 
 function tailCache(): Map<string, SkeletonCacheItem> {
   const g = globalThis as { __annovibeSessionTailSkeleton?: Map<string, SkeletonCacheItem> };
@@ -1074,11 +1170,56 @@ export function clearSessionTailCacheForTests(): void {
   g.__annovibeSessionTailSkeleton = new Map();
 }
 
-function rememberSkeleton(key: string, item: SkeletonCacheItem): void {
+export function retainedSkeletonBytes(): number {
+  let total = 0;
+  for (const item of tailCache().values()) total += item.retainedBytes;
+  return total;
+}
+
+export function listSkeletonCacheForTests(): Array<{
+  filePath: string;
+  retainedBytes: number;
+  skeletonCount: number;
+  withEntry: number;
+}> {
+  return [...tailCache().values()].map((item) => ({
+    filePath: item.filePath,
+    retainedBytes: item.retainedBytes,
+    skeletonCount: item.skeletons.length,
+    withEntry: item.skeletons.reduce((count, sk) => count + (sk.entry ? 1 : 0), 0),
+  }));
+}
+
+export function cachedSkeletonsForTests(filePath: string): EntrySkeleton[] {
+  for (const item of tailCache().values()) {
+    if (item.filePath === filePath) return item.skeletons;
+  }
+  return [];
+}
+
+function rememberSkeleton(
+  filePath: string,
+  key: string,
+  item: { skeletons: EntrySkeleton[]; header: SessionHeaderFields | null; name?: string; fileSize: number },
+): void {
+  const skeletons = item.skeletons.map(stripSkeletonForCache);
+  let retainedBytes = 0;
+  for (const sk of skeletons) retainedBytes += sk.retainedBytes ?? 0;
   const cache = tailCache();
-  if (cache.has(key)) cache.delete(key);
-  cache.set(key, item);
-  while (cache.size > MAX_SKELETON_FILES) {
+  // A newer mtime/size for this path replaces every older slot. The in-flight
+  // `read.skeletons` array is not the one stored here.
+  for (const existingKey of [...cache.keys()]) {
+    if (cache.get(existingKey)?.filePath === filePath) cache.delete(existingKey);
+  }
+  cache.set(key, {
+    skeletons,
+    header: item.header,
+    name: item.name,
+    fileSize: item.fileSize,
+    filePath,
+    retainedBytes,
+  });
+  while (cache.size > MAX_SKELETON_FILES || retainedSkeletonBytes() > MAX_SKELETON_BYTES) {
     const oldest = cache.keys().next().value;
     if (oldest === undefined) break;
     cache.delete(oldest);
@@ -1190,14 +1331,15 @@ function assembleSkeletonPage(
     const range = ranges.find((item) => firstUser >= item.msgStart && firstUser < item.msgEnd);
     const sk = range ? skeletonById.get(range.id) : undefined;
     if (range && sk) {
-      const entry = (!sk.deferredBody && sk.entry) ? sk.entry : loaded.get(sk.id);
+      const entry = loaded.get(sk.id) ?? ((!sk.deferredBody && sk.entry) ? sk.entry : undefined);
       if (entry) {
         const projectedFirst = projectProducingMessages([entry]);
         firstMessage = messageText(projectedFirst.messages[firstUser - range.msgStart]);
-      } else if (sk.deferredBody) {
-        // Do not parse a multi-MB first user row just for the sidebar preview.
-        firstMessage = "(message)";
       }
+      // Loaded body, then the short cache preview, then a placeholder.
+      // Do not parse a multi-MB first user row just for the sidebar.
+      if (!firstMessage && sk.preview) firstMessage = sk.preview;
+      if (!firstMessage) firstMessage = "(message)";
     }
   }
 
@@ -1232,7 +1374,7 @@ function assembleSkeletonPage(
     model: settings.model,
     compactions,
     skeletons,
-    treeEntries: shallowCopyEntries(sdkEntries),
+    treeEntries: treeEntriesFromSkeletons(skeletons, sdkEntries),
     name,
     header,
     firstMessage,
@@ -1311,7 +1453,7 @@ export function resolveSessionTailPage(input: ResolveTailInput): ResolveTailResu
   }
   const read = readSessionSkeleton(input.filePath, { chunkBytes: input.chunkBytes });
   if (read.fallback) return fallbackResult(read);
-  rememberSkeleton(key, {
+  rememberSkeleton(input.filePath, key, {
     skeletons: read.skeletons,
     header: read.header,
     name: read.name,

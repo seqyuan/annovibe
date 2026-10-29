@@ -16,8 +16,11 @@ import { join } from "node:path";
 import { projectTreeForResponse } from "../lib/project-tree.ts";
 import {
   JSONL_CHUNK_BYTES,
+  MAX_SKELETON_BYTES,
   clearSessionTailCacheForTests,
+  listSkeletonCacheForTests,
   resolveSessionTailPage,
+  retainedSkeletonBytes,
   tailReadWithinBudget,
 } from "../lib/session-tail.ts";
 
@@ -101,6 +104,51 @@ try {
   const warm = resolveSessionTailPage({ filePath: file, offset: 0, limit: 50 });
   check(warm.source === "skeleton-cache", `warm source ${warm.source}`);
   check(warm.stats.bytesRead < 64 * 1024, `warm bytesRead ${warm.stats.bytesRead}`);
+  const hugeRetained = retainedSkeletonBytes();
+  check(hugeRetained < fileSize, `retainedSkeletonBytes ${hugeRetained} is not below fileSize ${fileSize}`);
+  check(hugeRetained <= MAX_SKELETON_BYTES, `skeleton cache ${hugeRetained} exceeded ${MAX_SKELETON_BYTES}`);
+
+  const manyCount = 3000;
+  const manyChars = 5000;
+  const manyLines = [JSON.stringify({
+    type: "session", version: 3,
+    id: "55555555-5555-5555-5555-555555555555",
+    timestamp: "2026-01-01T00:00:00.000Z", cwd: "/tmp/annovibe-tail",
+  })];
+  let manyParent = null;
+  for (let i = 0; i < manyCount; i += 1) {
+    const id = `b${i}`;
+    const role = i % 2 === 0 ? "user" : "assistant";
+    const text = `${i === 0 ? "FIRST " : ""}${"y".repeat(manyChars)}`;
+    const message = role === "assistant"
+      ? { role, content: [{ type: "text", text }], timestamp: 1, provider: "prov", model: "mid" }
+      : { role, content: text, timestamp: 1 };
+    manyLines.push(JSON.stringify({
+      type: "message", id, parentId: manyParent, timestamp: "2026-01-01T00:00:00.000Z", message,
+    }));
+    manyParent = id;
+  }
+  const manyBody = `${manyLines.join("\n")}\n`;
+  const manyFile = join(dir, "many.jsonl");
+  writeFileSync(manyFile, manyBody);
+  const manySize = Buffer.byteLength(manyBody);
+  clearSessionTailCacheForTests();
+  const manyCold = resolveSessionTailPage({ filePath: manyFile, offset: 0, limit: 50 });
+  const manyWarm = resolveSessionTailPage({ filePath: manyFile, offset: 0, limit: 50 });
+  const manyRetained = retainedSkeletonBytes();
+  check(manyCold.source === "scan", `many cold source ${manyCold.source}`);
+  check(manyWarm.source === "skeleton-cache", `many warm source ${manyWarm.source}`);
+  check(manyCold.skeletons.some((sk) => sk.entry), "in-flight skeletons lost their entries");
+  check(listSkeletonCacheForTests().every((item) => item.withEntry === 0), "cached skeleton still holds an entry");
+  check(
+    manyRetained < 1024 * 1024 || manyRetained < manySize * 0.2,
+    `retainedSkeletonBytes ${manyRetained} fileSize ${manySize}`,
+  );
+  check(manyRetained <= MAX_SKELETON_BYTES, `many-file cache ${manyRetained} exceeded the byte budget`);
+  writeFileSync(manyFile, `${manyBody}{"type":"session_info","id":"extra","parentId":"${manyParent}","timestamp":"2026-01-01T00:04:00.000Z","name":"v2"}\n`);
+  resolveSessionTailPage({ filePath: manyFile, offset: 0, limit: 50 });
+  const manyVersions = listSkeletonCacheForTests().filter((item) => item.filePath === manyFile);
+  check(manyVersions.length === 1, `same path kept ${manyVersions.length} skeleton versions`);
 
   const cached = resolveSessionTailPage({
     filePath: file,
@@ -139,6 +187,7 @@ try {
   console.log("manualFirstPaintMs=1800");
   console.log("manualLoadEarlier=50,100,150");
   console.log(`coldBytesRead=${page.stats.bytesRead} fileSize=${fileSize} bodyBytesParsed=${page.stats.bodyBytesParsed} maxRetainedBytes=${page.stats.maxRetainedBytes}`);
+  console.log(`retainedSkeletonBytes=${manyRetained} manyFileSize=${manySize} hugeLineRetained=${hugeRetained}`);
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }
