@@ -9,6 +9,7 @@ import {
   type ExternalAppType,
 } from "@/lib/external-app-manager";
 import { apiErrorResponse } from "@/lib/api-error";
+import { assertProjectWriteAllowed, ProjectAccessDeniedError } from "@/lib/file-access";
 
 export const dynamic = "force-dynamic";
 
@@ -39,6 +40,7 @@ export async function POST(req: Request) {
       if (typeof body.filePath !== "string" || typeof body.cwd !== "string") {
         return NextResponse.json({ error: "filePath and cwd are required" }, { status: 400 });
       }
+      await assertProjectWriteAllowed(body.cwd);
       const appType: ExternalAppType = body.appType === "h5adexp" ? "h5adexp" : "stexp";
       const origin = new URL(req.url).origin;
       const app = await startExternalApp({
@@ -62,6 +64,9 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ error: "Unknown action" }, { status: 400 });
   } catch (error) {
+    if (error instanceof ProjectAccessDeniedError) {
+      return NextResponse.json({ error: "Access denied" }, { status: 403 });
+    }
     return apiErrorResponse(error, { context: "GET /api/apps", expose: true });
   }
 }

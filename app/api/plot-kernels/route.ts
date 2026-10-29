@@ -15,6 +15,7 @@ import {
   type ProjectConfig,
 } from "@seqyuan/kernel-lite-core";
 import { apiErrorResponse } from "@/lib/api-error";
+import { assertProjectWriteAllowed, ProjectAccessDeniedError } from "@/lib/file-access";
 
 export const dynamic = "force-dynamic";
 
@@ -122,13 +123,23 @@ async function loadState(cwd: string | null) {
   return { globalConfig, projectConfig };
 }
 
+function accessDenied(error: unknown): NextResponse | null {
+  if (error instanceof ProjectAccessDeniedError) {
+    return NextResponse.json({ error: "Access denied" }, { status: 403 });
+  }
+  return null;
+}
+
 export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
     const cwd = searchParams.get("cwd");
+    if (cwd) await assertProjectWriteAllowed(cwd);
     const { globalConfig, projectConfig } = await loadState(cwd);
     return NextResponse.json(serialize(globalConfig, projectConfig, cwd));
   } catch (error) {
+    const denied = accessDenied(error);
+    if (denied) return denied;
     return apiErrorResponse(error, { context: "GET /api/plot-kernels" });
   }
 }
@@ -144,6 +155,10 @@ export async function POST(req: Request) {
     };
     const action = body.action;
     const cwd = typeof body.cwd === "string" && body.cwd.trim() ? body.cwd.trim() : null;
+    if (cwd) {
+      const writesProjectFile = action === "select" || action === "delete";
+      await assertProjectWriteAllowed(cwd, writesProjectFile ? [projectConfigPath(cwd)] : []);
+    }
     const { globalConfig, projectConfig } = await loadState(cwd);
 
     if (action === "scan") {
@@ -271,6 +286,8 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ error: "Unknown action" }, { status: 400 });
   } catch (error) {
+    const denied = accessDenied(error);
+    if (denied) return denied;
     return apiErrorResponse(error, { context: "POST /api/plot-kernels", status: 500, expose: true });
   }
 }

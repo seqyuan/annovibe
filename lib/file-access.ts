@@ -1,13 +1,18 @@
-import { existsSync, readdirSync } from "fs";
+import { readdirSync } from "fs";
 import { homedir } from "os";
 import { join } from "path";
 import { listAllSessions } from "./session-reader";
 import { readProjectRegistryStrict } from "./project-registry";
 import {
+  assertProjectPathsAllowed,
   isExistingPathWithinRoots,
+  isNewPathWithinRoots,
   isPathWithinRoots,
   normalizeSlashes,
+  ProjectAccessDeniedError,
 } from "./path-security";
+
+export { ProjectAccessDeniedError };
 
 /**
  * Allowed filesystem roots for every file-facing API route.
@@ -117,17 +122,24 @@ export function isExistingFilePathAllowed(target: string, allowedRoots: Iterable
  * escape through a symlinked directory.
  */
 export function isNewFilePathAllowed(target: string, allowedRoots: Iterable<string>): boolean {
-  if (!isPathWithinRoots(target, allowedRoots)) return false;
+  return isNewPathWithinRoots(target, allowedRoots);
+}
 
-  let cursor = target;
-  for (let depth = 0; depth < 64; depth++) {
-    // Stop at the first existing ancestor. Its realpath decides whether the
-    // new path would escape through a symlinked directory.
-    if (isExistingPathWithinRoots(cursor, allowedRoots)) return true;
-    if (existsSync(cursor)) return false;
-    const parent = join(cursor, "..");
-    if (parent === cursor) return false;
-    cursor = parent;
-  }
-  return false;
+/** True when an existing directory is one of the file-access roots. */
+export async function isProjectCwdAllowed(cwd: string): Promise<boolean> {
+  if (!cwd) return false;
+  const roots = await getAllowedFileRoots();
+  return isExistingFilePathAllowed(cwd, roots);
+}
+
+/**
+ * Authorize a project cwd and any files that will be created or overwritten.
+ * Roots are loaded once so a multi-target check does not rescan sessions.
+ */
+export async function assertProjectWriteAllowed(
+  cwd: string,
+  targetPaths: string[] = [],
+): Promise<void> {
+  const roots = await getAllowedFileRoots();
+  assertProjectPathsAllowed(cwd, targetPaths, roots);
 }

@@ -16,6 +16,15 @@ import {
   type ProjectImConfig,
 } from "@/lib/im/config";
 import { upsertProject } from "@/lib/projects";
+import { assertProjectWriteAllowed, ProjectAccessDeniedError } from "@/lib/file-access";
+import { getProjectImConfigPath } from "@/lib/im/paths";
+
+function denied(error: unknown): NextResponse | null {
+  if (error instanceof ProjectAccessDeniedError) {
+    return NextResponse.json({ error: "Access denied" }, { status: 403 });
+  }
+  return null;
+}
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +35,13 @@ export async function GET(request: NextRequest) {
   }
 
   const cwdDecoded = decodeURIComponent(cwd);
+  try {
+    await assertProjectWriteAllowed(cwdDecoded);
+  } catch (error) {
+    const response = denied(error);
+    if (response) return response;
+    throw error;
+  }
   const config = readProjectImConfig(cwdDecoded);
   const secrets = readProjectImSecrets(cwdDecoded);
   const gatewayToken = ensureImGatewayToken();
@@ -63,6 +79,14 @@ export async function PATCH(request: NextRequest) {
     if (!statSync(cwd).isDirectory()) throw new Error("not a directory");
   } catch {
     return NextResponse.json({ error: "cwd must be an existing directory" }, { status: 400 });
+  }
+
+  try {
+    await assertProjectWriteAllowed(cwd, [getProjectImConfigPath(cwd)]);
+  } catch (error) {
+    const response = denied(error);
+    if (response) return response;
+    throw error;
   }
 
   const existing = readProjectImConfig(cwd) ?? {
@@ -111,6 +135,14 @@ export async function DELETE(request: NextRequest) {
   const cwd = body.cwd?.trim();
   if (!cwd) {
     return NextResponse.json({ error: "Missing cwd" }, { status: 400 });
+  }
+
+  try {
+    await assertProjectWriteAllowed(cwd);
+  } catch (error) {
+    const response = denied(error);
+    if (response) return response;
+    throw error;
   }
 
   deleteProjectImConfig(cwd);

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { runNpx, spawnNpx } from "@/lib/npx";
+import { assertProjectWriteAllowed, ProjectAccessDeniedError } from "@/lib/file-access";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -256,6 +257,10 @@ export async function POST(req: Request) {
     if (!pkg?.trim()) return NextResponse.json({ error: "package required" }, { status: 400 });
 
     const isGlobal = scope !== "project";
+    if (!isGlobal) {
+      if (!cwd?.trim()) return NextResponse.json({ error: "cwd required" }, { status: 400 });
+      await assertProjectWriteAllowed(cwd);
+    }
     const args = ["--yes", "skills", "add", pkg.trim(), "-y", "--agent", "pi"];
     if (isGlobal) args.push("-g");
 
@@ -275,6 +280,9 @@ export async function POST(req: Request) {
     }
     return NextResponse.json({ success: true, output });
   } catch (e: unknown) {
+    if (e instanceof ProjectAccessDeniedError) {
+      return NextResponse.json({ error: "Access denied" }, { status: 403 });
+    }
     const err = e as { stdout?: string; stderr?: string; message?: string; signal?: string; killed?: boolean };
     const output = cleanOutput((err.stdout ?? "") + (err.stderr ?? ""));
     const timedOut = err.killed || err.signal === "SIGTERM" || /timed out|timeout/i.test(err.message ?? "");

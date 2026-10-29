@@ -1,4 +1,4 @@
-import { realpathSync } from "fs";
+import { existsSync, realpathSync } from "fs";
 import path from "path";
 
 /**
@@ -66,4 +66,54 @@ export function isExistingPathWithinRoots(target: string, roots: Iterable<string
     }
   }
   return isPathWithinRoots(realTarget, realRoots);
+}
+
+/**
+ * Authorize a path that may not exist yet. The lexical target must sit inside
+ * a root, and the nearest existing ancestor must realpath inside the roots.
+ */
+export function isNewPathWithinRoots(target: string, allowedRoots: Iterable<string>): boolean {
+  if (!isPathWithinRoots(target, allowedRoots)) return false;
+
+  let cursor = target;
+  for (let depth = 0; depth < 64; depth++) {
+    if (isExistingPathWithinRoots(cursor, allowedRoots)) return true;
+    if (existsSync(cursor)) return false;
+    const parent = path.join(cursor, "..");
+    if (parent === cursor) return false;
+    cursor = parent;
+  }
+  return false;
+}
+
+/** Thrown when a project cwd or write target is outside the allowed roots. */
+export class ProjectAccessDeniedError extends Error {
+  readonly code = "PROJECT_ACCESS_DENIED";
+  readonly target: string;
+
+  constructor(target: string) {
+    super("Access denied");
+    this.name = "ProjectAccessDeniedError";
+    this.target = target;
+  }
+}
+
+/**
+ * Check a project cwd and its write targets against an already-loaded root set.
+ * Callers fetch roots once, then pass them here.
+ */
+export function assertProjectPathsAllowed(
+  cwd: string,
+  targetPaths: readonly string[],
+  allowedRoots: Iterable<string>,
+): void {
+  if (!cwd || !isExistingPathWithinRoots(cwd, allowedRoots)) {
+    throw new ProjectAccessDeniedError(cwd);
+  }
+  for (const target of targetPaths) {
+    const allowed = existsSync(target)
+      ? isExistingPathWithinRoots(target, allowedRoots)
+      : isNewPathWithinRoots(target, allowedRoots);
+    if (!allowed) throw new ProjectAccessDeniedError(target);
+  }
 }
