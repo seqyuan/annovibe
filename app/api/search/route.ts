@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
+import { statSync } from "fs";
 import { getSessionEntries, listAllSessions } from "@/lib/session-reader";
 import type { SessionEntry, SessionInfo } from "@/lib/types";
 import type { TextContent } from "@/lib/types";
 import { apiErrorResponse } from "@/lib/api-error";
+import { MAX_SEARCH_FILE_BYTES, shouldStopSearch } from "@/lib/search-budget";
 
 interface SearchMatch {
   entryId: string;
@@ -67,7 +69,13 @@ export async function GET(req: Request) {
     const cwd = url.searchParams.get("cwd");
 
     if (query.length < 2) {
-      return NextResponse.json({ results: [], totalMatches: 0, truncated: false });
+      return NextResponse.json({
+        results: [],
+        totalMatches: 0,
+        truncated: false,
+        scannedSessions: 0,
+        skippedLarge: 0,
+      });
     }
 
     const sessions = (await listAllSessions())
@@ -77,13 +85,32 @@ export async function GET(req: Request) {
     const results: SearchGroup[] = [];
     let totalMatches = 0;
     let truncated = false;
+    let scannedSessions = 0;
+    let skippedLarge = 0;
+    const startedAt = Date.now();
 
     for (const session of sessions) {
-      if (totalMatches >= MAX_RESULTS) {
+      if (totalMatches >= MAX_RESULTS || shouldStopSearch({
+        startedAt,
+        now: Date.now(),
+        scannedSessions,
+      })) {
         truncated = true;
         break;
       }
 
+      if (scope !== "current") {
+        try {
+          if (statSync(session.path).size > MAX_SEARCH_FILE_BYTES) {
+            skippedLarge += 1;
+            continue;
+          }
+        } catch {
+          continue;
+        }
+      }
+
+      scannedSessions += 1;
       const matches: SearchMatch[] = [];
       let sessionMatchCount = 0;
 
@@ -116,7 +143,13 @@ export async function GET(req: Request) {
       }
     }
 
-    return NextResponse.json({ results, totalMatches, truncated });
+    return NextResponse.json({
+      results,
+      totalMatches,
+      truncated,
+      scannedSessions,
+      skippedLarge,
+    });
   } catch (error) {
     return apiErrorResponse(error, { context: "GET /api/search" });
   }

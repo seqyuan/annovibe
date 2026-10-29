@@ -360,7 +360,9 @@ export function ConversationSearch({ open, cwd, homeDir, onClose, onSelectSessio
         </div>
 
         <div style={{ display: "flex", justifyContent: "space-between", padding: "8px 12px", borderTop: "1px solid var(--border)", color: "var(--text-dim)", fontSize: 11 }}>
-          <span>{resultCount > 0 ? `${resultCount}${truncated ? "+" : ""} results` : "Esc to close"}</span>
+          <span title={truncated ? "Results are partial: the search hit its time, session, or file-size budget" : undefined}>
+            {resultCount > 0 ? `${resultCount}${truncated ? "+" : ""} results` : "Esc to close"}
+          </span>
           {loading && results.length > 0 && <span>Updating...</span>}
         </div>
       </div>
