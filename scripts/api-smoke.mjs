@@ -68,12 +68,18 @@ if (!agentDir.startsWith(tmpdir())) {
 }
 
 const cwd = join(agentDir, "cwd");
+// Two extra project dirs with *different* project settings (15t): 用来断言 `?cwd=` 的缓存/设置
+// 互不污染。两个目录都在允许根里（各自是 annovibe-projects.json 的注册项目）。
+const settingsCwdA = join(agentDir, "settings-a");
+const settingsCwdB = join(agentDir, "settings-b");
 const skillDir = join(agentDir, "skills", "demo");
 const outsideFile = join(agentDir, "outside.txt");
 const skillFile = join(skillDir, "SKILL.md");
 const authFile = join(agentDir, "web-auth.json");
 
 mkdirSync(cwd, { recursive: true });
+mkdirSync(join(settingsCwdA, ".pi"), { recursive: true });
+mkdirSync(join(settingsCwdB, ".pi"), { recursive: true });
 mkdirSync(skillDir, { recursive: true });
 mkdirSync(join(agentDir, "im"), { recursive: true });
 writeFileSync(outsideFile, "not a skill\n");
@@ -99,6 +105,13 @@ writeFileSync(
           apiKey: "fixture-a",
           models: [{ id: "alpha-fast", name: "Alpha Fast" }],
         },
+        // 15t 需要第二个可选项：两个项目各自 enabledModels / defaultModel 指向不同的模型。
+        beta: {
+          api: "openai-completions",
+          baseUrl: "https://example.invalid/v1",
+          apiKey: "fixture-b",
+          models: [{ id: "beta-slow", name: "Beta Slow" }],
+        },
       },
     },
     null,
@@ -107,7 +120,25 @@ writeFileSync(
 );
 writeFileSync(
   join(agentDir, "annovibe-projects.json"),
-  JSON.stringify({ version: 2, manualOrder: false, projects: { [cwd]: { cwd, name: "api-smoke" } } }),
+  JSON.stringify({
+    version: 2,
+    manualOrder: false,
+    projects: {
+      [cwd]: { cwd, name: "api-smoke" },
+      [settingsCwdA]: { cwd: settingsCwdA, name: "settings-a" },
+      [settingsCwdB]: { cwd: settingsCwdB, name: "settings-b" },
+    },
+  }),
+);
+// 15t 的项目级设置：默认模型 + enabledModels 都不同（`.pi/settings.json` 只在项目被信任后
+// 才由 SettingsManager 读取，见 15t 里的 POST /api/project-trust）。
+writeFileSync(
+  join(settingsCwdA, ".pi", "settings.json"),
+  JSON.stringify({ defaultProvider: "alpha", defaultModel: "alpha-fast", enabledModels: ["alpha/*"] }, null, 2),
+);
+writeFileSync(
+  join(settingsCwdB, ".pi", "settings.json"),
+  JSON.stringify({ defaultProvider: "beta", defaultModel: "beta-slow", enabledModels: ["beta/*"] }, null, 2),
 );
 
 // Three minimal legal sessions so the pagination checks have something to page.
@@ -457,6 +488,74 @@ try {
     "15p POST /api/models-config/discover file:// -> 400",
     fileUrlDiscover.status === 400,
     `${fileUrlDiscover.status} ${fileUrlDiscover.text.slice(0, 80)}`,
+  );
+
+  // --- /api/models?cwd= project boundary (P2-1) ---
+  // 允许的 cwd：本次 smoke 已注册的临时项目目录（`cwd` 在 annovibe-projects.json + session cwd
+  // 两处都出现过），因此不受本机 ~/.pi/agent 影响。只断言状态码与 `modelList` 的类型，
+  // 不断言内容（受本机 models.json / 目录里可用凭据影响）。
+  const modelsAllowed = await withCookie(`/api/models?cwd=${encodeURIComponent(cwd)}`);
+  let modelsAllowedBody = {};
+  try { modelsAllowedBody = JSON.parse(modelsAllowed.text); } catch { /* keep empty */ }
+  check(
+    "15q GET /api/models?cwd=<allowed project> -> 200 with a modelList array",
+    modelsAllowed.status === 200 && Array.isArray(modelsAllowedBody.modelList),
+    `${modelsAllowed.status} modelList=${
+      Array.isArray(modelsAllowedBody.modelList) ? modelsAllowedBody.modelList.length : "missing"
+    }`,
+  );
+
+  // 越界：真实存在、但既不是 session cwd 也不在项目注册表里的目录。
+  // 用 agentDir 下的兄弟目录而不是 `/etc`，这样「允许根恰好是 /」的宿主也不会让断言失真。
+  const outsideCwd = join(agentDir, "outside-project");
+  mkdirSync(outsideCwd, { recursive: true });
+  const modelsOutside = await withCookie(`/api/models?cwd=${encodeURIComponent(outsideCwd)}`);
+  check(
+    "15r GET /api/models?cwd=<existing dir outside the roots> -> 400",
+    modelsOutside.status === 400,
+    `${modelsOutside.status} ${modelsOutside.text.slice(0, 80)}`,
+  );
+
+  // 不存在：realpath 失败同样落到 400（与上面「越界」是两条不同的拒绝分支）。
+  const missingCwd = join(agentDir, "no-such-project");
+  const modelsMissing = await withCookie(`/api/models?cwd=${encodeURIComponent(missingCwd)}`);
+  check(
+    "15s GET /api/models?cwd=<missing dir> -> 400",
+    modelsMissing.status === 400,
+    `${modelsMissing.status} ${modelsMissing.text.slice(0, 80)}`,
+  );
+
+  // 隔离：两个 cwd 各有自己的 `.pi/settings.json`（信任后才生效），`GET /api/models?cwd=` 必须
+  // 各自返回自己的 `defaultModel` / `modelList`（缓存键是 `agentDir\0cwd`）。全程离线、只看本机
+  // 临时 agent dir 里的 models.json（两个 provider 都带内联 apiKey，所以两个模型都可见）。
+  const trustA = await withCookie("/api/project-trust", { "content-type": "application/json" }, "POST", { cwd: settingsCwdA });
+  const trustB = await withCookie("/api/project-trust", { "content-type": "application/json" }, "POST", { cwd: settingsCwdB });
+  const modelsA = await withCookie(`/api/models?cwd=${encodeURIComponent(settingsCwdA)}`);
+  const modelsB = await withCookie(`/api/models?cwd=${encodeURIComponent(settingsCwdB)}`);
+  let modelsABody = {};
+  let modelsBBody = {};
+  try { modelsABody = JSON.parse(modelsA.text); } catch { /* keep empty */ }
+  try { modelsBBody = JSON.parse(modelsB.text); } catch { /* keep empty */ }
+  const keysOf = (body) => (Array.isArray(body.modelList) ? body.modelList.map((m) => `${m.provider}/${m.id}`) : []);
+  const keysA = keysOf(modelsABody);
+  const keysB = keysOf(modelsBBody);
+  check(
+    "15t GET /api/models?cwd=<A>/<B> keeps defaultModel and modelList per project (no cross-contamination)",
+    modelsA.status === 200
+      && modelsB.status === 200
+      && modelsABody.defaultModel?.provider === "alpha"
+      && modelsABody.defaultModel?.modelId === "alpha-fast"
+      && modelsBBody.defaultModel?.provider === "beta"
+      && modelsBBody.defaultModel?.modelId === "beta-slow"
+      && keysA.includes("alpha/alpha-fast")
+      && !keysA.includes("beta/beta-slow")
+      && keysB.includes("beta/beta-slow")
+      && !keysB.includes("alpha/alpha-fast"),
+    `trust=${trustA.status}/${trustB.status} A=${modelsA.status}:${
+      modelsABody.defaultModel?.provider ?? "?"
+    }/${modelsABody.defaultModel?.modelId ?? "?"}[${keysA.join(",")}] B=${modelsB.status}:${
+      modelsBBody.defaultModel?.provider ?? "?"
+    }/${modelsBBody.defaultModel?.modelId ?? "?"}[${keysB.join(",")}]`,
   );
 
   // --- password-disabled workflow: Host/Origin still apply ---

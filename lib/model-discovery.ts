@@ -283,12 +283,69 @@ export function getModelListEndpoints(baseUrl: string): string[] {
   ]);
 }
 
-function buildHeaders(apiKey: string): HeadersInit {
-  return apiKey.trim() ? { authorization: `Bearer ${apiKey.trim()}` } : {};
+/**
+ * 额外请求头：**provider 级** `headers`（由 `app/api/models-config/discover/route.ts`
+ * 用 `storedProviderSecrets()` 从真实 models.json 回填）。
+ *
+ * 值必须是**字面量**：`$ENV_VAR` / `!shell-command` 在 discovery 路径**不解析**
+ * （本模块自己拼请求，不走 SDK 的配置解析）；只有 `POST /api/models-config/test`
+ * 把配置交给 `ModelRuntime` 时才解析。写 `$ENV` 的 header 在探测请求里会原样发出去。
+ */
+export interface DiscoveryOptions {
+  headers?: Record<string, string>;
 }
 
-export async function fetchModelsFromBaseUrl(baseUrl: string, apiKey = "", budget?: DiscoveryBudget): Promise<{ endpoint: string; models: DiscoveredModel[] }> {
-  const headers = buildHeaders(apiKey);
+/** RFC 7230 token：header 名只允许这些字符。 */
+const HEADER_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+/** header 值里不能出现的控制字符（CR/LF 会拆出新的 header，NUL 直接非法）。 */
+const HEADER_VALUE_FORBIDDEN = /[\r\n\0]/;
+
+/**
+ * 组装 discovery 请求头，返回普通对象（便于断言，也直接能当 `HeadersInit` 用）。
+ *
+ * - `apiKey` 非空 → `authorization: "Bearer <trimmed>"`；
+ * - `extra` 里**值非空**的条目原样合并，**同名（大小写不敏感）时以 extra 为准** ——
+ *   只靠 `Authorization` / `x-api-key` 之类 header 认证的 provider 就是靠这一条工作；
+ *   （优先级：显式 apiKey 由调用方先行剔重，见 `discover/route.ts` 的 `withoutAuthorizationHeader`）
+ * - 名字与值都 `trim()` 掉粘贴带进来的空白。
+ *
+ * 非法条目**丢弃而不是报错**：头名不匹配 RFC 7230 token，或值里带 CR/LF/NUL 都直接跳过。
+ * 不抛错是为了不让值出现在任何错误消息里 —— undici 对非法 header 抛的
+ * `Headers.append: "<原值>" is an invalid header value.` 会把磁盘凭据写进服务端日志
+ * （`ANNOVIBE_VERBOSE_ERRORS=1` 时还会下发给浏览器）。
+ */
+export function buildDiscoveryHeaders(
+  apiKey?: string | null,
+  extra?: Record<string, string> | null,
+): Record<string, string> {
+  const headers: Record<string, string> = {};
+  const trimmedKey = typeof apiKey === "string" ? apiKey.trim() : "";
+  if (trimmedKey && !HEADER_VALUE_FORBIDDEN.test(trimmedKey)) {
+    headers.authorization = `Bearer ${trimmedKey}`;
+  }
+
+  if (!extra) return headers;
+  // 先按小写名去重（extra 内部后写的赢），再逐条覆盖已有的 Bearer。
+  const extras = new Map<string, { name: string; value: string }>();
+  for (const [rawName, rawValue] of Object.entries(extra)) {
+    if (typeof rawValue !== "string") continue;
+    const name = rawName.trim();
+    const value = rawValue.trim();
+    if (!name || !value) continue;
+    if (!HEADER_NAME_PATTERN.test(name) || HEADER_VALUE_FORBIDDEN.test(value)) continue;
+    extras.set(name.toLowerCase(), { name, value });
+  }
+  for (const [lowerName, entry] of extras) {
+    for (const existing of Object.keys(headers)) {
+      if (existing.toLowerCase() === lowerName) delete headers[existing];
+    }
+    headers[entry.name] = entry.value;
+  }
+  return headers;
+}
+
+export async function fetchModelsFromBaseUrl(baseUrl: string, apiKey = "", budget?: DiscoveryBudget, options?: DiscoveryOptions): Promise<{ endpoint: string; models: DiscoveredModel[] }> {
+  const headers = buildDiscoveryHeaders(apiKey, options?.headers);
   const errors: string[] = [];
 
   for (const endpoint of getModelListEndpoints(baseUrl)) {
@@ -343,14 +400,14 @@ export function parseModelList(payload: unknown): DiscoveredModel[] {
   return models;
 }
 
-export async function enrichModelsWithRemoteMetadata(baseUrl: string, apiKey: string, models: DiscoveredModel[], budget?: DiscoveryBudget): Promise<DiscoveredModel[]> {
+export async function enrichModelsWithRemoteMetadata(baseUrl: string, apiKey: string, models: DiscoveredModel[], budget?: DiscoveryBudget, options?: DiscoveryOptions): Promise<DiscoveredModel[]> {
   const enriched = models.map((model) => ({ ...model }));
   const needDetail = enriched.filter((model) => model.contextWindow === undefined || model.maxTokens === undefined);
   if (needDetail.length === 0) return enriched;
 
   for (const model of needDetail) {
     if (budget && requestTimeoutMs(budget, DETAIL_TIMEOUT_MS) <= 0) break;
-    const detail = await fetchModelDetail(baseUrl, apiKey, model.id, budget);
+    const detail = await fetchModelDetail(baseUrl, apiKey, model.id, budget, options);
     if (!detail) continue;
     const limits = extractModelLimits(detail);
     const input = extractInputTypes(detail);
@@ -362,8 +419,8 @@ export async function enrichModelsWithRemoteMetadata(baseUrl: string, apiKey: st
   return enriched;
 }
 
-async function fetchModelDetail(baseUrl: string, apiKey: string, modelId: string, budget?: DiscoveryBudget): Promise<Record<string, unknown> | undefined> {
-  const headers = buildHeaders(apiKey);
+async function fetchModelDetail(baseUrl: string, apiKey: string, modelId: string, budget?: DiscoveryBudget, options?: DiscoveryOptions): Promise<Record<string, unknown> | undefined> {
+  const headers = buildDiscoveryHeaders(apiKey, options?.headers);
   const normalized = normalizeBaseUrl(baseUrl);
   const encodedModelId = encodeURIComponent(modelId);
   const getEndpoints = unique([
@@ -388,10 +445,12 @@ async function fetchModelDetail(baseUrl: string, apiKey: string, modelId: string
 
   const showTimeoutMs = requestTimeoutMs(budget, DETAIL_TIMEOUT_MS);
   if (showTimeoutMs <= 0) return undefined;
+  // Ollama 的 POST 需要 JSON content-type；用户显式写的同名 header 优先（大小写不敏感）。
+  const hasContentType = Object.keys(headers).some((name) => name.toLowerCase() === "content-type");
   try {
     const response = await fetchDiscovery(`${normalized}/api/show`, {
       method: "POST",
-      headers: { ...headers, "content-type": "application/json" },
+      headers: hasContentType ? headers : { ...headers, "content-type": "application/json" },
       body: JSON.stringify({ name: modelId }),
     }, DETAIL_TIMEOUT_MS, budget);
     if (response.status === 200) {

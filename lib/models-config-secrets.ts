@@ -9,13 +9,15 @@
  *
  * 三条规则支撑这个闭环：
  * - 读方向 `redactModelsConfigSecrets()` 把 provider 的 `apiKey` 与三处 `headers` 的**值**
- *   换成 `""`（键与数量保留），并用 `apiKeyConfigured` / `headersConfigured` 告诉 UI
- *   「磁盘上有凭据」—— 只回答是/否，不回显内容。
+ *   换成 `""`（键与数量保留），并用 `apiKeyConfigured` / `headersConfigured` /
+ *   `headersConfiguredProvider` 告诉 UI「磁盘上有凭据」—— 只回答是/否，不回显内容。
  * - 写方向 `mergeModelsConfigSecrets()` 在落盘前把「空字符串 / 缺省 / 非字符串」的凭据值
  *   按名字还原成磁盘上的原值：`apiKey` 整条恢复，`headers` 逐 key 合并；
- *   `next.apiKeyFrom[新名] = 旧名` 让重命名 provider 也能把凭据迁过去。
- * - 落盘前删掉 `apiKeyFrom` / `apiKeyConfigured` / `headersConfigured` 三个 UI 专用键，
- *   它们只活在一次 GET→PUT 的载荷里，不属于 models.json schema。
+ *   `next.apiKeyFrom[新名] = 旧名` 让重命名 provider 也能把凭据迁过去；
+ *   `next.headersRemoved` 是唯一的删除通道（省略 ≠ 删除，见 `applyHeaderRemovals`）。
+ * - 落盘前删掉所有 UI 专用键（`apiKeyFrom` / `headersRemoved` / `apiKeyConfigured` /
+ *   `headersConfigured` / `headersConfiguredProvider` / `configError`），它们只活在一次
+ *   GET→PUT 的载荷里，不属于 models.json schema。
  *
  * 纯函数、无依赖，`npm test` 能直接跑（不 import SDK，也不碰文件系统）。
  */
@@ -45,7 +47,14 @@ export const isApiKeyConfigured = isSecretConfigured;
  * `apiKeyFrom` 是 PUT 方向的重命名别名，另外三个是 GET 方向的状态位（浏览器可能把整份
  * 响应对象原样 PUT 回来）。`configError` 同理：它是 GET 的降级提示，不是配置字段。
  */
-const UI_ONLY_KEYS = ["apiKeyFrom", "apiKeyConfigured", "headersConfigured", "configError"] as const;
+const UI_ONLY_KEYS = [
+  "apiKeyFrom",
+  "headersRemoved",
+  "apiKeyConfigured",
+  "headersConfigured",
+  "headersConfiguredProvider",
+  "configError",
+] as const;
 
 function stripUiOnlyKeys(config: JsonObject): JsonObject {
   let out = config;
@@ -86,19 +95,33 @@ function redactModelEntry(entry: unknown): { entry: unknown; configured: boolean
  *
  * 返回的 `config` 里每个对象型 provider 的 `apiKey` 都是 `""`，provider / models[] /
  * modelOverrides[] 三处 `headers` 的值同样都是 `""`（键保留，语义明确是「有值但不给你」）；
- * `apiKeyConfigured` / `headersConfigured` 只给布尔值。非对象 provider 原样返回，交给 UI 报错。
+ * `apiKeyConfigured` / `headersConfigured` / `headersConfiguredProvider` 只给布尔值。
+ * 非对象 provider 原样返回，交给 UI 报错。
+ *
+ * 两个 header 布尔表的区别：`headersConfigured` 是「provider **或** 它任一 model 有值」
+ * （历史字段，向后兼容），`headersConfiguredProvider` 只算 provider 级 `headers` ——
+ * provider 详情的输入框只能拿后者当「值已保存」的依据，否则「只有 model 级 header」的
+ * provider 会让 provider 级的空行显示成「已保存」。
  */
 export function redactModelsConfigSecrets(data: unknown): {
   config: JsonObject;
   apiKeyConfigured: Record<string, boolean>;
+  /** @deprecated 「provider 或其任一 model 有 header」的 OR；provider 级判断请用 `headersConfiguredProvider`。 */
   headersConfigured: Record<string, boolean>;
+  headersConfiguredProvider: Record<string, boolean>;
 } {
   if (!isPlainObject(data)) {
-    return { config: { providers: {} }, apiKeyConfigured: {}, headersConfigured: {} };
+    return {
+      config: { providers: {} },
+      apiKeyConfigured: {},
+      headersConfigured: {},
+      headersConfiguredProvider: {},
+    };
   }
   const providers = isPlainObject(data.providers) ? data.providers : {};
   const apiKeyConfigured: Record<string, boolean> = {};
   const headersConfigured: Record<string, boolean> = {};
+  const headersConfiguredProvider: Record<string, boolean> = {};
   const redacted: JsonObject = {};
   for (const [name, provider] of Object.entries(providers)) {
     if (!isPlainObject(provider)) {
@@ -129,9 +152,15 @@ export function redactModelsConfigSecrets(data: unknown): {
       next.modelOverrides = overrides;
     }
     headersConfigured[name] = anyHeader;
+    headersConfiguredProvider[name] = providerLevel.configured;
     redacted[name] = next;
   }
-  return { config: { ...data, providers: redacted }, apiKeyConfigured, headersConfigured };
+  return {
+    config: { ...data, providers: redacted },
+    apiKeyConfigured,
+    headersConfigured,
+    headersConfiguredProvider,
+  };
 }
 
 /** 只保留值是非空字符串的 header（空值会被 SDK 当成「解析失败」）。 */
@@ -150,7 +179,9 @@ function configuredHeaderValues(headers: unknown): Record<string, string> | unde
  * 逐 key 合并，不是整组替换：
  * - 值是非空字符串 → 覆盖（`trim()` 掉粘贴带进来的空白）；
  * - 空字符串 / 缺省 / 非字符串 → 按 header 名从磁盘原值恢复，磁盘上也没有就丢掉这条；
- * - `next` 里没写的 header 视为「未编辑」，同样从磁盘恢复。
+ * - `next` 里没写的 header 视为「未编辑」，同样从磁盘恢复 ——
+ *   这条保护的是手改 models.json 的人（一次从编辑器保存不会洗掉手工加的头）。
+ *   因此「删除」不能靠省略表达，必须走顶层 `headersRemoved` 墓碑（见 `applyHeaderRemovals`）。
  *
  * 结果没有任何有效值时返回 `undefined`，调用方据此删掉整个 `headers` 键
  * （不落盘 `""` 这种半配置状态）。
@@ -158,18 +189,30 @@ function configuredHeaderValues(headers: unknown): Record<string, string> | unde
 function mergeHeaders(incoming: unknown, stored: unknown): JsonObject | undefined {
   const incomingHeaders = isPlainObject(incoming) ? incoming : {};
   const storedHeaders = isPlainObject(stored) ? stored : {};
+
+  // HTTP 头名大小写不敏感：`authorization` 与 `Authorization` 是同一个头。
+  // 按小写名建索引，incoming 的拼写胜出（用户可能在改大小写），磁盘上的旧拼写随之丢弃——
+  // 否则会落盘出两个只差大小写的认证头，一次请求带两份凭据。
+  const storedByLower = new Map<string, { name: string; value: unknown }>();
+  for (const [name, value] of Object.entries(storedHeaders)) {
+    storedByLower.set(name.toLowerCase(), { name, value });
+  }
+
   const merged: JsonObject = {};
+  const replaced = new Set<string>();
   for (const [key, value] of Object.entries(incomingHeaders)) {
+    const lower = key.toLowerCase();
+    const previous = storedByLower.get(lower);
+    if (previous) replaced.add(lower);
     if (isSecretConfigured(value)) {
       merged[key] = (value as string).trim();
       continue;
     }
-    const previousValue = storedHeaders[key];
-    if (isSecretConfigured(previousValue)) merged[key] = previousValue;
+    if (isSecretConfigured(previous?.value)) merged[key] = previous!.value as string;
   }
-  for (const [key, value] of Object.entries(storedHeaders)) {
-    if (key in incomingHeaders) continue;
-    if (isSecretConfigured(value)) merged[key] = value;
+  for (const [lower, entry] of storedByLower) {
+    if (replaced.has(lower)) continue;
+    if (isSecretConfigured(entry.value)) merged[entry.name] = entry.value as string;
   }
   return Object.keys(merged).length > 0 ? merged : undefined;
 }
@@ -181,6 +224,94 @@ function mergeModelSecrets(model: JsonObject, stored: JsonObject | undefined): J
   const rest: JsonObject = { ...model };
   delete rest.headers;
   return merged === undefined ? rest : { ...rest, headers: merged };
+}
+
+/**
+ * `headersRemoved` 的一条墓碑。
+ *
+ * 形状（`PUT /api/models-config` 载荷里的顶层数组）：
+ * ```jsonc
+ * // provider 级：删掉 provider.headers 里的这些名字
+ * { "provider": "zenmux", "names": ["Authorization"] }
+ * // model 级：删掉 providers[p].models[<id>].headers 里的这些名字
+ * { "provider": "zenmux", "modelId": "glm-4", "names": ["x-api-key"] }
+ * ```
+ *
+ * 为什么要有墓碑：`mergeHeaders()` 的默认语义是「省略 = 未编辑，沿用磁盘原值」，
+ * 所以「`next` 里没有这个 key」不能再同时表示「删除」。墓碑把删除意图显式写出来，
+ * 两条语义（保护手改配置 vs 编辑器删掉一行）就不再冲突。
+ * 删除按**大小写不敏感**的名字匹配（与 `buildDiscoveryHeaders` 的口径一致）。
+ */
+interface HeaderRemoval {
+  provider: string;
+  /** 缺省 = provider 级；给了就是 `models[]` 里该 `id` 的条目。 */
+  modelId?: string;
+  names: string[];
+}
+
+/** 解析并清洗墓碑数组（畸形条目直接忽略，绝不报错）。 */
+function parseHeaderRemovals(value: unknown): HeaderRemoval[] {
+  if (!Array.isArray(value)) return [];
+  const removals: HeaderRemoval[] = [];
+  for (const entry of value) {
+    if (!isPlainObject(entry)) continue;
+    const provider = typeof entry.provider === "string" ? entry.provider.trim() : "";
+    if (!provider) continue;
+    const names = Array.isArray(entry.names)
+      ? entry.names
+          .filter((name): name is string => typeof name === "string" && name.trim().length > 0)
+          .map((name) => name.trim())
+      : [];
+    if (names.length === 0) continue;
+    const modelId = typeof entry.modelId === "string" ? entry.modelId.trim() : "";
+    removals.push(modelId ? { provider, modelId, names } : { provider, names });
+  }
+  return removals;
+}
+
+/** 删掉一组 header 名（大小写不敏感）；删空时返回 `undefined`，调用方据此整键删除。 */
+function withoutHeaderNames(headers: unknown, lowerNames: Set<string>): JsonObject | undefined {
+  if (!isPlainObject(headers)) return undefined;
+  const kept: JsonObject = {};
+  for (const [key, value] of Object.entries(headers)) {
+    if (!lowerNames.has(key.toLowerCase())) kept[key] = value;
+  }
+  return Object.keys(kept).length > 0 ? kept : undefined;
+}
+
+/**
+ * 在合并之后应用墓碑：这是「编辑器删掉一行 → 保存后真的不再发送」的唯一路径。
+ *
+ * 删不存在的名字 / 不存在的 provider / 不匹配的 model id 都是 no-op（不报错）：
+ * 客户端可能把同一份墓碑多送几次，也可能在同一请求里改了 provider 名。
+ * 重复 model id 时遍历全部命中条目一起删（删除语义下“都删掉”比“只删最后一个”安全）。
+ */
+function applyHeaderRemovals(providers: JsonObject, removals: HeaderRemoval[]): JsonObject {
+  if (removals.length === 0) return providers;
+  const out: JsonObject = { ...providers };
+  for (const removal of removals) {
+    const provider = out[removal.provider];
+    if (!isPlainObject(provider)) continue;
+    const lowerNames = new Set(removal.names.map((name) => name.toLowerCase()));
+    const nextProvider: JsonObject = { ...provider };
+    if (removal.modelId === undefined) {
+      const headers = withoutHeaderNames(provider.headers, lowerNames);
+      if (headers === undefined) delete nextProvider.headers;
+      else nextProvider.headers = headers;
+    } else if (Array.isArray(provider.models)) {
+      nextProvider.models = provider.models.map((model) => {
+        if (!isPlainObject(model) || model.id !== removal.modelId) return model;
+        if (!("headers" in model)) return model;
+        const headers = withoutHeaderNames(model.headers, lowerNames);
+        const rest: JsonObject = { ...model };
+        if (headers === undefined) delete rest.headers;
+        else rest.headers = headers;
+        return rest;
+      });
+    }
+    out[removal.provider] = nextProvider;
+  }
+  return out;
 }
 
 /** `models[]` 按 `id` 配对：同一个 id 才共享 header 原值。 */
@@ -271,7 +402,9 @@ function mergeProviderSecrets(provider: JsonObject, stored: JsonObject | undefin
  *   `next.apiKeyFrom[新名] = 旧名` 时去旧条目里找（重命名迁移，`headers` 一起迁）；
  * - `headers` 逐 key 合并（见 `mergeHeaders`）；
  * - `next` 里删掉的 provider 直接消失，它的旧凭据不会被复活；
- * - 落盘前删掉 `apiKeyFrom` / `apiKeyConfigured` / `headersConfigured`。
+ * - `next.headersRemoved` 是删除通道：合并之后把墓碑里列出的 header 名删掉
+ *   （见 `applyHeaderRemovals`）；
+ * - 落盘前删掉所有 UI 专用键（含 `headersRemoved` 自己）。
  */
 export function mergeModelsConfigSecrets(next: unknown, previous: unknown): JsonObject {
   if (!isPlainObject(next)) return {};
@@ -290,7 +423,9 @@ export function mergeModelsConfigSecrets(next: unknown, previous: unknown): Json
     }
     merged[name] = mergeProviderSecrets(provider, storedProvider(name, previousProviders, aliases));
   }
-  return stripUiOnlyKeys({ ...next, providers: merged });
+  // 墓碑必须在合并之后应用：合并负责「空值/省略 → 磁盘原值」，墓碑负责「显式删除」。
+  const withRemovals = applyHeaderRemovals(merged, parseHeaderRemovals(next.headersRemoved));
+  return stripUiOnlyKeys({ ...next, providers: withRemovals });
 }
 
 /**
@@ -313,4 +448,33 @@ export function storedProviderSecrets(
   const headers = configuredHeaderValues(provider.headers);
   if (headers) secrets.headers = headers;
   return secrets;
+}
+
+/**
+ * 从磁盘快照里取出某个 **model 条目**（`providers[p].models[].headers`）的凭据。
+ *
+ * 与 `storedProviderSecrets()` 同一用途：`/api/models-config/test` 建临时 models.json 时，
+ * 编辑器送来的是脱敏过的 model 条目（header 值是 `""`，或已被前端剥掉），
+ * 只靠 model 级 header 认证的模型不补回来就恒定 401。
+ *
+ * 按 `id` 配对，重复 id 时后者胜（与 `mergeModelEntries()` 的 Map 语义一致）。
+ * 返回值是明文，调用方**绝不能**把它写进任何响应。
+ */
+export function storedModelSecrets(
+  data: unknown,
+  providerName: string,
+  modelId: string,
+): { headers?: Record<string, string> } {
+  const id = typeof modelId === "string" ? modelId.trim() : "";
+  if (!id) return {};
+  const providers = isPlainObject(data) && isPlainObject(data.providers) ? data.providers : undefined;
+  const provider = providers?.[providerName];
+  if (!isPlainObject(provider) || !Array.isArray(provider.models)) return {};
+  let found: JsonObject | undefined;
+  for (const model of provider.models) {
+    if (isPlainObject(model) && model.id === id) found = model;
+  }
+  if (!found) return {};
+  const headers = configuredHeaderValues(found.headers);
+  return headers ? { headers } : {};
 }

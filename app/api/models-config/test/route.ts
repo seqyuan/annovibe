@@ -5,8 +5,8 @@ import { join } from "path";
 import { completeSimple, type AssistantMessage } from "@earendil-works/pi-ai/compat";
 import { ModelRuntime, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { apiErrorResponse } from "@/lib/api-error";
-import { publicModelTestError } from "@/lib/api-error-message";
-import { isSecretConfigured, storedProviderSecrets } from "@/lib/models-config-secrets";
+import { errorDetail, publicModelTestError } from "@/lib/api-error-message";
+import { isSecretConfigured, storedModelSecrets, storedProviderSecrets } from "@/lib/models-config-secrets";
 
 export const dynamic = "force-dynamic";
 
@@ -31,39 +31,101 @@ function readModelsJsonFile(): Record<string, unknown> {
 }
 
 /**
- * 服务端回填凭据：编辑器发来的 provider 是 `GET /api/models-config` 脱敏过的
- * （`apiKey` 是 `""`、`headers` 的值也是 `""`）。
+ * 服务端回填凭据（`mergedHeaders` / `withStoredSecrets` 的存在理由）。
  *
- * 为什么必须由服务端读：`ModelRuntime.getAuth()` 只认 models.json 的内联 `apiKey` /
- * `headers` 或凭据库。凭据只存在于 models.json 里的 provider（自建网关 / zenmux 这类
- * 自定义 OpenAI 兼容端点的常见形态）在脱敏后就等于“没有 key”，测试按钮会恒定报
- * `No API key found`。浏览器侧必须永远拿不到明文，所以只能在这里从磁盘读回、
- * 只用于本次临时 models.json 与探测请求，绝不写进响应。
+ * 编辑器发来的 provider / model 是 `GET /api/models-config` 脱敏过的（`apiKey` 是 `""`、
+ * `headers` 的值也是 `""` 或被前端剥掉）。`ModelRuntime.getAuth()` 只认 models.json 的
+ * 内联 `apiKey` / `headers` 或凭据库，所以凭据只存在 models.json 里的 provider 在脱敏后
+ * 等于“没有 key”，测试按钮会恒定报 `No API key found`。浏览器侧必须永远拿不到明文，
+ * 只能在这里从磁盘读回、只用于本次临时 models.json 与请求，绝不写进响应。
+ *
+ * 请求头合并：请求体里非空的值优先（用户刚手动改过），空值/缺省用磁盘原值。
+ */
+function mergedHeaders(
+  incoming: unknown,
+  stored: Record<string, string> | undefined,
+): Record<string, string> {
+  const incomingHeaders = isRecord(incoming) ? incoming : {};
+  const merged: Record<string, string> = {};
+  for (const [key, value] of Object.entries(incomingHeaders)) {
+    if (isSecretConfigured(value)) merged[key] = (value as string).trim();
+    else if (stored?.[key]) merged[key] = stored[key];
+  }
+  for (const [key, value] of Object.entries(stored ?? {})) {
+    if (!(key in incomingHeaders)) merged[key] = value;
+  }
+  return merged;
+}
+
+/**
+ * 按名称合并大小写不敏感的 header（后写的胜）：model 级 header 叠在 provider 级之上时用。
+ * 仅当确实需要一棵合并树时才用（完整请求头只用来判断「有没有可凭的 header」）。
+ */
+function mergeHeaderMaps(...maps: Array<Record<string, string> | undefined>): Record<string, string> {
+  const byLowerName = new Map<string, { name: string; value: string }>();
+  for (const map of maps) {
+    for (const [name, value] of Object.entries(map ?? {})) {
+      byLowerName.set(name.toLowerCase(), { name, value });
+    }
+  }
+  const out: Record<string, string> = {};
+  for (const entry of byLowerName.values()) out[entry.name] = entry.value;
+  return out;
+}
+
+interface StoredSecrets {
+  apiKey?: string;
+  headers?: Record<string, string>;
+}
+
+/** 请求头里有没有可当凭据的值（至少一个非空白值）。 */
+function hasHeaderCredentials(headers: Record<string, string> | undefined): boolean {
+  return Object.values(headers ?? {}).some((value) => isSecretConfigured(value));
+}
+
+/** SDK 解析出来的 headers 可能带 `null` 值（表示删掉某个头），这里收敛成字符串表。 */
+function headerRecord(
+  headers: Record<string, string | null | undefined> | undefined,
+): Record<string, string> | undefined {
+  const out: Record<string, string> = {};
+  for (const [name, value] of Object.entries(headers ?? {})) {
+    if (typeof value === "string" && value.trim()) out[name] = value;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
+ * 把磁盘上的凭据补回临时 models.json 用的 provider / model 条目。
+ *
+ * `headers` 两边都要合：provider 级与 **model 级**（`models[].headers`）是两个独立位置，
+ * 只补 provider 级的话，只靠 model 级 header 认证的模型仍然会 401。
  */
 function withStoredSecrets(
   provider: Record<string, unknown>,
-  stored: { apiKey?: string; headers?: Record<string, string> },
-): Record<string, unknown> {
-  const next: Record<string, unknown> = { ...provider };
-
+  model: Record<string, unknown>,
+  stored: StoredSecrets,
+  storedModel: StoredSecrets,
+): { provider: Record<string, unknown>; model: Record<string, unknown>; headers: Record<string, string> } {
+  const nextProvider: Record<string, unknown> = { ...provider };
   if (!isSecretConfigured(provider.apiKey) && stored.apiKey) {
-    next.apiKey = stored.apiKey;
+    nextProvider.apiKey = stored.apiKey;
   }
+  const providerHeaders = mergedHeaders(provider.headers, stored.headers);
+  if (Object.keys(providerHeaders).length > 0) nextProvider.headers = providerHeaders;
+  else delete nextProvider.headers;
 
-  // headers 逐 key 合并：请求体里非空的值优先（用户刚手动改过），空值/缺省用磁盘原值。
-  const incomingHeaders = isRecord(provider.headers) ? provider.headers : {};
-  const mergedHeaders: Record<string, string> = {};
-  for (const [key, value] of Object.entries(incomingHeaders)) {
-    if (isSecretConfigured(value)) mergedHeaders[key] = (value as string).trim();
-    else if (stored.headers?.[key]) mergedHeaders[key] = stored.headers[key];
-  }
-  for (const [key, value] of Object.entries(stored.headers ?? {})) {
-    if (!(key in incomingHeaders)) mergedHeaders[key] = value;
-  }
-  if (Object.keys(mergedHeaders).length > 0) next.headers = mergedHeaders;
-  else delete next.headers;
+  const nextModel: Record<string, unknown> = { ...model };
+  const modelHeaders = mergedHeaders(model.headers, storedModel.headers);
+  if (Object.keys(modelHeaders).length > 0) nextModel.headers = modelHeaders;
+  else delete nextModel.headers;
 
-  return next;
+  // 模型条目的 headers 会叠在 provider 级之上；`ModelRuntime.getAuth()` 对
+  // 「只有 headers、没有 apiKey」的 provider 返回 `undefined`，那时用这份当请求头。
+  return {
+    provider: nextProvider,
+    model: nextModel,
+    headers: mergeHeaderMaps(providerHeaders, modelHeaders),
+  };
 }
 
 function getAssistantText(message: AssistantMessage): string {
@@ -86,18 +148,21 @@ export async function POST(req: Request) {
     const modelId = typeof body.model.id === "string" ? body.model.id.trim() : "";
     if (!modelId) return NextResponse.json({ ok: false, error: "Model ID is required" }, { status: 400 });
 
-    // 按 providerName 从**真实** models.json 补回 `apiKey` / `headers`（仅请求体里为空时生效）。
+    // 按 providerName + modelId 从**真实** models.json 补回 `apiKey` / `headers`
+    // （仅请求体里为空时生效；provider 级与 model 级两处 headers 都会合）。
     // 浏览器永远看不到这些值：它们只进临时 models.json 与本次探测请求。
-    const stored = storedProviderSecrets(readModelsJsonFile(), providerName);
-    const provider = withStoredSecrets(body.provider, stored);
+    const diskConfig = readModelsJsonFile();
+    const stored = storedProviderSecrets(diskConfig, providerName);
+    const storedModel = storedModelSecrets(diskConfig, providerName, modelId);
+    const prepared = withStoredSecrets(body.provider, body.model, stored, storedModel);
 
     tempDir = mkdtempSync(join(tmpdir(), "annovibe-model-test-"));
     const modelsPath = join(tempDir, "models.json");
     writeFileSync(modelsPath, JSON.stringify({
       providers: {
         [providerName]: {
-          ...provider,
-          models: [{ ...body.model, id: modelId }],
+          ...prepared.provider,
+          models: [{ ...prepared.model, id: modelId }],
         },
       },
     }, null, 2), "utf8");
@@ -112,8 +177,16 @@ export async function POST(req: Request) {
     if (!model) return NextResponse.json({ ok: false, error: `Model not found: ${providerName}/${modelId}` });
 
     const auth = await modelRuntime.getAuth(model);
-    if (!auth) return NextResponse.json({ ok: false, error: `No API key found for "${providerName}"` });
-    if (!auth.auth.apiKey) return NextResponse.json({ ok: false, error: `No API key found for "${providerName}"` });
+    // header-only provider（只配 `headers`、不配 `apiKey`）在 SDK 眼里是“未配置”，
+    // `getAuth()` 连 `undefined` 都直接返回（已实测）。但那一份 header 就写在临时
+    // models.json 里，openai-completions / anthropic-messages 都接受 `authorization` /
+    // `x-api-key` 头当请求鉴权，所以这里不能提前报“没有 key”。
+    const authApiKey = auth?.auth.apiKey;
+    const requestHeaders = headerRecord(auth?.auth.headers)
+      ?? (hasHeaderCredentials(prepared.headers) ? prepared.headers : undefined);
+    if (!authApiKey && !requestHeaders) {
+      return NextResponse.json({ ok: false, error: `No API key found for "${providerName}"` });
+    }
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), TEST_TIMEOUT_MS);
@@ -128,9 +201,9 @@ export async function POST(req: Request) {
           timestamp: Date.now(),
         }],
       }, {
-        apiKey: auth.auth.apiKey,
-        ...(auth.auth.headers ? { headers: auth.auth.headers } : {}),
-        ...(auth.env ? { env: auth.env } : {}),
+        ...(authApiKey ? { apiKey: authApiKey } : {}),
+        ...(requestHeaders ? { headers: requestHeaders } : {}),
+        ...(auth?.env ? { env: auth.env } : {}),
         maxTokens: 16,
         timeoutMs: TEST_TIMEOUT_MS,
         maxRetries: 0,
@@ -155,6 +228,17 @@ export async function POST(req: Request) {
         latencyMs,
         status,
         responseText: getAssistantText(message).slice(0, 300),
+      });
+    } catch (error) {
+      // 部分 provider 在拿不到 apiKey 且 headers 里没有 `authorization` / `x-api-key`
+      // 时会**同步抛错**（`No API key for provider: …`）。这是被测配置的问题，
+      // 不是服务端故障，所以与 `stopReason: error` 同一口径回 `ok: false`，不下发 500。
+      // 只记 name：undici 的非法 header 异常会把原值拼进 message，而 header 值可能是凭据。
+      console.error("[models-config/test]", error instanceof Error ? error.name : typeof error);
+      return NextResponse.json({
+        ok: false,
+        error: publicModelTestError(errorDetail(error)),
+        status,
       });
     } finally {
       clearTimeout(timeout);

@@ -25,6 +25,13 @@ import {
   withModelIdDefaults,
 } from "@/lib/models-config-model";
 import { THINKING_LEVELS, type ThinkingLevel } from "@/lib/thinking-levels";
+import {
+  addHeaderRemoval,
+  blankSecretsForBaseline,
+  headerRemovalPayload,
+  stripEmptyHeaderValues,
+  type HeaderRemoval,
+} from "@/lib/models-config-header-draft";
 
 const PROVIDER_ICONS: Record<string, { Icon: IconComponent; hasColor: boolean }> = {
   "anthropic":              { Icon: AnthropicIcon,        hasColor: false },
@@ -97,6 +104,9 @@ interface ModelEntry {
   input?: string[];
   contextWindow?: number;
   maxTokens?: number;
+  /** 请求头：值语义与 provider 级 `apiKey` 相同（SDK 会按 apiKey 规则解析），
+   *  所以 GET 回来时值一律是 `""`（键保留）。 */
+  headers?: Record<string, string>;
   cost?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
   compat?: Record<string, unknown>;
 }
@@ -127,8 +137,10 @@ interface ModelsJson {
 interface ModelsConfigResponse extends ModelsJson {
   /** 磁盘上哪些 provider 有 key（GET 已脱敏，只给布尔，不给任何片段）。 */
   apiKeyConfigured?: Record<string, boolean>;
-  /** 磁盘上哪些 provider 存了非空 headers（同理，只给布尔）。 */
+  /** 磁盘上哪些 provider（或其任一 model）存了非空 headers（同理，只给布尔）。 */
   headersConfigured?: Record<string, boolean>;
+  /** 只算 provider 级 headers 的布尔表（编辑器 provider 级用它，避免把 model 级的值算进来）。 */
+  headersConfiguredProvider?: Record<string, boolean>;
   /** models.json 解析失败时的提示文案（服务端 PUT 会直接拒绝写盘）。 */
   configError?: string;
 }
@@ -137,47 +149,39 @@ interface ModelsConfigResponse extends ModelsJson {
  * 读取 models.json。
  *
  * 服务端已经把每个 provider 的 `apiKey`（以及 `headers` 里的值）脱敏成 `""`（凭据写-only），
- * 「有没有凭据」只能从并列的 `apiKeyConfigured` / `headersConfigured` 得知。这三个 UI 专用键
+ * 「有没有凭据」只能从并列的 `apiKeyConfigured` / `headersConfiguredProvider` 得知。这四个 UI 专用键
  * 必须在这里摘出来：编辑器会把整份配置原样 PUT 回去，留在 config 里就会跟着写进 models.json。
+ *
+ * 混合粒度的 `headersConfigured`（provider 或其任一 model 有值）**不往编辑器里传**：
+ * provider 级编辑器只认真 provider 级的 `headersConfiguredProvider`，model 级由编辑器自己按
+ * 「该 model 在基线里有没有 header 键」判断，两处口径各自独立。
  */
 async function fetchModelsConfig(): Promise<{
   config: ModelsJson;
   apiKeyConfigured: Record<string, boolean>;
-  headersConfigured: Record<string, boolean>;
+  headersConfiguredProvider: Record<string, boolean>;
   configError: string | null;
 }> {
   const res = await fetch("/api/models-config", { cache: "no-store" });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = (await res.json()) as ModelsConfigResponse;
   const apiKeyConfigured = data.apiKeyConfigured ?? {};
-  const headersConfigured = data.headersConfigured ?? {};
+  const headersConfiguredProvider = data.headersConfiguredProvider ?? {};
   const configError = typeof data.configError === "string" && data.configError ? data.configError : null;
   const config: ModelsJson = { ...data, providers: data.providers ?? {} };
-  // 三个 UI 专用键不能留在 config 里（否则会被原样 PUT 回磁盘）。
+  // UI 专用键不能留在 config 里（否则会被原样 PUT 回磁盘）。
   delete (config as ModelsConfigResponse).apiKeyConfigured;
   delete (config as ModelsConfigResponse).headersConfigured;
+  delete (config as ModelsConfigResponse).headersConfiguredProvider;
   delete (config as ModelsConfigResponse).configError;
   // configError 单独返回：解析失败时编辑器显示空配置，但必须让用户知道「保存会被拒绝」。
-  return { config, apiKeyConfigured, headersConfigured, configError };
+  return { config, apiKeyConfigured, headersConfiguredProvider, configError };
 }
 
-/**
- * 保存成功后把编辑器状态里的明文 key 清空。
- *
- * key 已经落盘、GET 也不会再回传，编辑器里再留着明文会让「保存 → Cancel」的 dirty
- * 判断与基线永远不一致（基线是脱敏后的 `""`）。
- */
-function blankProviderApiKeys(config: ModelsJson): ModelsJson {
-  const entries = Object.entries(config.providers ?? {});
-  if (entries.length === 0) return config;
-  return {
-    ...config,
-    providers: Object.fromEntries(entries.map(([name, provider]) => (
-      provider && typeof provider === "object" && !Array.isArray(provider)
-        ? [name, { ...provider, apiKey: "" }]
-        : [name, provider]
-    ))),
-  };
+/** 一组 headers 里是否有非空值（判断「配没配」的唯一口径，与 `isSecretConfigured` 一致）。 */
+function hasNonEmptyHeaderValue(headers: Record<string, string> | undefined): boolean {
+  if (!headers) return false;
+  return Object.values(headers).some((value) => typeof value === "string" && value.trim().length > 0);
 }
 
 /**
@@ -188,13 +192,9 @@ function blankProviderApiKeys(config: ModelsJson): ModelsJson {
  * 丢掉这个键才会由服务端按 provider 名从磁盘补回真值。
  */
 function withoutEmptySecrets(provider: ProviderEntry): ProviderEntry {
-  const stripped: ProviderEntry = { ...provider };
+  let stripped: ProviderEntry = { ...provider };
   if (!(provider.apiKey && provider.apiKey.trim())) delete stripped.apiKey;
-  if (provider.headers) {
-    const kept = Object.entries(provider.headers).filter(([, value]) => typeof value === "string" && value.trim().length > 0);
-    if (kept.length > 0) stripped.headers = Object.fromEntries(kept);
-    else delete stripped.headers;
-  }
+  stripped = stripEmptyHeaderValues(stripped);
   return stripped;
 }
 
@@ -385,6 +385,210 @@ function SectionTitle({ children }: { children: React.ReactNode }) {
   return <div style={{ fontSize: 11, fontWeight: 600, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 2 }}>{children}</div>;
 }
 
+// ── Request headers editor ────────────────────────────────────────────────────
+
+/** 一行 header 的本地状态。`uid` 是稳定身份，与名字无关（见 `HeaderRowsEditor`）。 */
+interface HeaderRow {
+  uid: number;
+  name: string;
+  value: string;
+}
+
+/** headers 的「内容与顺序」指纹，用来区分“本地输入回流”和“外部基线变了”。 */
+function headersSignature(headers: Record<string, string> | undefined): string {
+  return JSON.stringify(Object.entries(headers ?? {}));
+}
+
+/**
+ * 「高级」折叠区。默认收起（不加重整页的视觉层级），已有内容时默认展开。
+ */
+function AdvancedSection({ label, summary, defaultOpen = false, children }: {
+  label: string;
+  summary?: string;
+  defaultOpen?: boolean;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div style={{ borderTop: "1px solid var(--border)", paddingTop: 10 }}>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        style={{
+          display: "flex", alignItems: "center", gap: 6, padding: 0,
+          background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer",
+          fontSize: 11, fontWeight: 600, letterSpacing: "0.06em", textTransform: "uppercase",
+        }}
+      >
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"
+          style={{ transform: open ? "rotate(90deg)" : "none", transition: "transform 0.12s" }}>
+          <polyline points="9 18 15 12 9 6" />
+        </svg>
+        {label}
+        {summary && (
+          <span style={{ fontWeight: 400, textTransform: "none", letterSpacing: 0, color: "var(--text-dim)" }}>{summary}</span>
+        )}
+      </button>
+      {open && <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>{children}</div>}
+    </div>
+  );
+}
+
+/**
+ * `models.json` 的 `headers` 行编辑器（provider / model 两级共用同样的形状）。
+ *
+ * 凭据是写-only：GET 回来每个值都是 `""`（键与数量保留），所以**行本身**（有哪些名字）才是
+ * 「保留哪些 header」的信号，值只是可选的覆盖：
+ * - 值留空 → 保存时按 header 名从磁盘恢复原值（占位符文案随 `configured` 变）；
+ * - 值非空 → 覆盖；
+ * - 删除行 → 记一条墓碑（`HeaderRemoval`），保存时随 `headersRemoved` 提交，服务端把该 header
+ *   从 models.json 里真的删掉。只有**基线里本来就有的名字**才记墓碑：新增后又删掉的行磁盘上
+ *   从没出现过，删它没有意义。
+ *
+ * 行用本地自增 `uid` 作稳定身份（渲染 key 为 `下标:uid`）：若直接用 header 名当 key，在名字输入框
+ * 里每敲一个字都会换 key → React 重挂载输入框 → 光标丢失。本地行状态只在“外部 headers 变了”时
+ * 重建（保存後基线回填、或父组件换了对象），所以删除/新增不会打乱正在编辑的行。
+ */
+function HeaderRowsEditor({
+  headers,
+  onChange,
+  configured,
+  onRemoved,
+}: {
+  headers: Record<string, string> | undefined;
+  onChange: (next: Record<string, string>) => void;
+  /** 磁盘上是否已存了非空 header 值（GET 只给布尔，值不回显）。 */
+  configured: boolean;
+  /** 用户删掉了基线里存在的 header 行 → 给父组件记墓碑（保存时真的删掉它）。 */
+  onRemoved?: (name: string) => void;
+}) {
+  const uidRef = useRef(0);
+  const makeRows = useCallback((source: Record<string, string> | undefined): HeaderRow[] => (
+    Object.entries(source ?? {}).map(([name, value]) => ({
+      uid: ++uidRef.current,
+      name,
+      value: typeof value === "string" ? value : "",
+    }))
+  ), []);
+  const [rows, setRows] = useState<HeaderRow[]>(() => makeRows(headers));
+  // 上一次吐给父组件的指纹：回流（父组件把一样的对象写回来）不算“外部变化”，否则每次
+  // 按键都会重建行对象 —— 值是回来了，但光标位置和正在输入的字符会被打断。
+  const lastEmittedRef = useRef<string>(headersSignature(headers));
+  // 挂载/外部重建时就已经存在的 header 名 = 磁盘上确实存过的（GET 会把它们的值脱敏成 "")。
+  // 用它算占位符：用户新加的行（值还空）不该显示“已保存”。
+  const savedNamesRef = useRef<Set<string>>(new Set(Object.keys(headers ?? {})));
+
+  useEffect(() => {
+    const signature = headersSignature(headers);
+    if (signature === lastEmittedRef.current) return;
+    lastEmittedRef.current = signature;
+    savedNamesRef.current = new Set(Object.keys(headers ?? {}));
+    setRows(makeRows(headers));
+  }, [headers, makeRows]);
+
+  const emit = useCallback((nextRows: HeaderRow[]) => {
+    setRows(nextRows);
+    const next: Record<string, string> = {};
+    for (const row of nextRows) {
+      const name = row.name.trim();
+      // 名字为空的行还不算 header（同时避开 models.json 里出现空 header 名）。
+      if (!name) continue;
+      next[name] = row.value;
+    }
+    lastEmittedRef.current = headersSignature(next);
+    onChange(next);
+  }, [onChange]);
+
+  const updateRow = (uid: number, patch: Partial<HeaderRow>) => {
+    const previous = rows.find((row) => row.uid === uid);
+    emit(rows.map((row) => (row.uid === uid ? { ...row, ...patch } : row)));
+    // 改名 = 删掉旧名字 + 新增新名字。旧名字若在基线里也要记墓碑，否则服务端按名把旧 header
+    // 恢复回磁盘，一次请求就带两个认证头（改回同名时墓碑会因名字又出现而失效）。
+    // 只有**新名字填了值**才这么做：值不回显，空值改名的语义是「我不知道新名字的值」，
+    // 这时删掉旧 header 会静默丢凭据，宁可先留着（空值行本来也不会落盘）。
+    if (patch.name === undefined) return;
+    const oldName = previous?.name.trim() ?? "";
+    if (!oldName || oldName === patch.name.trim()) return;
+    if (!(previous?.value ?? "").trim()) return;
+    if (savedNamesRef.current.has(oldName)) onRemoved?.(oldName);
+  };
+  const removeRow = (uid: number) => {
+    const row = rows.find((item) => item.uid === uid);
+    emit(rows.filter((item) => item.uid !== uid));
+    const name = row?.name.trim() ?? "";
+    // 只给「基线里本来就有」的名字记墓碑：新加的空行删掉不影响磁盘。
+    if (name && savedNamesRef.current.has(name)) onRemoved?.(name);
+  };
+  const addRow = () => setRows((prev) => [...prev, { uid: ++uidRef.current, name: "", value: "" }]);
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+      {rows.map((row, index) => (
+        <div key={`${index}:${row.uid}`} style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <input
+            value={row.name}
+            onChange={(e) => updateRow(row.uid, { name: e.target.value })}
+            placeholder="Header-Name"
+            spellCheck={false}
+            autoComplete="off"
+            style={{ ...inputStyle, flex: "1 1 38%", minWidth: 0, fontFamily: "var(--font-mono)" }}
+          />
+          <div style={{ flex: "1 1 62%", minWidth: 0 }}>
+            <SecretTextInput
+              value={row.value}
+              onChange={(v) => updateRow(row.uid, { value: v })}
+              placeholder={savedNamesRef.current.has(row.name.trim()) ? "已保存，留空保持不变" : "value"}
+              mono
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => removeRow(row.uid)}
+            aria-label={`删除 header ${row.name || index + 1}`}
+            title="从配置里移除该 header（保存后生效）"
+            style={{
+              flexShrink: 0, width: 24, height: 24, padding: 0,
+              background: "none", border: "1px solid var(--border)", borderRadius: 4,
+              color: "var(--text-dim)", cursor: "pointer", fontSize: 13, lineHeight: 1,
+              display: "flex", alignItems: "center", justifyContent: "center",
+            }}
+          >
+            ×
+          </button>
+        </div>
+      ))}
+      <div>
+        <button
+          type="button"
+          onClick={addRow}
+          style={{
+            padding: "3px 9px", background: "none", border: "1px solid var(--border)",
+            borderRadius: 4, color: "var(--text-muted)", cursor: "pointer", fontSize: 11,
+          }}
+        >
+          + 添加 header
+        </button>
+      </div>
+      {/* 三条都是实测口径（见 `lib/models-config-header-draft.ts` 与 `mergeHeaders`）：不要再说
+          「服务端按名合并所以删不掉」—— 现在删行有墓碑，保存后真的会删。
+          最后一行只在磁盘上确实存过值（`configured`）时出现，避免占位符与事实不一致。 */}
+      {configured && (
+        <span style={{ fontSize: 10, color: "var(--text-dim)" }}>
+          磁盘上已有保存的 header 值（不回显，留空即沿用）。
+        </span>
+      )}
+      <span style={{ fontSize: 10, color: "var(--text-dim)", lineHeight: 1.5 }}>
+        1. 值留空 = 沿用磁盘上已保存的值（磁盘上有值就会照旧发送）。<br />
+        2. 删除整行 = 保存后从 models.json 移除该 header（不再发送）。<br />
+        3. 值必须是字面量：<code style={{ fontFamily: "var(--font-mono)" }}>$ENV_VAR</code> /{" "}
+        <code style={{ fontFamily: "var(--font-mono)" }}>!shell-command</code>{" "}
+        在「探测模型」里不会被解析（「测试连接」走 SDK 才会）。
+      </span>
+    </div>
+  );
+}
+
 // ── Provider detail ───────────────────────────────────────────────────────────
 
 /**
@@ -411,7 +615,7 @@ function stableJson(value: unknown): string {
   return JSON.stringify(value) ?? "null";
 }
 
-function ProviderDetail({ name, provider, onChange, onRename, onDelete, apiKeyConfigured, headersConfigured, isFreshlyAdded }: {
+function ProviderDetail({ name, provider, onChange, onRename, onDelete, apiKeyConfigured, providerHeadersConfigured, onHeaderRemoved, isFreshlyAdded }: {
   name: string; provider: ProviderEntry;
   onChange: (p: ProviderEntry) => void;
   /** 重命名；返回错误文案（例如重名）时不改动配置。 */
@@ -419,8 +623,10 @@ function ProviderDetail({ name, provider, onChange, onRename, onDelete, apiKeyCo
   onDelete: () => void;
   /** 磁盘上该 provider 是否已存了 apiKey（GET 已脱敏，只能知道布尔值）。 */
   apiKeyConfigured?: boolean;
-  /** 磁盘上该 provider 是否已存了非空 headers（值不回显）。 */
-  headersConfigured?: boolean;
+  /** 磁盘上该 provider 的 **provider 级** headers 是否有非空值（model 级不算）。 */
+  providerHeadersConfigured?: boolean;
+  /** 用户删掉了一条基线里的 header 行 → 交给上层记墓碑（保存时提交 `headersRemoved`）。 */
+  onHeaderRemoved?: (name: string) => void;
   /** 本次编辑里新加的 provider（用于提示「名字下已有旧凭据」）。 */
   isFreshlyAdded?: boolean;
 }) {
@@ -433,6 +639,9 @@ function ProviderDetail({ name, provider, onChange, onRename, onDelete, apiKeyCo
     if (!provider.api) onChange({ ...provider, api: "openai-completions" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [provider.api]);
+
+  // 已有的 header 行数（GET 只脱敏值，键保留）—— 用于折叠区的摘要与默认展开。
+  const headerCount = Object.keys(provider.headers ?? {}).length;
 
   return (
     <div className="models-config-provider-detail" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -487,13 +696,25 @@ function ProviderDetail({ name, provider, onChange, onRename, onDelete, apiKeyCo
         <Select value={provider.api ?? "openai-completions"} onChange={(v) => set("api", v)} options={API_OPTIONS} required />
       </Field>
 
-      {/* headers 在这个编辑器里没有逐项输入框（models.json 的 headers 只能手改）。但值会被
-          脱敏成 ""，所以至少要说清「磁盘上有 headers 且留空不会删除」，否则用户会以为丢了。 */}
-      {headersConfigured && (
-        <span style={{ fontSize: 10, color: "var(--text-dim)", marginTop: -8 }}>
-          该 provider 在 models.json 里自带 headers（值不回显；保存时留空沿用磁盘现值）。
+      {/* 请求头：值同样是凭据（GET 脱敏成 ""），默认折叠，不把整页的视觉层级抬高。 */}
+      <AdvancedSection
+        label="Request headers"
+        summary={headerCount ? `${headerCount} 项` : "未配置"}
+        defaultOpen={headerCount > 0}
+      >
+        <span style={{ fontSize: 10, color: "var(--text-dim)" }}>
+          额外请求头发给该 provider 的所有模型。值不回显：留空 = 沿用磁盘现值，删除整行 = 保存后移除。
         </span>
-      )}
+        <HeaderRowsEditor
+          headers={provider.headers}
+          // 空对象不留在配置里：`headers: {}` 会被当成“一次未编辑”，保存后还会被判成 dirty。
+          onChange={(next) => set("headers", Object.keys(next).length > 0 ? next : undefined)}
+          // 只信服务端的 provider 级布尔（`headersConfiguredProvider`）：混合粒度的
+          // `headersConfigured` 会把 model 级的值算进来，导致 provider 级明明为空却显示「已保存」。
+          configured={providerHeadersConfigured === true}
+          onRemoved={onHeaderRemoved}
+        />
+      </AdvancedSection>
     </div>
   );
 }
@@ -644,15 +865,20 @@ function ModelDetail({
   model,
   onChange,
   onDelete,
+  onHeaderRemoved,
 }: {
   providerName: string;
   provider: ProviderEntry;
   model: ModelEntry;
   onChange: (m: ModelEntry) => void;
   onDelete: () => void;
+  /** 用户删掉了一条基线里的 model 级 header 行 → 交给上层记墓碑（带 modelId 提交）。 */
+  onHeaderRemoved?: (name: string) => void;
 }) {
   const [testState, setTestState] = useState<ModelTestState>({ phase: "idle" });
   const set = <K extends keyof ModelEntry>(k: K, v: ModelEntry[K]) => onChange({ ...model, [k]: v });
+  // 已有的 header 行数（GET 只脱敏值，键保留）—— 用于折叠区的摘要与默认展开。
+  const modelHeaderCount = Object.keys(model.headers ?? {}).length;
   const costVal = (k: keyof NonNullable<ModelEntry["cost"]>) => model.cost?.[k] !== undefined ? String(model.cost[k]) : "";
   const setCost = (k: keyof NonNullable<ModelEntry["cost"]>, v: string) => {
     const n = parseFloat(v);
@@ -689,7 +915,12 @@ function ModelDetail({
         headers: { "Content-Type": "application/json" },
         // 凭据写-only 之后 provider.apiKey / headers 值恒为空：空值不能当凭据发——
         // 服务端会把它当成「声明了但解析不出来」直接失败，丢成缺省才由服务端从磁盘补回。
-        body: JSON.stringify({ providerName, provider: withoutEmptySecrets(provider), model }),
+        // model 级 headers 同理（脱敏后值为 ""，发出去会变成空 header）。
+        body: JSON.stringify({
+          providerName,
+          provider: withoutEmptySecrets(provider),
+          model: stripEmptyHeaderValues(model),
+        }),
       });
       const d = await res.json() as {
         ok?: boolean;
@@ -788,6 +1019,26 @@ function ModelDetail({
       <Field label="API override">
         <Select value={model.api ?? ""} onChange={(v) => set("api", v || undefined)} options={API_OPTIONS} />
       </Field>
+
+      {/* 模型级 headers（models.json 的 model 条目自带 `headers`）：只对这个模型生效，
+          不要写到 provider 上；默认折叠，不拆坏现有表单节奏。 */}
+      <AdvancedSection
+        label="Request headers"
+        summary={modelHeaderCount ? `${modelHeaderCount} 项` : "未配置"}
+        defaultOpen={modelHeaderCount > 0}
+      >
+        <span style={{ fontSize: 10, color: "var(--text-dim)" }}>
+          仅对该模型生效（写在 models.json 的 model 条目里）。值不回显：留空 = 沿用磁盘现值，删除整行 = 保存后移除。
+        </span>
+        <HeaderRowsEditor
+          headers={model.headers}
+          onChange={(next) => set("headers", Object.keys(next).length > 0 ? next : undefined)}
+          // model 级没有单独的 headersConfigured 位：磁盘事实由编辑器自己从“挂载时就存在的
+          // header 键”判断（GET 保留键、只把值脱敏成 ""）。
+          configured={false}
+          onRemoved={onHeaderRemoved}
+        />
+      </AdvancedSection>
 
       <div style={{ display: "flex", gap: 20, flexWrap: "wrap" }}>
         {/* 取消勾选写入显式 false（reasoningValueFor）：GPT-5 默认值只在未设置时补全，
@@ -1669,9 +1920,17 @@ export function ModelsConfig({
   onSaved?: () => void;
 }) {
   const [config, setConfig] = useState<ModelsJson>({ providers: {} });
-  // 磁盘上哪些 provider 已有 apiKey / headers（GET 只给布尔，不回显内容）。
+  // 磁盘上哪些 provider 已有 apiKey / **provider 级** headers（GET 只给布尔，不回显内容）。
   const [apiKeyConfigured, setApiKeyConfigured] = useState<Record<string, boolean>>({});
-  const [headersConfigured, setHeadersConfigured] = useState<Record<string, boolean>>({});
+  const [headersConfiguredProvider, setHeadersConfiguredProvider] = useState<Record<string, boolean>>({});
+  /**
+   * 本次编辑里被删掉的 header 行（墓碑）：`{ provider, modelId?, names[] }`。
+   *
+   * 服务端「省略即沿用磁盘原值」，所以删行必须显式声明，否则保存后 header 又回来了。
+   * 只有基线里本来就有的名字才记（见 `HeaderRowsEditor.removeRow`）；保存成功后清空，
+   * 失败则保留，用户重试时仍是同一份意图。
+   */
+  const [headerRemovals, setHeaderRemovals] = useState<HeaderRemoval[]>([]);
   // models.json 解析失败时服务端回 200 + 空配置 + 这条文案；PUT 会被 500 拒绝。
   const [configError, setConfigError] = useState<string | null>(null);
   /**
@@ -1715,14 +1974,15 @@ export function ModelsConfig({
 
   useEffect(() => {
     fetchModelsConfig()
-      .then(({ config: loaded, apiKeyConfigured: configured, headersConfigured: configuredHeaders, configError: loadError }) => {
+      .then(({ config: loaded, apiKeyConfigured: configured, headersConfiguredProvider: configuredHeaders, configError: loadError }) => {
         savedSnapshotRef.current = stableJson(loaded);
         setConfig(loaded);
         setApiKeyConfigured(configured);
-        setHeadersConfigured(configuredHeaders);
+        setHeadersConfiguredProvider(configuredHeaders);
         setConfigError(loadError);
-        // 重新载入 = 新的磁盘基线，之前的重命名别名不再成立。
+        // 重新载入 = 新的磁盘基线，之前的重命名别名与删除墓碑都不再成立。
         setApiKeyFrom(null);
+        setHeaderRemovals([]);
         setFreshProviderNames({});
         const keys = Object.keys(loaded.providers ?? {});
         if (keys.length > 0) setSelection({ type: "provider", name: keys[0] });
@@ -1731,7 +1991,8 @@ export function ModelsConfig({
         savedSnapshotRef.current = stableJson({ providers: {} });
         setConfig({ providers: {} });
         setApiKeyConfigured({});
-        setHeadersConfigured({});
+        setHeadersConfiguredProvider({});
+        setHeaderRemovals([]);
         setConfigError("无法读取 models.json，请检查服务端日志");
       })
       .finally(() => setLoading(false));
@@ -1770,12 +2031,18 @@ export function ModelsConfig({
       delete next[oldName];
       return next;
     });
-    setHeadersConfigured((prev) => {
+    setHeadersConfiguredProvider((prev) => {
       if (!(oldName in prev)) return prev;
       const next = { ...prev, [newName]: prev[oldName] };
       delete next[oldName];
       return next;
     });
+    // 墓碑里的 provider 名也得跟着改：否则改名后保存时这条墓碑会被当成“已删除的 provider”丢掉。
+    setHeaderRemovals((prev) => (
+      prev.some((removal) => removal.provider === oldName)
+        ? prev.map((removal) => (removal.provider === oldName ? { ...removal, provider: newName } : removal))
+        : prev
+    ));
     // 记下「新名 → 磁盘旧名」，随保存一起提交：key 按旧名从磁盘取回，不会丢（链式重命名跟到原始名）。
     setApiKeyFrom((prev) => {
       const source = prev?.[oldName] ?? (apiKeyConfigured[oldName] === true ? oldName : null);
@@ -1870,8 +2137,8 @@ export function ModelsConfig({
    * 编辑器，与磁盘分叉。回读失败（网络 / 非 2xx / 非 JSON）时退回调用方给的 fallback ——
    * 至少不会把刚保存成功的内容立刻判成 dirty。
    *
-   * 回读结果同时带回 `apiKeyConfigured` / `headersConfigured`：GET 已脱敏，这是保存后唯一能确认
-   * 「凭据真的在」的信息。
+   * 回读结果同时带回 `apiKeyConfigured` / `headersConfiguredProvider`：GET 已脱敏，这是保存后
+   * 唯一能确认「凭据真的在」的信息。
    */
   const readBackSavedConfig = useCallback(async (
     fallback: { snapshot: string; configured: Record<string, boolean>; configuredHeaders: Record<string, boolean> },
@@ -1881,7 +2148,7 @@ export function ModelsConfig({
       return {
         snapshot: stableJson(loaded.config),
         configured: loaded.apiKeyConfigured,
-        configuredHeaders: loaded.headersConfigured,
+        configuredHeaders: loaded.headersConfiguredProvider,
       };
     } catch {
       return fallback;
@@ -1900,30 +2167,44 @@ export function ModelsConfig({
     const pendingAliases = Object.fromEntries(
       Object.entries(apiKeyFrom ?? {}).filter(([newName]) => Boolean(config.providers?.[newName])),
     );
+    // 删除墓碑：只提交仍然有意义的部分（provider/model 还在、名字还是“不在 headers 里”）。
+    const pendingRemovals = headerRemovalPayload(config, headerRemovals);
+    const extra: Record<string, unknown> = {};
+    if (Object.keys(pendingAliases).length > 0) extra.apiKeyFrom = pendingAliases;
+    if (pendingRemovals.length > 0) extra.headersRemoved = pendingRemovals;
     const payload = stableJson(config);
     try {
       const res = await fetch("/api/models-config", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: Object.keys(pendingAliases).length > 0
-          ? stableJson({ ...config, apiKeyFrom: pendingAliases })
-          : payload,
+        body: Object.keys(extra).length > 0 ? stableJson({ ...config, ...extra }) : payload,
       });
       const d = await res.json() as { success?: boolean; error?: string };
       if (!res.ok || d.error) setSaveError(d.error ?? `HTTP ${res.status}`);
       else {
         // key 已落盘且不会再回传：把编辑器里的明文清掉，否则基线（脱敏后的 ""）
         // 与状态永远不一致，保存完立刻判成 dirty。
-        const blanked = blankProviderApiKeys(config);
+        // headers 同理（两级），并用保存前的磁盘基线判断哪些 header 名本来就存在；
+        // 墓碑里的名字保存后已不在磁盘上，不能再从基线补回编辑器（否则删掉的行会“复活”）。
+        let baseline: ModelsJson = { providers: {} };
+        try {
+          baseline = JSON.parse(savedSnapshotRef.current) as ModelsJson;
+        } catch {
+          baseline = { providers: {} };
+        }
+        const blanked = blankSecretsForBaseline(config, baseline, pendingAliases, pendingRemovals);
         // 保存后能确认的「已配置」= 原来就有 key + 本次刚输入的 key；
         // 从当前 provider 集合重建，删掉的 provider 不会留下陈旧的绿点。
         const configuredAfterSave: Record<string, boolean> = {};
         for (const [name, p] of Object.entries(config.providers ?? {})) {
           configuredAfterSave[name] = apiKeyConfigured[name] === true || Boolean(p?.apiKey && p.apiKey.trim());
         }
+        // headers 只算 provider 级（与服务端 `headersConfiguredProvider` 同口径）：原来就有，
+        // 或者本次刚输入了 provider 级非空值。model 级的值单独由编辑器自己判断。
         const headersAfterSave: Record<string, boolean> = {};
-        for (const name of Object.keys(config.providers ?? {})) {
-          headersAfterSave[name] = headersConfigured[name] === true;
+        for (const [name, p] of Object.entries(config.providers ?? {})) {
+          headersAfterSave[name] = headersConfiguredProvider[name] === true
+            || hasNonEmptyHeaderValue(p?.headers);
         }
         const readBack = await readBackSavedConfig({
           snapshot: stableJson(blanked),
@@ -1933,10 +2214,12 @@ export function ModelsConfig({
         savedSnapshotRef.current = readBack.snapshot;
         setConfigError(null);
         setApiKeyConfigured(readBack.configured);
-        setHeadersConfigured(readBack.configuredHeaders);
+        setHeadersConfiguredProvider(readBack.configuredHeaders);
         setConfig(blanked);
-        // 别名已生效（key 已跟着改名落盘），清掉以免下次保存重复提交。
+        // 别名已生效（key 已跟着改名落盘），清掉以免下次保存重复提交；
+        // 墓碑同理：目标 header 已从磁盘删除，重复提交会在下次保存时无意义地再删一遍。
         setApiKeyFrom(null);
+        setHeaderRemovals([]);
         setFreshProviderNames({});
         setSavedOk(true);
         setTimeout(() => setSavedOk(false), 2000);
@@ -1958,7 +2241,7 @@ export function ModelsConfig({
     } finally {
       setSaving(false);
     }
-  }, [config, apiKeyConfigured, apiKeyFrom, headersConfigured, embedded, onClose, onSaved, readBackSavedConfig]);
+  }, [config, apiKeyConfigured, apiKeyFrom, headersConfiguredProvider, headerRemovals, embedded, onClose, onSaved, readBackSavedConfig]);
 
   /** 有未保存改动时取消要先确认；embedded 模式只回滚编辑器，不把整个 SettingsDialog 关掉。 */
   const handleCancel = useCallback(() => {
@@ -1976,6 +2259,16 @@ export function ModelsConfig({
     }
     onClose();
   }, [config, embedded, onClose]);
+
+  /**
+   * 记一条删除墓碑（provider 级 → `modelId` 缺省；model 级 → 带该 model 的 id）。
+   *
+   * 只有「基线里本来就有这个名字」才记 —— 判断由 `HeaderRowsEditor` 用挂载时的键集合做，
+   * 新加后又删掉的空行不会产生墓碑。
+   */
+  const recordHeaderRemoval = useCallback((provider: string, modelId: string | undefined, name: string) => {
+    setHeaderRemovals((prev) => addHeaderRemoval(prev, provider, modelId, name));
+  }, []);
 
   const providers = Object.entries(config.providers ?? {});
   const activeOAuth = oauthProviders.filter((p) => p.loggedIn);
@@ -2003,7 +2296,8 @@ export function ModelsConfig({
           name={selection.name}
           provider={provider}
           apiKeyConfigured={apiKeyConfigured[selection.name] === true}
-          headersConfigured={headersConfigured[selection.name] === true}
+          providerHeadersConfigured={headersConfiguredProvider[selection.name] === true}
+          onHeaderRemoved={(headerName) => recordHeaderRemoval(selection.name, undefined, headerName)}
           isFreshlyAdded={freshProviderNames[selection.name] === true}
           onChange={(p) => updateProvider(selection.name, p)}
           onRename={(n) => renameProvider(selection.name, n)}
@@ -2022,6 +2316,11 @@ export function ModelsConfig({
         model={model}
         onChange={(m) => updateModel(selection.providerName, selection.index, m)}
         onDelete={() => removeModel(selection.providerName, selection.index)}
+        // 墓碑必须带 model id（服务端按 id 定位 models[] 条目）；id 还空着的模型保存时会被
+        // sanitize 滤掉，没有可删的磁盘条目，不必记。
+        onHeaderRemoved={model.id
+          ? (headerName) => recordHeaderRemoval(selection.providerName, model.id, headerName)
+          : undefined}
       />
     );
   })();

@@ -45,6 +45,10 @@ function modelKey(model: ScopeModel): string {
 /**
  * 只实现 `resolveModelScopeWithDiagnostics()` 实际用到的那个方法。
  * 传进去的模型已经是 `/api/models` 组装好的列表，不需要再走 registry。
+ *
+ * 注意：这是**结构性替身**，不是 `ModelRuntime` 子类。SDK 一旦在解析过程中多调一个方法
+ * （例如 1.5 改成读 `getAll()`），这里会在运行时炸 `is not a function` 而不是类型报错。
+ * `lib/model-scope.test.mjs` 用真实调用覆盖了当前路径；升级 SDK 时请重跑它。
  */
 function modelsOnlyRuntime(models: readonly ScopeModel[]): ModelRuntime {
   const shim = {

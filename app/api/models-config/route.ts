@@ -61,16 +61,19 @@ function writeModelsJson(data: Record<string, unknown>): void {
  * `apiKeyConfigured: { [provider]: boolean }` 告诉 UI「磁盘上有 key」。
  * `headers`（provider / models[] / modelOverrides[] 三处）的值与 `apiKey` 同语义
  * —— SDK 原文 “Request headers. Values resolve like apiKey.” —— 同样全部换成 `""`
- * （键与数量保留），另给一个 `headersConfigured` 布尔表。
+ * （键与数量保留），另给两个布尔表：`headersConfigured`（provider 或其任一 model 有值）
+ * 与 `headersConfiguredProvider`（只算 provider 级，provider 详情页用这个）。
  * 字面量 / `$ENV_VAR` / `!shell-command` 都按同一标准处理：命令内容同样不回显（可能内嵌 token）。
  */
 export async function GET() {
   const { data, parseError } = readModelsJson();
-  const { config, apiKeyConfigured, headersConfigured } = redactModelsConfigSecrets(data);
+  const { config, apiKeyConfigured, headersConfigured, headersConfiguredProvider } =
+    redactModelsConfigSecrets(data);
   return NextResponse.json({
     ...config,
     apiKeyConfigured,
     headersConfigured,
+    headersConfiguredProvider,
     // 解析失败时 GET 仍然宽容（编辑器能打开、用户能手工修），但要给 UI 一个提示位。
     ...(parseError ? { configError: MODELS_JSON_PARSE_ERROR } : {}),
   });

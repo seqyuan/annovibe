@@ -118,3 +118,75 @@
 附加检查:`stat -c %a ~/.pi/agent/web-auth.json` = `600`;TOTP 设置页在
 `requireMode=untrusted` 且未设 `ANNOVIBE_TRUST_PROXY_HEADERS` 时显示警告;同一变量也决定
 `X-Forwarded-Host`/`X-Forwarded-Proto` 是否参与同源校验(第 19 行)。
+
+---
+
+## G. 模型配置（多项目 / 凭据写-only）
+
+> `?cwd=` 的 HTTP 往返断言已自动化：`npm run test:api`（`scripts/api-smoke.mjs` 的 15q–15t；
+> 需要先 `npm run build`）。15q–15s 断言状态码与 `modelList` 类型（400 越界 / 200 允许 / 400 不存在）；
+> 15t 在两个都带 `.pi/settings.json` 的 fixture 项目上断言「各自 200 且 `defaultModel`/`modelList`
+> 互不污染」（项目级 settings 只有在项目被信任后才生效，脚本里先 `POST /api/project-trust`）。
+> 下面这节留给浏览器里的人工复核。前置：`~/.pi/agent/models.json` 里至少有两个 provider，
+> 其中一个**只用 `headers`** 认证（例如 `Authorization: Bearer …`，不配 `apiKey`）。
+
+### G1 多项目：默认模型与可见列表互不污染
+
+1. 准备两个不同 cwd 的项目 A / B，分别配置**不同**的默认模型与不同的 `enabledModels`
+   （A 只启用 provider-a 的模型，B 只启用 provider-b 的模型）。
+2. 各开一个会话，打开 composer 的模型菜单，来回切换两个会话。
+3. **期望**：A 的默认模型与可见模型只来自 A 的配置，B 同理；切到项目 B 不会沿用 A（或进程 cwd）的
+   默认模型；缓存按 cwd 分键，但同一个 cwd 重复打开命中缓存、列表不抖动。
+4. 回归：不带 `?cwd=` 的老调用（`GET /api/models`）行为与升级前一致。
+
+### G2 models.json 损坏：拒绝写盘
+
+1. 把 `~/.pi/agent/models.json` 改成非法 JSON（例如删掉一个 `}`），保留一份 `cp` 备份。
+2. **期望**：
+   - composer 顶部出现红色 banner（模型目录不可用，带「重试」）；
+   - 打开「模型配置」编辑器，顶部出现红色 `configError` 提示；
+   - 点保存 → **500 拒绝**，且磁盘上的 `models.json` **内容不变**（`diff` 备份文件确认）。
+3. 修回合法 JSON，点 banner 的「重试」→ 列表恢复（`?refresh=1` 会全清缓存）。
+
+### G3 空值保存不抹凭据
+
+1. 打开模型配置编辑器，**不填写任何** `apiKey` / `headers` 输入框。
+2. 直接点保存。
+3. **期望**：保存成功；对比保存前后的 `~/.pi/agent/models.json`，每个 provider（含 `models[]` /
+   `modelOverrides`）的 `apiKey` 与 `headers` 值**完全保持不变**；GET 响应里这些值始终是空串，
+   只有 `apiKeyConfigured` / `headersConfigured` / `headersConfiguredProvider` 布尔表可读。
+
+### G4 重命名 provider：key 跟着新名字
+
+1. 在编辑器里把一个已配置 key 的 provider 改名（如 `alpha` → `alpha-2`）并保存。
+2. **期望**：`models.json` 里旧名消失、新名拥有原来的 `apiKey`（以及各级 `headers`）；
+   模型列表照常可用；再保存一次不会把 key 丢掉。
+3. 回归：改名后「测试连接」/「探测模型」仍能通过（服务端按新名字从磁盘回填真实凭据）。
+
+### G5 只用 headers 认证的 provider
+
+1. 在 `models.json` 里给某个 provider 只配 `headers`（不配 `apiKey`），例如
+   `"headers": { "Authorization": "Bearer literal-token" }`。
+2. 在编辑器里点「探测模型」，再点「测试连接」。
+3. **期望**：
+   - **「探测模型」成功**（本轮 P2-8 的验收点：discovery 用磁盘上的 provider 级 headers 鉴权）；
+   - 「测试连接」也成功（收尾轮已放宽：`auth.auth.apiKey` 为空但 headers 有值时不再提前报
+     `No API key found`）。**已知限制**：SDK 的 `ModelRuntime.getAuth()` 对 header-only provider
+     返回 `undefined`，若实测仍回 `No API key found for "<provider>"`，记为已知缺口而不是本轮的
+     回归 —— 以实际结果为准；
+   - 探测出的模型可以加入配置并保存。
+4. 取值规则（会踩坑，必须分开验）：
+   - `$ENV_VAR` / `!shell-command` 写在 **header 值**里：「测试连接」走 SDK，会解析；
+     **「探测模型」不解析**（discovery 只发字面量）→ 探测 401 是预期，不是配置错；
+   - 判定条件：把同一个 header 值从 `$TOKEN` 改成一个字面量 token，若「探测模型」从 401 变成功，
+     就说明命中的是「不解析」这条口径，而不是网络/地址问题。
+
+### G6 切模型 notice 与 Fork / Continue 目标
+
+1. 在一个已有若干轮历史的会话里切换模型（provider 或 modelId **真的**变化）。
+2. **期望**：会话里追加一条 `model-selection` notice（说明「以上回复由 <旧模型> 生成」），
+   并且**不会**因此触发新一轮对话。
+3. 在同一会话里点 Fork / Continue：目标 entry 正确（notice 之后的消息仍是原消息），
+   不出现错位，也不会把 `:extra:` 形式的合成 entry id 发给 SDK。
+4. 回归：只改推理强度（effort）不写 notice；notice 写盘失败不影响切模型本身。
+

@@ -199,15 +199,12 @@ W1–W4 文件集合互不重叠，可并行。
 4. **models.json 损坏时 PUT 覆盖成全空**：改为 500 拒绝写盘，GET 附带 `configError` 并在编辑器顶部显示红色横幅。
 5. **400 回退把进程 cwd 的默认模型塞给新项目**：回退响应不再触发 `setNewSessionModel`。
 
-### 5.3 已知缺口（本轮不做）
+### 5.3 已知缺口（三条已在 §6 闭环，保留原文备查）
 
-- `lib/model-discovery.ts` 的 `fetchModelsFromBaseUrl()` 只接受 `apiKey`，不接受 `headers`：
-  只靠 `headers` 认证的 provider 点「探测模型」仍会 401（改动前也一样）。需要给 discovery 加 headers 支持。
-- `ModelsConfig` 的 provider / model 级 **headers 编辑器**尚未做（当前只能手改 models.json）：
-  `headersConfigured` 已在状态里备好，属于新增 UI 工作包。
-- 没有 `?cwd=` 的 HTTP 往返自动化测试（`npm test` 只跑 `lib/**`）；`modelsCacheKey()` 与
-  校验分支已抽成可测函数，路由层断言仍建议放 `scripts/api-smoke.mjs`。
-- Aria 金标 / 价格目录按 §0 明确不做。
+- ~~`lib/model-discovery.ts` 的 `fetchModelsFromBaseUrl()` 只接受 `apiKey`~~ → **§6 P2-8 已支持 `headers`**。
+- ~~`ModelsConfig` 的 provider / model 级 headers 编辑器尚未做~~ → **§6 P2-9 已实现**（含删除墓碑）。
+- ~~没有 `?cwd=` 的 HTTP 往返自动化测试~~ → **§6 P2-10 已加断言**（`scripts/api-smoke.mjs` 15q–15t）。
+- Aria 金标 / 价格目录按 §0 明确不做（仍然不做）。
 
 ### 5.4 验证
 
@@ -215,4 +212,58 @@ W1–W4 文件集合互不重叠，可并行。
 node_modules/.bin/tsc --noEmit   # 0
 npm test                         # 540 pass / 0 fail（v0.8.156 时 490）
 npm run lint                     # 0 error / 0 warning
+```
+
+
+---
+
+## 6. 收尾轮（v0.8.158）
+
+§5.3 列出的三项缺口，作为独立一轮处理；价格目录与 Aria 金标仍然不做。
+
+| 编号 | 内容 | 归属 |
+|---|---|---|
+| P2-8 | discovery 支持 `headers` 鉴权（`lib/model-discovery.ts` + `discover` 路由 + 单测） | W5 |
+| P2-9 | models.json 编辑器的 provider / model 级 **headers 编辑器**（值脱敏，留空保持不变） | W6 |
+| P2-10 | `scripts/api-smoke.mjs` 增加 `?cwd=` 断言（400 / 200 / 隔离），并补 `docs/manual-verify-checklist.md` | W7 |
+
+约束与上一轮一致：不 bump、不 commit、不建 tag、不跑 `next build` / `npm run dev`；
+结束前通过 `tsc --noEmit`、`npm test`、`npm run lint`。
+
+### 6.1 落地结果
+
+| 编号 | 状态 | 落点 |
+|---|---|---|
+| P2-8 discovery headers | ✅ | `buildDiscoveryHeaders()`（apiKey → Bearer，用户 header 大小写不敏感覆盖；非法名 / CRLF 值直接丢弃）；`fetchModelsFromBaseUrl` / `enrichModelsWithRemoteMetadata` / `fetchModelDetail` 用可选第 4 参透传；`discover` 路由从真实 models.json 回填（显式输入的 key 会剔除磁盘 `authorization`，优先级：显式输入 > 磁盘 headers > 磁盘 apiKey） |
+| P2-9 headers 编辑器 | ✅ | `HeaderRowsEditor` + `AdvancedSection`（provider 级与 model 级）；值写-only（留空=沿用磁盘值）；删除走顶层 `headersRemoved` 墓碑（`{provider, modelId?, names[]}`），服务端 `applyHeaderRemovals` 在合并后删除并丢弃墓碑键；`headersConfiguredProvider` 提供 provider 粒度的「已配置」；`test` 路由同时合并 provider 级与 model 级 headers，并在只有 headers 时不再提前报 “No API key” |
+| P2-10 `?cwd=` 断言 | ✅ | `scripts/api-smoke.mjs` 15q/15r/15s + 新增隔离断言（两个 fixture cwd 的 `defaultModel` 各自生效）；15 条断言均不依赖本机 models.json 或网络 |
+| 手工清单 | ✅ | `docs/manual-verify-checklist.md` G1–G6（多项目隔离、models.json 损坏、凭据写-only 往返、重命名迁移、headers-only 探测/测试、`$ENV_VAR` 的解析差异 + 切换 notice） |
+
+### 6.2 收尾轮审核后修掉的问题
+
+1. **删除 header 行是空操作、而 UI 声称「不再发送」**（两个 reviewer 的共同 Blocker）：新增 `headersRemoved` 墓碑，
+   服务端在合并后删除；文案改为「留空=沿用、删除=保存后移除」。
+2. **显式 apiKey 被磁盘 `Authorization` 覆盖**：discover 路由在显式输入时剔除磁盘 `authorization`。
+3. **header-only provider 的「测试连接」恒定失败**：放宽 `test` 路由的 apiKey 前置条件，并支持 model 级 headers。
+4. **CRLF header 值把明文带进日志**：`buildDiscoveryHeaders()` 丢弃非法名/含 `\r\n\0` 的值。
+5. **`headersConfigured` 粒度错配**（provider 级 UI 用了「provider 或任一 model」的 OR）：新增
+   `headersConfiguredProvider`。
+6. **保存往返纯逻辑零覆盖**：`blankedHeaders` / `blankSecretsForBaseline` / `stripEmptyHeaderValues`
+   搬进 `lib/models-config-header-draft.ts` 并补测试。
+
+### 6.3 已知残留
+
+- `modelOverrides[].headers` 没有墓碑通道（只能在 models.json 里手删）。
+- discovery 不解析 `$ENV_VAR` / `!shell-command`（test 路由走 SDK 才解析），UI 文案已写明。
+- `?cwd=` 断言需要生产构建才能实跑：本轮只做了 `node --check` 与静态核对，实际执行在 CI 的
+  `npm run test:api` 上。
+- Aria 金标、价格目录按 §0 仍不做。
+
+### 6.4 验证
+
+```
+node_modules/.bin/tsc --noEmit   # 0
+npm test                         # 571 pass / 0 fail（v0.8.157 时 540）
+npm run lint                     # 0 error / 0 warning
+node --check scripts/api-smoke.mjs  # OK
 ```

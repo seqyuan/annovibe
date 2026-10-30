@@ -22,6 +22,30 @@ function readModelsJsonFile(): Record<string, unknown> {
   }
 }
 
+/** 会被 Bearer key 顶掉的「认证类」头名（小写）。 */
+const AUTH_HEADER_NAMES = new Set(["authorization", "x-api-key", "api-key"]);
+
+/**
+ * 剔除磁盘上的认证类 header（`authorization` / `x-api-key` / `api-key`，大小写不敏感）。
+ *
+ * 只在「用户显式输入了新 apiKey」时用：否则 `buildDiscoveryHeaders()` 的
+ * 「同名 header 覆盖 Bearer」规则会让磁盘上的旧凭据静默顶掉新 key。
+ * 对 `x-api-key` 认证的 provider（Anthropic 形态）同样成立 —— 新 key 以 Bearer 发出，
+ * 旧 `x-api-key` 继续存在只会让上游按旧值鉴权。
+ * 租户头 / 追踪头等非认证 header 照旧保留。
+ */
+function withoutAuthHeaders(
+  headers: Record<string, string> | undefined,
+): Record<string, string> | undefined {
+  if (!headers) return undefined;
+  const kept: Record<string, string> = {};
+  for (const [name, value] of Object.entries(headers)) {
+    if (AUTH_HEADER_NAMES.has(name.toLowerCase())) continue;
+    kept[name] = value;
+  }
+  return kept;
+}
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json() as {
@@ -49,18 +73,26 @@ export async function POST(req: NextRequest) {
     }
 
     const budget = createDiscoveryBudget();
-    // 输入框里的 key 为空时，服务端按 provider 名从**真实** models.json 读回（编辑器手里那份是
-    // `GET /api/models-config` 脱敏过的）。否则只要这个 provider 的凭据只写在 models.json 里，
-    // 重新「探测模型」就会 401。读回的值只用于本次探测，绝不写进响应。
-    // 注：`headers` 里的凭据暂时无法送出 —— `fetchModelsFromBaseUrl()` 只接受 apiKey
-    // （`lib/model-discovery.ts`，不在本次修复的所有权内）。
-    const apiKey = requestedKey.trim()
-      ? requestedKey
-      : (provider ? storedProviderSecrets(readModelsJsonFile(), provider).apiKey ?? "" : "");
-    const fetched = await fetchModelsFromBaseUrl(baseUrl, apiKey, budget);
+    // 服务端回填凭据：编辑器手里那份是 `GET /api/models-config` 脱敏过的（`apiKey` 和每个
+    // header 的值都是 `""`），所以一律从**真实**的 models.json 按 provider 名读回。
+    // 优先级：**显式输入 > 磁盘 headers > 磁盘 apiKey**。
+    // - `apiKey`：请求体非空就用它（用户刚在弹框里输入的新 key）；
+    // - `headers`：浏览器永远拿不到明文，也没有输入框，整组用磁盘上的原值 ——
+    //   只靠 header 认证的 provider（`Authorization: Bearer …` / `x-api-key` …）就靠这一项避免 401。
+    //   但请求体给了新 key 时，磁盘上的 `authorization` 必须剔除：`buildDiscoveryHeaders()`
+    //   的规则是「同名 header 覆盖 Bearer」，不剔就等于用旧 key 静默顶掉用户刚输入的那个。
+    // 读回的值只用于本次探测，绝不写进响应或日志。
+    const hasRequestedKey = requestedKey.trim().length > 0;
+    const stored = provider ? storedProviderSecrets(readModelsJsonFile(), provider) : {};
+    const apiKey = hasRequestedKey ? requestedKey : stored.apiKey ?? "";
+    const discoveryHeaders = hasRequestedKey
+      ? withoutAuthHeaders(stored.headers)
+      : stored.headers;
+    const discoveryOptions = { headers: discoveryHeaders };
+    const fetched = await fetchModelsFromBaseUrl(baseUrl, apiKey, budget, discoveryOptions);
     const enriched = body.enrich === false
       ? fetched.models
-      : await enrichModelsWithRemoteMetadata(baseUrl, apiKey, fetched.models, budget);
+      : await enrichModelsWithRemoteMetadata(baseUrl, apiKey, fetched.models, budget, discoveryOptions);
     const piModels = convertToPiModels(enriched, false, provider || undefined);
 
     return NextResponse.json({

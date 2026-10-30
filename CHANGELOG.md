@@ -1,4 +1,18 @@
 # Changelog
+## v0.8.158 — 2026-10-31
+
+模型配置收尾：discovery 支持请求头、headers 编辑器、`?cwd=` 路由断言。
+
+- **discovery 支持 `headers` 鉴权**：`buildDiscoveryHeaders()` 把 apiKey 转成 `Bearer`，用户配置的 header 大小写不敏感覆盖；`fetchModelsFromBaseUrl` / `enrichModelsWithRemoteMetadata` / `/api/show` 全部透传（Ollama 的 `content-type` 不再硬覆盖用户值）。非法头名与含 `\r\n\0` 的值直接丢弃，避免 undici 把明文值拼进异常日志
+- **`discover` 凭据优先级**：显式输入的 key > 磁盘 `headers` > 磁盘 `apiKey`；输入新 key 时会剔除磁盘上的认证类 header（`authorization` / `x-api-key` / `api-key`），否则旧凭据会顶掉新值
+- **models.json 的 headers 编辑器**：provider 级与 model 级各一个折叠区（`HeaderRowsEditor`），值写-only（留空 = 沿用磁盘值），删除整行走新的 `headersRemoved` 墓碑——服务端在合并之后才删，落盘时不带墓碑。修复此前的错误陈述「删除该行 = 不再发送」（实际是空操作）
+- **headers 大小写语义**：合并改为大小写不敏感（`authorization` 与 `Authorization` 是同一个头），只改大小写的重命名不会再在磁盘上留下两个认证头
+- **`test` 路由**：header-only provider（不配 apiKey）不再被提前判定为「没有 key」；model 级 `headers` 也会从磁盘回填；失败日志只记 `error.name`
+- **`headersConfiguredProvider`**：provider 粒度的「已保存 header」布尔（旧字段 `headersConfigured` 保留并标 deprecated）
+- **保存往返纯逻辑**：`blankedHeaders` / `blankSecretsForBaseline` / `stripEmptyHeaderValues` 抽到 `lib/models-config-header-draft.ts` 并补 14 条测试
+- **`?cwd=` 路由断言**：`scripts/api-smoke.mjs` 新增 4 条（允许目录 200、越界 400、不存在 400、两个 fixture cwd 的默认模型互不污染）；`docs/manual-verify-checklist.md` 补 G1–G6
+- 门禁：`tsc`、lint（0 warning）、`npm test` **574**（+34）、`node --check scripts/api-smoke.mjs`
+
 ## v0.8.157 — 2026-10-30
 
 模型配置第二阶段：多项目隔离、凭据写-only、默认值与思考强度的会话记忆。
