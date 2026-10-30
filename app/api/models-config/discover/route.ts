@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { convertToPiModels, createDiscoveryBudget, enrichModelsWithRemoteMetadata, fetchModelsFromBaseUrl, isSupportedBaseUrl, normalizeBaseUrl } from "@/lib/model-discovery";
+import { convertToPiModels, createDiscoveryBudget, discoveryAddressBlockReason, enrichModelsWithRemoteMetadata, fetchModelsFromBaseUrl, isSupportedBaseUrl, normalizeBaseUrl } from "@/lib/model-discovery";
 import { apiErrorResponse } from "@/lib/api-error";
 
 export const dynamic = "force-dynamic";
@@ -23,6 +23,11 @@ export async function POST(req: NextRequest) {
     // scheme is restricted to http/https.
     if (!isSupportedBaseUrl(baseUrl)) {
       return NextResponse.json({ ok: false, error: "Base URL must be an http:// or https:// URL" }, { status: 400 });
+    }
+    // Literal link-local / cloud-metadata addresses are refused; hostnames are not resolved.
+    const blockedAddress = discoveryAddressBlockReason(baseUrl);
+    if (blockedAddress) {
+      return NextResponse.json({ ok: false, error: `Endpoint address is not allowed: ${blockedAddress}` }, { status: 400 });
     }
 
     const budget = createDiscoveryBudget();

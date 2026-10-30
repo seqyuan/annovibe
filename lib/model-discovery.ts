@@ -1,3 +1,5 @@
+import { isIP } from "node:net";
+
 export interface DiscoveredModel {
   id: string;
   name: string;
@@ -74,6 +76,112 @@ export function isSupportedBaseUrl(baseUrl: string): boolean {
   }
 }
 
+function isHttpUrl(parsed: URL): boolean {
+  return parsed.protocol === "http:" || parsed.protocol === "https:";
+}
+
+const BLOCKED_IPV4_EXACT = new Set(["0.0.0.0", "100.100.100.200"]);
+
+function blockedIpv4Reason(address: string): string | null {
+  if (BLOCKED_IPV4_EXACT.has(address)) {
+    return address === "0.0.0.0" ? "unspecified address" : "cloud metadata address";
+  }
+  const octets = address.split(".").map((part) => Number(part));
+  // 169.254.0.0/16 covers 169.254.169.254 (instance metadata).
+  if (octets.length === 4 && octets[0] === 169 && octets[1] === 254) return "link-local address";
+  return null;
+}
+
+/** Expand an IPv6 literal (no brackets, no zone) into eight 16-bit groups. */
+function ipv6Groups(address: string): number[] | null {
+  const halves = address.split("%")[0].split("::");
+  if (halves.length > 2) return null;
+
+  const parseSide = (side: string): number[] | null => {
+    if (!side) return [];
+    const groups: number[] = [];
+    for (const group of side.split(":")) {
+      if (!/^[0-9a-f]{1,4}$/.test(group)) return null;
+      groups.push(Number.parseInt(group, 16));
+    }
+    return groups;
+  };
+
+  const head = parseSide(halves[0]);
+  const tail = parseSide(halves[1] ?? "");
+  if (!head || !tail) return null;
+  if (halves.length === 1) return head.length === 8 ? head : null;
+
+  const missing = 8 - head.length - tail.length;
+  if (missing < 1) return null;
+  return [...head, ...new Array<number>(missing).fill(0), ...tail];
+}
+
+function blockedIpv6Reason(address: string): string | null {
+  const groups = ipv6Groups(address);
+  if (!groups) return null;
+  if (groups.every((group) => group === 0)) return "unspecified address";
+  if ((groups[0] & 0xffc0) === 0xfe80) return "link-local address"; // fe80::/10
+  if (groups[0] === 0xfd00 && groups[1] === 0x0ec2 && groups.slice(2, 7).every((group) => group === 0) && groups[7] === 0x254) {
+    return "cloud metadata address"; // fd00:ec2::254
+  }
+  // ::ffff:a.b.c.d (IPv4-mapped) and ::a.b.c.d (IPv4-compatible) carry an IPv4 target.
+  const carriesIpv4 = groups.slice(0, 5).every((group) => group === 0) && (groups[5] === 0xffff || groups[5] === 0);
+  if (carriesIpv4) {
+    const embedded = `${groups[6] >> 8}.${groups[6] & 0xff}.${groups[7] >> 8}.${groups[7] & 0xff}`;
+    const reason = blockedIpv4Reason(embedded);
+    if (reason) return reason;
+  }
+  return null;
+}
+
+/**
+ * Reject link-local / cloud-metadata literals. Hostnames are never resolved, so
+ * loopback, RFC1918, CGNAT (100.64/10) and ULA targets stay allowed for local servers.
+ */
+export function discoveryAddressBlockReason(url: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return "invalid URL";
+  }
+  if (!isHttpUrl(parsed)) return "unsupported URL scheme";
+
+  const host = parsed.hostname.replace(/^\[|\]$/g, "");
+  const family = isIP(host);
+  if (family === 4) return blockedIpv4Reason(host);
+  if (family === 6) return blockedIpv6Reason(host);
+  return null;
+}
+
+function effectivePort(parsed: URL): string {
+  if (parsed.port) return parsed.port;
+  return parsed.protocol === "https:" ? "443" : "80";
+}
+
+/** One redirect is followed at most, and only for same-host http(s) upgrades of a GET. */
+export function isFollowableDiscoveryRedirect(fromUrl: string, toUrl: string): boolean {
+  let from: URL;
+  let to: URL;
+  try {
+    from = new URL(fromUrl);
+    to = new URL(toUrl);
+  } catch {
+    return false;
+  }
+  if (!isHttpUrl(from) || !isHttpUrl(to)) return false;
+  if (from.protocol === "https:" && to.protocol === "http:") return false; // never downgrade
+  if (from.hostname !== to.hostname) return false;
+  if (from.protocol === to.protocol) {
+    if (effectivePort(from) !== effectivePort(to)) return false;
+  } else if (from.port !== to.port) {
+    // http→https upgrade keeps the explicit port (usually none on both sides).
+    return false;
+  }
+  return discoveryAddressBlockReason(to.href) === null;
+}
+
 const ENDPOINT_TIMEOUT_MS = 30000;
 const DETAIL_TIMEOUT_MS = 15000;
 /** Upper bound for one model-list response body. */
@@ -127,6 +235,44 @@ async function readJsonCapped(response: Response): Promise<unknown> {
   return JSON.parse(new TextDecoder().decode(merged)) as unknown;
 }
 
+const FOLLOW_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+/**
+ * fetch() with manual redirects so a public endpoint cannot 302 into an internal host:
+ * a GET follows at most one same-host redirect, inside the remaining budget.
+ */
+async function fetchDiscovery(url: string, init: RequestInit, perRequestMs: number, budget?: DiscoveryBudget): Promise<Response> {
+  const timeoutMs = requestTimeoutMs(budget, perRequestMs);
+  if (timeoutMs <= 0) throw new Error("discovery time budget exhausted");
+
+  const send = (target: string, method: string, signalMs: number) => fetch(target, {
+    ...init,
+    method,
+    redirect: "manual",
+    signal: AbortSignal.timeout(signalMs),
+  });
+
+  const method = (init.method ?? "GET").toUpperCase();
+  const first = await send(url, method, timeoutMs);
+  const location = first.headers.get("location");
+  // POST detail probes (Ollama /api/show) never follow; the caller sees the 3xx as non-200.
+  if (!location || !FOLLOW_REDIRECT_STATUSES.has(first.status) || method !== "GET") return first;
+
+  let target: string;
+  try {
+    target = new URL(location, url).href;
+  } catch {
+    return first;
+  }
+  if (!isFollowableDiscoveryRedirect(url, target)) return first;
+
+  const remainingMs = requestTimeoutMs(budget, perRequestMs);
+  if (remainingMs <= 0) return first;
+  // Release the redirect response's socket before opening the second request.
+  try { await first.body?.cancel(); } catch { /* already closed */ }
+  return send(target, "GET", remainingMs);
+}
+
 export function getModelListEndpoints(baseUrl: string): string[] {
   const normalized = normalizeBaseUrl(baseUrl);
   return unique([
@@ -152,11 +298,7 @@ export async function fetchModelsFromBaseUrl(baseUrl: string, apiKey = "", budge
       break;
     }
     try {
-      const response = await fetch(endpoint, {
-        method: "GET",
-        headers,
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+      const response = await fetchDiscovery(endpoint, { method: "GET", headers }, ENDPOINT_TIMEOUT_MS, budget);
       if (response.status === 200) {
         const payload = await readJsonCapped(response);
         return { endpoint, models: parseModelList(payload) };
@@ -234,11 +376,7 @@ async function fetchModelDetail(baseUrl: string, apiKey: string, modelId: string
     const timeoutMs = requestTimeoutMs(budget, DETAIL_TIMEOUT_MS);
     if (timeoutMs <= 0) return undefined;
     try {
-      const response = await fetch(endpoint, {
-        method: "GET",
-        headers,
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+      const response = await fetchDiscovery(endpoint, { method: "GET", headers }, DETAIL_TIMEOUT_MS, budget);
       if (response.status === 200) {
         const data = await readJsonCapped(response);
         if (isRecord(data)) return data;
@@ -251,12 +389,11 @@ async function fetchModelDetail(baseUrl: string, apiKey: string, modelId: string
   const showTimeoutMs = requestTimeoutMs(budget, DETAIL_TIMEOUT_MS);
   if (showTimeoutMs <= 0) return undefined;
   try {
-    const response = await fetch(`${normalized}/api/show`, {
+    const response = await fetchDiscovery(`${normalized}/api/show`, {
       method: "POST",
       headers: { ...headers, "content-type": "application/json" },
       body: JSON.stringify({ name: modelId }),
-      signal: AbortSignal.timeout(showTimeoutMs),
-    });
+    }, DETAIL_TIMEOUT_MS, budget);
     if (response.status === 200) {
       const data = await readJsonCapped(response);
       if (isRecord(data)) return data;

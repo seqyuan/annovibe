@@ -11,7 +11,7 @@
  */
 import bcrypt from "bcryptjs";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import http from "node:http";
 import { tmpdir } from "node:os";
@@ -359,6 +359,104 @@ try {
       && pastBody.sessions.length === 0
       && pastBody.hasMore === false,
     `${pastEnd.status} ${pastEnd.text.slice(0, 80)}`,
+  );
+
+  // --- project picker is the intentional root-growth path, not a file-access root ---
+  check("15h no cookie GET /api/projects/browse -> 401", (await noAuth("/api/projects/browse")).status === 401);
+  check(
+    "15i no cookie POST /api/models-config/discover -> 401",
+    (
+      await noAuth(
+        "/api/models-config/discover",
+        { "content-type": "application/json" },
+        "POST",
+        { baseUrl: "http://127.0.0.1:1" },
+      )
+    ).status === 401,
+  );
+
+  const browseParent = mkdtempSync(join(agentDir, "browse-parent-"));
+  try {
+    const createDir = () =>
+      withCookie(
+        "/api/projects/browse",
+        { "content-type": "application/json" },
+        "POST",
+        { dir: browseParent, name: "smoke-new" },
+      );
+
+    const created = await createDir();
+    let createdBody = {};
+    try { createdBody = JSON.parse(created.text); } catch { /* keep empty */ }
+    check(
+      "15j POST /api/projects/browse creates one directory -> 200",
+      created.status === 200
+        && createdBody.ok === true
+        && typeof createdBody.path === "string"
+        && existsSync(join(browseParent, "smoke-new")),
+      `${created.status} ${created.text.slice(0, 80)}`,
+    );
+
+    const browseList = await withCookie(`/api/projects/browse?dir=${encodeURIComponent(browseParent)}`);
+    let browseListBody = {};
+    try { browseListBody = JSON.parse(browseList.text); } catch { /* keep empty */ }
+    check(
+      "15k GET /api/projects/browse lists the new directory",
+      browseList.status === 200
+        && Array.isArray(browseListBody.directories)
+        && browseListBody.directories.some((entry) => entry?.name === "smoke-new"),
+      `${browseList.status} ${browseList.text.slice(0, 80)}`,
+    );
+
+    const duplicateDir = await createDir();
+    check(
+      "15l POST /api/projects/browse on an existing name -> 409",
+      duplicateDir.status === 409,
+      `${duplicateDir.status}`,
+    );
+
+    const nestedName = await withCookie(
+      "/api/projects/browse",
+      { "content-type": "application/json" },
+      "POST",
+      { dir: browseParent, name: "a/b" },
+    );
+    check("15m POST /api/projects/browse with a nested name -> 400", nestedName.status === 400, `${nestedName.status}`);
+
+    const dotDotName = await withCookie(
+      "/api/projects/browse",
+      { "content-type": "application/json" },
+      "POST",
+      { dir: browseParent, name: ".." },
+    );
+    check("15n POST /api/projects/browse with name \"..\" -> 400", dotDotName.status === 400, `${dotDotName.status}`);
+  } finally {
+    rmSync(browseParent, { recursive: true, force: true });
+  }
+
+  // --- discover: scheme and metadata-address contract ---
+  const linkLocalDiscover = await withCookie(
+    "/api/models-config/discover",
+    { "content-type": "application/json" },
+    "POST",
+    { baseUrl: "http://169.254.169.254/v1" },
+  );
+  check(
+    "15o POST /api/models-config/discover link-local metadata target -> 400",
+    linkLocalDiscover.status === 400,
+    `${linkLocalDiscover.status} ${linkLocalDiscover.text.slice(0, 80)}`,
+  );
+
+  const fileUrlDiscover = await withCookie(
+    "/api/models-config/discover",
+    { "content-type": "application/json" },
+    "POST",
+    { baseUrl: "file:///etc/passwd" },
+  );
+  check(
+    "15p POST /api/models-config/discover file:// -> 400",
+    fileUrlDiscover.status === 400,
+    `${fileUrlDiscover.status} ${fileUrlDiscover.text.slice(0, 80)}`,
   );
 
   // --- password-disabled workflow: Host/Origin still apply ---

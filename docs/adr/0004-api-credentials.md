@@ -82,3 +82,14 @@ Supporting rules:
   `beforeInteractive` theme bootstrap. A nonce/`strict-dynamic` `script-src`
   would break every widget and the theme. The smoke asserts that a widget still
   renders with the headers in place (0.9).
+- **Provider base URLs stay unrestricted by network range.** They are
+  user-supplied and user-initiated (`/api/models-config/discover`,
+  `/api/models-config/test`, and chat inference all reach them), so loopback /
+  RFC1918 / CGNAT targets remain allowed for a local Ollama, LM Studio, vLLM or
+  a Tailscale peer. The accepted mitigation level is (a) http/https only,
+  (b) a link-local/metadata address block for literals, and (c)
+  `redirect: "manual"` with a single same-host (or http→https) follow, all
+  applied in `lib/model-discovery.ts`. The provider *test* and chat-inference
+  paths call the configured endpoint through the SDK and are outside this
+  scope. Connect-time IP pinning is explicitly rejected: Next's patched global
+  `fetch` does not reliably expose an undici dispatcher/`lookup` hook.

@@ -14,9 +14,11 @@ allows DNS rebinding.
 
 ## Decision
 
-- Every filesystem-facing route authorizes through `lib/file-access.ts`.
-  Allowed roots are persisted session cwds, registered projects,
-  `~/pi-cwd-*`, and roots explicitly added after a picker selection.
+- Every filesystem-facing route that operates on an already-authorized root
+  authorizes through `lib/file-access.ts`. Allowed roots are persisted session
+  cwds, registered projects, `~/pi-cwd-*`, and roots explicitly added after a
+  picker selection. The project picker is the one deliberate exception (see
+  [Accepted risks](#accepted-risks)).
 - Existing paths are checked with `isExistingPathWithinRoots()`
   (`realpathSync`); paths that may not exist yet use
   `isNewFilePathAllowed()` (lexical target + realpath of the nearest existing
@@ -34,3 +36,16 @@ allows DNS rebinding.
 - Newly selected projects/sessions must call `allowFileRoot()`.
 - Reverse proxies with an external hostname must configure
   `ANNOVIBE_ALLOWED_HOSTS` (and preserve Host or `X-Forwarded-Host`).
+
+## Accepted risks
+
+- **The project picker bypasses the roots on purpose.** `GET /api/projects/browse`
+  lists any readable directory (the only way to reach a brand-new location);
+  `POST /api/projects/browse` creates exactly one directory (single segment,
+  existing readable parent, non-recursive, empty, `EEXIST` → 409);
+  `POST /api/projects {create:true}` creates recursively, then `upsertProject()`
+  → `allowFileRoot()` — registering is how a root is added. All three are
+  `session`-class (the `classifyApiPath` default) and deliberately skip
+  `lib/file-access.ts`: a root allow-list can never admit a new location, and
+  that credential can already register any directory as a root and run a
+  bash-capable agent.

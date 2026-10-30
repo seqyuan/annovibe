@@ -1,4 +1,14 @@
 # Changelog
+## v0.8.154 — 2026-10-30
+
+项目选择器与模型发现的边界记录与小加固（决策评审后的落地项）。
+
+- **文档（文件边界）**：`docs/adr/0001` 新增 “Accepted risks”，明确 `GET`/`POST /api/projects/browse` 与 `POST /api/projects {create:true}` 是有意的「新根」入口（session 类、单段、已存在父目录、非递归、无内容），并修正此前「所有文件路由都走 `lib/file-access.ts`」的不准确表述；`AGENTS.md` 的 File access boundary 同步说明该例外与契约测试
+- **文档（模型发现）**：`docs/adr/0004` 记录 provider base URL 的网络范围策略——保留 loopback / RFC1918 / CGNAT（100.64/10，Tailscale）/ ULA 供本地 Ollama、LM Studio、vLLM 使用，并明确否决连接期 IP 固定（Next patched `fetch` 无法可靠注入 undici dispatcher/lookup）
+- **模型发现加固**：三处 outbound `fetch` 改为 `redirect: "manual"`，GET 仅跟随一次同主机（或 http→https 升级）重定向，POST `/api/show` 不跟随；新增 `discoveryAddressBlockReason()` 拒绝 link-local / 云元数据字面量（`169.254.0.0/16`、`fe80::/10`、`fd00:ec2::254`、`100.100.100.200`、`0.0.0.0`、`::` 及 IPv4-mapped 形式），`discover` 路由对此返回 400；有意不解析 DNS、不封禁私网
+- **测试**：新增 `lib/model-discovery.test.mjs`（地址表、重定向规则、预算耗尽、`parseModelList`）；`scripts/api-smoke.mjs` 钉住项目选择器契约（未注册父目录建目录 200、重复 409、`a/b` 与 `..` 400、新目录可列出）、两个路由的 401 凭据断言，以及 discover 的 link-local / `file://` 400
+- 门禁：`tsc`、lint（0 warning）、`npm test` **444**；`test:api` 与浏览器冒烟在发版工作区验证
+
 ## v0.8.153 — 2026-10-30
 
 实时事件对齐、会话生命周期与信任边界加固。
