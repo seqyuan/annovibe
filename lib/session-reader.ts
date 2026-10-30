@@ -13,7 +13,7 @@ import {
 } from "./context-deferral.ts";
 import { loadAllSessionMeta } from "./session-meta-store.ts";
 import { getCachedProjection, setCachedProjection, findProjectionPathById, type SessionProjectionV2 } from "./session-projection-cache.ts";
-import { readdirSync, openSync, readSync, closeSync, fstatSync } from "fs";
+import { readdirSync, openSync, readSync, closeSync, fstatSync, statSync } from "fs";
 import { isSessionChildDirectory, isSessionFileInsideRoot } from "./session-list-guard.ts";
 import { getSessionEntries as getSessionEntriesCached } from "./session-entries-cache.ts";
 export { clearSessionEntriesCacheForTests } from "./session-entries-cache.ts";
@@ -361,7 +361,17 @@ function getPathCache(): Map<string, string> {
 
 export async function resolveSessionPath(sessionId: string): Promise<string | null> {
   const cached = getPathCache().get(sessionId);
-  if (cached) return cached;
+  if (cached) {
+    // A deleted .jsonl must not be served from the cache: callers open it, get a
+    // null header, and would re-create it (with a fresh header) under a cwd
+    // fallback. Drop the stale entry and resolve again instead.
+    try {
+      statSync(cached);
+      return cached;
+    } catch {
+      getPathCache().delete(sessionId);
+    }
+  }
 
   // Cold-start fast path: resolve from the persistent projection index (path →
   // session id) without a full directory scan. Verify the file still exists AND

@@ -64,6 +64,69 @@ export function normalizeBaseUrl(baseUrl: string): string {
   return baseUrl.trim().replace(/\/+$/, "");
 }
 
+/** Only plain HTTP(S) base URLs are supported (file:/data:/etc. are not). */
+export function isSupportedBaseUrl(baseUrl: string): boolean {
+  try {
+    const { protocol } = new URL(normalizeBaseUrl(baseUrl));
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+const ENDPOINT_TIMEOUT_MS = 30000;
+const DETAIL_TIMEOUT_MS = 15000;
+/** Upper bound for one model-list response body. */
+const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+/** Upper bound for the whole discovery (4 list endpoints + per-model details). */
+export const DISCOVERY_TOTAL_BUDGET_MS = 45000;
+
+/** Shared deadline so a slow/hostile endpoint cannot stretch the request. */
+export interface DiscoveryBudget {
+  deadline: number;
+}
+
+export function createDiscoveryBudget(totalMs: number = DISCOVERY_TOTAL_BUDGET_MS): DiscoveryBudget {
+  return { deadline: Date.now() + totalMs };
+}
+
+/** Per-request timeout clamped to the remaining budget (<= 0 means exhausted). */
+function requestTimeoutMs(budget: DiscoveryBudget | undefined, perRequestMs: number): number {
+  if (!budget) return perRequestMs;
+  return Math.min(perRequestMs, budget.deadline - Date.now());
+}
+
+/** Read a JSON response, refusing bodies larger than MAX_RESPONSE_BYTES. */
+async function readJsonCapped(response: Response): Promise<unknown> {
+  const tooLarge = () => new Error(`Response body exceeds ${MAX_RESPONSE_BYTES} bytes`);
+  const declared = Number(response.headers.get("content-length") ?? "");
+  if (Number.isFinite(declared) && declared > MAX_RESPONSE_BYTES) throw tooLarge();
+  if (!response.body) return response.json() as Promise<unknown>;
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value || value.byteLength === 0) continue;
+    total += value.byteLength;
+    if (total > MAX_RESPONSE_BYTES) {
+      await reader.cancel().catch(() => undefined);
+      throw tooLarge();
+    }
+    chunks.push(value);
+  }
+
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return JSON.parse(new TextDecoder().decode(merged)) as unknown;
+}
+
 export function getModelListEndpoints(baseUrl: string): string[] {
   const normalized = normalizeBaseUrl(baseUrl);
   return unique([
@@ -78,19 +141,24 @@ function buildHeaders(apiKey: string): HeadersInit {
   return apiKey.trim() ? { authorization: `Bearer ${apiKey.trim()}` } : {};
 }
 
-export async function fetchModelsFromBaseUrl(baseUrl: string, apiKey = ""): Promise<{ endpoint: string; models: DiscoveredModel[] }> {
+export async function fetchModelsFromBaseUrl(baseUrl: string, apiKey = "", budget?: DiscoveryBudget): Promise<{ endpoint: string; models: DiscoveredModel[] }> {
   const headers = buildHeaders(apiKey);
   const errors: string[] = [];
 
   for (const endpoint of getModelListEndpoints(baseUrl)) {
+    const timeoutMs = requestTimeoutMs(budget, ENDPOINT_TIMEOUT_MS);
+    if (timeoutMs <= 0) {
+      errors.push(`${endpoint}: discovery time budget exhausted`);
+      break;
+    }
     try {
       const response = await fetch(endpoint, {
         method: "GET",
         headers,
-        signal: AbortSignal.timeout(30000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       if (response.status === 200) {
-        const payload = await response.json() as unknown;
+        const payload = await readJsonCapped(response);
         return { endpoint, models: parseModelList(payload) };
       }
       if (response.status !== 404) {
@@ -133,13 +201,14 @@ export function parseModelList(payload: unknown): DiscoveredModel[] {
   return models;
 }
 
-export async function enrichModelsWithRemoteMetadata(baseUrl: string, apiKey: string, models: DiscoveredModel[]): Promise<DiscoveredModel[]> {
+export async function enrichModelsWithRemoteMetadata(baseUrl: string, apiKey: string, models: DiscoveredModel[], budget?: DiscoveryBudget): Promise<DiscoveredModel[]> {
   const enriched = models.map((model) => ({ ...model }));
   const needDetail = enriched.filter((model) => model.contextWindow === undefined || model.maxTokens === undefined);
   if (needDetail.length === 0) return enriched;
 
   for (const model of needDetail) {
-    const detail = await fetchModelDetail(baseUrl, apiKey, model.id);
+    if (budget && requestTimeoutMs(budget, DETAIL_TIMEOUT_MS) <= 0) break;
+    const detail = await fetchModelDetail(baseUrl, apiKey, model.id, budget);
     if (!detail) continue;
     const limits = extractModelLimits(detail);
     const input = extractInputTypes(detail);
@@ -151,7 +220,7 @@ export async function enrichModelsWithRemoteMetadata(baseUrl: string, apiKey: st
   return enriched;
 }
 
-async function fetchModelDetail(baseUrl: string, apiKey: string, modelId: string): Promise<Record<string, unknown> | undefined> {
+async function fetchModelDetail(baseUrl: string, apiKey: string, modelId: string, budget?: DiscoveryBudget): Promise<Record<string, unknown> | undefined> {
   const headers = buildHeaders(apiKey);
   const normalized = normalizeBaseUrl(baseUrl);
   const encodedModelId = encodeURIComponent(modelId);
@@ -162,14 +231,16 @@ async function fetchModelDetail(baseUrl: string, apiKey: string, modelId: string
   ]);
 
   for (const endpoint of getEndpoints) {
+    const timeoutMs = requestTimeoutMs(budget, DETAIL_TIMEOUT_MS);
+    if (timeoutMs <= 0) return undefined;
     try {
       const response = await fetch(endpoint, {
         method: "GET",
         headers,
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       if (response.status === 200) {
-        const data = await response.json() as unknown;
+        const data = await readJsonCapped(response);
         if (isRecord(data)) return data;
       }
     } catch {
@@ -177,15 +248,17 @@ async function fetchModelDetail(baseUrl: string, apiKey: string, modelId: string
     }
   }
 
+  const showTimeoutMs = requestTimeoutMs(budget, DETAIL_TIMEOUT_MS);
+  if (showTimeoutMs <= 0) return undefined;
   try {
     const response = await fetch(`${normalized}/api/show`, {
       method: "POST",
       headers: { ...headers, "content-type": "application/json" },
       body: JSON.stringify({ name: modelId }),
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(showTimeoutMs),
     });
     if (response.status === 200) {
-      const data = await response.json() as unknown;
+      const data = await readJsonCapped(response);
       if (isRecord(data)) return data;
     }
   } catch {

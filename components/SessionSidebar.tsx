@@ -1278,6 +1278,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
                           onSessionDeleted?.(id);
                           void loadSessionsForCwd(group.cwd, false);
                         }}
+                        onDeleteFailed={(message) => setError(message)}
                         depth={0}
                         runningSessionIds={runningSessionIds}
                       />

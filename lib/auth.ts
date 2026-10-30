@@ -362,8 +362,11 @@ const TEMP_TOKEN_MAX_AGE_MS = 2 * 60 * 1000; // 2 minutes
 
 /** Create a short-lived temp token after password verification (pre-TOTP). */
 export async function createTempToken(): Promise<string> {
-  const secret = getAuthSecret() + TEMP_TOKEN_SECRET_SUFFIX;
-  const token = await createAuthToken(secret);
+  // No password hash → no secret. Signing with the bare suffix would make the
+  // token forgeable by anyone, so refuse instead.
+  const secret = getAuthSecret();
+  if (!secret) throw new Error("Cannot create a temp token without a configured password");
+  const token = await createAuthToken(secret + TEMP_TOKEN_SECRET_SUFFIX);
   // Prepend expiry for temp tokens
   return `t:${token}`;
 }
@@ -372,9 +375,10 @@ export async function createTempToken(): Promise<string> {
 export async function verifyTempToken(tempToken: string): Promise<boolean> {
   if (!tempToken.startsWith("t:")) return false;
   const token = tempToken.slice(2);
-  const secret = getAuthSecret() + TEMP_TOKEN_SECRET_SUFFIX;
+  const secret = getAuthSecret();
+  if (!secret) return false;
 
-  if (!await verifyAuthToken(token, secret)) return false;
+  if (!await verifyAuthToken(token, secret + TEMP_TOKEN_SECRET_SUFFIX)) return false;
 
   // Check expiry from the embedded timestamp in the token payload
   try {

@@ -293,7 +293,14 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
   }, [agentRunning, forkingFresh, forkToNewSession, buildHandoff]);
 
   const contextTokens = contextUsage?.tokens ?? null;
-  const forkVisibleCount = messages.filter((m) => m.role === "user" || m.role === "assistant").length;
+  // One filtered pass over `messages`, shared by the fork guard, the message loop,
+  // the minimap refs and prompt history. `messages` keeps its identity across
+  // streaming renders, so this no longer re-filters at ~25 renders/s.
+  const visibleMessages = useMemo(
+    () => messages.filter((m) => m.role === "user" || m.role === "assistant"),
+    [messages],
+  );
+  const forkVisibleCount = visibleMessages.length;
   const showForkSuggestBanner = !isNew && !agentRunning && forkConfig.suggestEnabled !== false
     && contextTokens != null && contextTokens >= forkConfig.suggestTokens
     && forkVisibleCount >= forkConfig.minMessages;
@@ -370,7 +377,6 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     return () => { cancelled = true; };
   }, [isNew]);
 
-  const visibleMessages = messages.filter((m) => m.role === "user" || m.role === "assistant");
   const messageRefs = useMessageRefs(visibleMessages.length);
   const toolResultsMap = useMemo(() => {
     const map = new Map<string, ToolResultMessage>();
@@ -389,8 +395,11 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
 
   const isMobile = useIsMobile();
   const [subagentPanelOpen, setSubagentPanelOpen] = useState(false);
-  const subagentRuns = extractSubagentRuns(messages);
-  const activeSubagentCount = subagentRuns.filter((run) => run.status === "running").length;
+  const subagentRuns = useMemo(() => extractSubagentRuns(messages), [messages]);
+  const activeSubagentCount = useMemo(
+    () => subagentRuns.filter((run) => run.status === "running").length,
+    [subagentRuns],
+  );
 
   useEffect(() => {
     if (subagentRuns.length === 0 && subagentPanelOpen) {

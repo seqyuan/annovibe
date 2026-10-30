@@ -16,6 +16,7 @@ export function SessionTreeItem({
   onSelectSession,
   onRenamed,
   onSessionDeleted,
+  onDeleteFailed,
   depth,
   runningSessionIds,
 }: {
@@ -24,6 +25,7 @@ export function SessionTreeItem({
   onSelectSession: (s: SessionInfo) => void;
   onRenamed?: () => void;
   onSessionDeleted?: (id: string) => void;
+  onDeleteFailed?: (message: string) => void;
   depth: number;
   runningSessionIds: Set<string>;
 }) {
@@ -50,6 +52,7 @@ export function SessionTreeItem({
           onClick={() => onSelectSession(node.session)}
           onRenamed={onRenamed}
           onDeleted={(id) => onSessionDeleted?.(id)}
+          onDeleteFailed={onDeleteFailed}
           depth={depth}
           hasChildren={hasChildren}
           collapsed={collapsed}
@@ -67,6 +70,7 @@ export function SessionTreeItem({
               onSelectSession={onSelectSession}
               onRenamed={onRenamed}
               onSessionDeleted={onSessionDeleted}
+              onDeleteFailed={onDeleteFailed}
               depth={depth + 1}
               runningSessionIds={runningSessionIds}
             />
@@ -83,6 +87,7 @@ function SessionItem({
   onClick,
   onRenamed,
   onDeleted,
+  onDeleteFailed,
   depth = 0,
   hasChildren = false,
   collapsed = false,
@@ -94,6 +99,7 @@ function SessionItem({
   onClick: () => void;
   onRenamed?: () => void;
   onDeleted?: (id: string) => void;
+  onDeleteFailed?: (message: string) => void;
   depth?: number;
   hasChildren?: boolean;
   collapsed?: boolean;
@@ -140,10 +146,18 @@ function SessionItem({
     setConfirmDelete(false);
     setDeleting(true);
     try {
-      await fetch(`/api/sessions/${encodeURIComponent(session.id)}`, { method: "DELETE" });
+      const res = await fetch(`/api/sessions/${encodeURIComponent(session.id)}`, { method: "DELETE" });
+      if (!res.ok) {
+        // A running session is refused with 409 SESSION_BUSY. Keep the row and
+        // surface the reason instead of pretending the delete succeeded.
+        const data = await res.json().catch(() => ({})) as { error?: string };
+        onDeleteFailed?.(data.error ?? `Delete failed (HTTP ${res.status})`);
+        setDeleting(false);
+        return;
+      }
       onDeleted?.(session.id);
     } catch { setDeleting(false); }
-  }, [session.id, onDeleted]);
+  }, [session.id, onDeleted, onDeleteFailed]);
 
   const handleDeleteCancel = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();

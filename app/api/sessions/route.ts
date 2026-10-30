@@ -86,7 +86,9 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ sessions, runningSessionIds, stale: false }, { headers: NO_STORE });
     }
 
-    const cwd = canonicalizeCwd(decodeURIComponent(cwdParam));
+    // `URLSearchParams.get()` already percent-decodes; a second decode would
+    // corrupt a cwd containing `%` (or throw URIError).
+    const cwd = canonicalizeCwd(cwdParam);
     if (!cwd) {
       return NextResponse.json({ error: "cwd is required" }, { status: 400, headers: NO_STORE });
     }

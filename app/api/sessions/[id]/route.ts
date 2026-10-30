@@ -74,8 +74,24 @@ export async function GET(
     const wantsFullTree = url.searchParams.get("treeView") === "full";
     const limitParam = url.searchParams.get("limit");
     const offsetParam = url.searchParams.get("offset");
-    const limit = limitParam ? Math.max(1, Math.min(200, Number(limitParam))) : 0;
-    const offset = offsetParam ? Math.max(0, Number(offsetParam)) : 0;
+    // `Number("abc")` is NaN, which used to fall through as an unbounded full
+    // read (or an empty page). Reject a present-but-invalid value instead.
+    let limit = 0;
+    if (limitParam !== null) {
+      const parsed = Number.parseInt(limitParam, 10);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        return NextResponse.json({ error: "Invalid limit or offset" }, { status: 400 });
+      }
+      limit = Math.max(1, Math.min(200, parsed));
+    }
+    let offset = 0;
+    if (offsetParam !== null) {
+      const parsed = Number.parseInt(offsetParam, 10);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        return NextResponse.json({ error: "Invalid limit or offset" }, { status: 400 });
+      }
+      offset = parsed;
+    }
     const kind = classifySessionRead({
       infoOnly: url.searchParams.get("infoOnly") === "1",
       includeState: url.searchParams.has("includeState"),
@@ -416,6 +432,17 @@ export async function DELETE(
       return NextResponse.json({ error: "Session not found" }, { status: 404 });
     }
 
+    // pi keeps appending to the file while a turn runs; deleting it under a live
+    // run recreates a headerless zombie file. Refuse before any mutation —
+    // including the parent-reparenting loop below.
+    const wrapper = getRpcSession(id);
+    if (wrapper?.isBusy()) {
+      return NextResponse.json(
+        { error: "Session is running. Stop the run before deleting.", code: "SESSION_BUSY" },
+        { status: 409 },
+      );
+    }
+
     // Read header before deleting to get parentSession path
     const firstLine = readFileSync(filePath, "utf8").split("\n")[0];
     let parentSessionPath: string | undefined;
@@ -447,7 +474,7 @@ export async function DELETE(
       }
     } catch { /* skip if dir unreadable */ }
 
-    getRpcSession(id)?.destroy();
+    wrapper?.destroy();
     unlinkSync(filePath);
     invalidateSessionPathCache(id);
     invalidateProjection(filePath);

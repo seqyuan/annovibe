@@ -22,6 +22,16 @@ const HOP_HEADERS = new Set([
   "upgrade",
 ]);
 
+/**
+ * Credentials of the Annovibe origin. The local app is a separate trust domain:
+ * forwarding these would hand it a session/internal token it never earned.
+ */
+const CREDENTIAL_HEADERS = [
+  "cookie",
+  "authorization",
+  "x-annovibe-internal-token",
+];
+
 const REWRITABLE_CONTENT_TYPES = [
   "text/html",
   "application/javascript",
@@ -110,6 +120,7 @@ async function proxy(req: Request, appId: string, segments?: string[]) {
   const headers = new Headers(req.headers);
   for (const name of HOP_HEADERS) headers.delete(name);
   headers.delete("host");
+  for (const name of CREDENTIAL_HEADERS) headers.delete(name);
 
   const method = req.method.toUpperCase();
   const body = method === "GET" || method === "HEAD" ? undefined : await req.arrayBuffer();

@@ -198,18 +198,24 @@ export function subscribe(cwd: string, onEvent: (payload: TreeUpdatePayload) => 
     }
   };
 
-  (entry as WatcherEntry).listeners.add(listener);
+  const owner = entry as WatcherEntry;
+  owner.listeners.add(listener);
 
+  // Idempotent: callers unsubscribe from the enqueue catch *and* the abort
+  // listener, so a second call must not decrement again or delete a live entry.
+  let released = false;
   return () => {
-    (entry as WatcherEntry).listeners.delete(listener);
-    (entry as WatcherEntry).refCount--;
+    if (released) return;
+    released = true;
+    owner.listeners.delete(listener);
+    owner.refCount--;
 
-    if ((entry as WatcherEntry).refCount <= 0) {
-      (entry as WatcherEntry).watcher.close();
-      if ((entry as WatcherEntry).debounceTimer !== null) {
-        clearTimeout((entry as WatcherEntry).debounceTimer as unknown as number);
+    if (owner.refCount <= 0) {
+      owner.watcher.close();
+      if (owner.debounceTimer !== null) {
+        clearTimeout(owner.debounceTimer as unknown as number);
       }
-      watchers.delete(cwd);
+      if (watchers.get(cwd) === owner) watchers.delete(cwd);
     }
   };
 }

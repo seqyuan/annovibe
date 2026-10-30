@@ -39,7 +39,9 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Missing cwd" }, { status: 400 });
   }
 
-  const cwdDecoded = decodeURIComponent(cwd);
+  // `searchParams.get()` already percent-decodes; decoding again corrupts a
+  // cwd containing `%` and can throw URIError.
+  const cwdDecoded = cwd;
   try {
     await assertProjectWriteAllowed(cwdDecoded);
   } catch (error) {

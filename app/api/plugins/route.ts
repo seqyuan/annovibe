@@ -6,6 +6,8 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { destroyIdleRpcSessionsForCwd } from "@/lib/rpc-manager";
 import { apiErrorResponse } from "@/lib/api-error";
+import { getProjectTrustStatus } from "@/lib/project-trust";
+import { isProjectCwdAllowed } from "@/lib/file-access";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
@@ -19,9 +21,12 @@ interface ResourceCounts {
 
 const EMPTY_COUNTS: ResourceCounts = { extensions: 0, skills: 0, prompts: 0, themes: 0 };
 
-function getManager(cwd: string) {
+function getManager(cwd: string, projectTrusted: boolean) {
   const agentDir = getAgentDir();
-  const settingsManager = SettingsManager.create(cwd, agentDir);
+  // The SDK defaults `projectTrusted` to true, which makes the project settings
+  // merge (and its `assertProjectTrustedForScope` guard) a no-op. Pass the real
+  // decision so an untrusted cwd never loads/merges its project settings.
+  const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted });
   return new DefaultPackageManager({ cwd, agentDir, settingsManager });
 }
 
@@ -34,7 +39,7 @@ function normalizeCwd(value: string | null | undefined): string {
 export async function GET(request: NextRequest) {
   const cwd = normalizeCwd(request.nextUrl.searchParams.get("cwd"));
   try {
-    const manager = getManager(cwd);
+    const manager = getManager(cwd, getProjectTrustStatus(cwd).trusted);
     const configured = manager.listConfiguredPackages();
 
     const counts = new Map<string, ResourceCounts>();
@@ -86,7 +91,29 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Unsupported action" }, { status: 400 });
     }
 
-    const manager = getManager(cwd);
+    // Project-local installs write into the project and load project packages
+    // on the next session start, so both the trust decision and the file-access
+    // boundary must be validated first.
+    const trustStatus = getProjectTrustStatus(cwd);
+    if (local) {
+      if (!trustStatus.trusted) {
+        return NextResponse.json(
+          {
+            error: "Project is not trusted. Trust the project before installing project-local packages.",
+            code: "PROJECT_NOT_TRUSTED",
+          },
+          { status: 403 },
+        );
+      }
+      if (!(await isProjectCwdAllowed(cwd))) {
+        return NextResponse.json(
+          { error: "Project directory is outside the allowed roots.", code: "PROJECT_ACCESS_DENIED" },
+          { status: 403 },
+        );
+      }
+    }
+
+    const manager = getManager(cwd, trustStatus.trusted);
     if (action === "install") {
       await manager.installAndPersist(source, { local });
     } else if (action === "remove") {

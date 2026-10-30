@@ -77,6 +77,7 @@ export async function POST(req: Request) {
       if (body.totpCode && /^\d{6}$/.test(body.totpCode)) {
         const valid = await verifyTOTP(secret, body.totpCode);
         if (!valid) {
+          recordLoginFailure(rateLimitKey);
           logAuthEvent("totp_verify_fail", auditIp);
           return NextResponse.json({ error: "Invalid verification code" }, { status: 401 });
         }
@@ -96,6 +97,7 @@ export async function POST(req: Request) {
         }
         const matchedHash = verifyRecoveryCode(body.recoveryCode, config.recoveryCodes);
         if (!matchedHash) {
+          recordLoginFailure(rateLimitKey);
           logAuthEvent("totp_verify_fail", auditIp);
           return NextResponse.json({ error: "Invalid recovery code" }, { status: 401 });
         }

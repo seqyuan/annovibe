@@ -365,8 +365,36 @@ export class AgentSessionWrapper {
   }
 
   private withLatestEntryId(event: AgentEvent): AgentEvent {
-    const message = event.message as { role?: unknown; timestamp?: unknown; content?: unknown } | undefined;
-    if (!message || (message.role !== "user" && message.role !== "assistant" && message.role !== "toolResult")) {
+    const message = event.message as { role?: unknown; timestamp?: unknown; content?: unknown; customType?: unknown } | undefined;
+    if (!message) return event;
+    if (message.role === "custom") {
+      // pi appends a `custom_message` entry *before* emitting message_start/message_end
+      // (agent-session `_appendCustomMessage`). Match the tail entry on customType +
+      // content so the client gets a real entry id — never a `synth:` one, which is not
+      // a session entry and would break fork/navigate_tree targets.
+      try {
+        const entries = this.inner.sessionManager.getEntries() as Array<{
+          type?: string; id?: string; customType?: unknown; content?: unknown;
+        }>;
+        const serializedContent = JSON.stringify(message.content ?? []);
+        for (let index = entries.length - 1; index >= 0; index--) {
+          const entry = entries[index];
+          if (
+            entry.type === "custom_message"
+            && typeof entry.id === "string"
+            && entry.customType === message.customType
+            && JSON.stringify(entry.content ?? []) === serializedContent
+          ) {
+            return { ...event, __entryId: entry.id };
+          }
+        }
+      } catch {
+        // Fall through to the unchanged event below; a synthetic id is not an
+        // acceptable substitute for a custom message.
+      }
+      return event;
+    }
+    if (message.role !== "user" && message.role !== "assistant" && message.role !== "toolResult") {
       return event;
     }
     try {

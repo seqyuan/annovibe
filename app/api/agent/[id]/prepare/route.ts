@@ -36,7 +36,18 @@ export async function POST(
       return NextResponse.json({ error: "Session not found" }, { status: 404 });
     }
 
-    const cwd = SessionManager.open(filePath).getHeader()?.cwd ?? process.cwd();
+    // TOCTOU guard: the resolved path may have vanished since resolution and
+    // reopening it would create a session file under a guessed cwd.
+    try {
+      statSync(filePath);
+    } catch {
+      return NextResponse.json({ error: "Session not found" }, { status: 404 });
+    }
+
+    const cwd = SessionManager.open(filePath).getHeader()?.cwd;
+    if (!cwd) {
+      return NextResponse.json({ error: "Session file is missing a cwd" }, { status: 404 });
+    }
     if (!directoryExists(cwd)) {
       return NextResponse.json(
         { error: `Project directory no longer exists: ${cwd}` },

@@ -201,6 +201,13 @@ export function reduceAgentEvent(
     case "message_update": {
       const message = event.message as Partial<AgentMessage> | undefined;
       if (message?.role === "user") return { patch: {}, effects: [] };
+      // Only assistant/toolResult traffic drives the run state and the streaming
+      // bubble. Anything else (notably `custom` messages, which pi emits from
+      // `_appendCustomMessage` without an agent run) must not flip idle→running.
+      // A delta-only `message_update` carries no message at all and stays generic.
+      if (message && message.role !== "assistant" && message.role !== "toolResult") {
+        return { patch: {}, effects: [] };
+      }
 
       const patch: Partial<AgentEventState> = {};
       // A stream event while the client thinks it is idle means the running flag
@@ -228,6 +235,17 @@ export function reduceAgentEvent(
         return { patch: {}, effects: [] };
       }
       const entryId = typeof event.__entryId === "string" ? event.__entryId : null;
+      if (!entryId && completed.role !== "assistant") {
+        // Any non-assistant message without a real entry id cannot be appended:
+        // `entryIds[]` is parallel to `messages[]`, so an id-less row would shift
+        // every later Fork/Continue target. Assistant stays tolerant for legacy
+        // raw snapshots, which never carried `__entryId`. Reload from the file
+        // instead, so the persisted entry (with its id) is the authority.
+        return {
+          patch: {},
+          effects: sid ? [{ type: "reload", sessionId: sid, reason: "message-end-without-entry-id" }] : [],
+        };
+      }
       const effects: AgentEventEffect[] = [
         { type: "completed-message", message: completed, entryId, sessionId: sid },
       ];

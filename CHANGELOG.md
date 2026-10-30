@@ -1,4 +1,22 @@
 # Changelog
+## v0.8.153 — 2026-10-30
+
+实时事件对齐、会话生命周期与信任边界加固。
+
+- **custom 消息实时对齐**：pi 对 `role:"custom"` 的 `message_start`/`message_end` 不带 id，客户端曾把该行加入 `messages` 却不加入 `entryIds`，此后 Fork/Continue 全部错位；服务端改为按 `customType`+`content` 匹配 `custom_message` 条目并回填真实 id（匹配不到时绝不回退到 `synth:`），reducer 不再让非 assistant/toolResult 消息把 idle 翻成 running，缺 id 时改以文件 reload 为权威
+- **分支切换竞态**：`loadContext` 增加单调请求序号与 sessionId 校验，快速连点两次分支时最后一次点击获胜，旧响应不再覆盖新分支
+- **中断状态残留**：`handleAbort` 清理 `isCompacting` / `retryInfo` / 排队消息；SSE 断开后 `compaction_end` 不再可达，界面不会卡在「压缩中」
+- **加载更早**：滚动抑制改为 500ms 定时清理，不再被无关渲染提前消费；窗口 offset 与 `hasMore` 改用文件条目数，`pending:` 占位不再让下一次翻页跳条；30s 强制同步后从 refs 重建窗口缓存，展开过的窗口不再丢失
+- **渲染预算**：`ChatWindow` 的 `visibleMessages` / `subagentRuns` / `activeSubagentCount` 与 hook 的 `sessionStats` memo 化，40ms 流式 flush 期间不再每次全量遍历
+- **删除会话**：运行中的会话返回 409 `SESSION_BUSY`（避免 unlink 后 pi 继续 append 产生无 header 的僵尸文件）；侧边栏改为检查响应，失败时保留条目并显示原因
+- **项目信任**：`/api/plugins` 之前因 SDK 默认 `projectTrusted: true` 使项目级安装的信任检查形同虚设；现在传入真实信任状态，项目级安装额外校验文件访问根
+- **会话恢复**：`resolveSessionPath` 缓存命中先校验文件仍存在；三个 agent 路由去掉 `?? process.cwd()` 兜底（缺失 cwd 返回 404），不再把 agent 落到安装目录或复活已删除的会话
+- **登录**：TOTP / 恢复码失败计入限流；无 passwordHash 时拒绝签发与校验 temp token，不再用固定后缀当密钥
+- **文件监听**：`subscribe()` 的 unsubscribe 幂等，重复调用不再删除其他客户端的 watcher
+- **参数与转发**：`/api/sessions/[id]` 的非法 `limit`/`offset` 返回 400；`cwd` 不再二次 `decodeURIComponent`；`/api/apps` 代理不再转发 `cookie` / `authorization` / 内部 token
+- **模型发现**：`discover` 仅接受 http(s)，响应体 2MB 上限 + 45s 总预算（仍允许回环地址，兼容本地 Ollama / LM Studio）
+- 门禁：`tsc`、lint（0 warning）、`npm test` **439**；浏览器冒烟由 CI `release-preflight` 在 push 后验证
+
 ## v0.8.152 — 2026-10-30
 
 文件树边界与 realpath 授权语义修复。

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { convertToPiModels, enrichModelsWithRemoteMetadata, fetchModelsFromBaseUrl, normalizeBaseUrl } from "@/lib/model-discovery";
+import { convertToPiModels, createDiscoveryBudget, enrichModelsWithRemoteMetadata, fetchModelsFromBaseUrl, isSupportedBaseUrl, normalizeBaseUrl } from "@/lib/model-discovery";
 import { apiErrorResponse } from "@/lib/api-error";
 
 export const dynamic = "force-dynamic";
@@ -19,11 +19,17 @@ export async function POST(req: NextRequest) {
     if (!baseUrl) {
       return NextResponse.json({ ok: false, error: "Base URL is required" }, { status: 400 });
     }
+    // Loopback/private hosts stay allowed (local Ollama/LM Studio); only the
+    // scheme is restricted to http/https.
+    if (!isSupportedBaseUrl(baseUrl)) {
+      return NextResponse.json({ ok: false, error: "Base URL must be an http:// or https:// URL" }, { status: 400 });
+    }
 
-    const fetched = await fetchModelsFromBaseUrl(baseUrl, apiKey);
+    const budget = createDiscoveryBudget();
+    const fetched = await fetchModelsFromBaseUrl(baseUrl, apiKey, budget);
     const enriched = body.enrich === false
       ? fetched.models
-      : await enrichModelsWithRemoteMetadata(baseUrl, apiKey, fetched.models);
+      : await enrichModelsWithRemoteMetadata(baseUrl, apiKey, fetched.models, budget);
     const piModels = convertToPiModels(enriched, false, provider || undefined);
 
     return NextResponse.json({

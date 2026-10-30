@@ -48,6 +48,7 @@ export async function GET(request: NextRequest) {
 
       // Clean up on abort (client disconnect)
       request.signal.addEventListener("abort", () => {
+        if (closed) return;
         closed = true;
         unsubscribe();
       });

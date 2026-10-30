@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useRef, useEffect, useReducer } from "react";
+import { useState, useCallback, useRef, useEffect, useMemo, useReducer } from "react";
 import type {
   AgentMessage,
   CompactionShadowMeta,
@@ -123,6 +123,12 @@ const SESSION_LOAD_TIMEOUT_MS = 30_000;
 const STREAM_STALL_THRESHOLD_MS = 25_000;
 /** Persisted-session convergence retries after a run reports idle. */
 const COMPLETION_SYNC_RETRY_DELAYS_MS = [500, 1_500, 3_000] as const;
+/**
+ * How long Load earlier keeps scroll-to-bottom suppressed after the request
+ * settles. The prepend render happens after that, and passive-effect ordering
+ * relative to the fetch resolution is not guaranteed.
+ */
+const SUPPRESS_SCROLL_CLEAR_MS = 500;
 
 function sessionLoadAbortReason(message: string, name: "AbortError" | "TimeoutError"): DOMException {
   return new DOMException(message, name);
@@ -443,6 +449,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const lastForcedIdleSyncAtRef = useRef(0);
   const completionSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sessionLoadRef = useRef<{ sid: string; controller: AbortController } | null>(null);
+  // Monotonic request id for `loadContext`. A fast branch switch can resolve
+  // out of order; only the newest request may write messages/entryIds.
+  const contextLoadSeqRef = useRef(0);
   // Timestamp of the last stream-progress event (message/tool/agent transitions).
   // Heartbeats are excluded so a live-but-silent stream can be detected.
   const lastStreamActivityAtRef = useRef(0);
@@ -497,7 +506,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, []);
 
-  const sessionStats = (() => {
+  const sessionStats = useMemo(() => {
     const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     for (const msg of messages) {
       if (msg.role !== "assistant") continue;
@@ -510,7 +519,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
     const total = tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite;
     return total > 0 ? { tokens } : null;
-  })();
+  }, [messages]);
 
   const loadSession = useCallback(async (
     sid: string,
@@ -704,27 +713,34 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           baselineMessages,
           finalEntryIds,
         );
-        const clientHasMore = next.windowCount < total;
+        // File entries only — pending composer bubbles are not in the session
+        // file, so they must not inflate the next Load-earlier offset.
+        const windowCount = fileEntryCount(next.entryIds);
+        const clientHasMore = windowCount < total;
         setHasMoreMessages(clientHasMore);
         if (next.appended === 0) {
-          const cachedWindow = getCachedSession(sid);
-          if (cachedWindow) {
-            setCachedSession(sid, {
-              ...cachedWindow,
-              totalMessages: total,
-              hasMore: clientHasMore,
-              loadedEarlier: loadedEarlierRef.current,
-              branchLeafPin: adopted.nextPin,
-              followsFileTip: requestLeafId === null,
-            });
-          }
+          // Write from the refs rather than requiring a live cache entry: the
+          // forced idle sync invalidates the cache before polling, so a
+          // conditional write here would drop an expanded Load-earlier window.
+          setCachedSession(sid, {
+            sessionId: sid,
+            leafId: adopted.leafId,
+            branchLeafPin: adopted.nextPin,
+            followsFileTip: requestLeafId === null,
+            messages: messagesRef.current,
+            entryIds: entryIdsRef.current,
+            totalMessages: total,
+            hasMore: clientHasMore,
+            loadedMessagesCount: fileEntryCount(entryIdsRef.current),
+            loadedEarlier: loadedEarlierRef.current,
+          });
         } else {
           messagesRef.current = next.messages;
           entryIdsRef.current = next.entryIds;
-          windowMessageCountRef.current = next.windowCount;
+          windowMessageCountRef.current = windowCount;
           setMessages(next.messages);
           setEntryIds(next.entryIds);
-          setLoadedMessagesCount(next.windowCount);
+          setLoadedMessagesCount(windowCount);
           setCachedSession(sid, {
             sessionId: sid,
             leafId: adopted.leafId,
@@ -734,7 +750,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             entryIds: next.entryIds,
             totalMessages: total,
             hasMore: clientHasMore,
-            loadedMessagesCount: next.windowCount,
+            loadedMessagesCount: windowCount,
             loadedEarlier: loadedEarlierRef.current,
           });
         }
@@ -802,6 +818,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, []);
 
   const loadMoreLockRef = useRef(false);
+  /**
+   * Load earlier suppresses scroll-to-bottom until its prepend render lands.
+   * The scroll effect only reads the flag; clearing happens on this timer so a
+   * concurrent message_end / run-finished render cannot consume it early.
+   */
+  const scheduleSuppressScrollClear = useCallback(() => {
+    setTimeout(() => {
+      suppressScrollRef.current = false;
+    }, SUPPRESS_SCROLL_CLEAR_MS);
+  }, []);
   const loadMoreMessages = useCallback(async () => {
     if (loadMoreLockRef.current) return;
     loadMoreLockRef.current = true;
@@ -812,10 +838,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     try {
       const { requestLeafId } = decideLeafReload(branchLeafPinRef.current);
       const res = await fetch(sessionFetchPath(sid, "page", offset, requestLeafId));
-      if (!res.ok) {
-        suppressScrollRef.current = false;
-        return;
-      }
+      if (!res.ok) return;
       const d = await res.json() as {
         context: { messages: AgentMessage[]; entryIds: string[] };
         totalMessages?: number;
@@ -826,10 +849,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         pinnedLeafId: branchLeafPinRef.current,
         responseLeafId: d.leafId ?? null,
       });
-      if (!adopted.replaceMessages) {
-        suppressScrollRef.current = false;
-        return;
-      }
+      if (!adopted.replaceMessages) return;
       const olderMessages = d.context.messages;
       const olderEntryIds = d.context.entryIds ?? [];
       const next = prependOlderPageEntries(
@@ -838,26 +858,26 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         olderMessages,
         olderEntryIds,
       );
+      // File entries only — pending bubbles are not in the file, and this count
+      // is the next Load-earlier offset.
+      const windowCount = fileEntryCount(next.entryIds);
       messagesRef.current = next.messages;
       entryIdsRef.current = next.entryIds;
-      windowMessageCountRef.current = next.windowCount;
+      windowMessageCountRef.current = windowCount;
       setMessages(next.messages);
       setEntryIds(next.entryIds);
-      setLoadedMessagesCount(next.windowCount);
+      setLoadedMessagesCount(windowCount);
       if (next.appended > 0) loadedEarlierRef.current = true;
-      prependCachedMessages(sid, olderMessages, olderEntryIds, d.hasMore ?? false, next.windowCount);
+      prependCachedMessages(sid, olderMessages, olderEntryIds, d.hasMore ?? false, windowCount);
       setHasMoreMessages(d.hasMore ?? false);
       if (d.totalMessages != null) setTotalMessages(d.totalMessages);
-      // Only clear here when length did not change — otherwise the scroll
-      // effect consumes suppressScrollRef once and skips scroll-to-bottom.
-      if (next.appended === 0) suppressScrollRef.current = false;
     } catch {
-      suppressScrollRef.current = false;
       // silently retry on next scroll
     } finally {
       loadMoreLockRef.current = false;
+      scheduleSuppressScrollClear();
     }
-  }, []);
+  }, [scheduleSuppressScrollClear]);
 
   const loadShadowedMessages = useCallback(async (compactionEntryId: string): Promise<AgentMessage[]> => {
     const sid = sessionIdRef.current;
@@ -876,6 +896,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, []);
 
   const loadContext = useCallback(async (sid: string, leafId: string | null) => {
+    const seq = ++contextLoadSeqRef.current;
     try {
       const url = leafId
         ? `/api/sessions/${encodeURIComponent(sid)}/context?leafId=${encodeURIComponent(leafId)}&deferThinking=1&deferMedia=1`
@@ -883,6 +904,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const res = await fetch(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const d = await res.json() as { context: { messages: AgentMessage[]; entryIds: string[] } };
+      // A newer branch/leaf switch superseded this request; its result would
+      // paint branch A on top of branch B.
+      if (contextLoadSeqRef.current !== seq || sessionIdRef.current !== sid) return;
       const fileMessages = d.context.messages;
       const fileEntryIds = d.context.entryIds ?? [];
       const fileConfirmCounts = buildUserConfirmCounts(fileMessages);
@@ -912,6 +936,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // Pending bubbles have no entryId: they reuse by position when the lengths
       // match, otherwise they are kept as-is (only 1–2 of them).
       const reused = reuseMessageIdentity(messagesRef.current, previousEntryIds, nextMessages, fileEntryIds);
+      if (contextLoadSeqRef.current !== seq || sessionIdRef.current !== sid) return;
       messagesRef.current = reused;
       entryIdsRef.current = fileEntryIds;
       setMessages(reused);
@@ -1108,6 +1133,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
    * filtered by entry id and by content identity.
    */
   const acceptCompletedMessage = useCallback((sid: string | null, completed: AgentMessage, entryId: string | null) => {
+    // Defense in depth: only assistant messages may be appended without an entry id
+    // (legacy raw snapshots). Appending any other id-less row (custom, toolResult)
+    // would shift `entryIds[]` away from `messages[]` and mis-target Fork/Continue.
+    if (!entryId && completed.role !== "assistant") return;
     if (completed.role === "assistant" && completed.stopReason === "error" && completed.errorMessage?.trim()) {
       setAgentError(`Model response failed: ${completed.errorMessage.trim()}`);
     }
@@ -1450,6 +1479,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setAgentError(null);
     setAgentRunning(false);
     setAgentPhase(null);
+    // The stream is closed below, so `compaction_end` / `auto_retry_end` can
+    // never arrive and the idle reconciliation skips a session that is already
+    // marked idle. Clear the run-scoped state here.
+    setIsCompacting(false);
+    setRetryInfo(null);
+    setQueuedMessages({ steering: [], followUp: [] });
     dispatchStream({ type: "end" });
     disconnectStream();
     clearStreamSnapshot(sid);
@@ -1978,12 +2013,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   useEffect(() => {
     if (messages.length === 0) return;
-    // Consume once: Load earlier sets this before prepend. Passive effects and
-    // double-rAF ordering are not guaranteed relative to each other.
-    if (suppressScrollRef.current) {
-      suppressScrollRef.current = false;
-      return;
-    }
+    // Read-only: Load earlier owns this flag and clears it on a timer. Clearing
+    // it here would let an unrelated run (message_end / run finished) consume it
+    // before the prepend render, scrolling the user to the bottom.
+    if (suppressScrollRef.current) return;
     if (pendingScrollToUserRef.current) {
       pendingScrollToUserRef.current = false;
       initialScrollDoneRef.current = true;
