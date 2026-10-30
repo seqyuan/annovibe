@@ -200,8 +200,8 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     retryInfo, queuedMessages, contextUsage, forkingEntryId,
     isCompacting, compactError, compactInfo, displayModel: displayModelValue, sessionStats,
     agentPhase, agentError,
-    modelError, modelScopeWarnings, modelActionError,
-    reloadModels, dismissModelActionError,
+    modelError, modelScopeWarnings, modelActionError, modelActionNotice,
+    reloadModels, dismissModelActionError, setModelAsDefault, rememberThinkingLevel,
     extensionStatuses, extensionWidgets, extensionDialog, extensionNotices,
     bashLive, bashRunning,
     respondToExtensionUi, dismissExtensionNotice,
@@ -346,8 +346,10 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
   useEffect(() => () => { onSessionStatsChange?.(null); }, [onSessionStatsChange]);
 
   // Push context usage up to AppShell as well.
+  // `systemPrompt` 也要进 key：上下文面板用它做字符数粗估，只改系统提示（tokens 不变）时
+  // 不重新推送会让估算值一直停留在旧的一份。
   const ctxKey = contextUsage
-    ? `${contextUsage.percent ?? "null"}|${contextUsage.contextWindow}|${contextUsage.tokens ?? "null"}`
+    ? `${contextUsage.percent ?? "null"}|${contextUsage.contextWindow}|${contextUsage.tokens ?? "null"}|${contextUsage.systemPrompt?.length ?? 0}`
     : null;
   const contextUsageRef = useRef(contextUsage);
   contextUsageRef.current = contextUsage;
@@ -486,6 +488,11 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       modelScopeWarnings={modelScopeWarnings}
       onReloadModels={reloadModels}
       modelActionError={modelActionError}
+      modelActionNotice={modelActionNotice}
+      // 两个持久化动作都写磁盘：未创建的会话（无 sid）里 hook 会报错，
+      // 所以只在已有会话时把入口交给菜单（新建会话的工具栏仍然可选模型，只是不落盘）。
+      onSetModelAsDefault={session ? setModelAsDefault : undefined}
+      onRememberThinking={session ? rememberThinkingLevel : undefined}
       onOpenModelsSettings={onOpenModelsSettings}
       onDismissModelActionError={dismissModelActionError}
       retryInfo={retryInfo}

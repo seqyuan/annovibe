@@ -93,16 +93,14 @@ export interface SessionData {
   };
 }
 
-export type ModelListItem = {
-  id: string;
-  name: string;
-  provider: string;
-  input?: string[];
-  /** 模型是否支持推理强度（/api/models 透传，可选）。 */
-  reasoning?: boolean;
-  /** 上下文窗口 token 数（/api/models 透传，可选）。 */
-  contextWindow?: number;
-};
+import type { ModelEntry } from "@/lib/models-types";
+
+/**
+ * 模型条目形状只有一处定义（`lib/models-types.ts`）。
+ * `ModelListItem` 是历史名字，保留给存量调用点；新代码直接用 `ModelEntry`。
+ */
+export type { ModelEntry };
+export type ModelListItem = ModelEntry;
 
 export type { AgentPhase } from "@/lib/agent-runtime-phase";
 
@@ -134,6 +132,9 @@ const COMPLETION_SYNC_RETRY_DELAYS_MS = [500, 1_500, 3_000] as const;
  * relative to the fetch resolution is not guaranteed.
  */
 const SUPPRESS_SCROLL_CLEAR_MS = 500;
+
+/** 「已设为默认模型」一类成功提示的存活时间。 */
+const MODEL_ACTION_NOTICE_MS = 2_000;
 
 function sessionLoadAbortReason(message: string, name: "AbortError" | "TimeoutError"): DOMException {
   return new DOMException(message, name);
@@ -351,6 +352,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [modelError, setModelError] = useState<string | null>(null);
   const [modelScopeWarnings, setModelScopeWarnings] = useState<string[]>([]);
   const [modelActionError, setModelActionError] = useState<string | null>(null);
+  // 成功提示（与 modelActionError 对称）：2s 自动消失，不占用 agentError。
+  // 存 `{ text, id }` 而不是裸字符串：连续两次「已设为默认模型」时 text 不变，
+  // 若以 text 为 effect 依赖，第二次不会重置计时导致提示提前消失（见下方 effect）。
+  const [modelActionNoticeState, setModelActionNoticeState] = useState<{ text: string; id: number } | null>(null);
+  const modelActionNoticeIdRef = useRef(0);
   const [modelsReloadKey, setModelsReloadKey] = useState(0);
   // 一次性的「下次加载要跳过服务端 60s 缓存」标记（reloadModels 置位、加载 effect 消费后清零）。
   // 用 ref 而不是 state：它只在同一次提交的 effect 里读写，不该单独触发渲染。
@@ -2049,6 +2055,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // 共同触发，两者都只是 bump 一个 key，不会因为回调身份变化而无限循环。
   // `refresh` 为 true 时带 `?refresh=1`：服务端会先 invalidateModelsCache() 再重算，
   // 否则重试会命中 60s TTL 缓存拿回逐字节相同的 modelError（按钮就成了空转控件）。
+  //
+  // `cwd`：服务端用它解析项目 settings（默认模型 / enabledModels / 项目信任）。只把**字符串**
+  // 放进依赖 —— `data` 对象每次加载都会换身份，拿它做依赖会让这个 callback 每轮新建、
+  // effect 反复重拉（AGENTS.md「Hook callbacks must be identity-stable」）。
+  const modelsCwd = data?.info?.cwd ?? newSessionCwd ?? null;
+  // 请求序号：切会话时 cwd 会先看到旧值、再看到新值，两次请求的响应可能乱序。
+  // 只接受最新一次请求的结果，否则旧 cwd 的 defaultModel 会打在新建会话上。
+  const modelsLoadSeqRef = useRef(0);
   const loadModels = useCallback(async (refresh = false) => {
     type ModelsResponse = {
       models: Record<string, string>;
@@ -2059,10 +2073,29 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       modelScopeWarnings?: string[];
       modelError?: string;
     };
+    const seq = ++modelsLoadSeqRef.current;
     try {
-      const res = await fetch(refresh ? "/api/models?refresh=1" : "/api/models");
+      const requestModels = (withCwd: boolean) => {
+        const params = new URLSearchParams();
+        if (withCwd && modelsCwd) params.set("cwd", modelsCwd);
+        if (refresh) params.set("refresh", "1");
+        const query = params.toString();
+        return fetch(query ? `/api/models?${query}` : "/api/models");
+      };
+      let res = await requestModels(true);
+      // 回退标记：不带 cwd 的响应用的是**进程 cwd** 的 settings，里面的 defaultModel
+      // 属于另一个项目，不能拿来当本会话的默认模型（会给新会话塞错模型）。
+      let usedFallback = false;
+      if (res.status === 400 && modelsCwd) {
+        // cwd 不在服务端允许根目录里（会话目录被删 / 移走，或旧会话指向已不存在的路径）：
+        // 退回不传 cwd 的历史行为，不能让整份模型列表跟着消失。
+        res = await requestModels(false);
+        usedFallback = true;
+      }
       const d = (await res.json()) as ModelsResponse;
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      // 更新的请求已经发出：这次的结果已经过期，写进去会覆盖新 cwd 的目录。
+      if (modelsLoadSeqRef.current !== seq) return;
       setModelNames(d.models ?? {});
       if (d.thinkingLevels) setModelThinkingLevels(d.thinkingLevels);
       if (d.thinkingLevelMaps) setModelThinkingLevelMaps(d.thinkingLevelMaps);
@@ -2071,7 +2104,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setModelError(d.modelError ?? null);
       if (d.modelList) {
         setModelList(d.modelList);
-        if (isNew && d.modelList.length > 0) {
+        // 回退响应（usedFallback）不写默认模型：保留上一份「本项目」的默认值，
+        // 而不是把进程 cwd 的默认模型套到新建会话上。
+        if (isNew && !usedFallback && d.modelList.length > 0) {
           const def = d.defaultModel;
           const match = def && d.modelList.find((m) => m.id === def.modelId && m.provider === def.provider);
           const selected = match
@@ -2083,9 +2118,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } catch (e) {
       // 不再空吞：模型列表拿不到时 composer 必须给出可见提示。
       console.error("Failed to load models:", e);
+      if (modelsLoadSeqRef.current !== seq) return;
       setModelError("无法加载模型列表，请检查服务端日志");
     }
-  }, [isNew, setNewSessionModel]);
+  }, [isNew, setNewSessionModel, modelsCwd]);
 
   useEffect(() => {
     // 消费一次性的 refresh 标记：不消费会让后续每次 modelsRefreshKey 变化都绕过缓存。
@@ -2100,6 +2136,81 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setModelsReloadKey((key) => key + 1);
   }, []);
   const dismissModelActionError = useCallback(() => setModelActionError(null), []);
+
+  // 持久化成功提示自动消失（2s）。与 compactInfo 同一种写法，避免在 action 里挂定时器
+  // 而没人负责清理。依赖是 `{ text, id }` 对象：同一句文案再触发一次也会换身份、
+  // 重新计时（裸字符串依赖会在第二次相同文案时被 React 判为无变化）。
+  useEffect(() => {
+    if (!modelActionNoticeState) return;
+    const t = setTimeout(() => setModelActionNoticeState(null), MODEL_ACTION_NOTICE_MS);
+    return () => clearTimeout(t);
+  }, [modelActionNoticeState]);
+
+  /** 显示一条成功提示；同一句文案重复触发也重新计时。 */
+  const showModelActionNotice = useCallback((text: string) => {
+    modelActionNoticeIdRef.current += 1;
+    setModelActionNoticeState({ text, id: modelActionNoticeIdRef.current });
+  }, []);
+  const clearModelActionNotice = useCallback(() => setModelActionNoticeState(null), []);
+
+  /**
+   * 「设为新会话默认模型」：`set_model` + `persist: true`。
+   *
+   * 服务端在 persist 成功时 invalidateModelsCache()（默认模型变了），所以这里顺手
+   * `reloadModels()` 拉一次，让「默认模型」立刻反映到下一次新建会话上，而不是等 TTL。
+   * 未创建的会话没有 sid，无法落盘：直接报错，不静默当成本次生效。
+   */
+  const setModelAsDefault = useCallback(async (provider: string, modelId: string) => {
+    const sid = sessionIdRef.current;
+    if (!sid) {
+      setModelActionError("会话尚未创建，先发送一条消息再设为默认");
+      return false;
+    }
+    try {
+      setModelActionError(null);
+      clearModelActionNotice();
+      await sendAgentCommand(sid, { type: "set_model", provider, modelId, persist: true });
+      const nextModel = { provider, modelId };
+      setCurrentModelOverride(nextModel);
+      setData((current) => current ? {
+        ...current,
+        context: { ...current.context, model: nextModel },
+      } : current);
+      showModelActionNotice("已设为默认模型");
+      reloadModels();
+      return true;
+    } catch (e) {
+      // 与 handleModelChange 同一条路径：服务端 422 + expose 已把失败翻成可读文案。
+      console.error("Failed to persist default model:", e);
+      setModelActionError(e instanceof Error ? e.message : String(e));
+      return false;
+    }
+  }, [clearModelActionNotice, reloadModels, showModelActionNotice]);
+
+  /**
+   * 「记住该模型的推理强度」：`set_thinking_level` + `persist: true`。
+   * `auto` 是 composer 的 UI 伪档位（“沿用 pi 默认”），没有可落盘的值，直接忽略。
+   */
+  const rememberThinkingLevel = useCallback(async (level: ThinkingLevelOption) => {
+    if (level === "auto") return false;
+    const sid = sessionIdRef.current;
+    if (!sid) {
+      setModelActionError("会话尚未创建，先发送一条消息再记住推理强度");
+      return false;
+    }
+    try {
+      setModelActionError(null);
+      clearModelActionNotice();
+      await sendAgentCommand(sid, { type: "set_thinking_level", level, persist: true });
+      setThinkingLevel(level);
+      showModelActionNotice("已记住该模型的推理强度");
+      return true;
+    } catch (e) {
+      console.error("Failed to persist thinking level:", e);
+      setModelActionError(e instanceof Error ? e.message : String(e));
+      return false;
+    }
+  }, [clearModelActionNotice, showModelActionNotice]);
 
   // Compact error auto-dismiss
   useEffect(() => {
@@ -2126,15 +2237,29 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, []);
 
+  /**
+   * 顶层栏的上下文面板要用系统提示原文做字符数粗估（`lib/context-breakdown.ts`）。
+   *
+   * `ChatWindow` 只把 `contextUsage` 这一个对象经 `onContextUsageChange` 传给 `AppShell`，
+   * 所以把 `systemPrompt` 挂在这个对象上一起过桥（服务端 state 里两者本来就在同一份 payload
+   * 里返回）。对 `contextUsage` 的既有消费者是透明新增字段，不影响 tokens/percent 判定。
+   */
+  const contextUsageForTopBar = useMemo(
+    () => (contextUsage ? { ...contextUsage, systemPrompt } : null),
+    [contextUsage, systemPrompt],
+  );
+
   return {
     // State
     data, loading, error, activeLeafId, messages, entryIds, streamState,
     agentRunning, runStartedAt, modelNames, modelList, modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, toolPreset, memoryTools, thinkingLevel,
     retryInfo, queuedMessages,
     modelError, modelScopeWarnings, modelActionError,
+    // 对外仍是字符串（调用方只负责渲染）；内部存 `{ text, id }` 以支持重复文案重新计时。
+    modelActionNotice: modelActionNoticeState?.text ?? null,
     extensionStatuses, extensionWidgets, extensionDialog, extensionNotices,
     bashLive, bashRunning,
-    contextUsage, systemPrompt, forkingEntryId,
+    contextUsage: contextUsageForTopBar, systemPrompt, forkingEntryId,
     isCompacting, compactError, compactInfo, currentModel, displayModel, sessionStats,
     agentPhase, agentError,
     isNew,
@@ -2145,7 +2270,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     handleSend, handleAbort, handleFork, handleNavigate, handleModelChange,
     handleCompact, handleSteer, handleFollowUp, handleAbortCompaction,
     handleToolPresetChange, handleMemoryToolsChange, handleThinkingLevelChange, handleClearQueue, handleBash,
-    reloadModels, dismissModelActionError,
+    reloadModels, dismissModelActionError, setModelAsDefault, rememberThinkingLevel,
     respondToExtensionUi, dismissExtensionNotice,
     loadTools, loadSlashCommands, slashCommands, setActiveLeafId, setData, setMessages,
     dispatch, setAgentRunning, setForkingEntryId,

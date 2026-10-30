@@ -11,6 +11,9 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { THINKING_LEVEL_DESC, composerLevelsFor, type ComposerThinkingLevel } from "@/lib/thinking-levels";
+import { formatTokenCount } from "@/lib/format-tokens";
+import { filterModelGroups } from "@/lib/model-menu-filter";
+import { describeThinkingAvailability } from "@/lib/thinking-hints";
 
 // 档位定义只在 lib/thinking-levels.ts 维护（与 pi 的 7 档对齐）。
 // 这里 re-export 类型，方便调用方继续从本组件取类型；新增档位请改那个文件。
@@ -35,23 +38,9 @@ export interface ComposerModelGroup {
 export type ComposerMenuPane = "root" | "model" | "effort";
 export interface ComposerMenuAnchor { top: number; left: number; width: number }
 
-/**
- * 上下文窗口的显示规则（这里是唯一来源，改之前先读这段）：
- * - `>= 1_000_000`：折成 `M`，最多一位小数，整数不带 `.0`
- *   （1_000_000 → `1M`，1_500_000 → `1.5M`，1_048_576 → `1M`）；
- * - `>= 1000`：折成 `k`，四舍五入到整数（200_000 → `200k`，32_000 → `32k`）；
- * - 其余（含 0 / 负数 / 非整数）：原值字符串。
- *
- * 刻意不跟 `components/TopBarSessionStats.tsx` 的 `formatTokens` 共享：那个函数固定两位
- * 有效数字（`1.0M` / `200k`），状态栏需要精度，菜单里需要短。真要统一请先定一种格式。
- */
-function formatContextWindow(tokens: number): string {
-  if (tokens >= 1_000_000) {
-    const millions = Math.round((tokens / 1_000_000) * 10) / 10;
-    return `${Number.isInteger(millions) ? millions.toFixed(0) : millions.toFixed(1)}M`;
-  }
-  return tokens >= 1000 ? `${Math.round(tokens / 1000)}k` : String(tokens);
-}
+// 上下文窗口的显示规则只有一处实现：`lib/format-tokens.ts` 的 `formatTokenCount`
+// （`1.0M` / `200k`）。状态栏 `components/TopBarSessionStats.tsx` 用的是同一套输出，
+// 两处都不要再各写一份，否则同一个数字在两个地方位数不同。
 
 export interface ComposerModelMenuProps {
   /** Outer wrapper (used by the parent's outside-click check). */
@@ -83,6 +72,19 @@ export interface ComposerModelMenuProps {
   onPaneChange: (pane: ComposerMenuPane) => void;
   onModelChange?: (provider: string, modelId: string) => void;
   onThinkingLevelChange?: (level: ComposerThinkingLevel) => void;
+  /**
+   * 「设为新会话默认模型」：把当前选中的模型写进项目 settings。
+   * 未传入时不渲染这一行（smoke 页等调用点不需要它）。
+   */
+  onSetModelAsDefault?: (provider: string, modelId: string) => void;
+  /**
+   * 「记住该模型的推理强度」：把当前档位写进该模型的 settings。
+   * 未传入时不渲染这一行。
+   */
+  onRememberThinking?: (level: ComposerThinkingLevel) => void;
+  /** 短命的成功提示（「已设为默认模型」一类），2s 后由 hook 清掉。 */
+  /** 由 ChatInput 的 banner 区渲染；菜单本身不展示（点击即关闭）。保留字段以维持调用点兼容。 */
+  modelActionNotice?: string | null;
 }
 
 export function ComposerModelMenu({
@@ -111,6 +113,8 @@ export function ComposerModelMenu({
   onModelChange,
   onThinkingLevelChange,
   onOpenModelsSettings,
+  onSetModelAsDefault,
+  onRememberThinking,
 }: ComposerModelMenuProps) {
   // 模型搜索：只在模型较多时出现，pane/open 变化即清空（避免下次打开带着旧过滤）。
   const [modelQuery, setModelQuery] = useState("");
@@ -157,23 +161,32 @@ export function ComposerModelMenu({
     flex: "0 0 auto", padding: "0 4px", borderRadius: 4, background: "var(--bg-selected)",
     color: "var(--text-muted)", fontSize: 11, lineHeight: "16px",
   };
+  // pane 底部的「持久化」动作行：与上面的 seat 行同款，只多一条分隔线。
+  const seatFooterStyle: CSSProperties = {
+    flex: "0 0 auto", marginTop: 2, paddingTop: 2, borderTop: "1px solid var(--border)",
+  };
   const effortLevels = composerLevelsFor(availableThinkingLevels);
+  // effort pane 顶部那行灰字：未知档位 / 明确不支持时才出现，`known` 时为 null。
+  const thinkingAvailability = describeThinkingAvailability(availableThinkingLevels);
+  const thinkingHintStyle: CSSProperties = {
+    flex: "0 0 auto", padding: "4px 10px 2px",
+    // `unknown` 比 `unsupported` 更淡：前者只是“没声明”，后者是“明确不支持”。
+    color: thinkingAvailability.kind === "unsupported" ? "var(--text-muted)" : "var(--text-dim)",
+    opacity: thinkingAvailability.kind === "unknown" ? 0.75 : 1,
+    fontSize: 11, lineHeight: "16px",
+  };
+  // 「记住该模型的推理强度」：`auto` 是 UI 伪档位（“沿用 pi 默认”），没有可落盘的值，
+  // 所以那一行只在选到具体档位时出现。
+  const canRememberThinking = !!onRememberThinking && !!thinkingLevel && thinkingLevel !== "auto";
+  // 「设为新会话默认模型」需要两件事：有回调（调用点支持持久化）与当前已选中模型。
+  const canSetModelAsDefault = !!onSetModelAsDefault && !!model;
 
   // 模型搜索 + 空态判断：展平后统计，空组不渲染。
   const totalModelCount = groups.reduce((total, group) => total + group.options.length, 0);
   const showModelSearch = totalModelCount > 8;
-  const filteredGroups = useMemo(() => {
-    const query = modelQuery.trim().toLowerCase();
-    if (!query) return groups;
-    return groups
-      .map((group) => ({
-        provider: group.provider,
-        // 故意只匹配模型名与 id，不匹配 provider（与 pi-web 的行为一致）。
-        options: group.options.filter((opt) =>
-          opt.name.toLowerCase().includes(query) || opt.modelId.toLowerCase().includes(query)),
-      }))
-      .filter((group) => group.options.length > 0);
-  }, [groups, modelQuery]);
+  // 过滤语义（只匹配 name / modelId、不匹配 provider、空组丢弃）在
+  // `lib/model-menu-filter.ts`，单测钉住；这里只管排版。
+  const filteredGroups = useMemo(() => filterModelGroups(groups, modelQuery), [groups, modelQuery]);
 
   // 焦点策略（刻意选择「搜索优先」，并且只有这一套机制 —— input 上不再写 autoFocus，
   // 否则两套机制会在同一次 commit 后先后抢焦点，autoFocus 永远是死代码）：
@@ -241,124 +254,162 @@ export function ComposerModelMenu({
         </>
       )}
       {pane === "model" && (
-        <div style={{ minHeight: 0, overflowY: "auto" }}>
-          {showModelSearch && totalModelCount > 0 && (
-            <div style={{ padding: "4px 4px 2px" }}>
-              <input
-                ref={searchInputRef}
-                type="search"
-                value={modelQuery}
-                onChange={(e) => setModelQuery(e.target.value)}
-                placeholder="搜索模型"
-                aria-label="搜索模型"
-                // 刻意不写 autoFocus：焦点由上面的 effect 统一决定（搜索优先），
-                // 两套机制叠在一起会互相覆盖，autoFocus 也会变成死代码。
-                style={{
-                  width: "100%", height: 28, padding: "0 8px", boxSizing: "border-box",
-                  border: "1px solid var(--border)", borderRadius: 8,
-                  background: "var(--bg)", color: "var(--text)",
-                  fontSize: 13, lineHeight: "18px", fontFamily: "inherit", outline: "none",
-                }}
-              />
-            </div>
-          )}
-          {totalModelCount === 0 ? (
-            <div style={{ padding: "10px 8px", display: "flex", flexDirection: "column", gap: 8 }}>
-              <span style={{ fontSize: 12, lineHeight: "18px", color: "var(--text-dim)" }}>尚未配置模型</span>
-              {onOpenModelsSettings && (
-                <button
-                  onClick={() => { closeMenu(); onOpenModelsSettings(); }}
-                  role="menuitem"
-                  style={seatCellStyle}
-                  onMouseEnter={cellHover}
-                  onMouseLeave={cellLeave}
-                >
-                  <span style={{ flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>打开设置 › 模型</span>
-                  {chevronIcon(14, { color: "var(--text-dim)" })}
-                </button>
-              )}
-            </div>
-          ) : (
-            <>
-              {filteredGroups.map((group) => (
-                <div key={group.provider}>
-                  <div style={seatGroupTitleStyle}>{group.provider}</div>
-                  {group.options.map((opt) => {
-                    const isActive = opt.modelId === model?.modelId && opt.provider === model?.provider;
-                    // 第二行：上下文窗口 + 多模态输入，缺字段的片段不出现（避免空的 " · "）。
-                    const metaText = [
-                      opt.contextWindow && opt.contextWindow > 0 ? formatContextWindow(opt.contextWindow) : null,
-                      opt.input && opt.input.length > 0 ? opt.input.join(" · ") : null,
-                    ].filter((part): part is string => !!part).join(" · ");
-                    const showMeta = metaText.length > 0 || opt.reasoning === true;
-                    return (
-                      <button
-                        key={`${opt.provider}:${opt.modelId}`}
-                        onClick={() => { closeMenu(); if (!isActive) onModelChange!(opt.provider, opt.modelId); }}
-                        role="menuitemradio"
-                        aria-checked={isActive}
-                        style={seatOptionStyle}
-                        onMouseEnter={cellHover}
-                        onMouseLeave={cellLeave}
-                      >
-                        <span style={{ display: "flex", flex: 1, flexDirection: "column", minWidth: 0 }}>
-                          <span style={{ overflow: "hidden", color: "inherit", fontSize: 14, lineHeight: "20px", fontWeight: 500, textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{opt.name}</span>
-                          {showMeta && (
-                            <span style={{ display: "flex", alignItems: "center", gap: 5, overflow: "hidden", color: "var(--text-dim)", fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" }}>
-                              {metaText && <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{metaText}</span>}
-                              {opt.reasoning === true && <span style={reasoningBadgeStyle}>reasoning</span>}
-                            </span>
-                          )}
-                        </span>
-                        <span style={{ display: "grid", placeItems: "center", flex: "0 0 18px", color: "var(--text)" }}>
-                          {isActive ? checkIcon(14) : null}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              ))}
-              {filteredGroups.length === 0 && (
-                <div style={{ padding: "10px 8px", fontSize: 12, lineHeight: "18px", color: "var(--text-dim)" }}>无匹配模型</div>
-              )}
-            </>
-          )}
-        </div>
-      )}
-      {pane === "effort" && canAdjustThinking && (
-        <div style={{ minHeight: 0, overflowY: "auto" }}>
-          {effortLevels.map((level) => {
-            const isActive = (thinkingLevel ?? "auto") === level;
-            const mappedValue = level !== "auto" ? thinkingLevelMap?.[level] : undefined;
-            const displayLabel = level === "auto"
-              ? "Default"
-              : mappedValue != null && mappedValue !== level ? mappedValue : level;
-            const showOriginal = level !== "auto" && mappedValue != null && mappedValue !== level;
-            return (
+        <>
+          <div style={{ minHeight: 0, overflowY: "auto" }}>
+            {showModelSearch && totalModelCount > 0 && (
+              <div style={{ padding: "4px 4px 2px" }}>
+                <input
+                  ref={searchInputRef}
+                  type="search"
+                  value={modelQuery}
+                  onChange={(e) => setModelQuery(e.target.value)}
+                  placeholder="搜索模型"
+                  aria-label="搜索模型"
+                  // 刻意不写 autoFocus：焦点由上面的 effect 统一决定（搜索优先），
+                  // 两套机制叠在一起会互相覆盖，autoFocus 也会变成死代码。
+                  style={{
+                    width: "100%", height: 28, padding: "0 8px", boxSizing: "border-box",
+                    border: "1px solid var(--border)", borderRadius: 8,
+                    background: "var(--bg)", color: "var(--text)",
+                    fontSize: 13, lineHeight: "18px", fontFamily: "inherit", outline: "none",
+                  }}
+                />
+              </div>
+            )}
+            {totalModelCount === 0 ? (
+              <div style={{ padding: "10px 8px", display: "flex", flexDirection: "column", gap: 8 }}>
+                <span style={{ fontSize: 12, lineHeight: "18px", color: "var(--text-dim)" }}>尚未配置模型</span>
+                {onOpenModelsSettings && (
+                  <button
+                    onClick={() => { closeMenu(); onOpenModelsSettings(); }}
+                    role="menuitem"
+                    style={seatCellStyle}
+                    onMouseEnter={cellHover}
+                    onMouseLeave={cellLeave}
+                  >
+                    <span style={{ flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>打开设置 › 模型</span>
+                    {chevronIcon(14, { color: "var(--text-dim)" })}
+                  </button>
+                )}
+              </div>
+            ) : (
+              <>
+                {filteredGroups.map((group) => (
+                  <div key={group.provider}>
+                    <div style={seatGroupTitleStyle}>{group.provider}</div>
+                    {group.options.map((opt) => {
+                      const isActive = opt.modelId === model?.modelId && opt.provider === model?.provider;
+                      // 第二行：上下文窗口 + 多模态输入，缺字段的片段不出现（避免空的 " · "）。
+                      const metaText = [
+                        opt.contextWindow && opt.contextWindow > 0 ? formatTokenCount(opt.contextWindow) : null,
+                        opt.input && opt.input.length > 0 ? opt.input.join(" · ") : null,
+                      ].filter((part): part is string => !!part).join(" · ");
+                      const showMeta = metaText.length > 0 || opt.reasoning === true;
+                      return (
+                        <button
+                          key={`${opt.provider}:${opt.modelId}`}
+                          onClick={() => { closeMenu(); if (!isActive) onModelChange!(opt.provider, opt.modelId); }}
+                          role="menuitemradio"
+                          aria-checked={isActive}
+                          style={seatOptionStyle}
+                          onMouseEnter={cellHover}
+                          onMouseLeave={cellLeave}
+                        >
+                          <span style={{ display: "flex", flex: 1, flexDirection: "column", minWidth: 0 }}>
+                            <span style={{ overflow: "hidden", color: "inherit", fontSize: 14, lineHeight: "20px", fontWeight: 500, textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{opt.name}</span>
+                            {showMeta && (
+                              <span style={{ display: "flex", alignItems: "center", gap: 5, overflow: "hidden", color: "var(--text-dim)", fontSize: 12, lineHeight: "18px", whiteSpace: "nowrap" }}>
+                                {metaText && <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{metaText}</span>}
+                                {opt.reasoning === true && <span style={reasoningBadgeStyle}>reasoning</span>}
+                              </span>
+                            )}
+                          </span>
+                          <span style={{ display: "grid", placeItems: "center", flex: "0 0 18px", color: "var(--text)" }}>
+                            {isActive ? checkIcon(14) : null}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))}
+                {filteredGroups.length === 0 && (
+                  <div style={{ padding: "10px 8px", fontSize: 12, lineHeight: "18px", color: "var(--text-dim)" }}>无匹配模型</div>
+                )}
+              </>
+            )}
+          </div>
+          {canSetModelAsDefault && (
+            <div style={seatFooterStyle}>
               <button
-                key={level}
-                onClick={() => { closeMenu(); if (!isActive) onThinkingLevelChange?.(level); }}
-                role="menuitemradio"
-                aria-checked={isActive}
-                style={seatOptionStyle}
+                onClick={() => { closeMenu(); onSetModelAsDefault!(model!.provider, model!.modelId); }}
+                role="menuitem"
+                title="把当前模型写入项目设置，之后新建的会话默认用它"
+                style={seatCellStyle}
                 onMouseEnter={cellHover}
                 onMouseLeave={cellLeave}
               >
-                <span style={{ display: "flex", flex: 1, flexDirection: "column", minWidth: 0 }}>
-                  <span style={{ overflow: "hidden", color: "inherit", fontSize: 14, lineHeight: "20px", fontWeight: 500, textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    {displayLabel}
-                    {showOriginal && <span style={{ fontSize: 10, color: "var(--text-dim)", fontFamily: "var(--font-mono)", marginLeft: 5 }}>({level})</span>}
-                  </span>
-                  <span style={{ overflow: "hidden", color: "var(--text-dim)", fontSize: 12, lineHeight: "18px", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{THINKING_LEVEL_DESC[level]}</span>
-                </span>
-                <span style={{ display: "grid", placeItems: "center", flex: "0 0 18px", color: "var(--text)" }}>
-                  {isActive ? checkIcon(14) : null}
-                </span>
+                <span style={{ flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>设为新会话默认模型</span>
+                {chevronIcon(14, { color: "var(--text-dim)" })}
               </button>
-            );
-          })}
-        </div>
+            </div>
+          )}
+        </>
       )}
+      {pane === "effort" && canAdjustThinking && (
+        <>
+          {thinkingAvailability.hint && (
+            <div style={thinkingHintStyle}>{thinkingAvailability.hint}</div>
+          )}
+          <div style={{ minHeight: 0, overflowY: "auto" }}>
+            {effortLevels.map((level) => {
+              const isActive = (thinkingLevel ?? "auto") === level;
+              const mappedValue = level !== "auto" ? thinkingLevelMap?.[level] : undefined;
+              const displayLabel = level === "auto"
+                ? "Default"
+                : mappedValue != null && mappedValue !== level ? mappedValue : level;
+              const showOriginal = level !== "auto" && mappedValue != null && mappedValue !== level;
+              return (
+                <button
+                  key={level}
+                  onClick={() => { closeMenu(); if (!isActive) onThinkingLevelChange?.(level); }}
+                  role="menuitemradio"
+                  aria-checked={isActive}
+                  style={seatOptionStyle}
+                  onMouseEnter={cellHover}
+                  onMouseLeave={cellLeave}
+                >
+                  <span style={{ display: "flex", flex: 1, flexDirection: "column", minWidth: 0 }}>
+                    <span style={{ overflow: "hidden", color: "inherit", fontSize: 14, lineHeight: "20px", fontWeight: 500, textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {displayLabel}
+                      {showOriginal && <span style={{ fontSize: 10, color: "var(--text-dim)", fontFamily: "var(--font-mono)", marginLeft: 5 }}>({level})</span>}
+                    </span>
+                    <span style={{ overflow: "hidden", color: "var(--text-dim)", fontSize: 12, lineHeight: "18px", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{THINKING_LEVEL_DESC[level]}</span>
+                  </span>
+                  <span style={{ display: "grid", placeItems: "center", flex: "0 0 18px", color: "var(--text)" }}>
+                    {isActive ? checkIcon(14) : null}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          {canRememberThinking && (
+            <div style={seatFooterStyle}>
+              <button
+                onClick={() => { closeMenu(); onRememberThinking!(thinkingLevel!); }}
+                role="menuitem"
+                title="把当前档位写入该模型的设置，之后选到这个模型就用它"
+                style={seatCellStyle}
+                onMouseEnter={cellHover}
+                onMouseLeave={cellLeave}
+              >
+                <span style={{ flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>记住该模型的推理强度</span>
+                {chevronIcon(14, { color: "var(--text-dim)" })}
+              </button>
+            </div>
+          )}
+        </>
+      )}
+      {/* 持久化动作的提示由 ChatInput 的 banner 区渲染：菜单点完即关闭，放在这里永远看不到。 */}
     </>
   );
 

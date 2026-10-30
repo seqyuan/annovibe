@@ -1,5 +1,6 @@
 import { readFileSync, existsSync } from "fs";
-import { join } from "path";
+import { join, resolve } from "path";
+import { NextResponse } from "next/server";
 import { ModelRuntime, SettingsManager, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { ThinkingLevelMap } from "@earendil-works/pi-ai";
@@ -7,6 +8,7 @@ import { getModels, getProviders } from "@earendil-works/pi-ai/compat";
 import {
   invalidateModelsCache,
   loadModelsWithCache,
+  modelsCacheKey,
   withModelRuntimeError,
   withSafeModelLoadFailure,
   MODEL_CATALOG_EMPTY,
@@ -15,6 +17,8 @@ import {
 } from "@/lib/models-cache";
 import { resolveModelScope } from "@/lib/model-scope";
 import { fallbackThinkingLevelsFor } from "@/lib/thinking-levels";
+import { isProjectCwdAllowed } from "@/lib/file-access";
+import { getProjectTrustStatus } from "@/lib/project-trust";
 
 export const dynamic = "force-dynamic";
 
@@ -91,12 +95,46 @@ function buildCatalogThinkingLevelLookup(): Map<string, { thinkingLevelMap?: Thi
   return lookup;
 }
 
-async function loadModels(): Promise<ModelsData> {
+/**
+ * 按会话 cwd 打开 settings.json。
+ *
+ * `cwd` 缺省时保持历史行为（进程 cwd、不传 projectTrusted）：`/api/models` 的
+ * 老调用方（未带 `?cwd=`）必须与升级前完全一致。
+ *
+ * 传了 cwd 时把项目信任状态一并交给 SDK —— 未信任的项目里 `.pi/settings.json`
+ * 里的扩展等资源不能被 `/api/models` 顺带加载。
+ */
+function createSettings(cwd: string | undefined): SettingsManager {
+  if (!cwd) return SettingsManager.create(process.cwd(), getAgentDir());
+  return SettingsManager.create(cwd, getAgentDir(), {
+    projectTrusted: getProjectTrustStatus(cwd).trusted,
+  });
+}
+
+async function loadModels(cwd?: string): Promise<ModelsData> {
   const nameMap = new Map<string, string>();
   let modelList: ModelListItem[] = [];
   let defaultModel: { provider: string; modelId: string } | null = null;
   const thinkingLevels: Record<string, string[]> = {};
   const thinkingLevelMaps: Record<string, Record<string, string | null>> = {};
+  // `SettingsManager.create()` 会走项目信任的资源遍历（`getProjectTrustStatus()` →
+  // `hasTrustRequiringProjectResources()` 向上找 `.agents/skills`），一次请求只建一份：
+  // 建三份等于冷路径跑三遍，而且三份可能读到不同时刻的快照（默认模型与 enabledModels 不一致）。
+  // 构造失败与「读字段失败」分开处理：这里只把构造失败吞成 `undefined`，
+  // 下面两处各自的 try/catch 语义完全不变。
+  let settingsInstance: SettingsManager | undefined;
+  let settingsResolved = false;
+  const getSettings = (): SettingsManager | undefined => {
+    if (!settingsResolved) {
+      settingsResolved = true;
+      try {
+        settingsInstance = createSettings(cwd);
+      } catch {
+        settingsInstance = undefined;
+      }
+    }
+    return settingsInstance;
+  };
   // `ModelRuntime.create()` 失败后保留原始错误，仅用于判定“是否走过 compat 兜底”；
   // 它不会被写进返回值（见 withModelRuntimeError）。
   let catalogError: unknown = null;
@@ -205,9 +243,9 @@ async function loadModels(): Promise<ModelsData> {
   // NFS 拖影 / 权限 / 并发写时抛错是局部故障，模型列表仍然可用，
   // 不应该因此把整份目录标成「已回退到兼容模式」。
   try {
-    const settings = SettingsManager.create(process.cwd(), getAgentDir());
-    const provider = settings.getDefaultProvider();
-    const modelId = settings.getDefaultModel();
+    const settings = getSettings();
+    const provider = settings?.getDefaultProvider();
+    const modelId = settings?.getDefaultModel();
     if (provider) {
       defaultModel = { provider, modelId: modelId ?? firstCatalogModelId ?? "" };
     }
@@ -220,11 +258,12 @@ async function loadModels(): Promise<ModelsData> {
   // falls back to every model and reports warnings.
   let enabledModels: string[] | undefined;
   try {
-    enabledModels = SettingsManager.create(process.cwd(), getAgentDir()).getEnabledModels();
+    enabledModels = getSettings()?.getEnabledModels();
   } catch {
     // Settings unavailable — show all models.
   }
-  const scope = resolveModelScope(modelList, enabledModels);
+  // 匹配语义由 SDK 的 `resolveModelScopeFromModels()` 提供（见 lib/model-scope.ts）。
+  const scope = await resolveModelScope(modelList, enabledModels);
   modelList = scope.visible;
   const visibleKeys = new Set(modelList.map((model) => `${model.provider}:${model.id}`));
   for (const key of [...nameMap.keys()]) {
@@ -270,15 +309,33 @@ function emptyModelsData(): Omit<ModelsData, "modelList"> {
 }
 
 /**
- * `?refresh=1` 穿透 60s 缓存（composer banner 上的「重试」按钮）。
- * 不带参数时行为完全不变。
+ * `?refresh=1` 穿透 60s 缓存（composer banner 上的「重试」按钮），**全清**所有
+ * cwd 的条目；`?cwd=` 让设置解析走该项目的 settings.json（默认模型 / enabledModels /
+ * 项目信任），缓存按 `agentDir + cwd` 分键。
+ * 不带参数时行为完全不变（进程 cwd、单一缓存键）。
  */
 export async function GET(req: Request) {
   try {
-    if (new URL(req.url).searchParams.get("refresh") === "1") {
+    const url = new URL(req.url);
+    const rawCwd = url.searchParams.get("cwd")?.trim() ?? "";
+    let cwd: string | undefined;
+    if (rawCwd) {
+      // 文件边界：只接受已在允许根目录里的现有目录（session cwd / 项目注册表 /
+      // `~/pi-cwd-*` / 用户显式选择过的根）。文案不回显绝对路径。
+      const candidate = resolve(rawCwd);
+      if (!(await isProjectCwdAllowed(candidate))) {
+        return NextResponse.json(
+          { error: "该目录不在允许访问的项目目录内" },
+          { status: 400 },
+        );
+      }
+      cwd = candidate;
+    }
+    if (url.searchParams.get("refresh") === "1") {
       invalidateModelsCache();
     }
-    const data = await loadModelsWithCache(getAgentDir(), loadModels);
+    const agentDir = getAgentDir();
+    const data = await loadModelsWithCache(modelsCacheKey(agentDir, cwd), () => loadModels(cwd));
     return Response.json(data);
   } catch (error) {
     // 外层 catch 实际上只可能被这些情况触发：`getAgentDir()` 抛错、

@@ -1,13 +1,10 @@
-export interface ModelsListItem {
-  id: string;
-  name: string;
-  provider: string;
-  input?: string[];
-  /** 模型是否支持思考等级（`getSupportedThinkingLevels` 的输入）。 */
-  reasoning?: boolean;
-  /** 上下文窗口（token 数），供 UI 显示 `200k` 一类的容量提示。 */
-  contextWindow?: number;
-}
+import type { ModelEntry } from "./models-types";
+
+/**
+ * `/api/models` 的 `modelList` 元素。结构单一来源在 `lib/models-types.ts`
+ * （hook / composer 用的是同一个类型），这里只保留服务端沿用已久的导出名。
+ */
+export type ModelsListItem = ModelEntry;
 
 export interface ModelsData {
   models: Record<string, string>;
@@ -68,6 +65,19 @@ export function withModelRuntimeError(data: ModelsData, error?: unknown): Models
   return withSafeModelLoadFailure(data);
 }
 
+/**
+ * `/api/models` 的缓存键。
+ *
+ * 同一进程里可能同时打开多个项目：`defaultModel` / `enabledModels` / 项目信任都来自
+ * 各自 cwd 的 settings.json，所以必须按 cwd 分键，否则两个项目会互相污染。
+ * 分隔符用 `\0`：它不可能出现在路径里（`realpath` 会拒绝 NUL，见
+ * `isProjectCwdAllowed`），因此 `agentDir="a" / cwd="b\0c"` 这类碰撞构造不出来。
+ * 没有 cwd 时**不加**分隔符（老调用方只有 agentDir 一个维度）。
+ */
+export function modelsCacheKey(agentDir: string, cwd?: string | null): string {
+  return cwd ? `${agentDir}\0${cwd}` : agentDir;
+}
+
 interface ModelsCacheState {
   entries: Map<string, { data: ModelsData; expiresAt: number }>;
   inFlight: Map<string, Promise<ModelsData>>;
@@ -102,6 +112,10 @@ export function invalidateModelsCache(): void {
 /**
  * Cache the fairly expensive `/api/models` build (models.json parse, registry
  * construction, full provider/model catalog walk).
+ *
+ * 缓存键由调用方给（`modelsCacheKey(agentDir, cwd)`），因此同一进程里
+ * 打开多个项目时各自的 `defaultModel` / `enabledModels` 互不污染（LRU 上限见
+ * `MAX_MODELS_CACHE_ENTRIES`）。模块本身不关心 cwd，也不读 settings。
  *
  * Concurrent callers share one in-flight load. A mutation that calls
  * `invalidateModelsCache()` bumps the generation; a load that started before

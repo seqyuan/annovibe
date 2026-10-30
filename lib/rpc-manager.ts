@@ -36,6 +36,7 @@ import { planEventReplay } from "./sse-replay";
 import { installStreamReadErrorRetryCompat } from "./agent-retry-compat";
 import { projectClientEvent } from "./agent-event-wire";
 import { MODEL_ERROR_CODES, ModelSelectionError, toModelSelectionError } from "./model-selection-error";
+import { invalidateModelsCache } from "./models-cache";
 import {
   attachSystemPromptBox,
   createSystemPromptBox,
@@ -79,6 +80,37 @@ function syntheticEntryId(message: { role?: unknown; timestamp?: unknown; conten
 type EventListener = (event: AgentEvent) => void;
 type BusyOperation = "prompt" | "steer" | "follow_up" | "compact" | "bash";
 
+/**
+ * 切模型 notice 里的 `provider/modelId` 标签。
+ *
+ * 值来自 catalog（不是请求体原串），但仍过一道清洗：控制字符会把一行 notice 切成多行、
+ * 伪造出另一条记录的样子；长度顺手夹到 120，避免异常长 id 把 notice 撞成一大块。
+ */
+function noticeLabel(provider: string, modelId: string): string {
+  return `${provider}/${modelId}`.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 120);
+}
+
+/**
+ * pi 1.4 的 `AgentSession.setModel()` 第二个参数（`ModelMutationOptions`）。
+ * `AgentSessionLike`（lib/pi-types.ts，本轮不归 W1 改）里的声明还没带这个可选
+ * 参数，所以按需收窄成这个形状再调用：`persist: true` 会把默认 provider/model
+ * 写进 settings.json（并在 `enabledModels` 已配置时把该模型补进 scope）。
+ */
+type PersistableModelSession = {
+  setModel(model: ModelLike, options?: { persist?: boolean }): Promise<void>;
+};
+
+/** `sendCustomMessage()` 接受文本块数组；`AgentSessionLike` 只声明了纯字符串。 */
+type RichCustomMessageSender = (
+  message: {
+    customType: string;
+    content: Array<{ type: "text"; text: string }>;
+    display: boolean;
+    details?: unknown;
+  },
+  options?: { triggerTurn?: boolean },
+) => Promise<void>;
+
 export class SessionBusyError extends Error {
   readonly code = "SESSION_BUSY";
 
@@ -106,6 +138,27 @@ export class CompactionError extends Error {
   constructor(readonly reason: "too-short" | "already-compacted" | "cancelled" | "failed", message: string) {
     super(message);
     this.name = "CompactionError";
+  }
+}
+
+/**
+ * 「模型/档位已经切换，但写 settings.json 失败」（磁盘只读、权限不足、NFS 满）。
+ *
+ * 以前这里只 `console.warn`，客户端拿到的是 2xx 并提示「已设为默认模型」——
+ * 用户以为持久化了，重启却回到旧模型。现在把失败变成领域错误：
+ * `status` / `code` 字段就是为了路由层能直接 `422 + expose` 返回。
+ *
+ * 注：`app/api/agent/[id]/route.ts` 目前只对 `ModelSelectionError` 做 422 特殊处理，
+ * 所以本文当前会被瀑布成 500 通用文案（客户端仍然会走失败分支，不会再误报成功）。
+ * 要拿到 422 + code，需要在那个路由里加一个 `instanceof ModelPersistError` 分支。
+ */
+export class ModelPersistError extends Error {
+  readonly code = "MODEL_PERSIST_FAILED";
+  readonly status = 422;
+
+  constructor(message = "默认模型已切换，但写入设置失败（磁盘只读或权限不足）") {
+    super(message);
+    this.name = "ModelPersistError";
   }
 }
 
@@ -885,7 +938,10 @@ export class AgentSessionWrapper {
       case "set_model": {
         if (this.isBusy()) throw new SessionBusyError(this.sessionId);
         const { provider, modelId } = command as { provider: string; modelId: string };
-        const model = await this.applyModelSelection(provider, modelId);
+        // `persist: true` = 「设为新会话默认模型」（写 settings.json）；缺省只改本会话。
+        const model = await this.applyModelSelection(provider, modelId, {
+          persist: command.persist === true,
+        });
         return {
           id: model.id,
           provider: model.provider,
@@ -948,7 +1004,10 @@ export class AgentSessionWrapper {
 
       case "set_thinking_level": {
         if (this.isBusy()) throw new SessionBusyError(this.sessionId);
-        this.applyThinkingLevel(command.level as string);
+        const level = command.level as string;
+        this.applyThinkingLevel(level);
+        // `persist: true` = 「记住该模型的推理强度」，写的是**按模型**的档位。
+        if (command.persist === true) await this.persistThinkingLevel(level);
         return null;
       }
 
@@ -1140,7 +1199,11 @@ export class AgentSessionWrapper {
     if (cwd) bumpSessionIndex(cwd);
   }
 
-  private async applyModelSelection(provider: string, modelId: string): Promise<ModelLike> {
+  private async applyModelSelection(
+    provider: string,
+    modelId: string,
+    options: { persist?: boolean } = {},
+  ): Promise<ModelLike> {
     let model = this.modelRuntime.getModel(provider, modelId);
     if (!model) {
       const normalized = provider.toLowerCase().replace(/-/g, "");
@@ -1164,8 +1227,11 @@ export class AgentSessionWrapper {
       // 由路由层以 422 + MODEL_NOT_FOUND 返回，用户可以据此去改配置。
       throw new ModelSelectionError(MODEL_ERROR_CODES.notFound, provider, modelId);
     }
+    // 切换前的模型只用于 notice（`setModel()` 会就地改写 state.model）。
+    const previousModel = this.inner.model;
+    const persist = options.persist === true;
     try {
-      await this.inner.setModel(model);
+      await (this.inner as unknown as PersistableModelSession).setModel(model, { persist });
     } catch (error) {
       // pi 在拿不到凭据时抛内部消息；能识别就换成可操作文案，识别不了原样抛。
       // 只记 `name`：上游 message 可能带路径甚至 key 片段（安全审核建议）。
@@ -1178,7 +1244,94 @@ export class AgentSessionWrapper {
       if (converted.cause === undefined) converted.cause = error;
       throw converted;
     }
+    let persistFailed = false;
+    if (persist) {
+      // pi 的设置写入是异步队列（`save()` → `enqueueWrite()`）。先等它落盘再清缓存，
+      // 否则紧接着的 `/api/models` 会把旧的 defaultModel 重建进 60s 缓存。
+      try {
+        await this.inner.settingsManager.flush();
+      } catch (error) {
+        // 只记 `name`：上游 message 可能带路径。
+        console.warn("[set_model] settings flush failed:", error instanceof Error ? error.name : typeof error);
+        persistFailed = true;
+      }
+      // 内存里的模型已经换过了，缓存照样清掉（下一次读会重新读磁盘，可能还是旧默认模型）。
+      invalidateModelsCache();
+    }
+    // notice 先写：切模型在会话层面已经生效，落盘失败不应该把这条痕迹也丢掉。
+    await this.appendModelSwitchNotice(previousModel, model);
+    // 写盘失败不能只 warn：客户端会据 2xx 提示「已设为默认模型」，而重启后又会回到旧模型。
+    if (persistFailed) throw new ModelPersistError();
     return model;
+  }
+
+  /**
+   * 切模型后追加一条持久 notice（`custom_message`），让回看会话的人知道上面那些
+   * assistant 消息是旧模型生成的。
+   *
+   * 只在 provider/modelId 真的变化、且会话已经有消息时写：新会话的第一条 prompt
+   * 也会走 `applyModelSelection()`，那里写 notice 只会得到一条纯噪音。
+   * 任何失败都只 warn —— notice 是锦上添花，绝不能影响 `set_model` 的结果。
+   */
+  private async appendModelSwitchNotice(
+    from: ModelLike | undefined,
+    to: ModelLike,
+  ): Promise<void> {
+    if (!from) return;
+    if (from.provider === to.provider && from.id === to.id) return;
+    if (!this.inner.sendCustomMessage) return;
+    // 「已有历史」= 已有 message entry（user/assistant/toolResult/bash）。
+    // 刚创建的会话可能已经有 model_change / thinking_level_change 之类的元数据
+    // entry，用 `getEntries().length > 0` 会把空会话也算成有历史。
+    const hasHistory = this.inner.sessionManager
+      .getEntries()
+      .some((entry) => entry.type === "message");
+    if (!hasHistory) return;
+
+    const fromLabel = noticeLabel(from.provider, from.id);
+    const toLabel = noticeLabel(to.provider, to.id);
+    try {
+      await (this.inner.sendCustomMessage as unknown as RichCustomMessageSender)(
+        {
+          customType: "model-selection",
+          content: [{
+            type: "text",
+            text: `[model changed: assistant turns above this point were generated by ${fromLabel}; the session continues with ${toLabel}]`,
+          }],
+          display: true,
+          details: { from: fromLabel, to: toLabel },
+        },
+        { triggerTurn: false },
+      );
+    } catch (error) {
+      console.warn("[set_model] model switch notice failed:", error instanceof Error ? error.name : typeof error);
+    }
+  }
+
+  /**
+   * 「记住该模型的推理强度」：写 settings.json 的 `modelThinkingLevels`（key 为
+   * `provider/modelId`），与 CLI 共享同一份语义。
+   *
+   * 刻意**不**用 `setThinkingLevel(level, { persist: true })`：pi 那个 persist 写的是
+   * **全局默认档位**，会顺手改掉其它模型/新会话的默认值。
+   * 落盘的是会话实际生效的档位（`setThinkingLevel()` 已按模型能力 clamp 过），
+   * 这样「记住」的结果与当前会话一致。
+   */
+  private async persistThinkingLevel(requested: string): Promise<void> {
+    const model = this.inner.model;
+    if (!model) return;
+    const effective = (this.inner.thinkingLevel ?? requested) as Parameters<
+      SettingsManager["setModelThinkingLevel"]
+    >[2];
+    this.inner.settingsManager.setModelThinkingLevel(model.provider, model.id, effective);
+    // 写入是异步队列，等它落盘再返回，避免下一次读取看到旧值。
+    // 落盘失败同样要能被客户端识别（否则 UI 会提示「已记住」而重启后就变回去了）。
+    try {
+      await this.inner.settingsManager.flush();
+    } catch (error) {
+      console.warn("[set_thinking_level] settings flush failed:", error instanceof Error ? error.name : typeof error);
+      throw new ModelPersistError("推理强度已切换，但写入设置失败（磁盘只读或权限不足）");
+    }
   }
 
   private applyThinkingLevel(level: string): void {

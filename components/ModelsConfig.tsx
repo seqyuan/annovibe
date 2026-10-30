@@ -124,6 +124,114 @@ interface ModelsJson {
   providers?: Record<string, ProviderEntry>;
 }
 
+interface ModelsConfigResponse extends ModelsJson {
+  /** 磁盘上哪些 provider 有 key（GET 已脱敏，只给布尔，不给任何片段）。 */
+  apiKeyConfigured?: Record<string, boolean>;
+  /** 磁盘上哪些 provider 存了非空 headers（同理，只给布尔）。 */
+  headersConfigured?: Record<string, boolean>;
+  /** models.json 解析失败时的提示文案（服务端 PUT 会直接拒绝写盘）。 */
+  configError?: string;
+}
+
+/**
+ * 读取 models.json。
+ *
+ * 服务端已经把每个 provider 的 `apiKey`（以及 `headers` 里的值）脱敏成 `""`（凭据写-only），
+ * 「有没有凭据」只能从并列的 `apiKeyConfigured` / `headersConfigured` 得知。这三个 UI 专用键
+ * 必须在这里摘出来：编辑器会把整份配置原样 PUT 回去，留在 config 里就会跟着写进 models.json。
+ */
+async function fetchModelsConfig(): Promise<{
+  config: ModelsJson;
+  apiKeyConfigured: Record<string, boolean>;
+  headersConfigured: Record<string, boolean>;
+  configError: string | null;
+}> {
+  const res = await fetch("/api/models-config", { cache: "no-store" });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = (await res.json()) as ModelsConfigResponse;
+  const apiKeyConfigured = data.apiKeyConfigured ?? {};
+  const headersConfigured = data.headersConfigured ?? {};
+  const configError = typeof data.configError === "string" && data.configError ? data.configError : null;
+  const config: ModelsJson = { ...data, providers: data.providers ?? {} };
+  // 三个 UI 专用键不能留在 config 里（否则会被原样 PUT 回磁盘）。
+  delete (config as ModelsConfigResponse).apiKeyConfigured;
+  delete (config as ModelsConfigResponse).headersConfigured;
+  delete (config as ModelsConfigResponse).configError;
+  // configError 单独返回：解析失败时编辑器显示空配置，但必须让用户知道「保存会被拒绝」。
+  return { config, apiKeyConfigured, headersConfigured, configError };
+}
+
+/**
+ * 保存成功后把编辑器状态里的明文 key 清空。
+ *
+ * key 已经落盘、GET 也不会再回传，编辑器里再留着明文会让「保存 → Cancel」的 dirty
+ * 判断与基线永远不一致（基线是脱敏后的 `""`）。
+ */
+function blankProviderApiKeys(config: ModelsJson): ModelsJson {
+  const entries = Object.entries(config.providers ?? {});
+  if (entries.length === 0) return config;
+  return {
+    ...config,
+    providers: Object.fromEntries(entries.map(([name, provider]) => (
+      provider && typeof provider === "object" && !Array.isArray(provider)
+        ? [name, { ...provider, apiKey: "" }]
+        : [name, provider]
+    ))),
+  };
+}
+
+/**
+ * 发往 `/api/models-config/test` / `/api/models-config/discover` 前去掉空的凭据值。
+ *
+ * 凭据是写-only：GET 回来的 `apiKey` 与 `headers` 值恒为空。空值不能当凭据发——
+ * 服务端会把 `apiKey: ""` 当成「声明了但解析不出来」（`resolveConfigValueOrThrow` 直接失败），
+ * 丢掉这个键才会由服务端按 provider 名从磁盘补回真值。
+ */
+function withoutEmptySecrets(provider: ProviderEntry): ProviderEntry {
+  const stripped: ProviderEntry = { ...provider };
+  if (!(provider.apiKey && provider.apiKey.trim())) delete stripped.apiKey;
+  if (provider.headers) {
+    const kept = Object.entries(provider.headers).filter(([, value]) => typeof value === "string" && value.trim().length > 0);
+    if (kept.length > 0) stripped.headers = Object.fromEntries(kept);
+    else delete stripped.headers;
+  }
+  return stripped;
+}
+
+/** provider 行凭据点的三种结果：已配置 / 明确未配置 / 无从判断（不画点）。 */
+type CredentialDot = "configured" | "missing" | null;
+
+/**
+ * provider 行的凭据状态点。
+ *
+ * 数据来自三个已有来源，不需要新请求：
+ * - `apiKeyConfigured[name]`：models.json 里这个 provider 自己写了 apiKey（磁盘事实）；
+ * - `/api/auth/all-providers` 的 `configured`（auth.json / 环境变量提供的 key）；
+ * - `/api/auth/providers` 的 `loggedIn`（OAuth）。
+ *
+ * 判定：
+ * - 任一为 true → 绿色；
+ * - 只在其次：两边列表里查到了但都是 false → 红色（明确未配置）；
+ * - 三个来源都无从判断（models.json 里的自定义 provider 名通常不在 SDK id 里）→ 不画点。
+ *
+ * models.json 内联 key 在 `/api/auth/all-providers` 里会被**筛掉**（源码是 models_json_key
+ * 的条目有意排除），所以只看那个列表会把「models.json 有 key」误判成红点。
+ *
+ * 刻意不展示在线/liveness 状态：那是探测结果，不是配置事实。
+ */
+function credentialDot(
+  name: string,
+  apiKeyProviders: ApiKeyProvider[],
+  oauthProviders: OAuthProvider[],
+  modelsJsonKeyConfigured: boolean,
+): CredentialDot {
+  if (modelsJsonKeyConfigured) return "configured";
+  const apiKeyEntry = apiKeyProviders.find((p) => p.id === name);
+  const oauthEntry = oauthProviders.find((p) => p.id === name);
+  if (!apiKeyEntry && !oauthEntry) return null;
+  return apiKeyEntry?.configured || oauthEntry?.loggedIn ? "configured" : "missing";
+}
+
 type ModelTestState =
   | { phase: "idle" }
   | { phase: "testing" }
@@ -303,12 +411,18 @@ function stableJson(value: unknown): string {
   return JSON.stringify(value) ?? "null";
 }
 
-function ProviderDetail({ name, provider, onChange, onRename, onDelete }: {
+function ProviderDetail({ name, provider, onChange, onRename, onDelete, apiKeyConfigured, headersConfigured, isFreshlyAdded }: {
   name: string; provider: ProviderEntry;
   onChange: (p: ProviderEntry) => void;
   /** 重命名；返回错误文案（例如重名）时不改动配置。 */
   onRename: (n: string) => string | null;
   onDelete: () => void;
+  /** 磁盘上该 provider 是否已存了 apiKey（GET 已脱敏，只能知道布尔值）。 */
+  apiKeyConfigured?: boolean;
+  /** 磁盘上该 provider 是否已存了非空 headers（值不回显）。 */
+  headersConfigured?: boolean;
+  /** 本次编辑里新加的 provider（用于提示「名字下已有旧凭据」）。 */
+  isFreshlyAdded?: boolean;
 }) {
   const [editingName, setEditingName] = useState(name);
   const [renameError, setRenameError] = useState<string | null>(null);
@@ -349,16 +463,37 @@ function ProviderDetail({ name, provider, onChange, onRename, onDelete }: {
       </Field>
 
       <Field label="API Key">
-        <SecretTextInput value={provider.apiKey ?? ""} onChange={(v) => set("apiKey", v || undefined)}
-          placeholder="ENV_VAR_NAME, !shell-command, or literal key" mono />
+        {/* 凭据是写-only：GET 不回传 key，所以这里永远是空输入框 + 占位符。
+            留空保存 = 沿用磁盘上的现值（服务端 mergeModelsConfigSecrets 负责）。 */}
+        <SecretTextInput value={provider.apiKey ?? ""} onChange={(v) => set("apiKey", v)}
+          placeholder={apiKeyConfigured ? "已保存，留空保持不变" : "ENV_VAR_NAME, !shell-command, or literal key"} mono />
         <span style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 2 }}>
           Prefix with <code style={{ fontFamily: "var(--font-mono)" }}>!</code> to run a shell command, or use an env var name
         </span>
+        {apiKeyConfigured && (
+          <span style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 2 }}>
+            已保存的 key 不会回显；<strong style={{ fontWeight: 600 }}>留空不会删除已有 key</strong>（保存时沿用磁盘上的现值）。
+          </span>
+        )}
+        {/* 新增的同名 provider：名字下已有磁盘凭据时保存会继续沿用，必须先说清楚，但不阻断。 */}
+        {isFreshlyAdded && apiKeyConfigured && !(provider.apiKey ?? "").trim() && (
+          <span style={{ fontSize: 10, color: "rgba(234,179,8,0.95)", marginTop: 2 }}>
+            该名字下已有保存的凭据，保存后会继续沿用；如需替换请直接填写新值。
+          </span>
+        )}
       </Field>
 
       <Field label="API">
         <Select value={provider.api ?? "openai-completions"} onChange={(v) => set("api", v)} options={API_OPTIONS} required />
       </Field>
+
+      {/* headers 在这个编辑器里没有逐项输入框（models.json 的 headers 只能手改）。但值会被
+          脱敏成 ""，所以至少要说清「磁盘上有 headers 且留空不会删除」，否则用户会以为丢了。 */}
+      {headersConfigured && (
+        <span style={{ fontSize: 10, color: "var(--text-dim)", marginTop: -8 }}>
+          该 provider 在 models.json 里自带 headers（值不回显；保存时留空沿用磁盘现值）。
+        </span>
+      )}
     </div>
   );
 }
@@ -552,7 +687,9 @@ function ModelDetail({
       const res = await fetch("/api/models-config/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ providerName, provider, model }),
+        // 凭据写-only 之后 provider.apiKey / headers 值恒为空：空值不能当凭据发——
+        // 服务端会把它当成「声明了但解析不出来」直接失败，丢成缺省才由服务端从磁盘补回。
+        body: JSON.stringify({ providerName, provider: withoutEmptySecrets(provider), model }),
       });
       const d = await res.json() as {
         ok?: boolean;
@@ -1332,9 +1469,11 @@ function DiscoverModelsDialog({
     if (!success || !canImport) return;
     const normalizedBaseUrl = baseUrl.trim().replace(/\/+$/, "");
     const trimmedApiKey = apiKey.trim();
+    // 只按 baseUrl 认「同一个端点」：apiKey 在 UI 里已经脱敏成常量空串（无区分能力），
+    // 继续比较它等于永不命中，会为同一个端点建出重复 provider。
+    // 同一 baseUrl 命中多个时取第一个（Object.entries 顺序 = models.json 键序）。
     const matched = Object.entries(existingProviders).find(([, provider]) =>
-      (provider.baseUrl ?? "").replace(/\/+$/, "") === normalizedBaseUrl &&
-      (provider.apiKey ?? "") === trimmedApiKey
+      (provider.baseUrl ?? "").replace(/\/+$/, "") === normalizedBaseUrl
     );
     const name = matched?.[0] ?? providerName.trim();
     const existingProvider = existingProviders[name];
@@ -1530,6 +1669,22 @@ export function ModelsConfig({
   onSaved?: () => void;
 }) {
   const [config, setConfig] = useState<ModelsJson>({ providers: {} });
+  // 磁盘上哪些 provider 已有 apiKey / headers（GET 只给布尔，不回显内容）。
+  const [apiKeyConfigured, setApiKeyConfigured] = useState<Record<string, boolean>>({});
+  const [headersConfigured, setHeadersConfigured] = useState<Record<string, boolean>>({});
+  // models.json 解析失败时服务端回 200 + 空配置 + 这条文案；PUT 会被 500 拒绝。
+  const [configError, setConfigError] = useState<string | null>(null);
+  /**
+   * 重命名后「新名 → 磁盘上的旧名」。
+   *
+   * 凭据写-only 之后，浏览器手里没有 key，保存时只能靠名字取回磁盘原值；而重命名恰恰让
+   * 名字对不上（`mergeModelsConfigSecrets` 按新名去旧配置里找不到 → key 静默丢失）。
+   * 这份映射随 PUT 一起提交，服务端按旧名找回原值。保存成功后清空，不重复提交。
+   * 同时重命名多个 provider 时会各占一条（UI 一次只重命名一个，所以正常只有一条）。
+   */
+  const [apiKeyFrom, setApiKeyFrom] = useState<Record<string, string> | null>(null);
+  // 本次编辑里新加（或删后重建）的 provider 名：用于「该名字下已有保存的凭据」提示。
+  const [freshProviderNames, setFreshProviderNames] = useState<Record<string, true>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -1559,18 +1714,25 @@ export function ModelsConfig({
   }, []);
 
   useEffect(() => {
-    fetch("/api/models-config")
-      .then((r) => r.json())
-      .then((d: ModelsJson) => {
-        const normalized = d.providers ? d : { ...d, providers: {} };
-        savedSnapshotRef.current = stableJson(normalized);
-        setConfig(normalized);
-        const keys = Object.keys(normalized.providers ?? {});
+    fetchModelsConfig()
+      .then(({ config: loaded, apiKeyConfigured: configured, headersConfigured: configuredHeaders, configError: loadError }) => {
+        savedSnapshotRef.current = stableJson(loaded);
+        setConfig(loaded);
+        setApiKeyConfigured(configured);
+        setHeadersConfigured(configuredHeaders);
+        setConfigError(loadError);
+        // 重新载入 = 新的磁盘基线，之前的重命名别名不再成立。
+        setApiKeyFrom(null);
+        setFreshProviderNames({});
+        const keys = Object.keys(loaded.providers ?? {});
         if (keys.length > 0) setSelection({ type: "provider", name: keys[0] });
       })
       .catch(() => {
         savedSnapshotRef.current = stableJson({ providers: {} });
         setConfig({ providers: {} });
+        setApiKeyConfigured({});
+        setHeadersConfigured({});
+        setConfigError("无法读取 models.json，请检查服务端日志");
       })
       .finally(() => setLoading(false));
     loadOAuthProviders();
@@ -1582,6 +1744,7 @@ export function ModelsConfig({
     let n = 1;
     while (config.providers?.[finalName]) finalName = `new-provider-${n++}`;
     setConfig((prev) => ({ ...prev, providers: { ...(prev.providers ?? {}), [finalName]: { api: "openai-completions" } } }));
+    setFreshProviderNames((prev) => ({ ...prev, [finalName]: true }));
     setSelection({ type: "provider", name: finalName });
   }, [config.providers]);
 
@@ -1600,6 +1763,29 @@ export function ModelsConfig({
       entries[idx] = [newName, entries[idx][1]];
       return { ...prev, providers: Object.fromEntries(entries) };
     });
+    // 本地「已存凭据」跟着改键名，否则重命名后占位符立刻变回「没 key」，提示也丢了。
+    setApiKeyConfigured((prev) => {
+      if (!(oldName in prev)) return prev;
+      const next = { ...prev, [newName]: prev[oldName] };
+      delete next[oldName];
+      return next;
+    });
+    setHeadersConfigured((prev) => {
+      if (!(oldName in prev)) return prev;
+      const next = { ...prev, [newName]: prev[oldName] };
+      delete next[oldName];
+      return next;
+    });
+    // 记下「新名 → 磁盘旧名」，随保存一起提交：key 按旧名从磁盘取回，不会丢（链式重命名跟到原始名）。
+    setApiKeyFrom((prev) => {
+      const source = prev?.[oldName] ?? (apiKeyConfigured[oldName] === true ? oldName : null);
+      if (!source) return prev;
+      const next = { ...(prev ?? {}) };
+      delete next[oldName];
+      // 改回原名时名字已经对得上，不需要别名。
+      if (source !== newName) next[newName] = source;
+      return Object.keys(next).length > 0 ? next : null;
+    });
     setSelection((prev) => {
       if (!prev) return prev;
       if (prev.type === "provider" && prev.name === oldName) return { type: "provider", name: newName };
@@ -1607,7 +1793,7 @@ export function ModelsConfig({
       return prev;
     });
     return null;
-  }, [config.providers]);
+  }, [apiKeyConfigured, config.providers]);
 
   const deleteProvider = useCallback((name: string) => {
     // 只删 models.json 里的 provider 条目：`~/.pi/agent/auth.json` 里的凭据不会被删，
@@ -1681,16 +1867,22 @@ export function ModelsConfig({
    *
    * 服务端会再跑一遍 `sanitizeModelsConfig`（过滤空 id、归一化 cost 组），落盘内容可能与
    * 送出去的 payload 不同；拿 payload 当基线会让「保存 → Cancel」把未归一化的内容回灌进
-   * 编辑器，与磁盘分叉。回读失败（网络 / 非 2xx / 非 JSON）时退回 payload ——
+   * 编辑器，与磁盘分叉。回读失败（网络 / 非 2xx / 非 JSON）时退回调用方给的 fallback ——
    * 至少不会把刚保存成功的内容立刻判成 dirty。
+   *
+   * 回读结果同时带回 `apiKeyConfigured` / `headersConfigured`：GET 已脱敏，这是保存后唯一能确认
+   * 「凭据真的在」的信息。
    */
-  const readBackSavedConfig = useCallback(async (fallback: string): Promise<string> => {
+  const readBackSavedConfig = useCallback(async (
+    fallback: { snapshot: string; configured: Record<string, boolean>; configuredHeaders: Record<string, boolean> },
+  ): Promise<{ snapshot: string; configured: Record<string, boolean>; configuredHeaders: Record<string, boolean> }> => {
     try {
-      const res = await fetch("/api/models-config", { cache: "no-store" });
-      if (!res.ok) return fallback;
-      const d = (await res.json()) as ModelsJson;
-      const normalized = d.providers ? d : { ...d, providers: {} };
-      return stableJson(normalized);
+      const loaded = await fetchModelsConfig();
+      return {
+        snapshot: stableJson(loaded.config),
+        configured: loaded.apiKeyConfigured,
+        configuredHeaders: loaded.headersConfigured,
+      };
     } catch {
       return fallback;
     }
@@ -1702,17 +1894,50 @@ export function ModelsConfig({
     setSaveNotice(null);
     setSavedOk(false);
     // stableJson 同时用作请求体与回读失败时的基线：键序无关才能和服务端归一化后的结果对齐。
+    // 重命名过的 provider 额外带一条别名映射，让服务端按**旧名**取回磁盘上的凭据：
+    // 凭据写-only 后浏览器手里没有 key，不给别名就等于重命名即丢 key。
+    // 只提交仍然存在的目标名（重命名后又删掉的 provider 不该参与）。
+    const pendingAliases = Object.fromEntries(
+      Object.entries(apiKeyFrom ?? {}).filter(([newName]) => Boolean(config.providers?.[newName])),
+    );
     const payload = stableJson(config);
     try {
       const res = await fetch("/api/models-config", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: payload,
+        body: Object.keys(pendingAliases).length > 0
+          ? stableJson({ ...config, apiKeyFrom: pendingAliases })
+          : payload,
       });
       const d = await res.json() as { success?: boolean; error?: string };
       if (!res.ok || d.error) setSaveError(d.error ?? `HTTP ${res.status}`);
       else {
-        savedSnapshotRef.current = await readBackSavedConfig(payload);
+        // key 已落盘且不会再回传：把编辑器里的明文清掉，否则基线（脱敏后的 ""）
+        // 与状态永远不一致，保存完立刻判成 dirty。
+        const blanked = blankProviderApiKeys(config);
+        // 保存后能确认的「已配置」= 原来就有 key + 本次刚输入的 key；
+        // 从当前 provider 集合重建，删掉的 provider 不会留下陈旧的绿点。
+        const configuredAfterSave: Record<string, boolean> = {};
+        for (const [name, p] of Object.entries(config.providers ?? {})) {
+          configuredAfterSave[name] = apiKeyConfigured[name] === true || Boolean(p?.apiKey && p.apiKey.trim());
+        }
+        const headersAfterSave: Record<string, boolean> = {};
+        for (const name of Object.keys(config.providers ?? {})) {
+          headersAfterSave[name] = headersConfigured[name] === true;
+        }
+        const readBack = await readBackSavedConfig({
+          snapshot: stableJson(blanked),
+          configured: configuredAfterSave,
+          configuredHeaders: headersAfterSave,
+        });
+        savedSnapshotRef.current = readBack.snapshot;
+        setConfigError(null);
+        setApiKeyConfigured(readBack.configured);
+        setHeadersConfigured(readBack.configuredHeaders);
+        setConfig(blanked);
+        // 别名已生效（key 已跟着改名落盘），清掉以免下次保存重复提交。
+        setApiKeyFrom(null);
+        setFreshProviderNames({});
         setSavedOk(true);
         setTimeout(() => setSavedOk(false), 2000);
         // embedded 下没有 onClose 这条通道（它会关掉整个 SettingsDialog），改由父组件注入
@@ -1733,7 +1958,7 @@ export function ModelsConfig({
     } finally {
       setSaving(false);
     }
-  }, [config, embedded, onClose, onSaved, readBackSavedConfig]);
+  }, [config, apiKeyConfigured, apiKeyFrom, headersConfigured, embedded, onClose, onSaved, readBackSavedConfig]);
 
   /** 有未保存改动时取消要先确认；embedded 模式只回滚编辑器，不把整个 SettingsDialog 关掉。 */
   const handleCancel = useCallback(() => {
@@ -1777,6 +2002,9 @@ export function ModelsConfig({
           key={selection.name}
           name={selection.name}
           provider={provider}
+          apiKeyConfigured={apiKeyConfigured[selection.name] === true}
+          headersConfigured={headersConfigured[selection.name] === true}
+          isFreshlyAdded={freshProviderNames[selection.name] === true}
           onChange={(p) => updateProvider(selection.name, p)}
           onRename={(n) => renameProvider(selection.name, n)}
           onDelete={() => deleteProvider(selection.name)}
@@ -1826,6 +2054,20 @@ export function ModelsConfig({
           </div>
           <button onClick={handleCancel} style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: 20, lineHeight: 1, padding: "2px 6px" }}>×</button>
         </div>}
+
+        {/* models.json 损坏：编辑照常，但保存会被服务端拒绝，必须提前说 */}
+        {configError && (
+          <div
+            role="alert"
+            style={{
+              flexShrink: 0, padding: "6px 12px", fontSize: 12, lineHeight: "18px",
+              background: "rgba(239,68,68,0.08)", borderBottom: "1px solid rgba(239,68,68,0.25)",
+              color: "#ef4444",
+            }}
+          >
+            {configError}
+          </div>
+        )}
 
         {/* Body */}
         <div className="models-config-body" style={{ flex: 1, display: "flex", overflow: "hidden" }}>
@@ -1878,9 +2120,11 @@ export function ModelsConfig({
               ) : providers.map(([pName, pData]) => {
                 const isProviderSelected = selection?.type === "provider" && selection.name === pName;
                 const models = pData.models ?? [];
+                const dot = credentialDot(pName, apiKeyProviders, oauthProviders, apiKeyConfigured[pName] === true);
                 return (
                   <div key={pName} style={{ marginBottom: 2 }}>
-                    {/* Provider row */}
+                    {/* Provider row。列表只来自 models.json，所以不加「自定义」来源标签
+                        （每行都是自制 provider，标签没有区分度）；只补凭据点 + 模型数。 */}
                     <div
                       onClick={() => setSelection({ type: "provider", name: pName })}
                       style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 8px", borderRadius: 5, cursor: "pointer", background: isProviderSelected ? "var(--bg-selected)" : "none" }}
@@ -1897,6 +2141,16 @@ export function ModelsConfig({
                       <span style={{ fontSize: 12, fontWeight: isProviderSelected ? 600 : 400, color: "var(--text)", fontFamily: "var(--font-mono)", flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                         {pName}
                       </span>
+                      <span style={{ fontSize: 10, color: "var(--text-dim)", flexShrink: 0 }}>{models.length} models</span>
+                      {dot && (
+                        <span
+                          title={dot === "configured" ? "凭据已配置" : "凭据未配置"}
+                          style={{
+                            width: 7, height: 7, borderRadius: "50%", flexShrink: 0,
+                            background: dot === "configured" ? "#4ade80" : "#ef4444",
+                          }}
+                        />
+                      )}
                     </div>
 
                     {/* Model rows */}

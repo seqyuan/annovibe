@@ -1,8 +1,26 @@
 import { NextRequest, NextResponse } from "next/server";
+import { existsSync, readFileSync } from "fs";
+import { join } from "path";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { convertToPiModels, createDiscoveryBudget, discoveryAddressBlockReason, enrichModelsWithRemoteMetadata, fetchModelsFromBaseUrl, isSupportedBaseUrl, normalizeBaseUrl } from "@/lib/model-discovery";
 import { apiErrorResponse } from "@/lib/api-error";
+import { storedProviderSecrets } from "@/lib/models-config-secrets";
 
 export const dynamic = "force-dynamic";
+
+/**
+ * 读真实的 `~/.pi/agent/models.json`（与 `app/api/models-config/route.ts` 的
+ * `readModelsJson()` 同源；读不出来一律按空配置处理 —— discover 只需尽力而为）。
+ */
+function readModelsJsonFile(): Record<string, unknown> {
+  try {
+    const path = join(getAgentDir(), "models.json");
+    if (!existsSync(path)) return { providers: {} };
+    return JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+  } catch {
+    return { providers: {} };
+  }
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -14,7 +32,7 @@ export async function POST(req: NextRequest) {
     };
 
     const baseUrl = typeof body.baseUrl === "string" ? normalizeBaseUrl(body.baseUrl) : "";
-    const apiKey = typeof body.apiKey === "string" ? body.apiKey : "";
+    const requestedKey = typeof body.apiKey === "string" ? body.apiKey : "";
     const provider = typeof body.provider === "string" ? body.provider.trim() : "";
     if (!baseUrl) {
       return NextResponse.json({ ok: false, error: "Base URL is required" }, { status: 400 });
@@ -31,6 +49,14 @@ export async function POST(req: NextRequest) {
     }
 
     const budget = createDiscoveryBudget();
+    // 输入框里的 key 为空时，服务端按 provider 名从**真实** models.json 读回（编辑器手里那份是
+    // `GET /api/models-config` 脱敏过的）。否则只要这个 provider 的凭据只写在 models.json 里，
+    // 重新「探测模型」就会 401。读回的值只用于本次探测，绝不写进响应。
+    // 注：`headers` 里的凭据暂时无法送出 —— `fetchModelsFromBaseUrl()` 只接受 apiKey
+    // （`lib/model-discovery.ts`，不在本次修复的所有权内）。
+    const apiKey = requestedKey.trim()
+      ? requestedKey
+      : (provider ? storedProviderSecrets(readModelsJsonFile(), provider).apiKey ?? "" : "");
     const fetched = await fetchModelsFromBaseUrl(baseUrl, apiKey, budget);
     const enriched = body.enrich === false
       ? fetched.models

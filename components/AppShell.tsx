@@ -271,9 +271,15 @@ export function AppShell() {
   }, []);
 
   // Context usage — populated by ChatWindow, displayed in top bar
+  // `systemPrompt` 不在 ContextUsage 公开字段里：`useAgentSession` 把它挂在同一个对象上一并传出
+  // （ChatWindow 只透传 contextUsage 这一个通道），这里拆出来单独保存。
   const [contextUsage, setContextUsage] = useState<{ percent: number | null; contextWindow: number; tokens: number | null } | null>(null);
-  const handleContextUsageChange = useCallback((usage: { percent: number | null; contextWindow: number; tokens: number | null } | null) => {
+  const [sessionSystemPrompt, setSessionSystemPrompt] = useState<string | null>(null);
+  const handleContextUsageChange = useCallback((usage: ({ percent: number | null; contextWindow: number; tokens: number | null } & { systemPrompt?: string | null }) | null) => {
     setContextUsage(usage);
+    // ChatWindow 卸载时推 null（切会话）：提示原文一并清掉，不要拿旧会话的系统提示做估算。
+    if (!usage) setSessionSystemPrompt(null);
+    else if ("systemPrompt" in usage) setSessionSystemPrompt(usage.systemPrompt ?? null);
   }, []);
 
   const [versionStatus, setVersionStatus] = useState<VersionStatus | null>(null);
@@ -661,6 +667,7 @@ export function AppShell() {
           updateCommand={versionStatus?.updateCommand ?? ""}
           sessionStats={sessionStats}
           contextUsage={contextUsage}
+          systemPrompt={sessionSystemPrompt}
           generativeUI={settings.generativeUI}
           onGenerativeUIToggle={handleGenerativeUIToggle}
           isDark={isDark}

@@ -44,6 +44,8 @@ interface Props {
   updateCommand: string;
   sessionStats: SessionStats | null;
   contextUsage: ContextUsage | null;
+  /** 可选：当前系统提示原文，只给顶层栏的上下文面板做字符数粗估。 */
+  systemPrompt?: string | null;
   generativeUI: boolean;
   onGenerativeUIToggle: () => void;
   isDark: boolean;
@@ -75,6 +77,7 @@ export function AppToolbar({
   updateCommand,
   sessionStats,
   contextUsage,
+  systemPrompt,
   generativeUI,
   onGenerativeUIToggle,
   isDark,
@@ -195,7 +198,7 @@ export function AppToolbar({
             </button>
           )}
           {showChat && (sessionStats || contextUsage) && (
-            <TopBarSessionStats sessionStats={sessionStats} contextUsage={contextUsage} />
+            <TopBarSessionStats sessionStats={sessionStats} contextUsage={contextUsage} systemPrompt={systemPrompt} />
           )}
           <button
             type="button"

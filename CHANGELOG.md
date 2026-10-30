@@ -1,4 +1,20 @@
 # Changelog
+## v0.8.157 — 2026-10-30
+
+模型配置第二阶段：多项目隔离、凭据写-only、默认值与思考强度的会话记忆。
+
+- **多项目模型目录**：`GET /api/models` 支持 `?cwd=`，按会话所在项目解析 `settings.json`（默认模型 / `enabledModels` / 项目信任），缓存键改为 `agentDir + "\0" + cwd`；`cwd` 必须通过 `isProjectCwdAllowed()`（realpath），否则 400 且文案不含路径。客户端只把 cwd 字符串放进依赖并加请求序号守卫，切会话时旧响应不会覆盖新目录
+- **`enabledModels` 委托 pi**：`lib/model-scope.ts` 不再维护第二套 glob / 模糊实现，改为复用 SDK 的 `resolveModelScopeWithDiagnostics()`（通过只实现 `getAvailable()` 的最小 runtime 替身），歧义裸 id 会产生 warning 而不是静默选中
+- **默认模型与思考强度记忆**：`set_model {persist:true}` 写入 settings.json（`flush()` 后失效模型缓存），`set_thinking_level {persist:true}` 写**按模型**的档位（不污染全局默认）；composer 菜单新增「设为新会话默认模型」「记住该模型的推理强度」两个动作。落盘失败以 422 + `MODEL_PERSIST_FAILED` 返回，不再误报成功
+- **切模型留痕**：模型真的变化且会话已有消息时，追加一条 `custom_message`（`customType: "model-selection"`，`triggerTurn: false`），说明此前的 assistant 消息由哪个模型生成；effort 变化不写。`custom_message` 是 context-visible 类型，`entryIds` 对齐不受影响
+- **凭据写-only**：`GET /api/models-config` 把 `apiKey` 与**所有 `headers` 值**（provider / `models[]` / `modelOverrides`）脱敏为 `""`，只回 `apiKeyConfigured` / `headersConfigured` 布尔表；`PUT` 对空值按名（headers 按 key）保留磁盘原值，重命名通过 `apiKeyFrom` 把凭据带到新名，三个 UI 专用键不落盘。`test` / `discover` 路由改为服务端从真实 models.json 补回凭据——修掉「脱敏打断测试连接」与「重命名丢 key」两个回归
+- **models.json 损坏保护**：解析失败时 GET 返回空配置 + `configError`（编辑器顶部红色横幅），PUT 直接 500 拒绝覆盖（此前会把整份配置写成空）
+- **provider 行摘要**：列表行显示凭据状态点与模型数，不展示在线状态
+- **上下文用量面板**：顶栏百分比按钮可点开，显示窗口 / 已用 / 剩余，并对「系统提示 / 对话」给出字符数**估算**（明确标注估算，不与精确 usage 混用）
+- **统一与收敛**：`lib/format-tokens.ts`（工具栏 / 菜单 / 面板共用）、`lib/model-menu-filter.ts`（搜索过滤，只匹配名称与 id）、`lib/models-types.ts`（模型条目三处重复声明收敛）、effort 三档提示（未知 / 明确不支持 / 已知，`["off"]` 视为不支持，与 SDK 实际一致）
+- 文档：新增 `docs/plans/2026-10-30-model-ui-phase2.md`（含契约、计划勘误、审核结论、已知缺口）；`AGENTS.md` 补 cwd 作用域、凭据写-only、切换 notice 三条不变量
+- 门禁：`tsc`、lint（0 warning）、`npm test` **540**（+50）
+
 ## v0.8.156 — 2026-10-30
 
 模型选择与配置 UI 的系统性加固（依据四个 agent 产品的模型配置对比评审）。

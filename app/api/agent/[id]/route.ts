@@ -10,6 +10,7 @@ import {
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { apiErrorResponse } from "@/lib/api-error";
 import { ModelSelectionError } from "@/lib/model-selection-error";
+import { ModelPersistError } from "@/lib/rpc-manager";
 
 export const dynamic = "force-dynamic";
 
@@ -89,6 +90,15 @@ export async function POST(
     if (error instanceof ModelSelectionError) {
       return apiErrorResponse(error, {
         context: "POST /api/agent/[id] set_model",
+        status: error.status,
+        code: error.code,
+        expose: true,
+      });
+    }
+    // 「切换成功但写设置失败」：用户需要知道默认值没有保存，否则会以为已落盘。
+    if (error instanceof ModelPersistError) {
+      return apiErrorResponse(error, {
+        context: "POST /api/agent/[id] persist model defaults",
         status: error.status,
         code: error.code,
         expose: true,

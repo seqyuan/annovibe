@@ -477,6 +477,17 @@ Opening a session must not execute `.pi/extensions`, project settings extension 
 - `POST /api/agent/[id] set_model` failures are domain errors (`lib/model-selection-error.ts`): 422 + `code`
   (`MODEL_NOT_FOUND` / `NO_MODEL_CREDENTIALS`) with `expose: true`. The message is built from a closed template
   (provider/modelId only) — never forward the SDK's raw error to the browser.
+- `GET /api/models?cwd=` scopes settings to a session's project (`SettingsManager.create(cwd, agentDir, {
+  projectTrusted })`) and keys the cache by `agentDir + "\0" + cwd`; the cwd must pass
+  `isProjectCwdAllowed()` (400 otherwise). Without `?cwd=` the route keeps using `process.cwd()` for old callers.
+- `models.json` credentials are **write-only**: `GET /api/models-config` redacts `apiKey` and every `headers`
+  value (provider / `models[]` / `modelOverrides`) to `""` and returns `apiKeyConfigured` / `headersConfigured`
+  booleans; `PUT` restores the on-disk value for empty fields and drops the UI-only keys (`apiKeyFrom`,
+  `apiKeyConfigured`, `headersConfigured`, `configError`) before writing. Renames carry `apiKeyFrom` so the key
+  follows the new provider name. `test` / `discover` read the real key server-side — never accept it from the browser.
+- Switching models appends one `custom_message` (`customType: "model-selection"`) when provider/model really
+  changes and the session already has message history; `triggerTurn: false`. `custom_message` is context-visible,
+  so it counts in `entryIds` like any other entry.
 - Provider lists are capability-driven (`lib/provider-listing.ts` + `provider-listing-runtime.ts`), never id-hardcoded. Anthropic is dual-auth and must appear in both lists; a stored OAuth credential must not be reported as an API-key configuration.
 
 ### System prompt composition

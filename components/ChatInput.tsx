@@ -7,6 +7,7 @@ import { clearDraft, getDraft, setDraft } from "@/lib/draft-store";
 import type { SlashCommandInfo } from "@/lib/types";
 import { ComposerModelMenu } from "@/components/ComposerModelMenu";
 import type { ComposerThinkingLevel } from "@/lib/thinking-levels";
+import type { ModelEntry } from "@/lib/models-types";
 import { ComposerOverflowMenu } from "@/components/ComposerOverflowMenu";
 import {
   extractAtQuery,
@@ -51,7 +52,7 @@ interface Props {
   isStreaming: boolean;
   model?: { provider: string; modelId: string } | null;
   modelNames?: Record<string, string>;
-  modelList?: { id: string; name: string; provider: string; input?: string[]; reasoning?: boolean; contextWindow?: number }[];
+  modelList?: ModelEntry[];
   onModelChange?: (provider: string, modelId: string) => void;
   onCompact?: () => void;
   onAbortCompaction?: () => void;
@@ -74,6 +75,12 @@ interface Props {
   onReloadModels?: () => void;
   /** 切模型失败的具体原因（与 agentError 分开，避免被运行期错误覆盖）。 */
   modelActionError?: string | null;
+  /** 持久化动作的成功提示（「已设为默认模型」），2s 后自动消失。 */
+  modelActionNotice?: string | null;
+  /** 「设为新会话默认模型」；不传则不渲染菜单里那一行。 */
+  onSetModelAsDefault?: (provider: string, modelId: string) => void;
+  /** 「记住该模型的推理强度」；不传则不渲染菜单里那一行。 */
+  onRememberThinking?: (level: ComposerThinkingLevel) => void;
   /** 「去配置模型」：打开「设置 › 模型」。 */
   onOpenModelsSettings?: () => void;
   onDismissModelActionError?: () => void;
@@ -351,7 +358,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   memoryTools, onMemoryToolsChange,
   thinkingLevel, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
   modelError, modelScopeWarnings, onReloadModels,
-  modelActionError, onOpenModelsSettings, onDismissModelActionError,
+  modelActionError, modelActionNotice, onSetModelAsDefault, onRememberThinking, onOpenModelsSettings, onDismissModelActionError,
   retryInfo,
   cornerBadge,
   promptHistory,
@@ -423,6 +430,13 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     background: "rgba(234,179,8,0.08)",
     border: "1px solid rgba(234,179,8,0.25)",
     color: "rgba(180,130,0,0.9)",
+  };
+  // 成功提示：低调的 pass 色，不抢眼（失败才用红色 alert）。
+  const modelBannerNoticeStyle: React.CSSProperties = {
+    ...modelBannerBaseStyle,
+    background: "color-mix(in srgb, var(--accent) 8%, transparent)",
+    border: "1px solid color-mix(in srgb, var(--accent) 25%, transparent)",
+    color: "var(--text-muted)",
   };
   const modelBannerButtonStyle: React.CSSProperties = {
     flexShrink: 0, padding: "1px 8px", borderRadius: 6, border: "1px solid currentColor",
@@ -1102,6 +1116,9 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       onPaneChange={setModelMenuPane}
       onModelChange={onModelChange}
       onThinkingLevelChange={onThinkingLevelChange}
+      onSetModelAsDefault={onSetModelAsDefault}
+      onRememberThinking={onRememberThinking}
+      modelActionNotice={modelActionNotice}
       onOpenModelsSettings={onOpenModelsSettings}
     />
   );
@@ -1220,6 +1237,12 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 ×
               </button>
             )}
+          </div>
+        )}
+        {/* 持久化成功：菜单点完就关，所以提示落在 composer 上方（与失败提示同一位置） */}
+        {modelActionNotice && (
+          <div role="status" style={modelBannerNoticeStyle}>
+            <span style={{ flex: 1, minWidth: 0 }}>{modelActionNotice}</span>
           </div>
         )}
         {/* File context badge */}

@@ -6,20 +6,43 @@ import { join, dirname } from "path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { apiErrorResponse } from "@/lib/api-error";
 import { sanitizeModelsConfig } from "@/lib/models-config-sanitize";
+import { mergeModelsConfigSecrets, redactModelsConfigSecrets } from "@/lib/models-config-secrets";
 
 export const dynamic = "force-dynamic";
+
+/**
+ * `models.json` 存在但解析失败时**下发给 HTTP 层的固定文案**。
+ *
+ * 不拼原始错误：解析异常里带文件路径与行列号，对用户没有可操作性，且属于服务端细节。
+ * GET 用它提示「先修文件」，PUT 直接用 500 拒绝写盘（见 `PUT` 的注释）。
+ */
+const MODELS_JSON_PARSE_ERROR =
+  "models.json 解析失败：当前按空配置显示，保存会被拒绝（请先修复文件语法）";
 
 function getModelsPath(): string {
   return join(getAgentDir(), "models.json");
 }
 
-function readModelsJson(): Record<string, unknown> {
+interface ModelsJsonSnapshot {
+  data: Record<string, unknown>;
+  /** 文件存在但 JSON 解析失败。GET 宽容、PUT 必须拒绝（否则会覆盖掉一份可抢救的文件）。 */
+  parseError: boolean;
+}
+
+/**
+ * 读磁盘上的 models.json，并区分「文件不存在」与「解析失败」。
+ *
+ * 两者都返回空配置，但只有 `parseError` 需要上层警惕：
+ * 合并凭据时「磁盘上没有 key」和「磁盘读不出来 key」是完全不同的前提，
+ * 后者直接写盘等于凭据不可恢复。
+ */
+function readModelsJson(): ModelsJsonSnapshot {
   const path = getModelsPath();
-  if (!existsSync(path)) return { providers: {} };
+  if (!existsSync(path)) return { data: { providers: {} }, parseError: false };
   try {
-    return JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    return { data: JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>, parseError: false };
   } catch {
-    return { providers: {} };
+    return { data: { providers: {} }, parseError: true };
   }
 }
 
@@ -33,8 +56,24 @@ function writeModelsJson(data: Record<string, unknown>): void {
   writePrivateFileAtomicSync(path, JSON.stringify(sanitizeModelsConfig(data), null, 2));
 }
 
+/**
+ * 凭据写-only：响应里 provider 的 `apiKey` 一律脱敏成 `""`，另外用
+ * `apiKeyConfigured: { [provider]: boolean }` 告诉 UI「磁盘上有 key」。
+ * `headers`（provider / models[] / modelOverrides[] 三处）的值与 `apiKey` 同语义
+ * —— SDK 原文 “Request headers. Values resolve like apiKey.” —— 同样全部换成 `""`
+ * （键与数量保留），另给一个 `headersConfigured` 布尔表。
+ * 字面量 / `$ENV_VAR` / `!shell-command` 都按同一标准处理：命令内容同样不回显（可能内嵌 token）。
+ */
 export async function GET() {
-  return NextResponse.json(readModelsJson());
+  const { data, parseError } = readModelsJson();
+  const { config, apiKeyConfigured, headersConfigured } = redactModelsConfigSecrets(data);
+  return NextResponse.json({
+    ...config,
+    apiKeyConfigured,
+    headersConfigured,
+    // 解析失败时 GET 仍然宽容（编辑器能打开、用户能手工修），但要给 UI 一个提示位。
+    ...(parseError ? { configError: MODELS_JSON_PARSE_ERROR } : {}),
+  });
 }
 
 export async function PUT(req: Request) {
@@ -46,7 +85,21 @@ export async function PUT(req: Request) {
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       return NextResponse.json({ error: "models.json 必须是一个 JSON 对象" }, { status: 400 });
     }
-    writeModelsJson(body as Record<string, unknown>);
+    const disk = readModelsJson();
+    // 磁盘文件解析失败时**不能**合并：`mergeModelsConfigSecrets()` 会认为「磁盘上没有凭据」，
+    // 于是把本次 payload（`apiKey: ""`）写成一份无 key 的配置，覆盖掉那份可能还能手工抢救的
+    // 文件 —— 凭据就再也取不回来了。宁可让保存失败。
+    if (disk.parseError) {
+      return apiErrorResponse(new Error("models.json 解析失败，拒绝覆盖"), {
+        context: "PUT /api/models-config",
+        status: 500,
+      });
+    }
+    // 编辑器拿不到 key，所以 PUT 里空/缺省的凭据表示「保持不变」，不是「清空」：
+    // 先和磁盘现值合并（纯函数，见 lib/models-config-secrets.ts），再走 sanitize 落盘。
+    // 重命名 provider 由 `apiKeyFrom: { 新名: 旧名 }` 传递（浏览器侧只能算出映射，拿不到值）。
+    const merged = mergeModelsConfigSecrets(body, disk.data);
+    writeModelsJson(merged);
     invalidateModelsCache();
     return NextResponse.json({ success: true });
   } catch (error) {
