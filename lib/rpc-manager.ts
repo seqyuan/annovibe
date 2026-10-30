@@ -35,6 +35,7 @@ import { parseWorkbenchKernelState, buildKernelStateSummary } from "./workbench-
 import { planEventReplay } from "./sse-replay";
 import { installStreamReadErrorRetryCompat } from "./agent-retry-compat";
 import { projectClientEvent } from "./agent-event-wire";
+import { MODEL_ERROR_CODES, ModelSelectionError, toModelSelectionError } from "./model-selection-error";
 import {
   attachSystemPromptBox,
   createSystemPromptBox,
@@ -1158,8 +1159,25 @@ export class AgentSessionWrapper {
         if (normalized !== provider) model = this.modelRuntime.getModel(normalized, modelId);
       }
     }
-    if (!model) throw new Error(`Model not found: ${provider}/${modelId}`);
-    await this.inner.setModel(model);
+    if (!model) {
+      // 领域错误：模型不在 registry 里（models.json 被改过 / enabledModels 排除）
+      // 由路由层以 422 + MODEL_NOT_FOUND 返回，用户可以据此去改配置。
+      throw new ModelSelectionError(MODEL_ERROR_CODES.notFound, provider, modelId);
+    }
+    try {
+      await this.inner.setModel(model);
+    } catch (error) {
+      // pi 在拿不到凭据时抛内部消息；能识别就换成可操作文案，识别不了原样抛。
+      // 只记 `name`：上游 message 可能带路径甚至 key 片段（安全审核建议）。
+      console.warn("[set_model] model selection failed:", error instanceof Error ? error.name : typeof error);
+      const converted = toModelSelectionError(error, provider, modelId);
+      if (!converted) throw error;
+      // 把原始错误挂到 cause：客户端只会看到 `messageFor()` 生成的固定文案，
+      // 而 `apiErrorResponse` 只记录转换后的 message。cause 保留原始错误供进程内排查
+      // （当前只在上面的 console.warn 里记录 name；cause 不会被序列化给客户端）。
+      if (converted.cause === undefined) converted.cause = error;
+      throw converted;
+    }
     return model;
   }
 

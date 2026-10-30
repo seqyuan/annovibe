@@ -11,17 +11,12 @@
  * After the 0.84 upgrade, delegate to `resolveModelScopeWithDiagnostics()`.
  */
 
-type ScopeThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+import { THINKING_LEVELS, type ThinkingLevel } from "./thinking-levels.ts";
 
-const THINKING_LEVEL_SUFFIXES = new Set<ScopeThinkingLevel>([
-  "off",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-]);
+/** 这里只用 pi 的档位名；单一来源在 `lib/thinking-levels.ts`，不要再手写一遍。 */
+type ScopeThinkingLevel = ThinkingLevel;
+
+const THINKING_LEVEL_SUFFIXES: ReadonlySet<string> = new Set(THINKING_LEVELS);
 
 export interface ScopeModel {
   provider: string;

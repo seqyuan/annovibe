@@ -16,10 +16,15 @@ type IconComponent = React.ComponentType<{ size?: number | string; style?: React
 // hasColor=false → Mono icon (rendered with currentColor, inherits theme text color)
 import {
   DEFAULT_PROVIDER_API,
+  INPUT_CAPABILITIES,
   hasDeepseekCompat,
+  reasoningValueFor,
   setDeepseekCompat,
+  toggleInputCapability,
   withGpt5ResponsesDefaults,
+  withModelIdDefaults,
 } from "@/lib/models-config-model";
+import { THINKING_LEVELS, type ThinkingLevel } from "@/lib/thinking-levels";
 
 const PROVIDER_ICONS: Record<string, { Icon: IconComponent; hasColor: boolean }> = {
   "anthropic":              { Icon: AnthropicIcon,        hasColor: false },
@@ -274,12 +279,40 @@ function SectionTitle({ children }: { children: React.ReactNode }) {
 
 // ── Provider detail ───────────────────────────────────────────────────────────
 
+/**
+ * 把用户配置里的名字压成一行再塞进 `window.confirm`（纯文本，但换行能构造多段式文案），
+ * 同时限制长度，避免超长 id 把对话框撑爆。
+ */
+function flattenConfirmLabel(value: unknown): string {
+  return String(value ?? "").replace(/[\r\n]+/g, " ").slice(0, 60);
+}
+
+/**
+ * 键序无关的 JSON 序列化，专用于 dirty 判断 / 保存基线。
+ *
+ * 保存后会从磁盘回读基线，而服务端 sanitize 会重建对象（过滤空 id、给 cost 补键），
+ * 键序可能与编辑器里的不一致；直接 `JSON.stringify` 比较会把这当成「有未保存改动」。
+ */
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    const obj = value as Record<string, unknown>;
+    const keys = Object.keys(obj).sort().filter((key) => obj[key] !== undefined);
+    return `{${keys.map((key) => `${JSON.stringify(key)}:${stableJson(obj[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
 function ProviderDetail({ name, provider, onChange, onRename, onDelete }: {
   name: string; provider: ProviderEntry;
-  onChange: (p: ProviderEntry) => void; onRename: (n: string) => void; onDelete: () => void;
+  onChange: (p: ProviderEntry) => void;
+  /** 重命名；返回错误文案（例如重名）时不改动配置。 */
+  onRename: (n: string) => string | null;
+  onDelete: () => void;
 }) {
   const [editingName, setEditingName] = useState(name);
-  useEffect(() => setEditingName(name), [name]);
+  const [renameError, setRenameError] = useState<string | null>(null);
+  useEffect(() => { setEditingName(name); setRenameError(null); }, [name]);
   const set = <K extends keyof ProviderEntry>(k: K, v: ProviderEntry[K]) => onChange({ ...provider, [k]: v });
 
   useEffect(() => {
@@ -298,12 +331,15 @@ function ProviderDetail({ name, provider, onChange, onRename, onDelete }: {
       </div>
 
       <Field label="Provider name">
-        <TextInput value={editingName} onChange={setEditingName} placeholder="provider-name" mono />
+        <TextInput value={editingName} onChange={(v) => { setEditingName(v); setRenameError(null); }} placeholder="provider-name" mono />
         {editingName !== name && editingName.trim() && (
-          <button onClick={() => onRename(editingName.trim())}
-            style={{ marginTop: 4, padding: "3px 10px", background: "var(--accent)", border: "none", borderRadius: 4, color: "#fff", cursor: "pointer", fontSize: 11, alignSelf: "flex-start" }}>
-            Rename
-          </button>
+          <div style={{ marginTop: 4, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <button onClick={() => setRenameError(onRename(editingName.trim()))}
+              style={{ padding: "3px 10px", background: "var(--accent)", border: "none", borderRadius: 4, color: "#fff", cursor: "pointer", fontSize: 11 }}>
+              Rename
+            </button>
+            {renameError && <span style={{ fontSize: 10, color: "#ef4444" }}>{renameError}</span>}
+          </div>
         )}
       </Field>
 
@@ -329,9 +365,6 @@ function ProviderDetail({ name, provider, onChange, onRename, onDelete }: {
 
 // ── ThinkingLevelMap editor ───────────────────────────────────────────────────
 
-const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh"] as const;
-type ThinkingLevel = typeof THINKING_LEVELS[number];
-
 const LEVEL_COLORS: Record<ThinkingLevel, string> = {
   off:     "var(--text-dim)",
   minimal: "#6b7280",
@@ -339,6 +372,7 @@ const LEVEL_COLORS: Record<ThinkingLevel, string> = {
   medium:  "#a78bfa",
   high:    "#f472b6",
   xhigh:   "#fb923c",
+  max:     "#facc15",
 };
 
 function ThinkingLevelMapEditor({
@@ -490,7 +524,9 @@ function ModelDetail({
     onChange({ ...model, cost: { ...(model.cost ?? {}), [k]: isNaN(n) ? undefined : n } });
   };
   const updateModel = (next: ModelEntry) => {
-    onChange(withGpt5ResponsesDefaults(next, provider.api ?? DEFAULT_PROVIDER_API));
+    // 只有 id / name 真的变化且目标命中 GPT-5 时才补默认值，
+    // 否则「改个显示名」会把用户关掉的 reasoning 重新打开
+    onChange(withModelIdDefaults(model, next, provider.api ?? DEFAULT_PROVIDER_API));
   };
   const testSummary = (() => {
     if (testState.phase === "idle") return null;
@@ -617,10 +653,24 @@ function ModelDetail({
       </Field>
 
       <div style={{ display: "flex", gap: 20, flexWrap: "wrap" }}>
-        <Check label="Reasoning / thinking" checked={model.reasoning ?? false} onChange={(v) => set("reasoning", v || undefined)} />
-        <Check label="Image input" checked={model.input?.includes("image") ?? false}
-          onChange={(v) => set("input", v ? ["text", "image"] : ["text"])} />
+        {/* 取消勾选写入显式 false（reasoningValueFor）：GPT-5 默认值只在未设置时补全，
+            不能把用户关掉的 reasoning 打回 true。 */}
+        <Check label="Reasoning / thinking" checked={model.reasoning ?? false} onChange={(v) => set("reasoning", reasoningValueFor(v))} />
       </div>
+
+      <Field label="Input capabilities">
+        <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
+          {INPUT_CAPABILITIES.map((cap) => (
+            <Check
+              key={cap}
+              label={cap}
+              checked={cap === "text" || (model.input?.includes(cap) ?? false)}
+              // text 是模型必填能力：取消勾选时自动勾回，不写脏数据；未知的 input 值由 toggleInputCapability 保留
+              onChange={(v) => { if (cap === "text") return; set("input", toggleInputCapability(model.input, cap, v)); }}
+            />
+          ))}
+        </div>
+      </Field>
 
       {model.reasoning && (
         <>
@@ -1469,7 +1519,16 @@ function DiscoverModelsDialog({
 
 // ── Main component ────────────────────────────────────────────────────────────
 
-export function ModelsConfig({ onClose, embedded = false }: { onClose: () => void; embedded?: boolean }) {
+export function ModelsConfig({
+  onClose,
+  embedded = false,
+  onSaved,
+}: {
+  onClose: () => void;
+  embedded?: boolean;
+  /** 保存成功后的回调（embedded 下用来刷新模型列表；独立弹窗下会紧接着 onClose）。 */
+  onSaved?: () => void;
+}) {
   const [config, setConfig] = useState<ModelsJson>({ providers: {} });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -1481,6 +1540,9 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
   const [apiKeyProviders, setApiKeyProviders] = useState<ApiKeyProvider[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [discoverOpen, setDiscoverOpen] = useState(false);
+  // 最近一次成功与磁盘对齐的配置（用于 dirty 判断与 embedded Cancel 回滚）。
+  // 用 stableJson 而不是 JSON.stringify：服务端 sanitize 重建对象后键序会变。
+  const savedSnapshotRef = useRef<string>(stableJson({ providers: {} }));
 
   const loadOAuthProviders = useCallback(() => {
     fetch("/api/auth/providers")
@@ -1501,11 +1563,15 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
       .then((r) => r.json())
       .then((d: ModelsJson) => {
         const normalized = d.providers ? d : { ...d, providers: {} };
+        savedSnapshotRef.current = stableJson(normalized);
         setConfig(normalized);
         const keys = Object.keys(normalized.providers ?? {});
         if (keys.length > 0) setSelection({ type: "provider", name: keys[0] });
       })
-      .catch(() => setConfig({ providers: {} }))
+      .catch(() => {
+        savedSnapshotRef.current = stableJson({ providers: {} });
+        setConfig({ providers: {} });
+      })
       .finally(() => setLoading(false));
     loadOAuthProviders();
     loadApiKeyProviders();
@@ -1523,7 +1589,10 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
     setConfig((prev) => ({ ...prev, providers: { ...(prev.providers ?? {}), [name]: p } }));
   }, []);
 
-  const renameProvider = useCallback((oldName: string, newName: string) => {
+  const renameProvider = useCallback((oldName: string, newName: string): string | null => {
+    if (newName === oldName) return null;
+    // 重名不能静默覆盖：目标名已被另一个 provider 占据时直接拒绝
+    if (config.providers?.[newName]) return "已存在同名 provider";
     setConfig((prev) => {
       const entries = Object.entries(prev.providers ?? {});
       const idx = entries.findIndex(([k]) => k === oldName);
@@ -1537,9 +1606,16 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
       if (prev.type === "model" && prev.providerName === oldName) return { ...prev, providerName: newName };
       return prev;
     });
-  }, []);
+    return null;
+  }, [config.providers]);
 
   const deleteProvider = useCallback((name: string) => {
+    // 只删 models.json 里的 provider 条目：`~/.pi/agent/auth.json` 里的凭据不会被删，
+    // 仍对这个 provider 生效。文案必须说清，否则用户会误以为删配置等于吊销了 key。
+    if (!window.confirm(
+      `删除 provider「${flattenConfirmLabel(name)}」？\n`
+      + "其下的模型配置会从 models.json 移除；已保存的登录凭据不受影响（可在凭据页单独移除）。",
+    )) return;
     setConfig((prev) => {
       const providers = { ...(prev.providers ?? {}) };
       delete providers[name];
@@ -1575,6 +1651,8 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
   }, []);
 
   const removeModel = useCallback((providerName: string, index: number) => {
+    const label = flattenConfirmLabel(config.providers?.[providerName]?.models?.[index]?.id || "new model");
+    if (!window.confirm(`删除模型「${label}」？\n保存后生效。`)) return;
     setConfig((prev) => {
       const provider = prev.providers?.[providerName] ?? {};
       const models = [...(provider.models ?? [])];
@@ -1582,7 +1660,7 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
       return { ...prev, providers: { ...(prev.providers ?? {}), [providerName]: { ...provider, models: models.length ? models : undefined } } };
     });
     setSelection({ type: "provider", name: providerName });
-  }, []);
+  }, [config.providers]);
 
   const importDiscoveredProvider = useCallback((providerName: string, provider: ProviderEntry, selectedCount: number) => {
     setConfig((prev) => ({
@@ -1598,26 +1676,81 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
     setSaveNotice(`${selectedCount} model${selectedCount === 1 ? "" : "s"} imported. Click Save to write models.json.`);
   }, []);
 
+  /**
+   * 保存成功后的基线回读。
+   *
+   * 服务端会再跑一遍 `sanitizeModelsConfig`（过滤空 id、归一化 cost 组），落盘内容可能与
+   * 送出去的 payload 不同；拿 payload 当基线会让「保存 → Cancel」把未归一化的内容回灌进
+   * 编辑器，与磁盘分叉。回读失败（网络 / 非 2xx / 非 JSON）时退回 payload ——
+   * 至少不会把刚保存成功的内容立刻判成 dirty。
+   */
+  const readBackSavedConfig = useCallback(async (fallback: string): Promise<string> => {
+    try {
+      const res = await fetch("/api/models-config", { cache: "no-store" });
+      if (!res.ok) return fallback;
+      const d = (await res.json()) as ModelsJson;
+      const normalized = d.providers ? d : { ...d, providers: {} };
+      return stableJson(normalized);
+    } catch {
+      return fallback;
+    }
+  }, []);
+
   const handleSave = useCallback(async () => {
     setSaving(true);
     setSaveError(null);
     setSaveNotice(null);
     setSavedOk(false);
+    // stableJson 同时用作请求体与回读失败时的基线：键序无关才能和服务端归一化后的结果对齐。
+    const payload = stableJson(config);
     try {
       const res = await fetch("/api/models-config", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(config),
+        body: payload,
       });
       const d = await res.json() as { success?: boolean; error?: string };
       if (!res.ok || d.error) setSaveError(d.error ?? `HTTP ${res.status}`);
-      else { setSavedOk(true); setTimeout(() => setSavedOk(false), 2000); }
+      else {
+        savedSnapshotRef.current = await readBackSavedConfig(payload);
+        setSavedOk(true);
+        setTimeout(() => setSavedOk(false), 2000);
+        // embedded 下没有 onClose 这条通道（它会关掉整个 SettingsDialog），改由父组件注入
+        // onSaved 来刷新模型列表；未注入时退回旧行为（关设置后才刷新）。
+        onSaved?.();
+        if (embedded) {
+          if (!onSaved) {
+            setSaveNotice("已写入 models.json。模型列表会在关闭设置后重新加载。");
+          }
+        } else {
+          // 独立弹窗保存即完成：主动关掉，onClose 才是活路径；
+          // embedded 模式下 onClose 仍只由 Cancel / × 触发（且带 dirty 确认）。
+          onClose();
+        }
+      }
     } catch (e) {
       setSaveError(String(e));
     } finally {
       setSaving(false);
     }
-  }, [config]);
+  }, [config, embedded, onClose, onSaved, readBackSavedConfig]);
+
+  /** 有未保存改动时取消要先确认；embedded 模式只回滚编辑器，不把整个 SettingsDialog 关掉。 */
+  const handleCancel = useCallback(() => {
+    const dirty = stableJson(config) !== savedSnapshotRef.current;
+    if (dirty && !window.confirm("放弃未保存的修改？")) return;
+    if (embedded) {
+      try {
+        setConfig(JSON.parse(savedSnapshotRef.current) as ModelsJson);
+      } catch {
+        setConfig({ providers: {} });
+      }
+      setSaveError(null);
+      setSaveNotice(null);
+      return;
+    }
+    onClose();
+  }, [config, embedded, onClose]);
 
   const providers = Object.entries(config.providers ?? {});
   const activeOAuth = oauthProviders.filter((p) => p.loggedIn);
@@ -1672,7 +1805,7 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
       style={embedded
         ? { height: "100%", minHeight: 0, display: "flex", alignItems: "stretch", justifyContent: "stretch" }
         : { position: "fixed", inset: 0, zIndex: 1000, background: "rgba(0,0,0,0.35)", display: "flex", alignItems: "center", justifyContent: "center" }}
-      onClick={(e) => { if (!embedded && e.target === e.currentTarget) onClose(); }}>
+      onClick={(e) => { if (!embedded && e.target === e.currentTarget) handleCancel(); }}>
       <div className="models-config-shell" style={{
         width: embedded ? "100%" : 860,
         height: embedded ? "100%" : "78vh",
@@ -1691,7 +1824,7 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
             <span style={{ fontSize: 15, fontWeight: 700, color: "var(--text)" }}>Models</span>
             <code style={{ fontSize: 11, color: "var(--text-muted)", fontFamily: "var(--font-mono)" }}>~/.pi/agent/models.json</code>
           </div>
-          <button onClick={onClose} style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: 20, lineHeight: 1, padding: "2px 6px" }}>×</button>
+          <button onClick={handleCancel} style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: 20, lineHeight: 1, padding: "2px 6px" }}>×</button>
         </div>}
 
         {/* Body */}
@@ -1833,7 +1966,7 @@ export function ModelsConfig({ onClose, embedded = false }: { onClose: () => voi
           ) : saveNotice ? (
             <span style={{ fontSize: 12, color: "var(--text-muted)", flex: 1 }}>{saveNotice}</span>
           ) : null}
-          <button onClick={onClose} style={{ padding: "6px 14px", background: "none", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text-muted)", cursor: "pointer", fontSize: 13 }}>
+          <button onClick={handleCancel} style={{ padding: "6px 14px", background: "none", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text-muted)", cursor: "pointer", fontSize: 13 }}>
             Cancel
           </button>
           <button onClick={handleSave} disabled={saving || savedOk} style={{

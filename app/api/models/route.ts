@@ -4,17 +4,21 @@ import { ModelRuntime, SettingsManager, getAgentDir } from "@earendil-works/pi-c
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { ThinkingLevelMap } from "@earendil-works/pi-ai";
 import { getModels, getProviders } from "@earendil-works/pi-ai/compat";
-import { loadModelsWithCache, type ModelsData } from "@/lib/models-cache";
+import {
+  invalidateModelsCache,
+  loadModelsWithCache,
+  withModelRuntimeError,
+  withSafeModelLoadFailure,
+  MODEL_CATALOG_EMPTY,
+  type ModelsData,
+  type ModelsListItem,
+} from "@/lib/models-cache";
 import { resolveModelScope } from "@/lib/model-scope";
+import { fallbackThinkingLevelsFor } from "@/lib/thinking-levels";
 
 export const dynamic = "force-dynamic";
 
-type ModelListItem = {
-  id: string;
-  name: string;
-  provider: string;
-  input?: string[];
-  reasoning?: boolean;
+type ModelListItem = ModelsListItem & {
   thinkingLevelMap?: Record<string, string | null>;
 };
 
@@ -24,15 +28,30 @@ function normalizeProvider(name: string): string {
   return name.toLowerCase().replace(/-/g, "");
 }
 
-const FALLBACK_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh"];
+/**
+ * `models[]` 重新声明会丢掉 catalog 的 `reasoning`；用户显式声明时以用户为准。
+ * 与下面 `loadModels()` 里的元数据修复共用一份判断，避免两处漂移。
+ */
+function resolveReasoning(
+  model: { reasoning?: boolean },
+  catalog: { reasoning?: boolean } | undefined,
+  userDeclared: ModelListItem | undefined,
+): boolean | undefined {
+  if (model.reasoning === false && userDeclared?.reasoning === undefined && catalog?.reasoning === true) {
+    return true;
+  }
+  return model.reasoning;
+}
 
-function getFallbackThinkingLevels(model: ModelListItem): string[] {
-  if (!model.reasoning) return ["off"];
-  return FALLBACK_THINKING_LEVELS.filter((level) => {
-    const mapped = model.thinkingLevelMap?.[level];
-    if (mapped === null) return false;
-    return level !== "xhigh" || mapped !== undefined;
-  });
+/** 从 registry model 取能力字段；字段缺失时不写入，避免无意义的 `undefined`。 */
+function modelCapabilities(model: {
+  reasoning?: boolean;
+  contextWindow?: number;
+}): Pick<ModelListItem, "reasoning" | "contextWindow"> {
+  return {
+    ...(typeof model.reasoning === "boolean" ? { reasoning: model.reasoning } : {}),
+    ...(typeof model.contextWindow === "number" ? { contextWindow: model.contextWindow } : {}),
+  };
 }
 
 function parseThinkingLevelMap(value: unknown): Record<string, string | null> | undefined {
@@ -78,6 +97,9 @@ async function loadModels(): Promise<ModelsData> {
   let defaultModel: { provider: string; modelId: string } | null = null;
   const thinkingLevels: Record<string, string[]> = {};
   const thinkingLevelMaps: Record<string, Record<string, string | null>> = {};
+  // `ModelRuntime.create()` 失败后保留原始错误，仅用于判定“是否走过 compat 兜底”；
+  // 它不会被写进返回值（见 withModelRuntimeError）。
+  let catalogError: unknown = null;
 
   // Read models.json early (before the try block) so it's available in both
   // the normal path and the compat fallback.
@@ -101,8 +123,10 @@ async function loadModels(): Promise<ModelsData> {
     } catch { /* fall through to empty */ }
   } catch { /* getAgentDir failed */ }
 
+  // 目录里第一个模型的 id，供 settings 没给出默认模型时兜底。
+  let firstCatalogModelId: string | undefined;
+
   try {
-    const agentDir = getAgentDir();
     const configuredSet = new Set(configuredProviders.map(normalizeProvider));
 
     const modelRuntime = await ModelRuntime.create();
@@ -122,14 +146,22 @@ async function loadModels(): Promise<ModelsData> {
         return false;
       })
       : allAvailable;
+    const catalogLookup = buildCatalogThinkingLevelLookup();
+    const userModels = readUserConfiguredModels();
     modelList = available.map((m) => ({
       id: m.id,
       name: m.name,
       provider: m.provider,
       ...(Array.isArray(m.input) ? { input: [...m.input] } : {}),
+      ...modelCapabilities({
+        reasoning: resolveReasoning(
+          m,
+          catalogLookup.get(`${normalizeProvider(m.provider)}:${m.id}`),
+          userModels.get(`${m.provider}:${m.id}`),
+        ),
+        contextWindow: m.contextWindow,
+      }),
     }));
-    const catalogLookup = buildCatalogThinkingLevelLookup();
-    const userModels = readUserConfiguredModels();
     for (const m of available) {
       const key = `${m.provider}:${m.id}`;
       nameMap.set(key, m.name);
@@ -142,39 +174,45 @@ async function loadModels(): Promise<ModelsData> {
       if (thinkingLevelMap && thinkingLevelMap !== m.thinkingLevelMap) {
         effective = { ...m, thinkingLevelMap };
       }
-      if (effective.reasoning === false && userDeclared?.reasoning === undefined && catalog?.reasoning === true) {
-        effective = { ...effective, reasoning: true };
+      const reasoning = resolveReasoning(m, catalog, userDeclared);
+      if (reasoning !== undefined && reasoning !== effective.reasoning) {
+        effective = { ...effective, reasoning };
       }
       thinkingLevels[key] = getSupportedThinkingLevels(effective);
       if (thinkingLevelMap) thinkingLevelMaps[key] = thinkingLevelMap;
     }
 
-    const settings = SettingsManager.create(process.cwd(), agentDir);
-    const provider = settings.getDefaultProvider();
-    const modelId = settings.getDefaultModel();
-    const firstModel = available[0] ?? allAvailable[0];
-    if (provider) {
-      defaultModel = { provider, modelId: modelId ?? firstModel?.id ?? "" };
-    }
-  } catch {
-    // ModelRuntime.create() can throw inside Next.js bundled server context.
-    // Fall back to pi-ai compat functions which bypass the runtime entirely.
+    firstCatalogModelId = (available[0] ?? allAvailable[0])?.id;
+  } catch (error) {
+    // registry / 模型目录整体失败：`ModelRuntime.create()` 在 Next.js 打包上下文里会抛错，
+    // `getAvailable()` / catalog 回填也可能抛。退到 pi-ai compat 函数（绕过 runtime）。
+    // settings 读取已经移出本 try（见下方独立兜底），设置不可用不再归为目录失败。
+    catalogError = error;
+    // 只记错误类型：message 可能带路径甚至凭据片段，但对排查「是不是打包/解析问题」
+    // 已经够用（安全审核建议）。
+    console.error("[api/models]", error instanceof Error ? error.name : typeof error);
     modelList = buildModelListFromCompat(configuredProviders);
+    firstCatalogModelId = modelList[0]?.id;
     for (const m of modelList) {
       const key = `${m.provider}:${m.id}`;
       nameMap.set(key, m.name);
-      thinkingLevels[key] = getFallbackThinkingLevels(m);
+      thinkingLevels[key] = fallbackThinkingLevelsFor(m);
       if (m.thinkingLevelMap) thinkingLevelMaps[key] = m.thinkingLevelMap;
     }
-    if (modelList.length > 0) {
-      const settings = SettingsManager.create(process.cwd(), getAgentDir());
-      const provider = settings.getDefaultProvider();
-      const modelId = settings.getDefaultModel();
-      const firstModel = modelList[0];
-      if (provider) {
-        defaultModel = { provider, modelId: modelId ?? firstModel?.id ?? "" };
-      }
+  }
+
+  // 默认模型来自 settings.json。它有自己的兜底：`SettingsManager.create()` 碰到
+  // NFS 拖影 / 权限 / 并发写时抛错是局部故障，模型列表仍然可用，
+  // 不应该因此把整份目录标成「已回退到兼容模式」。
+  try {
+    const settings = SettingsManager.create(process.cwd(), getAgentDir());
+    const provider = settings.getDefaultProvider();
+    const modelId = settings.getDefaultModel();
+    if (provider) {
+      defaultModel = { provider, modelId: modelId ?? firstCatalogModelId ?? "" };
     }
+  } catch {
+    // settings 不可用：defaultModel 保持 null，列表照常返回。
   }
 
   // Apply the `enabledModels` scope the same way the CLI does. A stale or
@@ -201,7 +239,7 @@ async function loadModels(): Promise<ModelsData> {
     defaultModel = first ? { provider: first.provider, modelId: first.id } : null;
   }
 
-  return {
+  const result: ModelsData = {
     models: Object.fromEntries(nameMap),
     modelList,
     defaultModel,
@@ -210,11 +248,46 @@ async function loadModels(): Promise<ModelsData> {
     thinkingLevelPins: scope.thinkingLevelPins,
     modelScopeWarnings: scope.warnings,
   };
+  // 走过 compat 兜底时告诉客户端：列表可能不全、思考等级可能不准。
+  return withModelRuntimeError(result, catalogError);
 }
 
-export async function GET() {
-  const data = await loadModelsWithCache(getAgentDir(), loadModels);
-  return Response.json(data);
+/**
+ * 加载整体失败时的兜底形状：**故意不带 `modelList`**。
+ *
+ * 客户端拿到 `modelList: []` 会用空数组覆盖上一次的好数据（旧行为是 500，
+ * 客户端失败就保留旧列表），所以这里只下发一个可以安全合并的派生数据集合。
+ */
+function emptyModelsData(): Omit<ModelsData, "modelList"> {
+  return {
+    models: {},
+    defaultModel: null,
+    thinkingLevels: {},
+    thinkingLevelMaps: {},
+    thinkingLevelPins: {},
+    modelScopeWarnings: [],
+  };
+}
+
+/**
+ * `?refresh=1` 穿透 60s 缓存（composer banner 上的「重试」按钮）。
+ * 不带参数时行为完全不变。
+ */
+export async function GET(req: Request) {
+  try {
+    if (new URL(req.url).searchParams.get("refresh") === "1") {
+      invalidateModelsCache();
+    }
+    const data = await loadModelsWithCache(getAgentDir(), loadModels);
+    return Response.json(data);
+  } catch (error) {
+    // 外层 catch 实际上只可能被这些情况触发：`getAgentDir()` 抛错、
+    // `resolveModelScope()` 抛错，或 `buildModelListFromCompat()` 里的漏网异常
+    // （registry / settings 的失败已经被内层 try 吃掉）。
+    // 不能回 500，否则 composer 的模型菜单直接白屏。给空目录 + 固定提示。
+    console.error("[api/models]", error instanceof Error ? error.name : typeof error);
+    return Response.json(withSafeModelLoadFailure(emptyModelsData(), MODEL_CATALOG_EMPTY));
+  }
 }
 
 /** Read user-configured models from models.json, keyed by "provider:modelId". */
@@ -240,6 +313,7 @@ function readUserConfiguredModels(): Map<string, ModelListItem> {
           provider: providerName,
           ...(input && input.length > 0 ? { input } : {}),
           ...(typeof m.reasoning === "boolean" ? { reasoning: m.reasoning } : {}),
+          ...(typeof m.contextWindow === "number" ? { contextWindow: m.contextWindow } : {}),
           ...(thinkingLevelMap ? { thinkingLevelMap } : {}),
         });
       }
@@ -285,6 +359,7 @@ function buildModelListFromCompat(configuredProviders: string[]): ModelListItem[
           provider: providerName, // keep models.json key as canonical provider
           ...(m.input && m.input.length > 0 ? { input: [...m.input] } : {}),
           ...(typeof m.reasoning === "boolean" ? { reasoning: m.reasoning } : {}),
+          ...(typeof m.contextWindow === "number" ? { contextWindow: m.contextWindow } : {}),
           ...(m.thinkingLevelMap ? { thinkingLevelMap: { ...m.thinkingLevelMap } } : {}),
         });
       }
@@ -299,6 +374,7 @@ function buildModelListFromCompat(configuredProviders: string[]): ModelListItem[
             id: string;
             input?: string[];
             reasoning?: boolean;
+            contextWindow?: number;
             thinkingLevelMap?: Record<string, string | null>;
           }>)(sdkProv);
           const sdkById = new Map<string, (typeof sdkModels)[0]>();
@@ -311,6 +387,7 @@ function buildModelListFromCompat(configuredProviders: string[]): ModelListItem[
             if (sdkMatch) {
               if (Array.isArray(sdkMatch.input) && sdkMatch.input.length > 0) pm.input = [...sdkMatch.input];
               if (pm.reasoning === undefined && typeof sdkMatch.reasoning === "boolean") pm.reasoning = sdkMatch.reasoning;
+              if (pm.contextWindow === undefined && typeof sdkMatch.contextWindow === "number") pm.contextWindow = sdkMatch.contextWindow;
               if (!pm.thinkingLevelMap && sdkMatch.thinkingLevelMap) pm.thinkingLevelMap = { ...sdkMatch.thinkingLevelMap };
             }
           }
@@ -335,6 +412,7 @@ function buildModelListFromCompat(configuredProviders: string[]): ModelListItem[
             provider: m.provider,
             ...(Array.isArray(m.input) ? { input: [...m.input] } : {}),
             ...(typeof m.reasoning === "boolean" ? { reasoning: m.reasoning } : {}),
+            ...(typeof m.contextWindow === "number" ? { contextWindow: m.contextWindow } : {}),
             ...(m.thinkingLevelMap ? { thinkingLevelMap: { ...m.thinkingLevelMap } } : {}),
           });
         }

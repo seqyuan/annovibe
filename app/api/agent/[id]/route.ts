@@ -9,6 +9,7 @@ import {
 } from "@/lib/rpc-manager";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { apiErrorResponse } from "@/lib/api-error";
+import { ModelSelectionError } from "@/lib/model-selection-error";
 
 export const dynamic = "force-dynamic";
 
@@ -79,6 +80,16 @@ export async function POST(
       return apiErrorResponse(error, {
         context: "POST /api/agent/[id] compact",
         status: error.reason === "failed" ? 500 : 409,
+        code: error.code,
+        expose: true,
+      });
+    }
+    // 切模型失败是用户可修复的配置问题（模型不存在 / 无凭据），不是 500。
+    // 错误文案已在 ModelSelectionError 里写成可操作文案，因此显式 expose。
+    if (error instanceof ModelSelectionError) {
+      return apiErrorResponse(error, {
+        context: "POST /api/agent/[id] set_model",
+        status: error.status,
         code: error.code,
         expose: true,
       });

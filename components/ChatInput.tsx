@@ -6,6 +6,7 @@ import { browsePromptHistoryBackward, browsePromptHistoryForward, isBrowsingProm
 import { clearDraft, getDraft, setDraft } from "@/lib/draft-store";
 import type { SlashCommandInfo } from "@/lib/types";
 import { ComposerModelMenu } from "@/components/ComposerModelMenu";
+import type { ComposerThinkingLevel } from "@/lib/thinking-levels";
 import { ComposerOverflowMenu } from "@/components/ComposerOverflowMenu";
 import {
   extractAtQuery,
@@ -36,6 +37,8 @@ interface ModelOption {
   modelId: string;
   name: string;
   input?: string[];
+  reasoning?: boolean;
+  contextWindow?: number;
 }
 
 interface Props {
@@ -48,7 +51,7 @@ interface Props {
   isStreaming: boolean;
   model?: { provider: string; modelId: string } | null;
   modelNames?: Record<string, string>;
-  modelList?: { id: string; name: string; provider: string; input?: string[] }[];
+  modelList?: { id: string; name: string; provider: string; input?: string[]; reasoning?: boolean; contextWindow?: number }[];
   onModelChange?: (provider: string, modelId: string) => void;
   onCompact?: () => void;
   onAbortCompaction?: () => void;
@@ -59,10 +62,21 @@ interface Props {
   onToolPresetChange?: (preset: ToolPreset) => void;
   memoryTools?: MemoryToolName[];
   onMemoryToolsChange?: (tools: MemoryToolName[]) => void;
-  thinkingLevel?: "auto" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
-  onThinkingLevelChange?: (level: "auto" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh") => void;
+  thinkingLevel?: ComposerThinkingLevel;
+  onThinkingLevelChange?: (level: ComposerThinkingLevel) => void;
   availableThinkingLevels?: string[] | null;
   thinkingLevelMap?: Record<string, string | null> | null;
+  /** 模型目录级失败文案（服务端固定文案或本地请求失败），非空即渲染 banner。 */
+  modelError?: string | null;
+  /** `enabledModels` 解析告警，例如某个 pattern 没匹配到任何模型。 */
+  modelScopeWarnings?: string[];
+  /** 重试拉取 /api/models。 */
+  onReloadModels?: () => void;
+  /** 切模型失败的具体原因（与 agentError 分开，避免被运行期错误覆盖）。 */
+  modelActionError?: string | null;
+  /** 「去配置模型」：打开「设置 › 模型」。 */
+  onOpenModelsSettings?: () => void;
+  onDismissModelActionError?: () => void;
   retryInfo?: { attempt: number; maxAttempts: number; errorMessage?: string } | null;
   cornerBadge?: React.ReactNode;
   promptHistory?: string[];
@@ -336,6 +350,8 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   onCompact, onAbortCompaction, isCompacting, compactError, compactInfo, toolPreset, onToolPresetChange,
   memoryTools, onMemoryToolsChange,
   thinkingLevel, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
+  modelError, modelScopeWarnings, onReloadModels,
+  modelActionError, onOpenModelsSettings, onDismissModelActionError,
   retryInfo,
   cornerBadge,
   promptHistory,
@@ -386,6 +402,36 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     textAlign: "left",
     cursor: "pointer",
   };
+  // composer 上方提示条的公共形状；颜色分 error / warn 两套。
+  const modelBannerBaseStyle: React.CSSProperties = {
+    marginBottom: isMobile ? 6 : 8,
+    padding: isMobile ? "4px 8px" : "5px 10px",
+    borderRadius: 6,
+    fontSize: isMobile ? 11 : 12,
+    display: "flex",
+    alignItems: "center",
+    gap: 8,
+  };
+  const modelBannerErrorStyle: React.CSSProperties = {
+    ...modelBannerBaseStyle,
+    background: "rgba(239,68,68,0.08)",
+    border: "1px solid rgba(239,68,68,0.25)",
+    color: "#ef4444",
+  };
+  const modelBannerWarnStyle: React.CSSProperties = {
+    ...modelBannerBaseStyle,
+    background: "rgba(234,179,8,0.08)",
+    border: "1px solid rgba(234,179,8,0.25)",
+    color: "rgba(180,130,0,0.9)",
+  };
+  const modelBannerButtonStyle: React.CSSProperties = {
+    flexShrink: 0, padding: "1px 8px", borderRadius: 6, border: "1px solid currentColor",
+    background: "transparent", color: "inherit", fontSize: "inherit", lineHeight: "16px",
+    fontFamily: "inherit", cursor: "pointer",
+  };
+  // 告警最多展示两条，其余折叠成「等 N 条」。
+  const visibleScopeWarnings = (modelScopeWarnings ?? []).slice(0, 2);
+  const hiddenScopeWarningCount = Math.max(0, (modelScopeWarnings ?? []).length - visibleScopeWarnings.length);
   const mobileComposerStyle: React.CSSProperties = isMobile ? {
     position: "sticky",
     bottom: 0,
@@ -570,7 +616,10 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // Build model options: prefer modelList (has provider info), fallback to modelNames.
   const modelOptions: ModelOption[] = (() => {
     if (modelList && modelList.length > 0) {
-      return modelList.map((m) => ({ provider: m.provider, modelId: m.id, name: m.name, input: m.input }));
+      return modelList.map((m) => ({
+        provider: m.provider, modelId: m.id, name: m.name, input: m.input,
+        reasoning: m.reasoning, contextWindow: m.contextWindow,
+      }));
     }
     return Object.entries(modelNames ?? {}).map(([modelId, name]) => ({
       provider: model?.provider ?? "unknown",
@@ -1053,6 +1102,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       onPaneChange={setModelMenuPane}
       onModelChange={onModelChange}
       onThinkingLevelChange={onThinkingLevelChange}
+      onOpenModelsSettings={onOpenModelsSettings}
     />
   );
 
@@ -1133,6 +1183,43 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
               <path d="M3 3v5h5" />
             </svg>
             Retrying ({retryInfo.attempt}/{retryInfo.maxAttempts})…{retryInfo.errorMessage && <span style={{ opacity: 0.7, marginLeft: 4 }}>— {retryInfo.errorMessage}</span>}
+          </div>
+        )}
+        {/* 模型目录加载失败：服务端固定文案 + 重试 */}
+        {modelError && (
+          <div role="alert" style={modelBannerErrorStyle}>
+            <span style={{ flex: 1, minWidth: 0 }}>{modelError}</span>
+            {onReloadModels && (
+              <button type="button" onClick={onReloadModels} style={modelBannerButtonStyle}>重试</button>
+            )}
+          </div>
+        )}
+        {/* enabledModels 告警 */}
+        {visibleScopeWarnings.length > 0 && (
+          <div role="status" style={modelBannerWarnStyle}>
+            <span style={{ flex: 1, minWidth: 0 }}>
+              {visibleScopeWarnings.join("；")}
+              {hiddenScopeWarningCount > 0 && ` 等 ${hiddenScopeWarningCount} 条`}
+            </span>
+          </div>
+        )}
+        {/* 切模型失败：给具体原因 + 就地跳转设置 */}
+        {modelActionError && (
+          <div role="alert" style={modelBannerErrorStyle}>
+            <span style={{ flex: 1, minWidth: 0 }}>{modelActionError}</span>
+            {onOpenModelsSettings && (
+              <button type="button" onClick={onOpenModelsSettings} style={modelBannerButtonStyle}>去配置模型</button>
+            )}
+            {onDismissModelActionError && (
+              <button
+                type="button"
+                onClick={onDismissModelActionError}
+                aria-label="关闭提示"
+                style={{ ...modelBannerButtonStyle, border: "none", padding: "1px 4px" }}
+              >
+                ×
+              </button>
+            )}
           </div>
         )}
         {/* File context badge */}

@@ -279,6 +279,7 @@ export function SettingsDialog({
             {activeTab === "models" && (
               <ModelsConfig
                 embedded
+                onSaved={onModelsChanged}
                 onClose={() => {
                   onModelsChanged?.();
                   onClose();

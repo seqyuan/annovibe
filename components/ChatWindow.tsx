@@ -48,6 +48,8 @@ interface Props {
   };
   activeFilePath?: string | null;
   onOpenFileAtLine?: (filePath: string, fileName: string, line?: number) => void;
+  /** composer 里「去配置模型」按钮：打开「设置 › 模型」。 */
+  onOpenModelsSettings?: () => void;
 }
 
 function messageTextForHistory(message: AgentMessage): string {
@@ -167,7 +169,7 @@ function VersionBadge({ status }: { status: VersionStatus | null }) {
   );
 }
 
-export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked, modelsRefreshKey, chatInputRef, onBranchDataChange, onSessionStatsChange, onContextUsageChange, generativeUI, forkSettings, activeFilePath, onOpenFileAtLine }: Props) {
+export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked, modelsRefreshKey, chatInputRef, onBranchDataChange, onSessionStatsChange, onContextUsageChange, generativeUI, forkSettings, activeFilePath, onOpenFileAtLine, onOpenModelsSettings }: Props) {
   // File context state (P2: active file as chat context)
   const [fileContextDismissed, setFileContextDismissed] = useState(false);
   const effectiveFilePath = activeFilePath && !fileContextDismissed ? activeFilePath : null;
@@ -198,6 +200,8 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     retryInfo, queuedMessages, contextUsage, forkingEntryId,
     isCompacting, compactError, compactInfo, displayModel: displayModelValue, sessionStats,
     agentPhase, agentError,
+    modelError, modelScopeWarnings, modelActionError,
+    reloadModels, dismissModelActionError,
     extensionStatuses, extensionWidgets, extensionDialog, extensionNotices,
     bashLive, bashRunning,
     respondToExtensionUi, dismissExtensionNotice,
@@ -478,6 +482,12 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       onThinkingLevelChange={session || isNew ? handleThinkingLevelChange : undefined}
       availableThinkingLevels={availableThinkingLevels}
       thinkingLevelMap={currentThinkingLevelMap}
+      modelError={modelError}
+      modelScopeWarnings={modelScopeWarnings}
+      onReloadModels={reloadModels}
+      modelActionError={modelActionError}
+      onOpenModelsSettings={onOpenModelsSettings}
+      onDismissModelActionError={dismissModelActionError}
       retryInfo={retryInfo}
       cornerBadge={isEmptyNew ? <VersionBadge status={versionStatus} /> : undefined}
       promptHistory={promptHistory}

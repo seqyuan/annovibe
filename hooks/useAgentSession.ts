@@ -36,6 +36,7 @@ import {
   type CompletionOverlayEntry,
 } from "@/lib/completion-overlay";
 import { AgentCommandError, sendAgentCommand } from "@/lib/agent-client";
+import { COMPOSER_THINKING_LEVELS, type ComposerThinkingLevel } from "@/lib/thinking-levels";
 import { useExtensionUi } from "@/hooks/useExtensionUi";
 import { useBashLive } from "@/hooks/useBashLive";
 import { useAgentStream } from "@/hooks/useAgentStream";
@@ -97,6 +98,10 @@ export type ModelListItem = {
   name: string;
   provider: string;
   input?: string[];
+  /** 模型是否支持推理强度（/api/models 透传，可选）。 */
+  reasoning?: boolean;
+  /** 上下文窗口 token 数（/api/models 透传，可选）。 */
+  contextWindow?: number;
 };
 
 export type { AgentPhase } from "@/lib/agent-runtime-phase";
@@ -221,11 +226,10 @@ export interface UseAgentSessionOptions {
   setMemoryTools?: (tools: MemoryToolName[]) => void;
 }
 
-export type ThinkingLevelOption = "auto" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
+export type ThinkingLevelOption = ComposerThinkingLevel;
 
 function isThinkingLevelOption(value: string): value is ThinkingLevelOption {
-  return value === "auto" || value === "off" || value === "minimal" || value === "low"
-    || value === "medium" || value === "high" || value === "xhigh";
+  return (COMPOSER_THINKING_LEVELS as readonly string[]).includes(value);
 }
 
 export interface ChatInputHandle {
@@ -343,6 +347,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [modelList, setModelList] = useState<ModelListItem[]>([]);
   const [modelThinkingLevels, setModelThinkingLevels] = useState<Record<string, string[]>>({});
   const [modelThinkingLevelMaps, setModelThinkingLevelMaps] = useState<Record<string, Record<string, string | null>>>({});
+  // 模型目录的相关状态单独放：目录失败 / scope 告警 / 切模型失败都不应混进 agentError。
+  const [modelError, setModelError] = useState<string | null>(null);
+  const [modelScopeWarnings, setModelScopeWarnings] = useState<string[]>([]);
+  const [modelActionError, setModelActionError] = useState<string | null>(null);
+  const [modelsReloadKey, setModelsReloadKey] = useState(0);
+  // 一次性的「下次加载要跳过服务端 60s 缓存」标记（reloadModels 置位、加载 effect 消费后清零）。
+  // 用 ref 而不是 state：它只在同一次提交的 effect 里读写，不该单独触发渲染。
+  const pendingModelsRefreshRef = useRef(false);
   const [newSessionModel, setNewSessionModelState] = useState<{ provider: string; modelId: string } | null>(null);
   const [toolPreset, setToolPreset] = useState<ToolPreset>("full");
   const [memoryTools, setMemoryTools] = useState<MemoryToolName[]>([...MEMORY_TOOL_NAMES]);
@@ -1631,6 +1643,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (!sid) return;
     try {
       setAgentError(null);
+      setModelActionError(null);
       const selected = await sendAgentCommand<{ id: string; provider: string; thinkingLevel?: string }>(sid, { type: "set_model", provider, modelId });
       const nextModel = { provider: selected.provider, modelId: selected.id };
       if (selected.thinkingLevel && isThinkingLevelOption(selected.thinkingLevel)) {
@@ -1644,7 +1657,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       console.error("Failed to set model:", e);
-      setAgentError(message);
+      // 与 agentError 分开：运行期错误随时会覆盖 agentError，切模型的提示不能被它冲掉。
+      // 服务端（422 + expose）已经把 `MODEL_NOT_FOUND` / `NO_MODEL_CREDENTIALS` 翻成可读文案。
+      setModelActionError(message);
     }
   }, [isNew, setNewSessionModel]);
 
@@ -2030,11 +2045,30 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, [messages.length, agentRunning, scrollToBottom, scrollUserMsgToTop]);
 
   // Load model list
-  useEffect(() => {
-    fetch("/api/models").then((r) => r.json()).then((d: { models: Record<string, string>; modelList?: ModelListItem[]; defaultModel?: { provider: string; modelId: string } | null; thinkingLevels?: Record<string, string[]>; thinkingLevelMaps?: Record<string, Record<string, string | null>> }) => {
-      setModelNames(d.models);
+  // 抽成 useCallback：`modelsRefreshKey`（服务端配置变更）与 `reloadModels()`（banner 重试）
+  // 共同触发，两者都只是 bump 一个 key，不会因为回调身份变化而无限循环。
+  // `refresh` 为 true 时带 `?refresh=1`：服务端会先 invalidateModelsCache() 再重算，
+  // 否则重试会命中 60s TTL 缓存拿回逐字节相同的 modelError（按钮就成了空转控件）。
+  const loadModels = useCallback(async (refresh = false) => {
+    type ModelsResponse = {
+      models: Record<string, string>;
+      modelList?: ModelListItem[];
+      defaultModel?: { provider: string; modelId: string } | null;
+      thinkingLevels?: Record<string, string[]>;
+      thinkingLevelMaps?: Record<string, Record<string, string | null>>;
+      modelScopeWarnings?: string[];
+      modelError?: string;
+    };
+    try {
+      const res = await fetch(refresh ? "/api/models?refresh=1" : "/api/models");
+      const d = (await res.json()) as ModelsResponse;
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setModelNames(d.models ?? {});
       if (d.thinkingLevels) setModelThinkingLevels(d.thinkingLevels);
       if (d.thinkingLevelMaps) setModelThinkingLevelMaps(d.thinkingLevelMaps);
+      // 服务端算好的 scope 诊断：pattern 没匹配到模型时要让用户看得见。
+      setModelScopeWarnings(d.modelScopeWarnings ?? []);
+      setModelError(d.modelError ?? null);
       if (d.modelList) {
         setModelList(d.modelList);
         if (isNew && d.modelList.length > 0) {
@@ -2046,8 +2080,26 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           setNewSessionModel(selected);
         }
       }
-    }).catch(() => {});
-  }, [isNew, modelsRefreshKey, setNewSessionModel]);
+    } catch (e) {
+      // 不再空吞：模型列表拿不到时 composer 必须给出可见提示。
+      console.error("Failed to load models:", e);
+      setModelError("无法加载模型列表，请检查服务端日志");
+    }
+  }, [isNew, setNewSessionModel]);
+
+  useEffect(() => {
+    // 消费一次性的 refresh 标记：不消费会让后续每次 modelsRefreshKey 变化都绕过缓存。
+    const refresh = pendingModelsRefreshRef.current;
+    pendingModelsRefreshRef.current = false;
+    void loadModels(refresh);
+  }, [loadModels, modelsRefreshKey, modelsReloadKey]);
+
+  // banner「重试」：只在 bump key 的同时置位一次 refresh，不引入新的依赖，不会循环。
+  const reloadModels = useCallback(() => {
+    pendingModelsRefreshRef.current = true;
+    setModelsReloadKey((key) => key + 1);
+  }, []);
+  const dismissModelActionError = useCallback(() => setModelActionError(null), []);
 
   // Compact error auto-dismiss
   useEffect(() => {
@@ -2079,6 +2131,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     data, loading, error, activeLeafId, messages, entryIds, streamState,
     agentRunning, runStartedAt, modelNames, modelList, modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, toolPreset, memoryTools, thinkingLevel,
     retryInfo, queuedMessages,
+    modelError, modelScopeWarnings, modelActionError,
     extensionStatuses, extensionWidgets, extensionDialog, extensionNotices,
     bashLive, bashRunning,
     contextUsage, systemPrompt, forkingEntryId,
@@ -2092,6 +2145,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     handleSend, handleAbort, handleFork, handleNavigate, handleModelChange,
     handleCompact, handleSteer, handleFollowUp, handleAbortCompaction,
     handleToolPresetChange, handleMemoryToolsChange, handleThinkingLevelChange, handleClearQueue, handleBash,
+    reloadModels, dismissModelActionError,
     respondToExtensionUi, dismissExtensionNotice,
     loadTools, loadSlashCommands, slashCommands, setActiveLeafId, setData, setMessages,
     dispatch, setAgentRunning, setForkingEntryId,

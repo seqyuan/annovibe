@@ -1,4 +1,17 @@
 # Changelog
+## v0.8.156 — 2026-10-30
+
+模型选择与配置 UI 的系统性加固（依据四个 agent 产品的模型配置对比评审）。
+
+- **思考等级单一来源**：新增 `lib/thinking-levels.ts`，补齐 pi 的 `max` 档；composer、models.json 编辑器、`/api/models` 的 compat 兜底、`enabledModels` 的 `:level` 后缀解析四处不再各自硬编码；测试直接解析 SDK 的 `defaults.js` 做双向断言，SDK 改档位会立即失败
+- **模型目录故障可见**：`/api/models` 新增 `modelError`，compat 兜底用 `MODEL_CATALOG_UNAVAILABLE`、整体失败用 `MODEL_CATALOG_EMPTY` 且不再下发 `modelList`（避免用空数组覆盖已有列表）；composer 上方新增错误 / 告警两条 banner（`role="alert"` + 重试、`role="status"`）；带 `modelError` 的快照不写入 60s 缓存，`GET /api/models?refresh=1` 可穿透缓存——修掉「重试按钮空转」
+- **切模型失败可操作**：新增 `lib/model-selection-error.ts`，`set_model` 的 `MODEL_NOT_FOUND` / `NO_MODEL_CREDENTIALS` 以 422 + `code` + 封闭文案返回，前端在 composer 就地展示并提供「去配置模型」；错误与运行期 `agentError` 分离，不再互相覆盖
+- **模型菜单**：超过 8 个模型时出现搜索（只匹配名称与 id，不匹配 provider）、未配置模型时给出空态引导、搜索优先的焦点策略（打开即可用 ↑↓）、trigger 补 `aria-haspopup/expanded/controls`、移动端 sheet 补 `role="dialog"`、模型行显示上下文窗口（`200k` / `1M`）与 reasoning 徽标
+- **models.json 编辑器**：GPT-5 默认值不再覆盖用户显式关闭的 reasoning（新增 `withModelIdDefaults` / `reasoningValueFor`）、`input` 改为 text/image/pdf/audio 四个复选框并保留未知模态、provider 重命名拒绝重名、删除与取消加确认（凭据说明改为「已保存的登录凭据不受影响」）、`PUT` 对非对象请求体返回 400（此前会把配置写空）
+- **写盘归一化**：新增 `lib/models-config-sanitize.ts`，模型条目改白名单式（非字符串 id 丢弃）、cost 组半填补 0 / 负价丢弃 / 空组删除，`modelOverrides` 不动
+- **文档**：`AGENTS.md` 修正 `session-reader` 的过时描述，补充缓存 / 档位 / 错误码三条不变量；新增 `docs/plans/2026-10-30-model-ui-config.md`（工作包、执行编排、审核结论、落地结果）
+- 门禁：`tsc`、lint（0 warning）、`npm test` **490**（+14）
+
 ## v0.8.155 — 2026-10-30
 
 修复旧 glibc 主机上 `next.config.ts` 无法加载导致服务端无法启动。

@@ -694,6 +694,7 @@ export function AppShell() {
               }}
               activeFilePath={activeFileTab?.filePath ?? null}
               onOpenFileAtLine={handleOpenFileAtLine}
+              onOpenModelsSettings={() => openSettings("models")}
             />
           ) : showPlaceholder ? (
             activeCwd ? (

@@ -18,6 +18,9 @@ export interface ModelEntryLike {
 export const DEFAULT_PROVIDER_API = "openai-completions";
 export const GPT5_RESPONSES_THINKING_MAP: Record<string, string> = { off: "none", xhigh: "xhigh" };
 
+/** `input` 数组里编辑器会画成复选框的已知能力值（其余值原样保留）。 */
+export const INPUT_CAPABILITIES = ["text", "image", "pdf", "audio"] as const;
+
 const DEEPSEEK_COMPAT = {
   thinkingFormat: "deepseek",
   requiresReasoningContentOnAssistantMessages: true,
@@ -47,6 +50,16 @@ export function modelUsesNameEncodedThinking(model: Pick<ModelEntryLike, "id" | 
 /**
  * GPT-5 generation models need the Responses API. Models whose thinking level is
  * encoded in the name must not also carry a reasoning flag or level map.
+ *
+ * 只补「未设置」（`undefined`）的字段，显式写下的 `false` / `{}` 一律原样保留。
+ *
+ * 真正把「关掉 reasoning」打回 `true` 的 bug 不在这个函数里：`false ?? true === false`，
+ * 旧的 `??` 写法本来就会保留 `false`。问题出在编辑器 —— `components/ModelsConfig.tsx` 的
+ * Reasoning 复选框曾用 `v || undefined` 写回，取消勾选实际写的是 `undefined`，于是默认值
+ * 又补回 `true`。组件侧现已改写显式 `false`，这里负责「只在未设置时补默认值」。
+ *
+ * 行为变化：显式 `null` 现在原样保留（`null ?? true` 过去会补成 `true`）。pi 把 `null`
+ * 当作「无映射」处理，保留它比悄悄改成 `true` 更安全。
  */
 export function withGpt5ResponsesDefaults<T extends ModelEntryLike>(
   model: T,
@@ -65,9 +78,60 @@ export function withGpt5ResponsesDefaults<T extends ModelEntryLike>(
   return {
     ...model,
     api,
-    reasoning: model.reasoning ?? true,
-    thinkingLevelMap: model.thinkingLevelMap ?? GPT5_RESPONSES_THINKING_MAP,
+    reasoning: model.reasoning === undefined ? true : model.reasoning,
+    thinkingLevelMap: model.thinkingLevelMap === undefined
+      ? GPT5_RESPONSES_THINKING_MAP
+      : model.thinkingLevelMap,
   } as T;
+}
+
+/**
+ * 只在两种情况下重新套用 GPT-5 默认值：
+ * 1. `id` 变了（换了模型，默认值该重算）；
+ * 2. 从「非 GPT-5」变成「GPT-5」（按 id 或 name 判定），否则换了目标模型也没补上 Responses API。
+ *
+ * 只改 `name`（仍然是同一个 GPT-5 模型）时刻意不动手：否则「改个显示名」会重跑一遍默认值
+ * 补全，把用户关掉的 reasoning / 自定义的 `thinkingLevelMap` 重新写回去。
+ */
+export function withModelIdDefaults<T extends ModelEntryLike>(
+  prev: Pick<ModelEntryLike, "id" | "name">,
+  next: T,
+  providerApi = DEFAULT_PROVIDER_API,
+): T {
+  const idChanged = prev.id !== next.id;
+  const becameGpt5 = !modelPrefersOpenAIResponses(prev) && modelPrefersOpenAIResponses(next);
+  if (!idChanged && !becameGpt5) return next;
+  return withGpt5ResponsesDefaults(next, providerApi);
+}
+
+/**
+ * Reasoning 复选框的取值。
+ *
+ * 取消勾选必须写**显式 `false`**，不能写 `undefined`（旧组件的 `v || undefined` 就是
+ * 这样把「用户关掉了」变成「用户没设置」，下一次 GPT-5 默认值又把它补回 `true`）。
+ * 抽成函数是为了让这条语义能被 `npm test` 锁住，而不是只靠手点。
+ */
+export function reasoningValueFor(checked: boolean): boolean {
+  return checked;
+}
+
+/**
+ * 勾选 / 取消一个 input 能力：
+ * - `text` 始终保留（取消时自动勾回，而不是让模型失去文本输入）；
+ * - 不在已知列表里的值原样保留，一次编辑不能把它们清掉。
+ */
+export function toggleInputCapability(
+  current: string[] | undefined,
+  kind: string,
+  enabled: boolean,
+): string[] {
+  const selected = new Set(current ?? []);
+  if (enabled) selected.add(kind);
+  else selected.delete(kind);
+  if (!selected.has("text")) selected.add("text");
+  const known = INPUT_CAPABILITIES.filter((cap) => selected.has(cap));
+  const unknown = [...selected].filter((cap) => !(INPUT_CAPABILITIES as readonly string[]).includes(cap));
+  return [...known, ...unknown];
 }
 
 export function hasDeepseekCompat(model: ModelEntryLike): boolean {

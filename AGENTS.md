@@ -118,7 +118,7 @@ app/api/
 
 lib/
   rpc-manager.ts      AgentSessionWrapper + registry + startRpcSession
-  session-reader.ts   parse .jsonl; getModelNameMap/getModelList/getDefaultModel
+  session-reader.ts   parse .jsonl into messages + entryIds (no model catalog)
   types.ts            shared TypeScript types
   normalize.ts        normalizeToolCalls() — field name mismatch between file format and our types
   path-security.ts    isPathWithinRoots() / isExistingPathWithinRoots() (realpath)
@@ -466,7 +466,17 @@ Opening a session must not execute `.pi/extensions`, project settings extension 
 
 ### Model scope and provider listing
 - `/api/models` is cached for 60s (`lib/models-cache.ts`); any config/auth mutation must call `invalidateModelsCache()`.
+- Snapshots carrying `modelError` are **not** cached: a transient catalog failure must not be frozen for a
+  minute, and the composer banner's retry has to actually re-run the loader (`GET /api/models?refresh=1`
+  invalidates first). `MODEL_CATALOG_UNAVAILABLE` (compat fallback) and `MODEL_CATALOG_EMPTY` (total failure)
+  are different messages; the total-failure response must not include `modelList`, or the client clears a good list.
+- Thinking levels live in `lib/thinking-levels.ts` (pinned to pi's `THINKING_LEVEL_OPTIONS` by a test that
+  parses the SDK's `defaults.js`). Never hard-code a level array elsewhere — a missing `max` here means the UI
+  can never select it.
 - `enabledModels` supports globs, fuzzy matching, and `:thinkingLevel` pins via `lib/model-scope.ts`. Unmatched patterns fall back to all models and return `modelScopeWarnings`.
+- `POST /api/agent/[id] set_model` failures are domain errors (`lib/model-selection-error.ts`): 422 + `code`
+  (`MODEL_NOT_FOUND` / `NO_MODEL_CREDENTIALS`) with `expose: true`. The message is built from a closed template
+  (provider/modelId only) — never forward the SDK's raw error to the browser.
 - Provider lists are capability-driven (`lib/provider-listing.ts` + `provider-listing-runtime.ts`), never id-hardcoded. Anthropic is dual-auth and must appear in both lists; a stored OAuth credential must not be reported as an API-key configuration.
 
 ### System prompt composition
