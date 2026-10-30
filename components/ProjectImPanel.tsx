@@ -28,7 +28,7 @@ interface Props {
 
 export function ProjectImPanel({ cwd, embedded = false }: Props) {
   const [config, setConfig] = useState<ImConfigSummary | null>(null);
-  const [gatewayToken, setGatewayToken] = useState<string | null>(null);
+  const [gatewayTokenPrefix, setGatewayTokenPrefix] = useState<string | null>(null);
   const [gatewayStatus, setGatewayStatus] = useState<ImGatewayStatus | null>(null);
   const [botId, setBotId] = useState("");
   const [botSecret, setBotSecret] = useState("");
@@ -68,10 +68,15 @@ export function ProjectImPanel({ cwd, embedded = false }: Props) {
     setError(null);
     try {
       const res = await fetch(`/api/im/project?cwd=${encodeURIComponent(cwd)}`, { cache: "no-store" });
-      const data = await res.json() as ImConfigSummary & { gatewayToken?: string; error?: string };
+      const data = await res.json() as ImConfigSummary & {
+        gatewayTokenPrefix?: string | null;
+        gatewayConfigured?: boolean;
+        error?: string;
+      };
       if (!res.ok || !("enabled" in data)) throw new Error(data.error ?? `HTTP ${res.status}`);
+      const { gatewayTokenPrefix: nextPrefix = null } = data;
       setConfig(data);
-      setGatewayToken(data.gatewayToken ?? null);
+      setGatewayTokenPrefix(nextPrefix);
       setBotId(data.botId);
       setRequireMention(data.requireMentionInGroup);
       setBoundChatId(data.boundChatId ?? "");
@@ -106,10 +111,16 @@ export function ProjectImPanel({ cwd, embedded = false }: Props) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ cwd, config: patch }),
       });
-      const data = await res.json() as ImConfigSummary & { gatewayToken?: string; sessionId?: string | null; error?: string };
+      const data = await res.json() as ImConfigSummary & {
+        gatewayTokenPrefix?: string | null;
+        gatewayConfigured?: boolean;
+        sessionId?: string | null;
+        error?: string;
+      };
       if (!res.ok || !("enabled" in data)) throw new Error(data.error ?? `HTTP ${res.status}`);
+      const { gatewayTokenPrefix: nextPrefix = null } = data;
       setConfig(data);
-      setGatewayToken(data.gatewayToken ?? null);
+      setGatewayTokenPrefix(nextPrefix);
       setBotSecret("");
       showToast("IM settings saved.", "success");
     } catch (err) {
@@ -250,7 +261,7 @@ export function ProjectImPanel({ cwd, embedded = false }: Props) {
               </ActionButton>
             ) : null}
           </div>
-          <div><strong style={{ color: "var(--text)" }}>Gateway token:</strong> {gatewayToken ? `${gatewayToken.slice(0, 8)}…` : "保存时生成"}</div>
+          <div><strong style={{ color: "var(--text)" }}>Gateway token:</strong> {gatewayTokenPrefix ? `${gatewayTokenPrefix}…` : "保存时生成"}</div>
           <CopyRow label="Gateway 启动命令" value={IM_GATEWAY_COMMAND} copyLabel="复制命令" mono />
           <div style={{ lineHeight: 1.55, color: "var(--text-dim)" }}>
             启动 <code style={codeStyle}>annovibe</code> 后，在<strong style={{ color: "var(--text-muted)", fontWeight: 600 }}>同一 Linux 账户</strong>中运行{" "}

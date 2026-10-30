@@ -48,6 +48,7 @@ import {
   type AgentEventState,
   type QueuedMessages,
 } from "@/lib/agent-event-model";
+import { nextRunStartedAt } from "@/lib/run-timer";
 import { uploadChatImages, imageContentFromUpload } from "@/lib/image-upload-client";
 import { subscribeRunningSessionIds } from "@/lib/running-session-feed";
 import {
@@ -63,7 +64,7 @@ import {
   prependCachedMessages,
   invalidateCachedSession,
 } from "@/lib/session-message-cache";
-import { adoptSessionLeaf, decideLeafReload, decideSessionLoadMerge, sessionFetchPath } from "@/lib/session-load-url";
+import { adoptSessionLeaf, decideBranchLeafPinRestore, decideLeafReload, decideSessionLoadMerge, sessionFetchPath } from "@/lib/session-load-url";
 import { appendUnseenPageEntries, dropOptimisticUserEntry, fileEntryCount, prependOlderPageEntries, realEntryId, withCompletedAssistantEntry, withOptimisticUserEntry } from "@/lib/session-window";
 import type { ToolEntry } from "@/components/ToolPanel";
 import {
@@ -619,6 +620,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       });
       branchLeafPinRef.current = adopted.nextPin;
       if (!adopted.replaceMessages) {
+        const kept = getCachedSession(sid);
+        if (kept) {
+          setCachedSession(sid, {
+            ...kept,
+            branchLeafPin: adopted.nextPin,
+            followsFileTip: false,
+          });
+        }
         return d.agentState ?? null;
       }
       setData(d);
@@ -705,6 +714,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
               totalMessages: total,
               hasMore: clientHasMore,
               loadedEarlier: loadedEarlierRef.current,
+              branchLeafPin: adopted.nextPin,
+              followsFileTip: requestLeafId === null,
             });
           }
         } else {
@@ -717,6 +728,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           setCachedSession(sid, {
             sessionId: sid,
             leafId: adopted.leafId,
+            branchLeafPin: adopted.nextPin,
             followsFileTip: requestLeafId === null,
             messages: next.messages,
             entryIds: next.entryIds,
@@ -752,6 +764,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setCachedSession(sid, {
           sessionId: sid,
           leafId: adopted.leafId,
+          branchLeafPin: adopted.nextPin,
           followsFileTip: requestLeafId === null,
           messages: reused,
           entryIds: finalEntryIds,
@@ -906,6 +919,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // /context is always the full leaf path — reset the 50-row window state
       // so a subsequent Load earlier cannot prepend into an already-complete list.
       // Window/offset counts file entries only (pending bubbles are not in the file).
+      const pin = realEntryId(leafId);
       const len = fileEntryIds.length;
       setTotalMessages(len);
       setLoadedMessagesCount(len);
@@ -914,8 +928,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       loadedEarlierRef.current = false;
       setCachedSession(sid, {
         sessionId: sid,
-        leafId,
-        followsFileTip: false,
+        leafId: pin,
+        branchLeafPin: pin,
+        followsFileTip: pin === null,
         messages: reused,
         entryIds: fileEntryIds,
         totalMessages: len,
@@ -1133,14 +1148,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, []);
 
   const handleAgentEvent = useCallback((event: AgentEvent) => {
-    if (event.type === "prompt_admitted" || event.type === "agent_start") {
-      setRunStartedAt(Date.now());
-    } else if (
-      event.type === "agent_settled"
-      || (event.type === "agent_end" && event.willRetry !== true)
-    ) {
-      setRunStartedAt(null);
-    }
+    setRunStartedAt((current) => nextRunStartedAt(
+      current,
+      { type: event.type, willRetry: event.willRetry },
+      Date.now(),
+    ));
     const sid = sessionIdRef.current;
     // I1: any non-`message_update` event must be applied on a drained queue.
     if (flushBeforeAgentEvent(event.type)) flushPendingDeltas();
@@ -1648,8 +1660,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       confirmKey,
       confirmCountAtCreate: confirmKey ? (persistedUserConfirmCountsRef.current.get(confirmKey) ?? 0) : 0,
     });
-    messagesRef.current = [...messagesRef.current, userMsg];
-    setMessages(messagesRef.current);
+    const aligned = withOptimisticUserEntry(messagesRef.current, entryIdsRef.current, userMsg, localId);
+    messagesRef.current = aligned.messages;
+    entryIdsRef.current = aligned.entryIds;
+    setMessages(aligned.messages);
+    setEntryIds(aligned.entryIds);
     try {
       await sendAgentCommand(sid, {
         type: "steer",
@@ -1658,6 +1673,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       });
     } catch (e) {
       pendingLocalMessagesRef.current.delete(localId);
+      const rolled = dropOptimisticUserEntry(messagesRef.current, entryIdsRef.current, userMsg, localId);
+      messagesRef.current = rolled.messages;
+      entryIdsRef.current = rolled.entryIds;
+      setMessages(rolled.messages);
+      setEntryIds(rolled.entryIds);
       console.error("Failed to steer:", e);
     }
   }, [buildDocumentAppendix, modelList, currentModel]);
@@ -1690,8 +1710,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       confirmKey,
       confirmCountAtCreate: confirmKey ? (persistedUserConfirmCountsRef.current.get(confirmKey) ?? 0) : 0,
     });
-    messagesRef.current = [...messagesRef.current, userMsg];
-    setMessages(messagesRef.current);
+    const aligned = withOptimisticUserEntry(messagesRef.current, entryIdsRef.current, userMsg, localId);
+    messagesRef.current = aligned.messages;
+    entryIdsRef.current = aligned.entryIds;
+    setMessages(aligned.messages);
+    setEntryIds(aligned.entryIds);
     try {
       await sendAgentCommand(sid, {
         type: "follow_up",
@@ -1700,6 +1723,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       });
     } catch (e) {
       pendingLocalMessagesRef.current.delete(localId);
+      const rolled = dropOptimisticUserEntry(messagesRef.current, entryIdsRef.current, userMsg, localId);
+      messagesRef.current = rolled.messages;
+      entryIdsRef.current = rolled.entryIds;
+      setMessages(rolled.messages);
+      setEntryIds(rolled.entryIds);
       console.error("Failed to follow up:", e);
     }
   }, [buildDocumentAppendix, modelList, currentModel]);
@@ -1766,9 +1794,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   useEffect(() => {
     if (!session) setRunStartedAt(null);
     if (session) {
-      if (sessionIdRef.current !== session.id) {
-        branchLeafPinRef.current = null;
-      }
+      branchLeafPinRef.current = decideBranchLeafPinRestore({
+        sessionChanged: sessionIdRef.current !== session.id,
+        currentRefPin: branchLeafPinRef.current,
+        cached: getCachedSession(session.id),
+      });
       sessionIdRef.current = session.id;
 
       // Skip full reload for sessions just created by handleSend — the SSE

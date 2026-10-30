@@ -18,12 +18,17 @@ import {
 import { upsertProject } from "@/lib/projects";
 import { assertProjectWriteAllowed, ProjectAccessDeniedError } from "@/lib/file-access";
 import { getProjectImConfigPath } from "@/lib/im/paths";
+import { publicGatewayTokenView } from "@/lib/im/gateway-public";
 
 function denied(error: unknown): NextResponse | null {
   if (error instanceof ProjectAccessDeniedError) {
     return NextResponse.json({ error: "Access denied" }, { status: 403 });
   }
   return null;
+}
+
+function withGatewayView<T extends Record<string, unknown>>(body: T) {
+  return { ...body, ...publicGatewayTokenView(ensureImGatewayToken()) };
 }
 
 export const dynamic = "force-dynamic";
@@ -44,19 +49,25 @@ export async function GET(request: NextRequest) {
   }
   const config = readProjectImConfig(cwdDecoded);
   const secrets = readProjectImSecrets(cwdDecoded);
-  const gatewayToken = ensureImGatewayToken();
   const session = readProjectImSession(cwdDecoded);
 
   if (!config) {
-    return NextResponse.json({ enabled: false, channel: "wecom", botId: "", requireMentionInGroup: false, allowedUsers: [], pairingCode: "", sessionId: null, gatewayToken });
+    return NextResponse.json(withGatewayView({
+      enabled: false,
+      channel: "wecom",
+      botId: "",
+      requireMentionInGroup: false,
+      allowedUsers: [],
+      pairingCode: "",
+      sessionId: null,
+    }));
   }
 
-  return NextResponse.json({
+  return NextResponse.json(withGatewayView({
     ...config,
     hasSecret: Boolean(secrets?.botSecret?.trim()),
     sessionId: session?.sessionId ?? null,
-    gatewayToken,
-  });
+  }));
 }
 
 export async function PATCH(request: NextRequest) {
@@ -121,13 +132,11 @@ export async function PATCH(request: NextRequest) {
 
   const secrets = readProjectImSecrets(cwd);
   const session = readProjectImSession(cwd);
-  const gatewayToken = ensureImGatewayToken();
-  return NextResponse.json({
+  return NextResponse.json(withGatewayView({
     ...updated,
     hasSecret: Boolean(secrets?.botSecret?.trim()),
     sessionId: session?.sessionId ?? null,
-    gatewayToken,
-  });
+  }));
 }
 
 export async function DELETE(request: NextRequest) {

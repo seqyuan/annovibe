@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { statSync } from "fs";
-import { getSessionEntries, listAllSessions } from "@/lib/session-reader";
+import { listAllSessions } from "@/lib/session-reader";
 import type { SessionEntry, SessionInfo } from "@/lib/types";
 import type { TextContent } from "@/lib/types";
 import { apiErrorResponse } from "@/lib/api-error";
-import { shouldSkipSearchFile, shouldStopSearch, takeEntriesWithinSearchBudget } from "@/lib/search-budget";
+import { shouldSkipSearchFile, shouldStopSearch } from "@/lib/search-budget";
+import { readSearchSessionFile } from "@/lib/search-session-read";
 
 interface SearchMatch {
   entryId: string;
@@ -115,14 +116,14 @@ export async function GET(req: Request) {
       let sessionMatchCount = 0;
 
       try {
-        const entries = getSessionEntries(session.path);
-        const scanned = takeEntriesWithinSearchBudget(entries, {
+        const scanned = readSearchSessionFile(session.path, {
           startedAt,
           now: () => Date.now(),
           scannedSessions,
         });
         if (scanned.stopped) truncated = true;
-        for (const entry of scanned.entries) {
+        for (const raw of scanned.entries) {
+          const entry = raw as SessionEntry;
           const visible = extractVisibleText(entry);
           if (!visible?.text) continue;
           if (!visible.text.toLowerCase().includes(query.toLowerCase())) continue;

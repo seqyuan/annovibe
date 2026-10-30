@@ -34,6 +34,12 @@ export interface CachedSessionEntry {
    * not a file-tip hit: side-branch pages must not be restored as the tip.
    */
   followsFileTip?: boolean;
+  /**
+   * 用户点选的叶子。null 表示跟随文件尖。
+   * followsFileTip === true 且此字段为 null 时，空闲刷新继续跟随文件尖。
+   * 调用方必须先用 realEntryId，不能存放 pending: 或 :extra: id。
+   */
+  branchLeafPin: string | null;
   loadedAt: number;       // Date.now() when last written
 }
 

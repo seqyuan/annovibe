@@ -68,13 +68,24 @@ function firstHeaderValue(value: string | null): string | undefined {
   return value?.split(",")[0]?.trim() || undefined;
 }
 
+const TRUST_PROXY_HEADERS_RE = /^(1|true|yes|on)$/i;
+
+function trustForwardedOriginHeaders(): boolean {
+  return TRUST_PROXY_HEADERS_RE.test(process.env.ANNOVIBE_TRUST_PROXY_HEADERS ?? "");
+}
+
 function getRequestOrigin(request: Request): string | null {
   const requestUrl = new URL(request.url);
-  const host = firstHeaderValue(request.headers.get("x-forwarded-host"))
-    ?? request.headers.get("host");
+  const trustForwarded = trustForwardedOriginHeaders();
+  const forwardedHost = trustForwarded
+    ? firstHeaderValue(request.headers.get("x-forwarded-host"))
+    : undefined;
+  const host = forwardedHost ?? request.headers.get("host");
   if (!host) return null;
-  const proto = firstHeaderValue(request.headers.get("x-forwarded-proto"))
-    ?? requestUrl.protocol.replace(/:$/, "");
+  const forwardedProto = trustForwarded
+    ? firstHeaderValue(request.headers.get("x-forwarded-proto"))
+    : undefined;
+  const proto = forwardedProto ?? requestUrl.protocol.replace(/:$/, "");
   return canonicalOrigin(`${proto}://${host}`);
 }
 

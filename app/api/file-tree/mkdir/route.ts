@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import fs from "fs";
+import { lstatSync } from "fs";
 import { getAllowedFileRoots, isNewFilePathAllowed } from "@/lib/file-access";
 import { apiErrorResponse } from "@/lib/api-error";
+import { mkdirNoFollow } from "@/lib/safe-write";
 
 export const dynamic = "force-dynamic";
 
@@ -19,12 +20,24 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Access denied" }, { status: 403 });
     }
 
-    if (fs.existsSync(dirPath)) {
-      return NextResponse.json({ error: "Directory already exists" }, { status: 409 });
+    try {
+      const st = lstatSync(dirPath);
+      if (st.isSymbolicLink()) {
+        return NextResponse.json({ error: "Cannot create directory" }, { status: 403 });
+      }
+      if (st.isDirectory()) {
+        return NextResponse.json({ error: "Directory already exists" }, { status: 409 });
+      }
+      return NextResponse.json({ error: "Cannot create directory" }, { status: 409 });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT") {
+        return apiErrorResponse(error, { context: "POST /api/file-tree/mkdir", status: 403 });
+      }
     }
 
     try {
-      fs.mkdirSync(dirPath, { recursive: true });
+      mkdirNoFollow(dirPath, { recursive: true });
     } catch (error) {
       return apiErrorResponse(error, { context: "POST /api/file-tree/mkdir", status: 403 });
     }

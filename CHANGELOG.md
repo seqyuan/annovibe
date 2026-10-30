@@ -1,4 +1,17 @@
 # Changelog
+## v0.8.151 — 2026-10-30
+
+剩余缺陷修复（2026-10-30 工作包，Task 1–7）。
+
+- **运行计时**：`prompt_admitted` 起表后 `agent_start` 不再把排队等待归零；`agent_settled` 与最终 `agent_end` 仍会清表
+- **steer / follow-up**：乐观用户气泡同时写入 `pending:` entryId；命令失败时消息和 `entryIds` 一起回滚，不动 `windowMessageCountRef`
+- **分支叶子 pin**：pin 写入会话缓存，同一会话重挂载或切换会话后从该会话缓存恢复；`followsFileTip` + null pin 继续跟随文件尖，`pending:` / `:extra:` 不作为 pin
+- **搜索**：改为分块读取 JSONL，下一次 `read` 前检查时间预算；读一半的结果不写入 entries LRU，也不改文件；保留 20MB 字节上限与目录 `lstat` 守卫
+- **Origin 校验**：`X-Forwarded-Host` / `X-Forwarded-Proto` 仅在 `ANNOVIBE_TRUST_PROXY_HEADERS` 为真时参与；Host 允许列表仍只看 `Host`
+- **项目 IM**：浏览器 JSON 不再返回完整 gateway token，只返回 8 字符前缀和 `gatewayConfigured`；设置页仍显示前缀
+- **目录创建**：`file-tree/write` 的父目录和 `file-tree/mkdir` 的目标统一走 `mkdirNoFollow`；最后一段或中间段是符号链接时返回 `ELOOP`，不会在允许根外建目录，也不会删除链接
+- 门禁：`tsc`、lint（0 warning）、`npm test` **402**、`npm audit`（prod）0、生产构建、`npm run test:api` **26/26**、浏览器冒烟 **33/33**、`npm run pack:check`
+
 ## v0.8.150 — 2026-10-30
 
 换支叶子在刷新后仍保留，悬空符号链接不能把写入带到允许根外。

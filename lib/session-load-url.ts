@@ -115,3 +115,25 @@ export function sessionFetchPath(
   return `${base}?limit=50&offset=${off}&${deferFlags()}${leafQuery}`;
 }
 
+export interface BranchLeafPinSnapshot {
+  branchLeafPin?: string | null;
+  followsFileTip?: boolean;
+}
+
+/**
+ * 同一个会话重新挂载时 sessionIdRef 已经等于 session.id，leaf ref 仍是 null。
+ * 会话没变且 ref 里有真实 id 时沿用 ref；否则只读该会话缓存。
+ * followsFileTip 且 pin 为空表示跟随文件尖。
+ */
+export function decideBranchLeafPinRestore(input: {
+  sessionChanged: boolean;
+  currentRefPin: string | null;
+  cached: BranchLeafPinSnapshot | null | undefined;
+}): string | null {
+  const livePin = realEntryId(input.currentRefPin);
+  if (!input.sessionChanged && livePin) return livePin;
+  const cachedPin = realEntryId(input.cached?.branchLeafPin ?? null);
+  if (input.cached?.followsFileTip === true && cachedPin === null) return null;
+  return cachedPin;
+}
+
