@@ -1,4 +1,15 @@
 # Changelog
+## v0.8.155 — 2026-10-30
+
+修复旧 glibc 主机上 `next.config.ts` 无法加载导致服务端无法启动。
+
+- **启动失败根因**：glibc < 2.29 的主机无法加载 `@next/swc-linux-x64-gnu`，Next 回退到 `@next/swc-wasm-nodejs`；WASM 版 SWC 忽略 `module: { type: "commonjs" }` 并输出 ESM，Next 用 `Module._compile` 以 ES module 执行该输出，`next.config.ts` 中的 `__dirname` 因此抛出 `ReferenceError: __dirname is not defined in ES module scope`
+- **修复**：`next.config.ts` 改用 `import.meta.url` 定位 `package.json`（SWC 在 CJS 路径会将其改写为 `pathToFileURL(__filename)`），版本解析改为 env → `package.json` → `0.0.0` 且永不抛错；不再使用 `__dirname` / `__filename` / `process.cwd()`
+- **回归测试**：新增 `lib/next-config-version.test.mjs`，用 Next 真实的两种加载路径（原生 SWC→CJS、原生 ESM）运行真实配置文件，并禁止配置文件在注释外出现 `__dirname` / `__filename` / `process.cwd()`
+- **CI**：`release-preflight` 新增 `NEXT_TEST_WASM=1 next start` 步骤，强制走 WASM binding 验证配置可加载
+- **文档**：`AGENTS.md` 记录 `next.config.ts` 必须与加载器无关（含 WASM SWC 这一分支）
+- 门禁：`tsc`、lint（0 warning）、`npm test` **451**；`test:api` 与两套浏览器冒烟在发版工作区验证
+
 ## v0.8.154 — 2026-10-30
 
 项目选择器与模型发现的边界记录与小加固（决策评审后的落地项）。

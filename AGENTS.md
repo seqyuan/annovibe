@@ -330,6 +330,18 @@ API unchanged — see `docs/component-split-plan.md` for what moved and what is 
 `hooks/useExtensionUi.ts` is the reference example (one `handleEvent()` entry point,
 stable callbacks destructured so React dependency arrays stay honest).
 
+### `next.config.ts` must stay loader-agnostic
+Next evaluates `next.config.ts` in one of three ways: SWC-transpiled to CommonJS
+(the default), native ESM (`--experimental-next-config-strip-types`), or — on hosts
+where the native SWC binding cannot load, e.g. glibc < 2.29 — the **WASM** binding,
+which ignores `module: { type: "commonjs" }` and emits ESM even on the default path.
+Never use `__dirname`, `__filename`, or `process.cwd()` in that file; locate
+`package.json` through `import.meta.url` (SWC rewrites it to
+`pathToFileURL(__filename)` for the CJS leg).
+`lib/next-config-version.test.mjs` exercises the real config through both loaders
+and rejects those globals outside comments; CI also boots the app once with
+`NEXT_TEST_WASM=1`.
+
 ### Agent event reducer
 `handleAgentEvent` must stay a dispatcher. Pure event → state decisions live in
 `lib/agent-event-model.ts` (`reduceAgentEvent` returns `{ patch, streamAction, effects }`);

@@ -90,6 +90,32 @@ jobs:
       - name: Build
         run: npm run build
 
+      # Hosts where the native SWC binding cannot load (glibc < 2.29) fall back to
+      # @next/swc-wasm-nodejs, which ignores `module: { type: "commonjs" }` and emits
+      # ESM for next.config.ts. Anything CommonJS-only in that file (__dirname) then
+      # kills startup on those hosts. NEXT_TEST_WASM=1 forces the wasm binding here.
+      - name: WASM Config Load
+        run: |
+          rm -f /tmp/wasm-config.log
+          NEXT_TEST_WASM=1 npx next start -p 31297 -H 127.0.0.1 > /tmp/wasm-config.log 2>&1 &
+          echo $! > /tmp/wasm-config.pid
+          ready=0
+          for _ in $(seq 1 60); do
+            if curl -sf -m 2 http://127.0.0.1:31297/api/auth/status > /dev/null; then ready=1; break; fi
+            sleep 1
+          done
+          kill "$(cat /tmp/wasm-config.pid)" 2>/dev/null || true
+          if [ "$ready" != "1" ]; then
+            echo "server did not start under the WASM SWC binding" >&2
+            cat /tmp/wasm-config.log >&2
+            exit 1
+          fi
+          if grep -q "Failed to load next.config" /tmp/wasm-config.log; then
+            echo "next.config.ts failed to load under the WASM SWC binding" >&2
+            cat /tmp/wasm-config.log >&2
+            exit 1
+          fi
+
       - name: API Smoke
         run: npm run test:api
 
