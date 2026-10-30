@@ -6,6 +6,14 @@
  *
  * Only stores SessionManager results (never skeleton stubs).
  */
+// Keep the plain (lexical) `fs.realpathSync` here on purpose. The cache key
+// must describe the file `SessionManager.open()` is about to read, and that call
+// resolves its path with `resolvePath()` (a lexical `path.resolve`).
+// `realpathForSecurity()` / `realpathSync.native` use kernel semantics, so for a
+// `..` spelling in front of a symlink the key would name a different file than
+// the one the SDK actually opened — a stale-but-plausible cache hit. The catch
+// below keeps a path whose realpath failed out of the cache entirely, so a
+// lexically-folded non-existent path is simply not cached.
 import { realpathSync, statSync } from "fs";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { SessionEntry } from "./types";

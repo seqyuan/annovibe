@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import fs from "fs";
-import { getAllowedFileRoots, isExistingFilePathAllowed } from "@/lib/file-access";
+import { getAllowedFileRoots, isFileEntryAllowed } from "@/lib/file-access";
 import { apiErrorResponse } from "@/lib/api-error";
+import { lstatEntry, removeEntry } from "@/lib/file-tree-entry-ops";
 
 export const dynamic = "force-dynamic";
 
@@ -14,17 +14,19 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Missing 'path' field" }, { status: 400 });
     }
 
-    if (!fs.existsSync(targetPath)) {
+    // `lstat` (not an existence probe): a dangling link must still be
+    // deletable, and the entry itself (never its target) is what gets removed.
+    if (!lstatEntry(targetPath)) {
       return NextResponse.json({ error: "Not found" }, { status: 404 });
     }
 
     const allowedRoots = await getAllowedFileRoots();
-    if (!isExistingFilePathAllowed(targetPath, allowedRoots)) {
+    if (!isFileEntryAllowed(targetPath, allowedRoots)) {
       return NextResponse.json({ error: "Access denied" }, { status: 403 });
     }
 
     try {
-      fs.rmSync(targetPath, { recursive: true, force: true });
+      removeEntry(targetPath);
     } catch (error) {
       return apiErrorResponse(error, { context: "POST /api/file-tree/delete", status: 403 });
     }

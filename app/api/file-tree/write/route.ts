@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAllowedFileRoots, isNewFilePathAllowed } from "@/lib/file-access";
+import { canonicalizeAuthorizedWritePath, getAllowedFileRoots, isNewFilePathAllowed } from "@/lib/file-access";
 import path from "path";
 import { apiErrorResponse } from "@/lib/api-error";
 import { mkdirNoFollow, writeFileNoFollow } from "@/lib/safe-write";
@@ -20,15 +20,25 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Access denied" }, { status: 403 });
     }
 
-    const dir = path.dirname(filePath);
+    // Authorization keeps its existing contract (`{ error: "Access denied" }`),
+    // then the canonical path is what actually gets created. `mkdirNoFollow`
+    // refuses every symlinked segment, so writing through a symlinked project
+    // root would fail with ELOOP without this step.
+    let canonicalFile: string;
     try {
-      mkdirNoFollow(dir, { recursive: true });
+      canonicalFile = canonicalizeAuthorizedWritePath(filePath, allowedRoots);
     } catch (error) {
       return apiErrorResponse(error, { context: "POST /api/file-tree/write", status: 403 });
     }
 
     try {
-      writeFileNoFollow(filePath, body.content ?? "");
+      mkdirNoFollow(path.dirname(canonicalFile), { recursive: true });
+    } catch (error) {
+      return apiErrorResponse(error, { context: "POST /api/file-tree/write", status: 403 });
+    }
+
+    try {
+      writeFileNoFollow(canonicalFile, body.content ?? "");
     } catch (error) {
       return apiErrorResponse(error, { context: "POST /api/file-tree/write", status: 403 });
     }

@@ -5,8 +5,10 @@ import { listAllSessions } from "./session-reader.ts";
 import { readProjectRegistryStrict } from "./project-registry.ts";
 import {
   assertProjectPathsAllowed,
+  canonicalizeNewPathWithinRoots,
   isExistingPathWithinRoots,
   isNewPathWithinRoots,
+  isPathEntryWithinRoots,
   isPathWithinRoots,
   normalizeSlashes,
   ProjectAccessDeniedError,
@@ -123,6 +125,29 @@ export function isExistingFilePathAllowed(target: string, allowedRoots: Iterable
  */
 export function isNewFilePathAllowed(target: string, allowedRoots: Iterable<string>): boolean {
   return isNewPathWithinRoots(target, allowedRoots);
+}
+
+/**
+ * Authorize a new path and return the path the write must actually use.
+ *
+ * The write routes need this because `mkdirNoFollow` refuses *any* symlinked
+ * segment: a project root that is itself a symlink authorizes fine but then
+ * fails with ELOOP. Canonicalizing first (realpath of the nearest existing
+ * ancestor) keeps the strict no-follow walk on real directories.
+ */
+export function canonicalizeAuthorizedWritePath(
+  target: string,
+  allowedRoots: Iterable<string>,
+): string {
+  return canonicalizeNewPathWithinRoots(target, allowedRoots);
+}
+
+/**
+ * Authorize a directory entry (file / link / directory) without following the
+ * last segment — the delete and reveal routes operate on the entry itself.
+ */
+export function isFileEntryAllowed(target: string, allowedRoots: Iterable<string>): boolean {
+  return isPathEntryWithinRoots(target, allowedRoots);
 }
 
 /** True when an existing directory is one of the file-access roots. */

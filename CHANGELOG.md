@@ -1,4 +1,18 @@
 # Changelog
+## v0.8.152 — 2026-10-30
+
+文件树边界与 realpath 授权语义修复。
+
+- **安全（realpath 语义）**：授权用的 `fs.realpathSync` 先按词法折叠 `..`，而 `open`/`lstat`/`unlink`/`rename` 按内核顺序逐段解析，`<root>/<link>/../x`（`link` 指向根外）在授权侧看着在根内、实际命中根外。新增 `lib/realpath.ts` 的 `realpathForSecurity()`（`realpathSync.native` + 去掉 Windows `\\?\` 前缀），`path-security` / `session-list-guard` / `skills-path-guard` / `external-app-guard` 全部改用它
+- **文件树删除 / reveal**：改为对目录项本身授权与操作（`isFileEntryAllowed()` + `lib/file-tree-entry-ops.ts` 的 `lstat`/`unlink`），不解析最后一段；悬空链接与指向允许根外的链接都可删除、可 reveal，链接目标不受影响
+- **文件树重命名**：改为 entry 授权 + `lstat` 冲突检查；悬空链接可作源，任何已占用的目标（含悬空链接）返回 409，不再静默覆盖；目录→自身子目录返回 400，目标父目录消失返回 409
+- **写入**：项目根本身是符号链接时不再被 `mkdirNoFollow` 判成 `ELOOP`（新增 `canonicalizeAuthorizedWritePath()`，先 realpath 最近存在祖先，再做严格 no-follow 遍历）；含链接段的越界写入仍拒绝
+- **搜索**：会话扫描上限差一——`scannedSessions` 改为在计入本文件之前捕获，第 200 个会话不再在第一个分块就停
+- **`/smoke` 生产门禁**：`/smoke` 与 `/api/smoke/*` 仅在 `ANNOVIBE_ENABLE_SMOKE=1` 时可访问，否则 404；`app/smoke/layout.tsx` 用 `force-dynamic` + 服务端注入 repoRoot（`ANNOVIBE_SMOKE_REPO_ROOT ?? process.cwd()`），构建产物不再硬编码本机路径；两个 python 冒烟脚本遇 404 立即报错提示
+- **项目 IM 设置页**：gateway token 显示「已生成 · <前缀>…」/「已生成」/「未生成」
+- **文档**：README 与 AGENTS 补 `ANNOVIBE_TRUST_PROXY_HEADERS`（代理终结 TLS 时的同源判断）与 file-tree entry 语义；AGENTS File Map 补 `realpath.ts` / `file-tree-entry-ops.ts`
+- 门禁：`tsc`、lint（0 warning）、`npm test` **434**、`npm audit`（prod）0；浏览器冒烟与 `npm run test:api` 由 CI `release-preflight` 在 push 后验证
+
 ## v0.8.151 — 2026-10-30
 
 剩余缺陷修复（2026-10-30 工作包，Task 1–7）。

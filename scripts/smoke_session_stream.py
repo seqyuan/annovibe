@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Usage: start the app with ANNOVIBE_ENABLE_SMOKE=1 (`next dev` or `next start`)
+# before running this script — otherwise /smoke/session-stream returns 404.
 import os
 import sys
 
@@ -25,7 +27,9 @@ def main() -> int:
         page = context.new_page()
         errors: list[str] = []
         page.on("pageerror", lambda error: errors.append(str(error)))
-        page.goto(f"{base_url}/smoke/session-stream", wait_until="networkidle", timeout=60000)
+        response = page.goto(f"{base_url}/smoke/session-stream", wait_until="networkidle", timeout=60000)
+        if response is not None and response.status == 404:
+            raise RuntimeError("/smoke/session-stream returned 404 — start the server with ANNOVIBE_ENABLE_SMOKE=1")
 
         running = page.locator("[data-smoke-running]")
         message_count = page.locator("[data-smoke-message-count]")

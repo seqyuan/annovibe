@@ -1,5 +1,6 @@
-import { existsSync, lstatSync, realpathSync } from "fs";
+import { existsSync, lstatSync } from "fs";
 import path from "path";
+import { realpathForSecurity } from "./realpath.ts";
 
 /**
  * Path containment helpers shared by every filesystem-facing API route.
@@ -46,13 +47,15 @@ export function isPathWithinRoots(target: string, roots: Iterable<string>): bool
  * Authorize an existing path after resolving symbolic links.
  *
  * A lexical check alone is insufficient: a symlink placed inside an allowed
- * root can point at any file on disk. `realpathSync` follows every component,
- * and the roots are resolved the same way so a symlinked root still works.
+ * root can point at any file on disk. `realpathForSecurity` follows every
+ * component with kernel semantics (a plain `realpathSync` would fold `..`
+ * lexically and disagree with the `open`/`lstat`/`unlink` that follows), and
+ * the roots are resolved the same way so a symlinked root still works.
  */
 export function isExistingPathWithinRoots(target: string, roots: Iterable<string>): boolean {
   let realTarget: string;
   try {
-    realTarget = realpathSync(target);
+    realTarget = realpathForSecurity(target);
   } catch {
     return false;
   }
@@ -60,7 +63,7 @@ export function isExistingPathWithinRoots(target: string, roots: Iterable<string
   const realRoots = new Set<string>();
   for (const root of roots) {
     try {
-      realRoots.add(realpathSync(root));
+      realRoots.add(realpathForSecurity(root));
     } catch {
       // Stale roots (removed sessions/projects) must not fail the whole check.
     }
@@ -73,8 +76,31 @@ export function isExistingPathWithinRoots(target: string, roots: Iterable<string
  * a root, and the nearest existing ancestor must realpath inside the roots.
  */
 export function isNewPathWithinRoots(target: string, allowedRoots: Iterable<string>): boolean {
-  if (!isPathWithinRoots(target, allowedRoots)) return false;
+  // Keep the lexical contract first, then verify with kernel semantics: the
+  // lexical check alone accepts `root/link/../new.txt`, which really writes to
+  // the link target's parent.
+  const roots = Array.from(allowedRoots);
+  if (!isPathWithinRoots(target, roots)) return false;
 
+  let canonical: string;
+  try {
+    canonical = resolveNewPathCanonical(target);
+  } catch {
+    return false;
+  }
+
+  const realRoots = new Set<string>();
+  for (const root of roots) {
+    try {
+      realRoots.add(realpathForSecurity(root));
+    } catch {
+      // Stale roots (removed sessions/projects) must not fail the whole check.
+    }
+  }
+  if (!isPathWithinRoots(canonical, realRoots)) return false;
+
+  // `lstatSync` resolves the raw path with kernel semantics, which is exactly
+  // what we need to decide whether the last segment is itself a link.
   try {
     if (lstatSync(target).isSymbolicLink()) return false;
   } catch (error) {
@@ -82,15 +108,79 @@ export function isNewPathWithinRoots(target: string, allowedRoots: Iterable<stri
     if (code !== "ENOENT") return false;
   }
 
+  return true;
+}
+
+/**
+ * Authorize a directory entry (file, link, or directory) without following the
+ * last segment.
+ *
+ * `isExistingPathWithinRoots` resolves the whole path, so a link inside a root
+ * that points outside it is rejected — including a dangling one. Deleting or
+ * revealing the *entry* never touches the link target, so the rule is: either
+ * the fully resolved path is inside the roots, or the parent directory really
+ * is inside the roots and only the basename is operated on.
+ *
+ * The parent is taken from the **raw** target on purpose: `path.dirname` of a
+ * lexically resolved path drops the `link/..` pair, and the resolved parent is
+ * then the root instead of the link's real parent.
+ */
+export function isPathEntryWithinRoots(target: string, roots: Iterable<string>): boolean {
+  if (isExistingPathWithinRoots(target, roots)) return true;
+  const absolute = path.resolve(target);
+  const parent = path.dirname(target);
+  if (parent === absolute) return false;
+  return isPathWithinRoots(absolute, roots) && isExistingPathWithinRoots(parent, roots);
+}
+
+/**
+ * Canonicalize a path that may not exist yet: `realpath` of the nearest
+ * existing ancestor plus the remaining (non-existent) segments.
+ *
+ * Only `ENOENT` walks up; any other error (permissions, ELOOP, ENOTDIR) is
+ * rethrown so a caller never gets a silently lexically-resolved answer.
+ */
+export function resolveNewPathCanonical(target: string): string {
+  // Deliberately *not* `path.resolve(target)`: that folds `..` lexically before
+  // the symlink in front of it is followed, so `root/link/../new.txt` would be
+  // canonicalized to `root/new.txt` while the write lands in the link target's
+  // parent. Walking the raw string with `path.dirname` keeps kernel semantics,
+  // because each `realpathForSecurity` call sees the real `..`.
   let cursor = target;
+  const missing: string[] = [];
   for (let depth = 0; depth < 64; depth++) {
-    if (isExistingPathWithinRoots(cursor, allowedRoots)) return true;
-    if (existsSync(cursor)) return false;
-    const parent = path.join(cursor, "..");
-    if (parent === cursor) return false;
-    cursor = parent;
+    try {
+      const real = realpathForSecurity(cursor);
+      return missing.length === 0 ? real : path.join(real, ...missing.reverse());
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      const parent = path.dirname(cursor);
+      if (parent === cursor) throw error;
+      missing.push(path.basename(cursor));
+      cursor = parent;
+    }
   }
-  return false;
+  const error = new Error(`ENOENT: too many non-existent segments in ${target}`) as NodeJS.ErrnoException;
+  error.code = "ENOENT";
+  throw error;
+}
+
+/**
+ * Authorize a not-yet-existing path and return its canonical form.
+ *
+ * Authorization runs on the **caller's** path only: the lexical roots plus the
+ * nearest existing ancestor's realpath. The canonical result must never be
+ * re-checked against the lexical roots — a symlinked root (`/tmp/link` →
+ * `/tmp/real`) would fail that comparison even though the write is legitimate.
+ */
+export function canonicalizeNewPathWithinRoots(
+  target: string,
+  allowedRoots: Iterable<string>,
+): string {
+  if (!isNewPathWithinRoots(target, allowedRoots)) {
+    throw new ProjectAccessDeniedError(target);
+  }
+  return resolveNewPathCanonical(target);
 }
 
 /** Thrown when a project cwd or write target is outside the allowed roots. */

@@ -112,6 +112,9 @@
 | 16 | 删除 `web-auth.json`(无密码模式)→ `GET /api/sessions` | 200 |
 | 17 | 删除 `im/gateway.json` 后启动 `node bin/annovibe-im-gateway.js` | 自生成 token,日志无 401、无 sync 请求 |
 | 18 | 同一 agent dir 启第二个 gateway | 退出并提示 `another gateway is already running` |
+| 19 | 反代拓扑（`ANNOVIBE_TRUST_PROXY_HEADERS=1` + 代理发 `X-Forwarded-Host: <域名>` 与 `X-Forwarded-Proto: https`），浏览器带 `Origin: https://<域名>` → `GET /api/models` | 200；不设该变量时同一请求 403 |
+| 20 | 同上但未把域名放进 `ANNOVIBE_ALLOWED_HOSTS`，`Host: <域名>` → 任意 API | 403（Host 允许列表只看 `Host`） |
 
 附加检查:`stat -c %a ~/.pi/agent/web-auth.json` = `600`;TOTP 设置页在
-`requireMode=untrusted` 且未设 `ANNOVIBE_TRUST_PROXY_HEADERS` 时显示警告。
+`requireMode=untrusted` 且未设 `ANNOVIBE_TRUST_PROXY_HEADERS` 时显示警告;同一变量也决定
+`X-Forwarded-Host`/`X-Forwarded-Proto` 是否参与同源校验(第 19 行)。

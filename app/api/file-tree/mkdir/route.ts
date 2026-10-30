@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { lstatSync } from "fs";
-import { getAllowedFileRoots, isNewFilePathAllowed } from "@/lib/file-access";
+import { canonicalizeAuthorizedWritePath, getAllowedFileRoots, isNewFilePathAllowed } from "@/lib/file-access";
 import { apiErrorResponse } from "@/lib/api-error";
 import { mkdirNoFollow } from "@/lib/safe-write";
 
@@ -36,8 +36,17 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // Same reason as the write route: `mkdirNoFollow` walks every segment with
+    // O_NOFOLLOW, so a symlinked project root must be canonicalized first.
+    let canonicalDir: string;
     try {
-      mkdirNoFollow(dirPath, { recursive: true });
+      canonicalDir = canonicalizeAuthorizedWritePath(dirPath, allowedRoots);
+    } catch (error) {
+      return apiErrorResponse(error, { context: "POST /api/file-tree/mkdir", status: 403 });
+    }
+
+    try {
+      mkdirNoFollow(canonicalDir, { recursive: true });
     } catch (error) {
       return apiErrorResponse(error, { context: "POST /api/file-tree/mkdir", status: 403 });
     }

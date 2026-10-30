@@ -12,6 +12,7 @@ export interface SearchJsonlEntry {
 export interface SearchReadBudget {
   startedAt: number;
   now: () => number;
+  /** 进入本文件前已扫描的会话数（不含本文件）。 */
   scannedSessions: number;
   maxMs?: number;
   maxSessions?: number;

@@ -42,12 +42,11 @@ import {
   DocumentCanvasStage,
 } from "@/components/viewers/DocumentCanvas";
 import { useTheme } from "@/hooks/useTheme";
+import { useSmokeRepoRoot } from "./SmokeEnv";
 import type { AssistantMessage, CustomMessage, ToolCallContent, ToolResultMessage, UserMessage } from "@/lib/types";
 
 const SMOKE_CWD = "/tmp/annovibe-smoke";
 const FILE_VIEWER_SMOKE_PATH = `${SMOKE_CWD}/README.smoke.md`;
-const REPO_ROOT = "/Volumes/data/github/seqyuan/annovibe";
-const LOCAL_MARKDOWN_BASE = `${REPO_ROOT}/smoke/report.md`;
 const FIXTURE_BASE_TIMESTAMP = Date.UTC(2026, 5, 6, 6, 26, 0);
 
 function fixtureTimestamp(offsetMinutes = 0): number {
@@ -883,6 +882,8 @@ function ClipboardMockFixture() {
 
 function LocalPathsFixture() {
   const [openedPath, setOpenedPath] = useState<string>("");
+  // Comes from the server layout — the browser bundle has no env/cwd.
+  const localMarkdownBase = `${useSmokeRepoRoot()}/smoke/report.md`;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -904,7 +905,7 @@ function LocalPathsFixture() {
       <MarkdownRenderer
         content={LOCAL_PATHS_MARKDOWN}
         renderer="react-markdown"
-        baseFilePath={LOCAL_MARKDOWN_BASE}
+        baseFilePath={localMarkdownBase}
         enableImageGallery
         onOpenLocalFile={(filePath) => setOpenedPath(filePath)}
       />
@@ -914,6 +915,7 @@ function LocalPathsFixture() {
 
 export default function SmokePage() {
   const { isDark, toggleTheme } = useTheme();
+  const repoRoot = useSmokeRepoRoot();
   const [streaming, setStreaming] = useState(true);
   const [reducedMotion, setReducedMotion] = useState(false);
 
@@ -1097,7 +1099,7 @@ export default function SmokePage() {
           <MessageView
             message={LOCAL_PREVIEW_MESSAGE}
             modelNames={{ "smoke:gpt-5": "Smoke GPT-5" }}
-            cwd={REPO_ROOT}
+            cwd={repoRoot}
           />
         </SmokePanel>
 

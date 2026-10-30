@@ -1,6 +1,7 @@
-import { lstatSync, realpathSync } from "fs";
+import { lstatSync } from "fs";
 import { resolve } from "path";
 import { isExistingFilePathAllowed } from "./file-access.ts";
+import { realpathForSecurity } from "./realpath.ts";
 
 export class ExternalAppInputError extends Error {
   readonly status: number;
@@ -44,11 +45,11 @@ export function assertExternalAppPaths(
   if (!isExistingFilePathAllowed(filePath, [cwd])) {
     throw new ExternalAppInputError(403, EXTERNAL_APP_OUTSIDE_MESSAGE);
   }
-  const realFile = realpathSync(filePath);
+  const realFile = realpathForSecurity(filePath);
   if (!lstatSync(realFile).isFile()) {
     throw new ExternalAppInputError(404, EXTERNAL_APP_NOT_FOUND_MESSAGE);
   }
-  return { cwd: realpathSync(cwd), filePath: realFile };
+  return { cwd: realpathForSecurity(cwd), filePath: realFile };
 }
 
 export function scrubExternalAppEnv(

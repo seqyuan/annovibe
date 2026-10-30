@@ -12,16 +12,16 @@
 4. `docs/adr/0001`–`0004` —— 文件/请求边界、项目信任、SSE 与上下文载荷、API 凭据
 5. 与你任务相关的那条提示词：`docs/prompts/05`–`11`
 
-## 当前基线（2026-10-27）
+## 当前基线（2026-10-30）
 
-- AnnoVibe `0.8.145`，`main` 与 `origin/main` 同步，最新 tag `v0.8.145`（已发布到 npm）
+- AnnoVibe `0.8.152`（release commit 已提交；tag `v0.8.152` 与 npm 发布待 CI 通过后执行）——`main` 目前领先 `origin/main`
 - pi SDK `1.4.0`、next `16.4.3`、React 19
 - 门禁（改完必须全绿），CI 在 PR 与 main push 上跑同一套（`.github/workflows/release-preflight.yml`）：
 
 ```bash
 node_modules/.bin/tsc --noEmit     # 3–5s
 npm run lint                       # 0 warning（不接受新增警告）
-npm test                           # 200 个用例，全部是 lib/**/*.test.mjs
+npm test                           # 434 个用例，全部是 lib/**/*.test.mjs
 npm audit                          # 0 vulnerabilities
 ```
 
@@ -29,14 +29,17 @@ npm audit                          # 0 vulnerabilities
 
 ```bash
 npm run build
-PI_CODING_AGENT_DIR=/tmp/ui-test node_modules/.bin/next start -p 31234 -H 0.0.0.0 &
+PI_CODING_AGENT_DIR=/tmp/ui-test ANNOVIBE_ENABLE_SMOKE=1 node_modules/.bin/next start -p 31234 -H 0.0.0.0 &
 scripts/ui-fixture.sh              # 两个假 provider + 两个项目 + 一个空会话
 npm run smoke:ui                   # 33 项检查（含请求循环、shell 模式、文件标签）
 npm run test:api                   # 26 项凭据/写边界/分页断言（自己起 31299）
 scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 36 项（分页）
 ```
 
-## 代码地图（当前规模）
+括号里的 33 / 26 / 36 是脚本的检查项数量（断言清单），不是本版本的实测结果；
+0.8.152 的实际通过数由 CI `release-preflight` 在 push 后给出。
+
+## 代码地图（2026-10-30 规模；行数只作量级参考，不要当断言）
 
 ```
 app/            71 个 API route + App Router 页面

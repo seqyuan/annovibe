@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { execFile } from "child_process";
-import fs from "fs";
 import { promisify } from "util";
 import { apiErrorResponse } from "@/lib/api-error";
-import { getAllowedFileRoots, isExistingFilePathAllowed } from "@/lib/file-access";
+import { getAllowedFileRoots, isFileEntryAllowed } from "@/lib/file-access";
+import { lstatEntry } from "@/lib/file-tree-entry-ops";
 import { buildRevealInvocation } from "@/lib/reveal-command";
 
 export const dynamic = "force-dynamic";
@@ -19,16 +19,19 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Missing 'path' field" }, { status: 400 });
     }
 
-    if (!fs.existsSync(targetPath)) {
+    const entry = lstatEntry(targetPath);
+    if (!entry) {
       return NextResponse.json({ error: "Not found" }, { status: 404 });
     }
 
     const allowedRoots = await getAllowedFileRoots();
-    if (!isExistingFilePathAllowed(targetPath, allowedRoots)) {
+    if (!isFileEntryAllowed(targetPath, allowedRoots)) {
       return NextResponse.json({ error: "Access denied" }, { status: 403 });
     }
 
-    const isDir = fs.statSync(targetPath).isDirectory();
+    // `lstat` never reports a symlink as a directory, so a link to a directory
+    // reveals the link itself instead of following it out of the roots.
+    const isDir = entry.isDirectory();
     const { command, args } = buildRevealInvocation(process.platform, targetPath, isDir);
     await execFileAsync(command, args);
 

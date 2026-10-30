@@ -111,6 +111,10 @@ export async function GET(req: Request) {
         continue;
       }
 
+      // `scannedSessions` counts sessions already *read*, so capture it before
+      // this file is added: passing the incremented value made the 200th
+      // session stop on its very first chunk (it looked like 200 were done).
+      const scannedBefore = scannedSessions;
       scannedSessions += 1;
       const matches: SearchMatch[] = [];
       let sessionMatchCount = 0;
@@ -119,7 +123,7 @@ export async function GET(req: Request) {
         const scanned = readSearchSessionFile(session.path, {
           startedAt,
           now: () => Date.now(),
-          scannedSessions,
+          scannedSessions: scannedBefore,
         });
         if (scanned.stopped) truncated = true;
         for (const raw of scanned.entries) {

@@ -12,7 +12,7 @@
  * `node --experimental-strip-types`.
  */
 
-import { realpathSync } from "node:fs";
+import { realpathForSecurity } from "./realpath.ts";
 
 export interface SkillPathLike {
   filePath?: string | null;
@@ -25,7 +25,7 @@ function normalize(path: string): string {
 }
 
 function defaultRealPath(path: string): string {
-  return normalize(realpathSync(path));
+  return normalize(realpathForSecurity(path));
 }
 
 /**

@@ -1,8 +1,9 @@
 # 0.9 路线图与执行方案
 
-> 基线（2026-10-27）：AnnoVibe `0.8.145`、pi SDK `1.4.0`、next `16.4.3`。
-> 门禁：`tsc`、lint（0 warning）、`npm test` **200**、`npm audit` **0**、`npm run test:api` **26/26**、
-> `scripts/ui-smoke.mjs` **33/33**（`--many 300` 时 **36/36**）。
+> 基线（工作包 A–G 关闭后刷新，2026-10-30）：AnnoVibe `0.8.152`、pi SDK `1.4.0`、next `16.4.3`。
+> 门禁：`tsc`、lint（0 warning）、`npm test` **434**、`npm audit` **0**；`npm run test:api` **26/26** 与
+> `scripts/ui-smoke.mjs` **33/33**（`--many 300` 时 **36/36**）为 0.8.151 实测，0.8.152 待 CI 复跑。
+> A–G 全部关闭；0.8.146–0.8.151 已发布，0.8.152 为待发布的 release commit。
 
 这份文档是**给后续 session 用的施工图**：每个工作包（A–G）都有边界、文件级步骤、验收标准与回滚方式，
 并配一条可直接粘贴的提示词（`docs/prompts/05`–`11`）。

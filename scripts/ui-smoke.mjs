@@ -5,9 +5,12 @@
  * unreliable, and `networkidle` never settles because the app keeps SSE open):
  *
  *     npm run build
- *     PI_CODING_AGENT_DIR=/tmp/ui-test npx next start -p 31234 &
+ *     PI_CODING_AGENT_DIR=/tmp/ui-test ANNOVIBE_ENABLE_SMOKE=1 npx next start -p 31234 &
  *     scripts/ui-fixture.sh            # models.json + 2 projects + 1 chat
  *     npm run smoke:ui                 # UI_SMOKE_BASE overrides the URL
+ *
+ * `ANNOVIBE_ENABLE_SMOKE=1` is required: `/smoke` and `/api/smoke/*` answer 404
+ * without it, including the widget/iframe check below.
  *
  * The regression guards cover the request loop that made selecting a session
  * spin forever, and shell mode (`!cmd`). Exit code is non-zero on any failure.
@@ -233,7 +236,10 @@ try {
   // --- widget rendering: CSP-lite must not break the srcdoc iframe ---
   // The receiver is an inline script inside a srcdoc iframe, which inherits the
   // parent CSP. If a future header adds a restrictive script-src this fails.
-  await page.goto(`${BASE}/smoke`, { waitUntil: "load" });
+  const smokeRes = await page.goto(`${BASE}/smoke`, { waitUntil: "load" });
+  if (smokeRes?.status() === 404) {
+    throw new Error("/smoke returned 404 — start the server with ANNOVIBE_ENABLE_SMOKE=1");
+  }
   await page.waitForTimeout(2500);
   const widgetFrame = page.frameLocator('iframe[title="Smoke Widget"]');
   let widgetRendered = false;

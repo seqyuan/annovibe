@@ -1,12 +1,18 @@
 # AnnoVibe 工作交接
 
-> 当前基线（2026-10-27）
+> 当前基线（2026-10-30）
 >
-> - AnnoVibe `0.8.145`
+> - AnnoVibe `0.8.152`（release commit 已提交；tag `v0.8.152` 与 npm 发布待 CI 通过后执行）
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`
-> - `npm audit` **0**；门禁：`tsc` / lint（0 warning）/ `npm test` **200** /
->   API 集成测试 `npm run test:api` **26/26** / 浏览器冒烟 `scripts/ui-smoke.mjs` **33/33**
->   （`--many 300` 分页冒烟 **36/36**）
+> - `npm audit` **0**；门禁：`tsc` / lint（0 warning）/ `npm test` **434** /
+>   API 集成测试 26/26 与浏览器冒烟 33/33（`--many 300` 36/36）为 0.8.151 实测值，0.8.152 待 CI release-preflight 复跑；
+>
+> 0.8.146–0.8.151 已发布，新会话必须知道的行为变化（细节见 `CHANGELOG.md`）：
+> 自动 fork 默认关闭 + `forkSettingsVersion: 1` 迁移（0.8.146）；`web-auth.json` 损坏 fail-closed、
+> SVG/HTML 沙箱、`reveal` 去 shell（0.8.148）；会话尾窗 `limit`/`offset` + 流式 markdown 前缀（0.8.149）；
+> 分支叶子 pin 与符号链接写入拒绝（0.8.150）；`X-Forwarded-*` 仅在 `ANNOVIBE_TRUST_PROXY_HEADERS` 为真时参与同源判断（0.8.151）。
+> 0.8.152 改文件树 entry 语义（delete/reveal/rename 不解析最后一段）、授权改用 `realpathSync.native` 语义、
+> 符号链接项目根不再 `ELOOP`、`/smoke` 加生产门禁。
 >
 > **下一步计划看 `docs/roadmap-0.9.md`**（工作包 A–G，含证据、验收标准与提示词索引）。
 > 已完成：**A（CI 守卫）**、**B（文档归档）**、**C（API 集成测试）**、**D（真实模型验证）**、

@@ -5,6 +5,12 @@ import type { AgentSessionLike, ModelLike, ModelRuntimeLike } from "@/lib/pi-typ
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  // Gate before any AgentSessionWrapper is built: this route exists only for
+  // the smoke script, so a published build answers 404 by default.
+  if (process.env.ANNOVIBE_ENABLE_SMOKE !== "1") {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
   const promptResolvers: Array<() => void> = [];
   const events: Array<{ type: string }> = [];
   const targetModel: ModelLike = { id: "target-model", provider: "smoke" };

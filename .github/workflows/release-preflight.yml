@@ -99,7 +99,7 @@ jobs:
         run: |
           rm -rf /tmp/ui-test /tmp/ui-shots
           mkdir -p /tmp/ui-test
-          PI_CODING_AGENT_DIR=/tmp/ui-test npx next start -p 31234 -H 127.0.0.1 > /tmp/ui-test/server.log 2>&1 &
+          PI_CODING_AGENT_DIR=/tmp/ui-test ANNOVIBE_ENABLE_SMOKE=1 npx next start -p 31234 -H 127.0.0.1 > /tmp/ui-test/server.log 2>&1 &
           echo $! > /tmp/ui-test/server.pid
           for _ in $(seq 1 60); do
             if curl -sf -m 2 http://127.0.0.1:31234/api/auth/status > /dev/null; then
@@ -125,7 +125,7 @@ jobs:
           RM_DIR=/tmp/ui-test-many
           rm -rf "$RM_DIR"
           mkdir -p "$RM_DIR"
-          PI_CODING_AGENT_DIR="$RM_DIR" npx next start -p 31235 -H 127.0.0.1 > "$RM_DIR/server.log" 2>&1 &
+          PI_CODING_AGENT_DIR="$RM_DIR" ANNOVIBE_ENABLE_SMOKE=1 npx next start -p 31235 -H 127.0.0.1 > "$RM_DIR/server.log" 2>&1 &
           echo $! > "$RM_DIR/server.pid"
           ready=0
           for _ in $(seq 1 60); do

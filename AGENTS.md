@@ -122,7 +122,9 @@ lib/
   types.ts            shared TypeScript types
   normalize.ts        normalizeToolCalls() — field name mismatch between file format and our types
   path-security.ts    isPathWithinRoots() / isExistingPathWithinRoots() (realpath)
+  realpath.ts         realpathForSecurity() — realpathSync.native (kernel `..` semantics)
   file-access.ts      allowed roots + 5s cache; allowFileRoot()
+  file-tree-entry-ops.ts  lstat/unlink entry ops for delete/reveal (never touches the link target)
   request-security.ts Host/Origin validation behind proxy.ts
   project-trust.ts    SDK ProjectTrustStore gating for project-local resources
   model-scope.ts      enabledModels glob/fuzzy matching + :thinkingLevel pins
@@ -380,8 +382,10 @@ Four boundaries keep a 50 MB / 5000-entry session usable; they are easy to break
 menu, the session tree, the models config, shell mode, and two regression guards (request loop,
 `!cmd`). Run it before/after touching `ChatInput`, `SessionSidebar`, `ModelsConfig` or the
 streaming hooks; dev-server hydration is unreliable in headless Chromium, so always test the
-production build. CI runs it on every PR and main push (`.github/workflows/release-preflight.yml`,
-`build-and-smoke` job), together with `npm run lint`.
+production build. `/smoke` and `/api/smoke/*` are gated behind `ANNOVIBE_ENABLE_SMOKE=1`
+(404 otherwise), so start the smoke server with it set — locally and in CI. CI runs it on every
+PR and main push (`.github/workflows/release-preflight.yml`, `build-and-smoke` job), together
+with `npm run lint`.
 
 `npm run test:api` (`scripts/api-smoke.mjs`) covers the credential matrix end to end: it starts a
 production server on a throwaway `PI_CODING_AGENT_DIR`, then asserts 401/403/200 for cookies,
@@ -406,9 +410,14 @@ the same cwd. A bare `existsSync()` is never an authorization check.
 ### File access boundary
 `/api/files`, `/api/file-tree/*`, `/api/file-watch`, and `/api/images/upload` authorize through `lib/file-access.ts`; never add a route-local `startsWith` check. Roots = session cwds + project registry + `~/pi-cwd-*` + explicit `allowFileRoot()`. Existing paths use `isExistingFilePathAllowed()` (realpath, symlink-safe); new paths use `isNewFilePathAllowed()` (lexical target + realpath of nearest existing ancestor).
 `upsertProject()` and `POST /api/agent/new` call `allowFileRoot()` so a newly selected project is browsable immediately.
+`/api/file-tree/delete|reveal|rename` are **entry** operations: they authorize with `isFileEntryAllowed()` and act through `lib/file-tree-entry-ops.ts` (`lstat` + `unlink`/`renameSync`) so the last segment is never resolved — resolving it would turn “remove/rename this link” into “remove/rename the link target”. Rename additionally refuses any occupied destination (`lstat` conflict check) instead of overwriting it.
+`file-tree/write|mkdir` first normalize with `canonicalizeAuthorizedWritePath()` (a symlinked project root otherwise fails with `ELOOP`) and then enter `mkdirNoFollow`’s strict no-follow walk.
+Security-relevant realpath calls go through `realpathForSecurity()` (`lib/realpath.ts`), which uses `fs.realpathSync.native`. The plain `fs.realpathSync` folds `..` **lexically** before following a symlink (`root/link/../x` with `link -> outside` reports `root/x`), while `open`/`lstat`/`unlink` follow the kernel and hit `outside/x` — using it for authorization lets a delete/rename escape the roots.
 
 ### Host / Origin security
-`proxy.ts` validates Host/Origin before authentication (`lib/request-security.ts`), so the password-disabled LAN workflow is protected too. Loopback names and IP literals are allowed; custom hostnames require `ANNOVIBE_ALLOWED_HOSTS` (comma-separated) or the CLI `--hostname`. `bin/pi-web.js` injects `ANNOVIBE_HOSTNAME` for the bound host. Browser API requests with an `Origin` / `Sec-Fetch-Site` must be same-origin; non-browser clients without those headers still work.
+`proxy.ts` validates Host/Origin before authentication (`lib/request-security.ts`), so the password-disabled LAN workflow is protected too. Loopback names and IP literals are allowed; custom hostnames require `ANNOVIBE_ALLOWED_HOSTS` (comma-separated) or the CLI `--hostname`. The Host allow-list reads **only** the `Host` header. `bin/pi-web.js` injects `ANNOVIBE_HOSTNAME` for the bound host — that is a bind address, so a proxy-fronted custom domain still needs `ANNOVIBE_ALLOWED_HOSTS`. Browser API requests with an `Origin` / `Sec-Fetch-Site` must be same-origin; non-browser clients without those headers still work.
+
+`X-Forwarded-Host` / `X-Forwarded-Proto` feed **only** the same-origin comparison, and only when `ANNOVIBE_TRUST_PROXY_HEADERS` is `1`/`true`/`yes`/`on` (`trustForwardedOriginHeaders()` in `lib/request-security.ts`). With TLS terminated at a proxy and http reaching Next, an untrusted `Origin: https://…` can never match the derived `http://…` origin, so every browser API request 403s — that is the only reason the flag exists. The same flag also gates `X-Forwarded-For` for TOTP trusted-IP and login rate limiting (`isProxyHeaderTrusted()` in `lib/auth.ts`, `trustProxyHeaders()` in `lib/auth-rate-limit.ts`). Cookie `Secure` is a third, independent switch (`app/api/auth/login/route.ts`, below).
 
 ### Security headers are CSP-lite on purpose
 `next.config.ts` sets nosniff, `Referrer-Policy: no-referrer`, `X-Frame-Options: SAMEORIGIN`,
@@ -417,7 +426,8 @@ a `Permissions-Policy` that disables camera/microphone/geolocation, and only `ba
 widgets are `srcdoc` iframes that inherit the parent CSP, their own meta CSP needs inline
 scripts plus four CDNs, and Next injects an inline theme bootstrap. `npm run smoke:ui` now
 renders `/smoke` and asserts the widget iframe still works, so a wrong header fails CI.
-The login cookie gets `Secure` only when `ANNOVIBE_HTTPS=1` or `x-forwarded-proto: https`;
+The login cookie gets `Secure` only when `ANNOVIBE_HTTPS=1` or `x-forwarded-proto: https`
+(read without the `ANNOVIBE_TRUST_PROXY_HEADERS` gate — see “Host / Origin security”);
 the documented LAN/HTTP workflow would break otherwise.
 
 ### API credentials (browsers vs sidecars)

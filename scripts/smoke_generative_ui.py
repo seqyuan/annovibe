@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Usage: start the app with ANNOVIBE_ENABLE_SMOKE=1 (`next dev` or `next start`)
+# before running this script — otherwise /smoke returns 404.
 
 import hashlib
 import hmac
@@ -60,7 +62,9 @@ def main() -> int:
         }])
 
         page = context.new_page()
-        page.goto(f"{base_url}/smoke", wait_until="networkidle", timeout=60000)
+        response = page.goto(f"{base_url}/smoke", wait_until="networkidle", timeout=60000)
+        if response is not None and response.status == 404:
+            raise RuntimeError("/smoke returned 404 — start the server with ANNOVIBE_ENABLE_SMOKE=1")
         page.wait_for_timeout(2500)
 
         assistant_panel = page.locator('[data-smoke="assistant-markdown"]')

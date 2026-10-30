@@ -48,3 +48,6 @@ next-env.d.ts
 # per-project runtime config written by the app (may hold pairing codes / bot ids)
 /.annovibe/
 /.annodex/
+
+# editor / agent tooling
+/.cursor/
