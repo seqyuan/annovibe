@@ -17,6 +17,7 @@
 4. [bundled devDependencies 的审计盲点](#4-bundled-devdependencies-的审计盲点)
 5. [models.dev 价格目录](#5-modelsdev-价格目录)
 6. [已经落地、不要重复做的项](#6-已经落地不要重复做的项)
+7. [空会话 fork 返回的 newSessionId 不可读](#7-空会话-fork-返回的-newsessionid-不可读latentapi-only)
 
 ---
 
@@ -184,7 +185,7 @@ branch、project-trust 横幅、deferred media 的浏览器断言——这几条
 
 ---
 
-## 6. 空会话 fork 返回的 `newSessionId` 不可读（latent，API-only）
+## 7. 空会话 fork 返回的 `newSessionId` 不可读（latent，API-only）
 
 **现状**：`lib/rpc-manager.ts` 的 `case "fork"` 在 `!entry.parentId` 分支里
 `SessionManager.create()` + `newSession({ parentSession })`，随后再 `SessionManager.open(newSessionFile)`。

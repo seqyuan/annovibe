@@ -205,7 +205,9 @@ hooks/
 
 ### Two kinds of branching — don't confuse them
 - **Fork** (“Fork from here” on a user message): creates a new independent `.jsonl` file. Shown as a child in the sidebar tree via `parentSession` header field. It asks for confirmation first.
-- **In-session branch** (Continue button / BranchNavigator): calls `navigate_tree` within the same file. Multiple entries share the same `parentId`. Switching between them calls `/api/sessions/[id]/context?leafId=`.
+- **In-session branch** (Continue button / BranchNavigator): multiple entries share the same `parentId`.
+  Switching between them is a **read**: the UI calls `/api/sessions/[id]/context?leafId=`; it does not send
+  `navigate_tree` (that command exists in `rpc-manager` for CLI/RPC parity but is not on the web path).
 
 ### Fork guard defaults and the legacy migration
 `forkEnabled` is **auto-fork** and defaults to **false**; `forkSuggestEnabled` defaults to **true** and only
@@ -588,7 +590,7 @@ Location: `~/.pi/agent/sessions/<encoded-cwd>/<timestamp>_<uuid>.jsonl`
 {"type":"session_info","id":"...","parentId":"...","name":"user-defined name"}
 ```
 
-`entryIds[]` in `SessionContext` is a parallel array to `messages[]` — maps each displayed message back to its `.jsonl` entry id, used for fork and navigate_tree calls.
+`entryIds[]` in `SessionContext` is a parallel array to `messages[]` — maps each displayed message back to its `.jsonl` entry id, used for fork and for `/context?leafId=` branch switching.
 
 ---
 

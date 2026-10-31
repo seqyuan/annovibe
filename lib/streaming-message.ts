@@ -8,11 +8,13 @@ import type {
 /**
  * Client-side assistant message assembly.
  *
- * pi 0.84 sends `message_update` as deltas only (the cumulative `message` and
- * `assistantMessageEvent.partial` fields were removed). This reducer assembles
- * the streaming message from those deltas so the wire payload stays O(n)
- * instead of O(n²). It also accepts the older cumulative snapshot form so the
- * UI keeps working while both SDK shapes are around.
+ * What the client receives is delta-only: our SSE projection (`lib/agent-event-wire.ts`)
+ * drops the cumulative `message` and the `assistantMessageEvent.partial` copy before
+ * sending, so this reducer assembles the streaming message from deltas and the wire
+ * payload stays O(delta) instead of O(message). pi 1.4 still includes `partial` in
+ * `message_update`; the stripping happens in the projection, not in the SDK.
+ * The reducer also accepts the older cumulative snapshot form so raw/legacy events
+ * still render during an upgrade.
  */
 
 export interface ClientAssistantMessageEvent {
