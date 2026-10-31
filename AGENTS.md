@@ -63,6 +63,11 @@ Supporting material: `docs/plans/` (dated work logs), `docs/prompts/` (task prom
 - Commit the release changes with a clear message.
 - Create an annotated git tag named `v<version>` and include the release notes in the tag message.
 - Push both `main` and the tag to GitHub: `git push origin main && git push origin v<version>`.
+- `npm publish` can sit in npm's server-side "staged" state for a long time on this package
+  (~30 MB / ~900 files). `E409 Cannot publish over previously staged version` on a retry means the
+  first publish is **still processing**, not that it failed — wait for it (check
+  `curl -s https://registry.npmjs.org/@seqyuan%2Fannovibe | jq ."dist-tags"`), do not bump the
+  version to route around it. Re-running the publish workflow is safe only after the version appears.
 - Push one tag at a time. `npm-publish.yml` is serialized by a `concurrency` group, but a
   replay/backfill of several tags still finishes newest-last-or-first depending on queue order;
   after a multi-tag push check `npm dist-tags` and fix `latest` with
