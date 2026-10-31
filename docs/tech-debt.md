@@ -1,7 +1,7 @@
 # AnnoVibe 技术债务清单
 
-> **基线**：`0.8.159`（`main` == `origin/main`），门禁 `npm test` **592** / `npm run test:api` **60** /
-> `npm run smoke:ui` **33**（`--many 300` 时 **36**）。
+> **基线**：`0.8.161`（`main` == `origin/main`），门禁 `npm test` **613** / `npm run test:api` **60** /
+> `npm run smoke:ui` **41**（`--many 300` 时 **44**）。
 > **来源**：`docs/plans/2026-10-31-project-review-recommendations.md` §8 的审稿裁决（R0–R6）。
 >
 > 这里**不是路线图**。每条都是 trigger-based：不到触发条件就不做，做到验收条件即可关闭。
@@ -12,7 +12,7 @@
 ## 目录
 
 1. [拆分 ModelsConfig / ChatInput / useAgentSession](#1-拆分-modelsconfig--chatinput--useagentsession)
-2. [rpc-manager 纯逻辑抽测](#2-rpc-manager-纯逻辑抽测)
+2. [rpc-manager 纯逻辑抽测（已关闭）](#2-rpc-manager-纯逻辑抽测)
 3. [ui-smoke 第二步：fork / branch / trust / deferred media](#3-ui-smoke-第二步fork--branch--trust--deferred-media)
 4. [bundled devDependencies 的审计盲点](#4-bundled-devdependencies-的审计盲点)
 5. [models.dev 价格目录](#5-modelsdev-价格目录)
@@ -24,12 +24,12 @@
 ## 1. 拆分 ModelsConfig / ChatInput / useAgentSession
 
 **现状**（2026-10-31 `wc -l`，行数只作量级参考）：`ModelsConfig` **2569** · `useAgentSession` **2283** ·
-`ChatInput` **2253** · `rpc-manager` **1927** · `SessionSidebar` **1450** · `AppShell` **882** ·
+`ChatInput` **2253** · `rpc-manager` **1921** · `SessionSidebar` **1450** · `AppShell` **882** ·
 `ChatWindow` **853**。三个巨型模块都**没有再拆**：`ModelsConfig` 的左栏树仍是内联 JSX，
 `components/ModelsConfigTree.tsx` 尚不存在；`handleAgentEvent` 仍是分发器（这条不许破）。
 
 **触发条件**：下次对其中**任一文件**做**功能性**改动（新增/改变交互、修行为 bug）时，顺手按边界搬一块。
-**不要**为了行数单独立项、单独提交——0.8.156–0.8.159 连续四版都在同一片代码改行为，
+**不要**为了行数单独立项、单独提交——0.8.156–0.8.160 连续五版都在同一片代码改行为，
 现在纯搬家会让热区叠冲突，风险最大的是 models.json 凭据写-only 往返（组件层没有冒烟）。
 
 - 首步**只限** `ModelsConfigTree`（左栏 provider/model 导航），边界与目标文件名见
@@ -51,38 +51,12 @@
 
 ---
 
-## 2. rpc-manager 纯逻辑抽测
+## 2. ~~rpc-manager 纯逻辑抽测~~ ✅ 已完成（0.8.161）
 
-**现状**：`lib/rpc-manager*.test.mjs` **不存在**，`rpc-manager.ts` 1927 行里可测的纯逻辑混在
-AgentSession 编排里。已有测试覆盖的**不要重复**：`projectClientEvent` → `lib/agent-event-wire.test.mjs`；
-`planEventReplay` → `lib/sse-replay.test.mjs`；`toModelSelectionError` → `lib/model-selection-error.test.mjs`；
-事件归约 → `lib/agent-event-model.test.mjs`。
-
-fork 的可观测契约（两次连续 fork 的 `parentSession` 都指回原文件）已由 `test:api` 18c–18e 覆盖；
-但 `send("fork")` 里那句 `this.destroy()` **没有**「删掉即红」的断言：当前实现每次 fork 都另开一个
-`SessionManager.open()`，所以即使不 destroy，`parentSession` 链仍然正确（灵敏度探针验证过）。
-它只在 fork 改为复用 `inner.sessionManager` 时才变成 load-bearing —— 动那段代码时请按
-`AGENTS.md`〈Fork must destroy the wrapper immediately〉人工确认，不要因为「测试没红」就删除它。
-
-**触发条件**：下次改 `rpc-manager.ts` 的这几处时一起抽（每项都是「搬 + 4~8 条断言」，不 mock 整个 AgentSession）。
-三项都是把 `if/else` 变成表，**不改行为**：
-
-1. **`classifyCompactionError`**（当前 L166，已 `export`）→ 搬到 `lib/compaction-error.ts`，
-   覆盖 4 个分支：`already-compacted`（"already compacted"）/ `too-short`（"too small" / "nothing to compact" /
-   "too short"）/ `cancelled`（"cancelled" / "abort"）/ `failed`（其余，含非 Error 输入与空 message）。
-2. **`planFork(entry)`**：把 `case "fork"` 里的分支判断抽成纯函数，返回
-   `entry.parentId ? { kind: "branched", from: parentId } : { kind: "empty", parentSession }`
-   （无 parentId = 空会话 + `parentSession` 指回原文件）；session 创建/`destroy()` 仍留在 wrapper 里。
-3. **busy 门闩表**：7 处 `if (this.isBusy()) throw new SessionBusyError(...)`
-   （`set_model` / `fork` / `navigate_tree` / `set_thinking_level` / `compact` / `set_tools` / `append_message`）
-   → 一张 `assertCommandAllowed(type, state)` 表；`prompt`（还要看 `activePromptRunId`）与
-   `bash`（还要看 `inner.isBashRunning`）保留在表外，作为显式例外写在注释里。
-
-**验收**：新文件带 `*.test.mjs`，覆盖上面列出的分支/命令，`npm test` 从 592 只增不减；
-`rpc-manager.ts` 对外导出与命令返回体不变；`test:api` 60/60 不变；不引入对 SDK 的 mock。
-
-**出处**：review §3.2 I2、§8.3 I2 裁决、§8.4 R5。注：`destroy()` 本身不可由 HTTP 观测，
-不要在拆分时把它当成「已被测试保护」的代码。
+`classifyCompactionError` → `lib/compaction-error.ts`、`planFork` → `lib/fork-plan.ts`、
+busy 门闩表 → `lib/agent-command-gate.ts`，三者各带 `*.test.mjs`（`npm test` 592 → 613）。
+`destroy()` 本身仍没有「删掉即红」的断言（当前实现每次 fork 都另开 `SessionManager.open()`，它只是冗余保险），
+动 fork 代码时请按 `AGENTS.md`〈Fork must destroy the wrapper immediately〉人工确认。
 
 ---
 
@@ -107,7 +81,7 @@ branch、project-trust 横幅、deferred media 的浏览器断言——这几条
   200/索引正确性），浏览器版只做「展开后图片真的出现」这一条。
 
 **验收**：新增断言数写回 `docs/prompts/00-context-primer.md` 与 `docs/NEXT-SESSION-HANDOFF.md`
-（同一 commit）；`npm run smoke:ui` 全绿（33 → N），`--many 300` 仍多 3 项；
+（同一 commit）；`npm run smoke:ui` 全绿（41 → N），`--many 300` 仍多 3 项；
 不引入真实模型调用/真实凭据（review §8.5-1）。
 
 **出处**：review §3.2 I3、§8.3 I3 裁决（范围重写：`navigate_tree` 走 `GET /context?leafId=`，compaction
@@ -122,11 +96,11 @@ branch、project-trust 横幅、deferred media 的浏览器断言——这几条
 跑的是 `--omit=dev`，**结构上看不见**这些包：
 
 - prod：**3 moderate**，全部来自 `GHSA-G3HV-75WG-M249`（minimatch 传递链，上游无 fix，已白名单）；
-- 全量 `npm audit --include=dev`：**29 项 = 0C/3H/18M/8L**；剩余 high 是 `linkify-it` ×2 与
-  `pdfjs-dist`（需 major 6.x）。
-- 0.8.159 前的处置：`npm audit fix --include=dev` 把 `mermaid 11.15.0 → 11.17.2`、
+- 全量 `npm audit --include=dev`：**29 项 = 0C/3H/18M/8L**（2026-10-31 复跑一致，去重后只有 5 条 advisory，
+  见下「季度复核记录」）；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`（需 major 6.x）。
+- 0.8.160 前的处置：`npm audit fix --include=dev` 把 `mermaid 11.15.0 → 11.17.2`、
   `dompurify 3.4.11 → 3.4.17`、`js-yaml → 4.3.2`（只动 `package-lock.json`），实测生产构建 +
-  `test:api` 60/60 + `smoke:ui` 33/33 + 浏览器内 mermaid 渲染通过。
+  `test:api` 60/60 + `smoke:ui` 41/41 + 浏览器内 mermaid 渲染通过。
 
 **触发条件**：**每季度人工跑一次** `env -u NODE_ENV npm audit --include=dev`（本机默认导出
 `NODE_ENV=production`，裸 `npm audit` 会把 devDependencies 当 extraneous），或上游发布安全通告时随时跑。
@@ -141,13 +115,59 @@ branch、project-trust 横幅、deferred media 的浏览器断言——这几条
 **验收**：每次季度复核在本文追加一行「日期 / 命令 / 结果 / 处置」；白名单条目只能靠升级删除，
 不能靠放宽条件。
 
+### 季度复核记录
+
+| 日期 | 命令 | 结果 | 处置 |
+|---|---|---|---|
+| 2026-10-31 | `env -u NODE_ENV npm audit --include=dev`；`env -u NODE_ENV node scripts/audit-prod.mjs`；`env -u NODE_ENV npm audit --omit=dev` | 全量 **29 项 = 0C/3H/18M/8L**，去重 **5 条 advisory**（下表）；`audit-prod` **通过**（1 条白名单 `GHSA-G3HV-75WG-M249`）；`--omit=dev` **3 moderate = 同一条 minimatch** | 无新增 advisory，不动 mermaid/dompurify（0.8.160 前的 patch 升级仍有效）；`pdfjs-dist` 的 high 继续开，首次给出 6.x 评估（见下，结论「待执行 + 前置断言」） |
+
+去重后（advisory 视角，29 是**包**视角）：
+
+| 严重度 | advisory | 受影响的包（项数） | fixAvailable |
+|---|---|---|---|
+| high | `GHSA-22P9-WV53-3RQ4` LinkifyIt#match 二次复杂度 | `linkify-it`（经 `ansi-to-react@6.2.6`，chunk `2693-*` 命中，随 `.next` 发布） | 「降级」到 `ansi-to-react@6.1.6`（该版本不依赖 linkify-it，代价是丢掉 URL 自动链接），`isSemVerMajor: true` |
+| high | `GHSA-V245-V573-V5VM` linkify-it `mailto:` scan-loop DoS | 同上（同一对包，两条 advisory） | 同上 |
+| high | `GHSA-HQ66-CQWQ-W95J` 恶意 PDF 可执行 JS | `pdfjs-dist@5.7.284`（worker 随 `.next` 发布） | `pdfjs-dist@6.2.108`，最新 `6.4.299`（major） |
+| moderate | `GHSA-G3HV-75WG-M249` minimatch globparts DoS | `minimatch` + `@earendil-works/pi-coding-agent` / `@seqyuan/pi-kernel-plot`（3 项） | **无**（`scripts/audit-prod.mjs` 白名单，只靠 pi 上游升级删除） |
+| low | `GHSA-238P-PMPM-9MQ7` KaTeX 原型污染绕过 trust | `katex` 经 `@streamdown/math` / `mermaid`（katex 链 5 项 + mermaid 链 3 项） | **无** |
+
+剩下 15 个 moderate 全是 eslint 链（`eslint` / `typescript-eslint` / `@typescript-eslint/*` /
+`eslint-config-next` / `eslint-plugin-*`），它们的 `fixAvailable` 指向 `eslint@4.0.0` 这种**降级**
+「修复」——工具链自相矛盾，**不要**跟；等 `eslint-config-next` 出新版一起消。
+
 `pdfjs-dist` 单列（它与「是否要做 PDF」无关）：
 
-- **现状**：PDF 预览**已经在发布路径上** —— `components/viewers/PdfViewer.tsx`（`import("pdfjs-dist/…")`）
-  与 `components/ChatInput.tsx` 的 PDF 附件解析都用它；`pdfjs-dist@5.7.x` 是 `devDependency`，
-  但会随 `.next` 发布，命中 `GHSA-hq66-cqwq-w95j`（high，恶意 PDF 可执行 JS；修复需 major 6.x）。
-- **触发条件**：季度全量 audit 仍报 high，或产品要动 PDF 预览/附件解析时。
-- **验收**：升到 6.x 后 `PdfViewer` 渲染 + `ChatInput` 附件提取在 `smoke:ui` 与手工清单里都通过；
+- **现状**：PDF 预览**已经在发布路径上** —— `components/viewers/PdfViewer.tsx` 与
+  `components/ChatInput.tsx`（PDF 附件文本提取）都用 `import("pdfjs-dist/legacy/build/pdf.mjs")`
+  + `new URL("pdfjs-dist/legacy/build/pdf.worker.min.mjs", import.meta.url)`；`pdfjs-dist@5.7.284` 是
+  `devDependency`，但 worker 会随 `.next` 发布（`grep -rl 5.7.284 .next/static/chunks` 命中
+  `51fb665c.*.js`），命中 `GHSA-hq66-cqwq-w95j`（high，`>=5.6.83 <6.2.108`：恶意 PDF 可执行 JS）。
+- **6.x 评估（2026-10-31，只读，未安装）**：修复版是 `>=6.2.108`，`dist-tags.latest` = `6.4.299`。
+  对**我们用到的**调用面，6.x 与 5.7 一致：
+  - 文件仍在：`legacy/build/pdf.mjs`、`legacy/build/pdf.worker.min.mjs`（`build/` 同样在）；
+  - `GlobalWorkerOptions.workerSrc` setter、`getDocument({ data })`、`doc.numPages`、`doc.getPage(n)`、
+    `page.getViewport({ scale })`、`page.render({ canvas, viewport })`、`RenderTask.cancel()`、
+    `RenderingCancelledException` **全部未变**（`types/src/display/api.d.ts` 与 `worker_options.d.ts`
+    两边逐行 diff，只有新增/类型收紧）；
+  - 无 `exports` 字段（子路径 import 不受限）；`engines.node >=22.13`（本机 22.22，CI `node-version: 22`）；
+  - node 侧实测（同一份最小 PDF）：5.7.284 与 6.4.299 的 `getDocument → getPage → getViewport` 结果一致、
+    `workerSrc` setter 行为一致。
+  - **两处真差异**：① `PDFDocumentProxy.destroy()` 在 6.x **已删除**（只剩 `pdfDocument.cleanup()` 与
+    `loadingTask.destroy()`）—— 我们没调用它，但哪天补上按 6.x 写才不会类型报错；
+    ② `legacy/` 在 6.x **不再 polyfill `Promise.withResolvers`**（`Promise.try`、`Uint8Array#toHex/toBase64`
+    仍在 polyfill 内）→ legacy 入口的浏览器下界抬到 Chrome/Edge 119+ / Firefox 121+ / Safari 17.4+。
+    另：`getXfaPageViewport` 从 legacy 导出里消失（未使用）；可选依赖 `@napi-rs/canvas` 从 `^0.1` 跳到 `^1.0`
+    （本机已装的是 0.1.x 的 linux-x64-gnu 原生二进制，升级会换一份）。
+- **结论：待执行，但前置条件是先补一条浏览器内的 pdf.js 渲染断言**。理由：`npm test` 不加载 worker，
+  而 `scripts/ui-smoke.mjs` / `scripts/api-smoke.mjs` 里**没有任何 PDF 断言**（`grep -i pdf scripts/*` 为空），
+  所以 `page.render({ canvas, viewport })`（预览）与 `page.getTextContent()`（附件文本提取）
+  ——升级后这两条路都没有浏览器内断言——目前**只能人工过**
+  （`docs/manual-verify-checklist.md` §H）。没有这条断言前不要直接升。
+  步骤：`env -u NODE_ENV npm i -D pdfjs-dist@6.4.299`（只动 devDependency）→ `smoke:ui`（先带 §H 断言或
+  至少手工渲染一次 PDF 预览 + 一次 PDF 附件提取）→ 在本表补一行复核记录（含浏览器基线）。
+- **触发条件**：季度全量 audit 仍报 high，或产品要动 PDF 预览/附件解析时（届时连断言一起做）。
+- **验收**：升到 6.x 后 `PdfViewer` 渲染（`page.render`）与 `ChatInput` 的 PDF 附件文本提取
+  （`page.getTextContent`）在 `smoke:ui` 与手工清单 §H 里都通过；
   不能只跑 `npm test`（它不加载 pdfjs 的 worker）。
 
 **出处**：review §3.2 I4、§8.2（「门禁盲点 + 实测有洞」）、§8.5-2。

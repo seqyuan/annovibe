@@ -33,6 +33,9 @@ import { bumpSessionIndex, bumpProjectIndex, bumpSessionIndexBySessionId } from 
 import { injectImChannelPrompt } from "./im/system-prompt";
 import { parseWorkbenchKernelState, buildKernelStateSummary } from "./workbench-kernel-state";
 import { planEventReplay } from "./sse-replay";
+import { planFork } from "./fork-plan";
+import { commandRequiresIdle } from "./agent-command-gate";
+import { CompactionError, classifyCompactionError } from "./compaction-error";
 import { installStreamReadErrorRetryCompat } from "./agent-retry-compat";
 import { projectClientEvent } from "./agent-event-wire";
 import { MODEL_ERROR_CODES, ModelSelectionError, toModelSelectionError } from "./model-selection-error";
@@ -126,20 +129,7 @@ export function isSessionBusyError(error: unknown): error is SessionBusyError {
 }
 
 /** Compaction failures carry a user-facing reason, so routes may show them. */
-export function isCompactionError(error: unknown): error is CompactionError {
-  return error instanceof CompactionError
-    || (!!error && typeof error === "object" && (error as { code?: unknown }).code === "COMPACTION_ERROR");
-}
-
-/** Classified compaction failure surfaced to the client for a clean message. */
-export class CompactionError extends Error {
-  readonly code = "COMPACTION_ERROR";
-
-  constructor(readonly reason: "too-short" | "already-compacted" | "cancelled" | "failed", message: string) {
-    super(message);
-    this.name = "CompactionError";
-  }
-}
+export { CompactionError, classifyCompactionError, isCompactionError } from "./compaction-error";
 
 /**
  * 「模型/档位已经切换，但写 settings.json 失败」（磁盘只读、权限不足、NFS 满）。
@@ -160,22 +150,6 @@ export class ModelPersistError extends Error {
     super(message);
     this.name = "ModelPersistError";
   }
-}
-
-/** Map pi's compaction failures to stable, user-friendly classifications. */
-export function classifyCompactionError(error: unknown): CompactionError {
-  const message = error instanceof Error ? error.message : String(error);
-  const lower = message.toLowerCase();
-  if (lower.includes("already compacted")) {
-    return new CompactionError("already-compacted", "This session has already been compacted");
-  }
-  if (lower.includes("too small") || lower.includes("nothing to compact") || lower.includes("too short")) {
-    return new CompactionError("too-short", "Conversation is too short to compact");
-  }
-  if (lower.includes("cancelled") || lower.includes("abort")) {
-    return new CompactionError("cancelled", "Compaction was cancelled");
-  }
-  return new CompactionError("failed", message || "Compaction failed");
 }
 
 type RuntimePhase = "idle" | "waiting_model" | "streaming" | "running_tools" | "compacting";
@@ -339,6 +313,21 @@ export class AgentSessionWrapper {
 
   isBusy(): boolean {
     return this.busyOperations.size > 0 || this.inner.isStreaming || this.inner.isCompacting;
+  }
+
+  /**
+   * 唯一的一道「必须空闲才能执行」门闩。命令表在 `lib/agent-command-gate.ts`
+   * （7 条：`set_model` / `fork` / `navigate_tree` / `set_thinking_level` /
+   * `compact` / `set_tools` / `append_message`）。
+   *
+   * `prompt` 与 `bash` **故意不在表内**：`prompt` 还要先占住 `activePromptRunId`
+   * （另一个标签页持有 run 时必须拒绝，而 `isBusy()` 可能还没更新），`bash` 还要看
+   * `inner.isBashRunning`（shell 在跑时 agent 未必被标成 busy）。两者保留各自的检查。
+   */
+  private assertCommandIdle(command: string): void {
+    if (commandRequiresIdle(command) && this.isBusy()) {
+      throw new SessionBusyError(this.sessionId);
+    }
   }
 
   getRuntimeStatus(): RuntimeSessionStatus {
@@ -738,6 +727,8 @@ export class AgentSessionWrapper {
       case "prompt": {
         // Reserve the run before any async navigation or extension hooks. This is
         // the session-level admission boundary for concurrent browser tabs.
+        // Deliberately outside `assertCommandIdle(type)`: it must also reject while
+        // another tab already holds the run (`activePromptRunId`).
         if (this.activePromptRunId !== null || this.isBusy()) {
           throw new SessionBusyError(this.sessionId);
         }
@@ -851,6 +842,8 @@ export class AgentSessionWrapper {
       }
 
       case "bash": {
+        // Deliberately outside `assertCommandIdle(type)`: a running shell does not
+        // always mark the agent busy, so `inner.isBashRunning` is checked too.
         if (this.isBusy() || this.inner.isBashRunning) {
           throw new SessionBusyError(this.sessionId);
         }
@@ -936,7 +929,7 @@ export class AgentSessionWrapper {
       }
 
       case "set_model": {
-        if (this.isBusy()) throw new SessionBusyError(this.sessionId);
+        this.assertCommandIdle(type);
         const { provider, modelId } = command as { provider: string; modelId: string };
         // `persist: true` = 「设为新会话默认模型」（写 settings.json）；缺省只改本会话。
         const model = await this.applyModelSelection(provider, modelId, {
@@ -950,7 +943,7 @@ export class AgentSessionWrapper {
       }
 
       case "fork": {
-        if (this.isBusy()) throw new SessionBusyError(this.sessionId);
+        this.assertCommandIdle(type);
         const entryId = command.entryId as string;
         const sessionManager = this.inner.sessionManager;
         const currentSessionFile = this.inner.sessionFile;
@@ -964,15 +957,16 @@ export class AgentSessionWrapper {
         const sessionDir = sessionManager.getSessionDir();
         let newSessionFile: string;
 
-        if (!entry.parentId) {
+        const plan = planFork(entry, currentSessionFile);
+        if (plan.kind === "empty") {
           // Fork before the first message: create an empty session linked to this one
           const newManager = SessionManager.create(sessionManager.getCwd(), sessionDir);
-          newManager.newSession({ parentSession: currentSessionFile });
+          newManager.newSession({ parentSession: plan.parentSession });
           newSessionFile = newManager.getSessionFile() as string;
         } else {
           // Fork after some history: copy path up to (but not including) the fork point
           const sourceManager = SessionManager.open(currentSessionFile, sessionDir);
-          const forkedPath = sourceManager.createBranchedSession(entry.parentId);
+          const forkedPath = sourceManager.createBranchedSession(plan.fromEntryId);
           if (!forkedPath) throw new Error("Failed to create forked session");
           newSessionFile = forkedPath;
         }
@@ -997,13 +991,13 @@ export class AgentSessionWrapper {
       }
 
       case "navigate_tree": {
-        if (this.isBusy()) throw new SessionBusyError(this.sessionId);
+        this.assertCommandIdle(type);
         const result = await this.inner.navigateTree(command.targetId as string, {});
         return { cancelled: result.cancelled };
       }
 
       case "set_thinking_level": {
-        if (this.isBusy()) throw new SessionBusyError(this.sessionId);
+        this.assertCommandIdle(type);
         const level = command.level as string;
         this.applyThinkingLevel(level);
         // `persist: true` = 「记住该模型的推理强度」，写的是**按模型**的档位。
@@ -1012,7 +1006,7 @@ export class AgentSessionWrapper {
       }
 
       case "compact": {
-        if (this.isBusy()) throw new SessionBusyError(this.sessionId);
+        this.assertCommandIdle(type);
         // pi's compact() does not guard against empty messagesToSummarize — use findCutPoint
         // to pre-check and throw a clean error instead of generating a useless empty summary.
         const { findCutPoint, DEFAULT_COMPACTION_SETTINGS } = await import("@earendil-works/pi-coding-agent");
@@ -1125,7 +1119,7 @@ export class AgentSessionWrapper {
       }
 
       case "set_tools": {
-        if (this.isBusy()) throw new SessionBusyError(this.sessionId);
+        this.assertCommandIdle(type);
         const toolNames = this.filterAvailableToolNames(command.toolNames);
         this.inner.setActiveToolsByName(toolNames);
         this.applyRuntimePrompts();
@@ -1152,7 +1146,7 @@ export class AgentSessionWrapper {
         // Append a context note (e.g. a fork handoff summary) as a custom message
         // without triggering an LLM turn. It is visible in chat and included in
         // the LLM context on the next prompt (see convertToLlm custom case).
-        if (this.isBusy()) throw new SessionBusyError(this.sessionId);
+        this.assertCommandIdle(type);
         const text = command.message;
         if (typeof text !== "string" || !text.trim()) return null;
         if (!this.inner.sendCustomMessage) {

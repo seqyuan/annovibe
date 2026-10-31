@@ -2,14 +2,14 @@
 
 > 当前基线（2026-10-31）
 >
-> - AnnoVibe `0.8.159`（`package.json`；`v0.8.159` 已打 tag 并发布）——`main` 与 `origin/main` 同步
+> - AnnoVibe `0.8.160`（`package.json`；`v0.8.160` 已打 tag 并发布）——`main` 与 `origin/main` 同步
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **592** / `node scripts/audit-prod.mjs`（通过，1 条
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **613** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不再是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）。
 > - `npm run test:api` **60/60**（含 fork / in-session branch / file-tree symlink 逃生）与浏览器冒烟
->   **33/33**（`--many 300` 时 36/36）为 0.8.159 基线值；断言数以脚本实际输出为准，增删断言时
+>   **41/41**（`--many 300` 时 44/44）为当前基线值；断言数以脚本实际输出为准，增删断言时
 >   同一 commit 改本文与 `docs/prompts/00-context-primer.md`。
 >
 > 0.8.146–0.8.152 已发布，新会话必须知道的行为变化（细节见 `CHANGELOG.md`）：
@@ -17,7 +17,7 @@
 > SVG/HTML 沙箱、`reveal` 去 shell（0.8.148）；会话尾窗 `limit`/`offset` + 流式 markdown 前缀（0.8.149）；
 > 分支叶子 pin 与符号链接写入拒绝（0.8.150）；`X-Forwarded-*` 仅在 `ANNOVIBE_TRUST_PROXY_HEADERS` 为真时参与同源判断（0.8.151）。
 > 0.8.152 改文件树 entry 语义（delete/reveal/rename 不解析最后一段）、授权改用 `realpathSync.native` 语义、
-> 符号链接项目根不再 `ELOOP`、`/smoke` 加生产门禁。0.8.153–0.8.155 见 `CHANGELOG.md`；0.8.156–0.8.159 是模型配置/凭据写-only 往返的连续加固。
+> 符号链接项目根不再 `ELOOP`、`/smoke` 加生产门禁。0.8.153–0.8.155 见 `CHANGELOG.md`；0.8.156–0.8.160 是模型配置/凭据写-only 往返的连续加固。
 >
 > **下一步看债务清单，不要从 roadmap 开工**：`docs/tech-debt.md`（每条带现状 / 触发条件 / 验收 /
 > 出处）。0.9 工作包 **A–G 全部已关闭**，`docs/roadmap-0.9.md` 已标 CLOSED，仅作历史施工图。

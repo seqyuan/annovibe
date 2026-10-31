@@ -11,8 +11,8 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
-Current baseline (`0.8.159`, `main` == `origin/main`): `npm test` **592**, `npm run test:api` **60**,
-`npm run smoke:ui` **33** (**36** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+Current baseline (`0.8.161`, `main` == `origin/main`): `npm test` **613**, `npm run test:api` **60**,
+`npm run smoke:ui` **41** (**44** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
 `docs/NEXT-SESSION-HANDOFF.md` in the same commit.
 
@@ -158,6 +158,9 @@ lib/
   request-security.ts Host/Origin checks
   provider-listing.ts capability-driven auth provider lists
   tool-execution-progress.ts latest line from tool_execution_update
+  compaction-error.ts  classifyCompactionError() — pure, unit-tested
+  fork-plan.ts        planFork(entry) — branched vs empty fork decision
+  agent-command-gate.ts  IDLE_GATED_COMMANDS + commandRequiresIdle() (prompt/bash stay outside)
   system-prompt-off.ts  minimal system prompt when all tools are disabled
 
 components/

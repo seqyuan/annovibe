@@ -76,8 +76,8 @@ if it were the complete snapshot.
 ## Smoke
 
 ```bash
-scripts/ui-fixture.sh                 && npm run smoke:ui   # 33 checks
-scripts/ui-fixture.sh --many 300      && UI_SMOKE_MANY=1 npm run smoke:ui  # 36 checks
+scripts/ui-fixture.sh                 && npm run smoke:ui   # 41 checks
+scripts/ui-fixture.sh --many 300      && UI_SMOKE_MANY=1 npm run smoke:ui  # 44 checks
 ```
 
 CI runs both (the paged run uses its own agent dir and port 31235 so it cannot

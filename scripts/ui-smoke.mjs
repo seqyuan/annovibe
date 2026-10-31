@@ -276,14 +276,179 @@ try {
     check("mobile overflow lists model/thinking/tools", ["model", "thinking", "tools"].every((k) => mtxt.includes(k)));
   }
   check("no mobile page errors", mobileErrors.length === 0, mobileErrors.slice(0, 2).join("; "));
+
+  // --- model menu: search box / empty state, and the headers placeholder ---
+  //
+  // The fixture deliberately stays small (3 models, no `headers` in models.json):
+  // the search box only renders above `totalModelCount > 8`, and a saved header row
+  // only shows up when models.json carries a key. Fattening the fixture would move
+  // every assertion above, so these interactions are pinned with route mocks instead:
+  // the response shapes come from `app/api/models` (GET) and `app/api/models-config`
+  // (GET), and only the *page under test* is affected — the server keeps its real
+  // fixture, and no model/credential is ever exercised.
+  //
+  // A dedicated page keeps the request/error counters of the main page clean and
+  // lets us `reload()` freely (the composer reads /api/models on mount).
+  const menuPage = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const menuErrors = [];
+  menuPage.on("pageerror", (e) => menuErrors.push(String(e).slice(0, 200)));
+  // Anchored on the `?`/end so `/api/models-config` (a different route, same prefix) never matches.
+  const MODELS_API = /\/api\/models(\?|$)/;
+  const MODELS_CONFIG_API = /\/api\/models-config(\?|$)/;
+  const mockedCatalog = ["One", "Two", "Three", "Four", "Five", "Six"].flatMap((suffix) => [
+    { provider: "gamma", id: `gamma-${suffix.toLowerCase()}`, name: `Gamma ${suffix}` },
+    { provider: "delta", id: `delta-${suffix.toLowerCase()}`, name: `Delta ${suffix}` },
+  ]);
+  const modelsResponse = (modelList) => ({
+    models: Object.fromEntries(modelList.map((m) => [`${m.provider}:${m.id}`, m.name])),
+    modelList,
+    defaultModel: modelList[0] ? { provider: modelList[0].provider, modelId: modelList[0].id } : null,
+    thinkingLevels: Object.fromEntries(modelList.map((m) => [`${m.provider}:${m.id}`, ["off", "low", "medium", "high"]])),
+    thinkingLevelMaps: {},
+    thinkingLevelPins: {},
+    modelScopeWarnings: [],
+  });
+
+  // 1) > 8 models -> search box renders, filters, and reaches both empty states.
+  await menuPage.route(MODELS_API, (route) => route.fulfill({ json: modelsResponse(mockedCatalog) }));
+  await menuPage.goto(BASE, { waitUntil: "load" });
+  await menuPage.waitForSelector(MODEL_SEAT, { timeout: 30000 });
+  await menuPage.waitForTimeout(1500);
+  await menuPage.locator(MODEL_SEAT).first().click();
+  await menuPage.waitForSelector(MENU, { timeout: 5000 });
+  await menuPage.locator(MENU).first().getByRole("menuitem").filter({ hasText: "模型" }).first().click();
+  await menuPage.waitForTimeout(400);
+  await menuPage.screenshot({ path: `${SHOTS}/44-menu-search.png` });
+  const searchBox = menuPage.locator(`${MENU} input[aria-label="搜索模型"]`).first();
+  check(
+    "model search box appears for a catalog above 8 models",
+    (await searchBox.count()) === 1,
+    `models=${mockedCatalog.length}`,
+  );
+  if ((await searchBox.count()) > 0) {
+    await searchBox.fill("delta");
+    await menuPage.waitForTimeout(350);
+    let filtered = await menuPage.locator(MENU).first().innerText();
+    check(
+      "search narrows the list to the matching provider",
+      filtered.includes("Delta One") && !filtered.includes("Gamma One"),
+      filtered.replace(/\n/g, " ").slice(0, 90),
+    );
+
+    await searchBox.fill("zzz-no-such-model");
+    await menuPage.waitForTimeout(350);
+    filtered = await menuPage.locator(MENU).first().innerText();
+    await menuPage.screenshot({ path: `${SHOTS}/45-menu-search-empty.png` });
+    check(
+      "search with no hit renders 无匹配模型",
+      filtered.includes("无匹配模型"),
+      filtered.replace(/\n/g, " ").slice(0, 90),
+    );
+
+    // Focus lives in the search box on open; the first ↓ must land on a menu item.
+    await searchBox.fill("");
+    await menuPage.waitForTimeout(300);
+    await menuPage.keyboard.press("ArrowDown");
+    await menuPage.waitForTimeout(250);
+    const focusMoved = await menuPage.evaluate((selector) => {
+      const active = document.activeElement;
+      const panel = document.querySelector(selector);
+      return Boolean(
+        active &&
+          panel?.contains(active) &&
+          (active.getAttribute("role") ?? "").startsWith("menuitem"),
+      );
+    }, MENU);
+    check("ArrowDown moves focus from the search box into the list", focusMoved);
+  }
+
+  // 2) empty catalog -> the menu explains what to do instead of showing nothing.
+  await menuPage.unroute(MODELS_API);
+  await menuPage.route(MODELS_API, (route) => route.fulfill({ json: modelsResponse([]) }));
+  await menuPage.reload({ waitUntil: "load" });
+  await menuPage.waitForSelector(MODEL_SEAT, { timeout: 30000 });
+  await menuPage.waitForTimeout(1500);
+  await menuPage.locator(MODEL_SEAT).first().click();
+  await menuPage.waitForSelector(MENU, { timeout: 5000 });
+  await menuPage.locator(MENU).first().getByRole("menuitem").filter({ hasText: "模型" }).first().click();
+  await menuPage.waitForTimeout(400);
+  await menuPage.screenshot({ path: `${SHOTS}/46-menu-no-models.png` });
+  const emptyMenu = menuPage.locator(MENU).first();
+  check("empty catalog explains 尚未配置模型", (await emptyMenu.getByText("尚未配置模型").count()) > 0);
+  // Only asserts the entry point is rendered/clickable — opening settings here would
+  // cascade into the models-config section below.
+  const emptySettingsEntry = emptyMenu.getByRole("menuitem").filter({ hasText: "打开设置 › 模型" }).first();
+  check(
+    "empty catalog offers a 打开设置 › 模型 entry point",
+    (await emptySettingsEntry.count()) === 1 && (await emptySettingsEntry.isEnabled()),
+  );
+
+  // 3) a saved provider header keeps the value input's “已保存，留空保持不变” placeholder.
+  //    Values are write-only (GET redacts them to ""), so the key alone must produce it.
+  await menuPage.unroute(MODELS_API);
+  await menuPage.route(MODELS_CONFIG_API, async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    const json = await response.json();
+    const alpha = { ...(json.providers?.alpha ?? {}), headers: { "X-Tenant": "" } };
+    await route.fulfill({
+      response,
+      json: {
+        ...json,
+        providers: { ...(json.providers ?? {}), alpha },
+        headersConfiguredProvider: { ...(json.headersConfiguredProvider ?? {}), alpha: true },
+      },
+    });
+  });
+  await menuPage.reload({ waitUntil: "load" });
+  await menuPage.waitForSelector(MODEL_SEAT, { timeout: 30000 });
+  await menuPage.waitForTimeout(1200);
+  await menuPage.locator('button[title="Settings"]').first().click();
+  await menuPage.waitForTimeout(1200);
+  const menuModelsTab = menuPage.getByText("Models", { exact: true });
+  if ((await menuModelsTab.count()) > 0) {
+    await menuModelsTab.first().click();
+    await menuPage.waitForTimeout(1500);
+    const menuProvider = menuPage.getByText("alpha", { exact: true });
+    if ((await menuProvider.count()) > 0) {
+      await menuProvider.first().click();
+      await menuPage.waitForTimeout(900);
+      // The row is `[name input] [value input wrapper] [delete button]`; the value
+      // input's placeholder is decided per row (saved name vs. freshly added).
+      const headerRow = await menuPage.evaluate(() => {
+        const nameInput = [...document.querySelectorAll('input[placeholder="Header-Name"]')]
+          .find((el) => el.value === "X-Tenant");
+        if (!nameInput) return null;
+        const row = nameInput.parentElement;
+        const inputs = [...(row?.querySelectorAll("input") ?? [])];
+        const valueInput = inputs.find((el) => el !== nameInput);
+        return { placeholders: inputs.map((el) => el.placeholder), value: valueInput?.placeholder ?? "" };
+      });
+      await menuPage.screenshot({ path: `${SHOTS}/47-headers-placeholder.png`, fullPage: true });
+      check(
+        "saved provider header shows the 已保存，留空保持不变 placeholder",
+        headerRow?.value === "已保存，留空保持不变",
+        headerRow ? `row=${headerRow.placeholders.join(",")}` : "X-Tenant row not found",
+      );
+    } else {
+      check("saved provider header shows the 已保存，留空保持不变 placeholder", false, "alpha tile not found");
+    }
+  } else {
+    check("saved provider header shows the 已保存，留空保持不变 placeholder", false, "Models tab not found");
+  }
+
+  check("no page errors in the mocked model-menu checks", menuErrors.length === 0, menuErrors.slice(0, 2).join("; "));
+  await menuPage.close();
 } finally {
   await browser.close();
 }
 
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 36 : 33;
-if (report.length < expectedChecks) {
-  console.error(`expected ${expectedChecks} checks, ran ${report.length} — a guarded block was skipped`);
+// 33 base + 8 model-menu/headers checks (41); `--many` adds 3 paging checks (44).
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 44 : 41;
+// Strict equality: an extra check is drift too (the count is quoted in the docs).
+if (report.length !== expectedChecks) {
+  console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);
 }
 const failed = report.filter((r) => !r.ok);
 console.log(`\n${report.length - failed.length}/${report.length} checks passed`);
-process.exit(failed.length || report.length < expectedChecks ? 1 : 0);
+process.exit(failed.length || report.length !== expectedChecks ? 1 : 0);

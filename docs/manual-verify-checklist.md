@@ -204,3 +204,21 @@
 4. 如果哪天需要收缩这个能力：默认关闭 `!cmd` 解析（改环境变量开关），**不要**把它从「磁盘也
    不解析」直接改成「不区分来源就执行」。
 
+## H. PDF 预览与 PDF 附件（pdfjs 升级的唯一回归手段）
+
+> `pdfjs-dist` 是 `devDependency` 但随 `.next` 发布，而且 `npm test` **不加载**它的 worker；
+> `scripts/ui-smoke.mjs` / `scripts/api-smoke.mjs` 里目前**没有任何 PDF 断言**。
+> 所以**这是目前 pdfjs 升级的唯一回归手段** —— 动 `pdfjs-dist`（5.7 → 6.x）之前必须人工过这一节。
+
+1. **预览能渲染**：右侧文件树点开一个 `.pdf`（或从文件 tab 打开）。**期望**第一页真的画出画面
+   （不是空白/白色 canvas），工具栏显示 `Page 1 / N`。
+2. **翻页与缩放**：多页 PDF 上点 `<` / `>` 翻页，页码跟着变、每页都渲染；点 `+` / `−` 缩放会重渲染
+   且不叠影。快速连点翻页时控制台**不该**出现 `PDF render error:`（`RenderingCancelledException`
+   应被吞掉）。
+3. **附件提取**：在 composer 里附一个 PDF 再发送。**期望**走 `ChatInput` 的 pdfjs 文本提取，
+   消息里带上解析出的正文，附件本身仍可见。
+4. **畸形文件**：把非 PDF（改扩展名的文本）当 `.pdf` 打开。**期望**顶部是错误态，不白屏、不卡在
+   `Loading PDF...`。
+5. **浏览器基线**（只有升 6.x 才做）：pdf.js 6 的 `legacy/` 不再 polyfill `Promise.withResolvers`，
+   下界是 Chrome/Edge 119+、Firefox 121+、Safari 17.4+；在目标浏览器上重跑 1–2 即可。
+

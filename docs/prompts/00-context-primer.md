@@ -16,14 +16,14 @@
 
 ## 当前基线（2026-10-31）
 
-- AnnoVibe `0.8.159`（`package.json`；`v0.8.159` 已打 tag 并发布）——`main` 与 `origin/main` 同步
+- AnnoVibe `0.8.160`（`package.json`；`v0.8.160` 已打 tag 并发布）——`main` 与 `origin/main` 同步
 - pi SDK `1.4.0`、next `16.4.3`、React 19
 - 门禁（改完必须全绿），CI 在 PR 与 main push 上跑同一套（`.github/workflows/release-preflight.yml`）：
 
 ```bash
 node_modules/.bin/tsc --noEmit     # 3–5s
 npm run lint                       # 0 warning（不接受新增警告）
-npm test                           # 592 个用例，全部是 lib/**/*.test.mjs
+npm test                           # 613 个用例，全部是 lib/**/*.test.mjs
 node scripts/audit-prod.mjs        # 生产审计门禁：通过（1 条 minimatch allowlist：传递依赖无 fix）
 ```
 
@@ -39,12 +39,12 @@ node scripts/audit-prod.mjs        # 生产审计门禁：通过（1 条 minimat
 npm run build
 PI_CODING_AGENT_DIR=/tmp/ui-test ANNOVIBE_ENABLE_SMOKE=1 node_modules/.bin/next start -p 31234 -H 0.0.0.0 &
 scripts/ui-fixture.sh              # 两个假 provider + 两个项目 + 一个空会话
-npm run smoke:ui                   # 33 项检查（含请求循环、shell 模式、文件标签）
+npm run smoke:ui                   # 41 项检查（含请求循环、shell 模式、文件标签、模型菜单搜索/空态、headers 占位符）
 npm run test:api                   # 60 项凭据/写边界/分页/fork/branch/file-tree 断言（自己起 31299）
-scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 36 项（分页）
+scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 44 项（含分页）
 ```
 
-断言数以脚本实际输出为准（上面的 592 / 60 / 33 / 36 是 0.8.159 基线值）。脚本里增删断言时，
+断言数以脚本实际输出为准（上面的 613 / 60 / 41 / 44 是当前基线值）。脚本里增删断言时，
 同一 commit 更新本节与 `docs/NEXT-SESSION-HANDOFF.md` 的数字。
 
 ## 代码地图（2026-10-31 规模；行数只作量级参考，不要当断言）
@@ -58,7 +58,7 @@ components/     ChatInput 2253 · ModelsConfig 2569 · SessionSidebar 1450 · Fi
                   SubagentFloatingPanel 93 · AutoTitleButton 78
 hooks/          useAgentSession 2283 · useExtensionUi 207 · useAgentStream 128 · useBashLive 127 ·
                 useWorkspaceTabs 73
-lib/            rpc-manager 1927 · session-reader 623 · agent-event-model 394 ·
+lib/            rpc-manager 1921 · session-reader 623 · agent-event-model 394 ·
                 session-sidebar-model 118 · models-config-model 150 · workspace-tab-model 40 ·
                 api-auth / api-error / path-security / file-access / request-security / atomic-file …
 bin/            pi-web.js（CLI/守护进程）· annovibe-im-gateway.js（IM sidecar）

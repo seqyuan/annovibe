@@ -1,4 +1,15 @@
 # Changelog
+## v0.8.161 — 2026-10-31
+
+债务清单落地：浏览器冒烟补齐模型菜单新交互、`rpc-manager` 纯逻辑抽测、季度审计记录。
+
+- **`smoke:ui` 33 → 41 条**（`--many 300` 时 36 → 44）：模型菜单搜索（>8 个模型时出现、无命中提示）、空态引导（「尚未配置模型」+「打开设置 › 模型」）、models.json headers 占位符（「已保存，留空保持不变」），以及新块自身的 pageerror 守卫。三条都用 `page.route` 在浏览器侧 mock，不改 fixture、不写盘、不触发任何模型/凭据；断言块独立 page，主 page 的「无请求循环」守卫不受影响
+- **`rpc-manager` 纯逻辑抽测**（`npm test` 592 → 613）：`classifyCompactionError` → `lib/compaction-error.ts`、`planFork` → `lib/fork-plan.ts`、7 个命令的 busy 门闩 → `lib/agent-command-gate.ts`（`prompt`/`bash` 显式留在表外）；新增调用点守卫测试，删掉任意一行 `assertCommandIdle(type)` 会红
+- **季度全量审计记录**：`docs/tech-debt.md` §4 记录 `env -u NODE_ENV npm audit --include=dev` 结果（29 项 = 0C/3H/18M/8L，去重 5 条 advisory）、`audit-prod` 白名单状态，并给出 `pdfjs-dist` 6.x 的评估与前置条件（`page.render` 与 `getTextContent` 都还没有浏览器断言）
+- **文档基线校准**：`AGENTS.md` / primer / handoff / roadmap / tech-debt / README / session-scale / manual-verify 统一为 `npm test 613` / `test:api 60` / `smoke:ui 41`（`--many` 44）；`tech-debt.md` 关闭 §2（rpc-manager 抽测）、目录与编号修正；`AGENTS.md` File Map 补三个新模块
+- **`smoke:ui` 的 `expectedChecks` 改为严格相等**：多跑一条也会失败，避免条数漂移只能靠人肉发现
+- 门禁：`tsc`、lint（0 warning）、`npm test` **613**、`test:api` **60/60**、`smoke:ui` **41/41**（`--many` 44/44）
+
 ## v0.8.160 — 2026-10-31
 
 全仓 review 建议的落地轮：端到端覆盖补洞、发布包依赖升级、文档基线校准。
