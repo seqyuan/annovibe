@@ -1,7 +1,7 @@
 # AnnoVibe 技术债务清单
 
-> **基线**：`0.8.161`（`main` == `origin/main`），门禁 `npm test` **613** / `npm run test:api` **60** /
-> `npm run smoke:ui` **41**（`--many 300` 时 **44**）。
+> **基线**：`0.8.162`（`main` == `origin/main`），门禁 `npm test` **613** / `npm run test:api` **60** /
+> `npm run smoke:ui` **43**（`--many 300` 时 **46**）。
 > **来源**：`docs/plans/2026-10-31-project-review-recommendations.md` §8 的审稿裁决（R0–R6）。
 >
 > 这里**不是路线图**。每条都是 trigger-based：不到触发条件就不做，做到验收条件即可关闭。
@@ -81,7 +81,7 @@ branch、project-trust 横幅、deferred media 的浏览器断言——这几条
   200/索引正确性），浏览器版只做「展开后图片真的出现」这一条。
 
 **验收**：新增断言数写回 `docs/prompts/00-context-primer.md` 与 `docs/NEXT-SESSION-HANDOFF.md`
-（同一 commit）；`npm run smoke:ui` 全绿（41 → N），`--many 300` 仍多 3 项；
+（同一 commit）；`npm run smoke:ui` 全绿（43 → N），`--many 300` 仍多 3 项；
 不引入真实模型调用/真实凭据（review §8.5-1）。
 
 **出处**：review §3.2 I3、§8.3 I3 裁决（范围重写：`navigate_tree` 走 `GET /context?leafId=`，compaction
@@ -96,11 +96,12 @@ branch、project-trust 横幅、deferred media 的浏览器断言——这几条
 跑的是 `--omit=dev`，**结构上看不见**这些包：
 
 - prod：**3 moderate**，全部来自 `GHSA-G3HV-75WG-M249`（minimatch 传递链，上游无 fix，已白名单）；
-- 全量 `npm audit --include=dev`：**29 项 = 0C/3H/18M/8L**（2026-10-31 复跑一致，去重后只有 5 条 advisory，
-  见下「季度复核记录」）；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`（需 major 6.x）。
+- 全量 `npm audit --include=dev`：**28 项 = 0C/2H/18M/8L**（2026-10-31 升 `pdfjs-dist@6.4.299` 后；
+  升级前是 29 项 = 0C/3H/18M/8L，去重后 5 条 advisory）；剩余 high 只有 `linkify-it` ×2
+  （`pdfjs-dist` 的 `GHSA-HQ66-CQWQ-W95J` 已随 6.x 清零，见下 pdfjs 段）。
 - 0.8.160 前的处置：`npm audit fix --include=dev` 把 `mermaid 11.15.0 → 11.17.2`、
   `dompurify 3.4.11 → 3.4.17`、`js-yaml → 4.3.2`（只动 `package-lock.json`），实测生产构建 +
-  `test:api` 60/60 + `smoke:ui` 41/41 + 浏览器内 mermaid 渲染通过。
+  `test:api` 60/60 + `smoke:ui` 43/43 + 浏览器内 mermaid 渲染通过。
 
 **触发条件**：**每季度人工跑一次** `env -u NODE_ENV npm audit --include=dev`（本机默认导出
 `NODE_ENV=production`，裸 `npm audit` 会把 devDependencies 当 extraneous），或上游发布安全通告时随时跑。
@@ -120,14 +121,15 @@ branch、project-trust 横幅、deferred media 的浏览器断言——这几条
 | 日期 | 命令 | 结果 | 处置 |
 |---|---|---|---|
 | 2026-10-31 | `env -u NODE_ENV npm audit --include=dev`；`env -u NODE_ENV node scripts/audit-prod.mjs`；`env -u NODE_ENV npm audit --omit=dev` | 全量 **29 项 = 0C/3H/18M/8L**，去重 **5 条 advisory**（下表）；`audit-prod` **通过**（1 条白名单 `GHSA-G3HV-75WG-M249`）；`--omit=dev` **3 moderate = 同一条 minimatch** | 无新增 advisory，不动 mermaid/dompurify（0.8.160 前的 patch 升级仍有效）；`pdfjs-dist` 的 high 继续开，首次给出 6.x 评估（见下，结论「待执行 + 前置断言」） |
+| 2026-10-31 | 补两条 PDF 浏览器断言后：`env -u NODE_ENV npm i -D pdfjs-dist@6.4.299`；`env -u NODE_ENV npm audit --include=dev`；`node scripts/audit-prod.mjs`；副本内 `npm run build` + `scripts/ui-fixture.sh` + `npm run smoke:ui`（43/43、`--many 300` 46/46）+ `npm run test:api`（60/60） | 全量 **28 项 = 0C/2H/18M/8L**（少的那条 high 就是 `GHSA-HQ66-CQWQ-W95J`）；`audit-prod` **通过**（白名单不变，1 条 minimatch）；`tsc` / `npm test` 613 / `lint` 全绿；浏览器内两条 PDF 路径 PASS（预览 `ink=1544/484704`、附件 `· text`） | **`pdfjs-dist` 已升到 `6.4.299`**（`legacy/build/*` 入口与 `getDocument`/`render`/`getTextContent` 签名均未变，组件零改动）；`@napi-rs/canvas` 随之 `0.1.100 → 1.1.0`（node-only 可选依赖，不进浏览器包）；剩余 high 只等 `ansi-to-react`/`linkify-it` 上游 |
 
-去重后（advisory 视角，29 是**包**视角）：
+去重后（advisory 视角，**28** 是**包**视角；`pdfjs-dist` 那条已随 6.4.299 消除）：
 
 | 严重度 | advisory | 受影响的包（项数） | fixAvailable |
 |---|---|---|---|
 | high | `GHSA-22P9-WV53-3RQ4` LinkifyIt#match 二次复杂度 | `linkify-it`（经 `ansi-to-react@6.2.6`，chunk `2693-*` 命中，随 `.next` 发布） | 「降级」到 `ansi-to-react@6.1.6`（该版本不依赖 linkify-it，代价是丢掉 URL 自动链接），`isSemVerMajor: true` |
 | high | `GHSA-V245-V573-V5VM` linkify-it `mailto:` scan-loop DoS | 同上（同一对包，两条 advisory） | 同上 |
-| high | `GHSA-HQ66-CQWQ-W95J` 恶意 PDF 可执行 JS | `pdfjs-dist@5.7.284`（worker 随 `.next` 发布） | `pdfjs-dist@6.2.108`，最新 `6.4.299`（major） |
+| ~~high~~ | ~~`GHSA-HQ66-CQWQ-W95J` 恶意 PDF 可执行 JS~~ **已清零** | ~~`pdfjs-dist@5.7.284`（worker 随 `.next` 发布）~~ → `pdfjs-dist@6.4.299` | 已升级（2026-10-31），见下 pdfjs 段 |
 | moderate | `GHSA-G3HV-75WG-M249` minimatch globparts DoS | `minimatch` + `@earendil-works/pi-coding-agent` / `@seqyuan/pi-kernel-plot`（3 项） | **无**（`scripts/audit-prod.mjs` 白名单，只靠 pi 上游升级删除） |
 | low | `GHSA-238P-PMPM-9MQ7` KaTeX 原型污染绕过 trust | `katex` 经 `@streamdown/math` / `mermaid`（katex 链 5 项 + mermaid 链 3 项） | **无** |
 
@@ -137,12 +139,17 @@ branch、project-trust 横幅、deferred media 的浏览器断言——这几条
 
 `pdfjs-dist` 单列（它与「是否要做 PDF」无关）：
 
-- **现状**：PDF 预览**已经在发布路径上** —— `components/viewers/PdfViewer.tsx` 与
-  `components/ChatInput.tsx`（PDF 附件文本提取）都用 `import("pdfjs-dist/legacy/build/pdf.mjs")`
-  + `new URL("pdfjs-dist/legacy/build/pdf.worker.min.mjs", import.meta.url)`；`pdfjs-dist@5.7.284` 是
-  `devDependency`，但 worker 会随 `.next` 发布（`grep -rl 5.7.284 .next/static/chunks` 命中
-  `51fb665c.*.js`），命中 `GHSA-hq66-cqwq-w95j`（high，`>=5.6.83 <6.2.108`：恶意 PDF 可执行 JS）。
-- **6.x 评估（2026-10-31，只读，未安装）**：修复版是 `>=6.2.108`，`dist-tags.latest` = `6.4.299`。
+- **现状（2026-10-31 已升级：`pdfjs-dist@6.4.299`）**：PDF 预览**已经在发布路径上** ——
+  `components/viewers/PdfViewer.tsx` 与 `components/ChatInput.tsx`（PDF 附件文本提取）都用
+  `import("pdfjs-dist/legacy/build/pdf.mjs")` + `new URL("pdfjs-dist/legacy/build/pdf.worker.min.mjs",
+  import.meta.url)`；`pdfjs-dist` 是 `devDependency`，worker 会随 `.next` 发布（6.4.299 下
+  `.next/static/media/pdf.worker.min.*.mjs` + `chunks/ca0780eb.*.js`）。升级前是 `5.7.284`，
+  命中 `GHSA-hq66-cqwq-w95j`（high，`>=5.6.83 <6.2.108`：恶意 PDF 可执行 JS），
+  **6.4.299 已不在受影响区间（audit 中该条消失）**；组件代码**零改动**（入口、workerSrc 写法、
+  `getDocument({ data })`、`page.render({ canvas, viewport })`、`page.getTextContent()` 签名全部未变，
+  `tsc --noEmit` 直接通过）。升级带来的额外变化只有 `@napi-rs/canvas 0.1.100 → 1.1.0`
+  （pdfjs 的可选依赖，node 侧渲染用，不进浏览器包）。
+- **6.x 评估（2026-10-31，先只读再做）**：修复版是 `>=6.2.108`，`dist-tags.latest` = `6.4.299`。
   对**我们用到的**调用面，6.x 与 5.7 一致：
   - 文件仍在：`legacy/build/pdf.mjs`、`legacy/build/pdf.worker.min.mjs`（`build/` 同样在）；
   - `GlobalWorkerOptions.workerSrc` setter、`getDocument({ data })`、`doc.numPages`、`doc.getPage(n)`、
@@ -158,17 +165,22 @@ branch、project-trust 横幅、deferred media 的浏览器断言——这几条
     仍在 polyfill 内）→ legacy 入口的浏览器下界抬到 Chrome/Edge 119+ / Firefox 121+ / Safari 17.4+。
     另：`getXfaPageViewport` 从 legacy 导出里消失（未使用）；可选依赖 `@napi-rs/canvas` 从 `^0.1` 跳到 `^1.0`
     （本机已装的是 0.1.x 的 linux-x64-gnu 原生二进制，升级会换一份）。
-- **结论：待执行，但前置条件是先补一条浏览器内的 pdf.js 渲染断言**。理由：`npm test` 不加载 worker，
-  而 `scripts/ui-smoke.mjs` / `scripts/api-smoke.mjs` 里**没有任何 PDF 断言**（`grep -i pdf scripts/*` 为空），
-  所以 `page.render({ canvas, viewport })`（预览）与 `page.getTextContent()`（附件文本提取）
-  ——升级后这两条路都没有浏览器内断言——目前**只能人工过**
-  （`docs/manual-verify-checklist.md` §H）。没有这条断言前不要直接升。
-  步骤：`env -u NODE_ENV npm i -D pdfjs-dist@6.4.299`（只动 devDependency）→ `smoke:ui`（先带 §H 断言或
-  至少手工渲染一次 PDF 预览 + 一次 PDF 附件提取）→ 在本表补一行复核记录（含浏览器基线）。
-- **触发条件**：季度全量 audit 仍报 high，或产品要动 PDF 预览/附件解析时（届时连断言一起做）。
-- **验收**：升到 6.x 后 `PdfViewer` 渲染（`page.render`）与 `ChatInput` 的 PDF 附件文本提取
-  （`page.getTextContent`）在 `smoke:ui` 与手工清单 §H 里都通过；
-  不能只跑 `npm test`（它不加载 pdfjs 的 worker）。
+- **状态：已升级（2026-10-31，`6.4.299`），前置的浏览器断言已就位并覆盖两条路**：
+  `scripts/ui-smoke.mjs` 的 `PDF preview paints the canvas without a pdf error`（`page.render`）与
+  `PDF attachment chip reports extracted text`（`page.getTextContent`）。升级后实测：默认 `43/43`
+  （连跑两次）、`--many 300` `46/46`、`test:api` `60/60`，浏览器内渲染 ink 与 5.7.284 逐像素一致
+  （`612x792 ink=1544/484704`）。
+- **留给下一次的注意事项**：`npm test` 仍然不加载 pdfjs 的 worker（这两条路只有 `smoke:ui` 覆盖，
+  不能只跑单测）；`legacy/` 在 6.x 不再 polyfill `Promise.withResolvers`，浏览器下界因此抬到
+  Chrome/Edge 119+ / Firefox 121+ / Safari 17.4+（无更低基线需求；将来若需支持旧浏览器，
+  得自己 inject polyfill 或退回 `build/` 现代包）。
+- **触发条件**：下一次季度全量 audit，或产品要动 PDF 预览/附件解析时（先跑那两条 smoke 断言）。
+- **验收**（仍适用）：`PdfViewer` 渲染（`page.render`）与 `ChatInput` 的 PDF 附件文本提取
+  （`page.getTextContent`）在 `smoke:ui` 与手工清单 §H 里都通过；不能只跑 `npm test`。
+
+**回退**：`git checkout <升级前一提交> -- package.json package-lock.json && npm ci` 回到
+`pdfjs-dist@5.7.284`（组件零改动，回退同样是零改动）；`GHSA-HQ66-CQWQ-W95J` 会重新变成已知风险，
+需要同时接受或再次升级。
 
 **出处**：review §3.2 I4、§8.2（「门禁盲点 + 实测有洞」）、§8.5-2。
 

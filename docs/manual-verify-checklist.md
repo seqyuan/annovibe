@@ -204,13 +204,17 @@
 4. 如果哪天需要收缩这个能力：默认关闭 `!cmd` 解析（改环境变量开关），**不要**把它从「磁盘也
    不解析」直接改成「不区分来源就执行」。
 
-## H. PDF 预览与 PDF 附件（pdfjs 升级的唯一回归手段）
+## H. PDF 预览与 PDF 附件（自动化之外的人工补充）
 
-> `pdfjs-dist` 是 `devDependency` 但随 `.next` 发布，而且 `npm test` **不加载**它的 worker；
-> `scripts/ui-smoke.mjs` / `scripts/api-smoke.mjs` 里目前**没有任何 PDF 断言**。
-> 所以**这是目前 pdfjs 升级的唯一回归手段** —— 动 `pdfjs-dist`（5.7 → 6.x）之前必须人工过这一节。
+> `pdfjs-dist` 是 `devDependency` 但随 `.next` 发布，而且 `npm test` **不加载**它的 worker。
+> 两条主路径**已有自动断言**：`scripts/ui-smoke.mjs` 的
+> `PDF preview paints the canvas without a pdf error`（`page.render`，并断言没有 fake-worker 回退）
+> 与 `PDF attachment extracts text (getTextContent)`（附件文本提取）。
+> 本节只覆盖自动化测不到的部分：翻页/缩放、`RenderingCancelledException` 吞噬、畸形文件错误态、目标浏览器基线。
+> 升级 `pdfjs-dist`（5.7 → 6.x）时，先让 `smoke:ui` 绿，再人工过这一节。
 
-1. **预览能渲染**：右侧文件树点开一个 `.pdf`（或从文件 tab 打开）。**期望**第一页真的画出画面
+1. **预览能渲染**：右侧文件树点开一个 `.pdf`（或从文件 tab 打开；`scripts/ui-fixture.sh` 会在
+   `cwd-a/smoke.pdf` 生成一份单页样例，自备多页 PDF 时放进同一个项目目录即可）。**期望**第一页真的画出画面
    （不是空白/白色 canvas），工具栏显示 `Page 1 / N`。
 2. **翻页与缩放**：多页 PDF 上点 `<` / `>` 翻页，页码跟着变、每页都渲染；点 `+` / `−` 缩放会重渲染
    且不叠影。快速连点翻页时控制台**不该**出现 `PDF render error:`（`RenderingCancelledException`

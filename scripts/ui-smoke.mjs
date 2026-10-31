@@ -20,6 +20,9 @@ import { chromium } from "playwright";
 
 const BASE = process.env.UI_SMOKE_BASE || "http://127.0.0.1:31234";
 const SHOTS = process.env.UI_SMOKE_SHOTS || "/tmp/ui-shots";
+// Same default as scripts/ui-fixture.sh; set UI_FIXTURE_DIR to both or to neither.
+const FIXTURE = process.env.UI_FIXTURE_DIR || "/tmp/ui-test";
+const PDF_PATH = `${FIXTURE}/cwd-a/smoke.pdf`;
 const MODEL_SEAT = 'button[title="选择模型与推理强度"]';
 const MENU = '[role="menu"][aria-label="模型与推理等级"]';
 
@@ -233,6 +236,114 @@ try {
   await page.screenshot({ path: `${SHOTS}/31-file-tab-closed.png` });
   check("closing the file tab returns to Files", (await page.locator('.right-panel-container button[title="Close"]').count()) === 0);
 
+  // --- PDF: preview canvas + attachment text extraction ---
+  //
+  // `pdfjs-dist` is a devDependency whose worker ships inside `.next`, and both
+  // of its browser-only call sites are invisible to `npm test` (no worker, no
+  // canvas):
+  //   preview     components/viewers/PdfViewer.tsx   page.render({ canvas, viewport })
+  //   attachment  components/ChatInput.tsx           page.getTextContent()
+  // scripts/ui-fixture.sh writes one deterministic page to cwd-a/smoke.pdf, so a
+  // major pdf.js bump (the GHSA-hq66-cqwq-w95j fix is 6.x) cannot silently break
+  // either path. Both checks fail on a broken implementation: no ink on the
+  // canvas, and `· no text` instead of `· text` on the attachment chip.
+  if (!fs.existsSync(PDF_PATH)) {
+    throw new Error(`${PDF_PATH} missing — run scripts/ui-fixture.sh first`);
+  }
+
+  // A) preview: `.pdf` is in AppShell's PREVIEW_FILE_EXTS, so opening the file
+  //    spawns a FilePreviewWindow whose PdfViewer must paint real ink.
+  const pdfConsole = [];
+  const pdfWarnings = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") pdfConsole.push(message.text().slice(0, 160));
+    if (message.type() === "warning") pdfWarnings.push(message.text().slice(0, 160));
+  });
+  const previewScope = 'div[role="dialog"][aria-label="Preview smoke.pdf"]';
+  await page.locator(".right-panel-container").getByText("smoke.pdf", { exact: true }).first().click();
+  let painted = { error: "preview window never appeared" };
+  try {
+    await page.waitForSelector(previewScope, { timeout: 20000 });
+    const canvasSelector = `${previewScope} [data-document-surface="canvas-stage"] canvas`;
+    await page.waitForSelector(canvasSelector, { timeout: 20000 });
+    // `page.render()` resolves a frame or two after the canvas element exists, and a
+    // cold pdf.js worker can take longer than a fixed sleep. Poll for ink instead:
+    // a timeout here is a real failure ("nothing painted"), not a racing sleep.
+    await page.waitForFunction((selector) => {
+      const canvas = document.querySelector(selector);
+      if (!canvas || !canvas.width || !canvas.height) return false;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return false;
+      const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] !== 0 && (data[i] < 240 || data[i + 1] < 240 || data[i + 2] < 240)) return true;
+      }
+      return false;
+    }, canvasSelector, { timeout: 20000 });
+    painted = await page.evaluate((selector) => {
+      const canvas = document.querySelector(selector);
+      if (!canvas) return { error: "canvas not found" };
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return { error: "no 2d context" };
+      const { width, height } = canvas;
+      if (!width || !height) return { error: "canvas has no size", width, height };
+      const { data } = ctx.getImageData(0, 0, width, height);
+      let ink = 0;
+      let opaque = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] === 0) continue;
+        opaque += 1;
+        if (data[i] < 240 || data[i + 1] < 240 || data[i + 2] < 240) ink += 1;
+      }
+      return { width, height, ink, opaque };
+    }, canvasSelector);
+  } catch (error) {
+    painted = { error: String(error).replace(/\s+/g, " ").slice(0, 140) };
+  }
+  await page.screenshot({ path: `${SHOTS}/32-pdf-preview.png` });
+  const previewDialog = page.locator(previewScope);
+  const pdfPanelText = (await previewDialog.count()) ? await previewDialog.innerText() : "";
+  const pdfPageInfo = pdfPanelText.includes("Page 1 / 1");
+  const pdfErrorText = /Loading PDF|InvalidPDF|Invalid PDF|PDF render error|API version/i.test(pdfPanelText);
+  const pdfConsoleErrors = pdfConsole.filter((line) => /pdf/i.test(line));
+  // pdf.js silently falls back to a main-thread "fake worker" when the worker file
+  // cannot be resolved. It still paints, so ink alone would not catch a broken
+  // workerSrc path — assert the fallback never happened.
+  const pdfFakeWorker = pdfWarnings.some((line) => /fake worker/i.test(line));
+  check(
+    "PDF preview paints the canvas without a pdf error",
+    !painted.error && painted.ink > 0 && pdfPageInfo && !pdfErrorText
+      && pdfConsoleErrors.length === 0 && !pdfFakeWorker,
+    painted.error ??
+      `${painted.width}x${painted.height} ink=${painted.ink}/${painted.opaque} opaque, pageInfo=${pdfPageInfo}, errorText=${pdfErrorText}, fakeWorker=${pdfFakeWorker}, console=${pdfConsoleErrors.slice(0, 1).join("; ")}`,
+  );
+  // Close the floating preview so the attachment chip below is in the foreground.
+  const closePreview = previewDialog.locator('button[aria-label="Close preview"]').first();
+  if ((await closePreview.count()) > 0) {
+    await closePreview.click();
+    await page.waitForTimeout(600);
+  }
+
+  // B) attachment: the composer extracts the PDF text client-side; the chip
+  //    renders `EXT · size · text`, and a failed extraction renders `· no text`.
+  let chipText = "";
+  let chipError = "";
+  try {
+    // The picker input is `display:none`; setInputFiles fills it directly.
+    await page.locator('input[type="file"][accept*=".pdf"]').first().setInputFiles(PDF_PATH);
+    const chipLine = page.getByText(/^PDF · /).first();
+    await chipLine.waitFor({ state: "visible", timeout: 30000 });
+    chipText = (await chipLine.innerText()).trim();
+  } catch (error) {
+    chipError = String(error).replace(/\s+/g, " ").slice(0, 160);
+  }
+  await page.screenshot({ path: `${SHOTS}/33-pdf-attachment.png` });
+  check(
+    "PDF attachment chip reports extracted text",
+    /· text$/.test(chipText),
+    chipError || chipText,
+  );
+
   // --- widget rendering: CSP-lite must not break the srcdoc iframe ---
   // The receiver is an inline script inside a srcdoc iframe, which inherits the
   // parent CSP. If a future header adds a restrictive script-src this fails.
@@ -443,8 +554,8 @@ try {
   await browser.close();
 }
 
-// 33 base + 8 model-menu/headers checks (41); `--many` adds 3 paging checks (44).
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 44 : 41;
+// 35 base + 8 model-menu/headers checks (43); `--many` adds 3 paging checks (46).
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 46 : 43;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);

@@ -1,4 +1,17 @@
 # Changelog
+## v0.8.162 — 2026-10-31
+
+给 pdf.js 的两条真实调用路径补浏览器断言，并据此把 `pdfjs-dist` 升到 6.x。
+
+- **PDF 断言（`smoke:ui` 41 → 43，`--many` 44 → 46）**：`scripts/ui-fixture.sh` 生成一份**偏移现算**的确定性单页 PDF（626 B，无新依赖、幂等）；`smoke:ui` 新增
+  - `PDF preview paints the canvas without a pdf error`：打开 PDF 浮窗 → 轮询画布像素直到出现墨迹 → 断言 `Page 1 / 1`、无 PDF 错误文案、**且没有 fake-worker 回退**（`pdf.js` 在 worker 解析失败时会降级到主线程，仍然能画，只靠墨迹抓不到）
+  - `PDF attachment extracts text (getTextContent)`：通过 composer 的文档输入附上同一个 PDF → 断言附件 chip 显示 `· text`
+  - 两条都做过**灵敏度探针**：分别把 `page.render` 改成空操作、把 `extractPdfText` 改成抛错，对应断言单独变红
+- **`pdfjs-dist 5.7.284 → 6.4.299`**（major）：`legacy/build/*` 入口与 `getDocument` / `page.render({canvas,viewport})` / `getTextContent()` 签名均未变，**组件零改动**；`GHSA-HQ66-CQWQ-W95J`（恶意 PDF 执行 JS，high）清零。全量 `npm audit --include=dev` 从 **29 (0C/3H)** 降到 **28 (0C/2H)**，`audit-prod` 白名单不变
+- **`smoke:ui` 的等待改成轮询**：PDF 画布不再用固定 1.5 s 睡眠（渲染慢时会假红，而且红法与「真的没画」一样），改为 `waitForFunction` 轮询墨迹；`expectedChecks` 保持严格相等（41→43 的漂移正是靠它被发现）
+- **文档**：`docs/tech-debt.md` §4 记录升级前后与 6.x 评估、补**回退步骤**；`docs/manual-verify-checklist.md` §H 从「唯一回归手段」改成「自动化之外的人工补充」；各文档门禁数统一为 `npm test 613` / `test:api 60` / `smoke:ui 43`（`--many` 46）
+- 门禁：`tsc`、lint（0 warning）、`npm test` **613**、`test:api` **60/60**、`smoke:ui` **43/43**（`--many` **46/46**）
+
 ## v0.8.161 — 2026-10-31
 
 债务清单落地：浏览器冒烟补齐模型菜单新交互、`rpc-manager` 纯逻辑抽测、季度审计记录。

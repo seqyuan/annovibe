@@ -8,7 +8,7 @@
 > 1 条 `GHSA-G3HV-75WG-M249` minimatch allowlist）——`npm audit --omit=dev` 仍报 **3 moderate**
 > （同一条 advisory，上游无 fix，**不再是 0**），全量 `npm audit --include=dev` 为 **29 项**
 > （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）。
-> `npm run test:api` **60/60** 与 `scripts/ui-smoke.mjs` **41/41**（`--many 300` 时 **44/44**）为当前基线值。
+> `npm run test:api` **60/60** 与 `scripts/ui-smoke.mjs` **43/43**（`--many 300` 时 **46/46**）为当前基线值。
 > 0.8.146–0.8.152 已发布；0.8.153–0.8.155 见 `CHANGELOG.md`，0.8.156–0.8.159 是模型配置/凭据写-only 往返的连续加固；0.8.160 是 review 建议落地（覆盖/依赖/文档）。
 >
 > **下文各工作包内部的门禁数字（例如 `test:api` 26 项、`npm audit` 0）是各包关闭当时的快照，
@@ -58,7 +58,7 @@
 
 > **状态：已完成（纯 CI/测试脚本；随 0.8.146–0.8.152 发布）。** `release-preflight.yml` 现有
 > `typecheck` / `lint` / `build-and-smoke` 三个 job；冒烟脚本已从 Python 移植为
-> `scripts/ui-smoke.mjs`（`npm run smoke:ui`，关闭时 33 项：原 28 项 + 文件标签 4 项 + widget 1 项；现为 41 项）。
+> `scripts/ui-smoke.mjs`（`npm run smoke:ui`，关闭时 33 项：原 28 项 + 文件标签 4 项 + widget 1 项；现为 43 项）。
 
 **背景**：CI 只跑 `tsc` 与单测。lint 曾长期不干净（0.8.135 才清零），浏览器冒烟是 0.8.142 才有的，
 两者都没进 CI。结果：0.8.141 的「选择会话 → 无限 get_tools」在本地只影响 dev 模式（未水合），生产构建才复现，
@@ -236,7 +236,7 @@ PI_CODING_AGENT_DIR=/tmp/ext-verify npx next start -p 31300 &
 - `AppShell` ≤ 950 行、`ChatWindow` ≤ 850 行；公共 API（导出的组件 props）不变。
   （0.8.159 现状：`AppShell` 882、`ChatWindow` 853——`ChatWindow` 已略超当时闸值，后续增长归债务项
   而不是回工；行数只作量级参考。）
-- 冒烟 33 项全绿（含 4 项文件标签；现为 41 项）；`npm test` 全绿。
+- 冒烟 33 项全绿（含 4 项文件标签；现为 43 项）；`npm test` 全绿。
 - 手动确认：拖拽侧栏宽度、移动端侧栏开合、设置对话框、分支导航器仍正常。
 
 **风险/回滚**：纯搬 JSX 可拆成多个提交，任一提交可单独 revert。
@@ -249,7 +249,7 @@ PI_CODING_AGENT_DIR=/tmp/ext-verify npx next start -p 31300 &
 > X-Frame-Options SAMEORIGIN / Permissions-Policy / CSP-lite；登录 Cookie 按 `ANNOVIBE_HTTPS=1`
 > 或 `x-forwarded-proto: https` 加 `Secure`；`PATCH /api/im/project` 拒绝不存在的 cwd；
 > `/api/debug-models` 加 60s 缓存 + in-flight 合并。当时冒烟 **29/29**（新增 widget 渲染检查）、
-> `test:api` **26/26**（新增 Secure cookie / 缓存 / IM cwd / 分页断言；现为 41/41 与 60/60）。
+> `test:api` **26/26**（新增 Secure cookie / 缓存 / IM cwd / 分页断言；现为 43/43 与 60/60）。
 
 **背景**：主文档没有任何 CSP / 安全响应头（只有导出接口自己加了 `X-Frame-Options` / `nosniff`）。
 **关键约束**：widget 是 `srcdoc` iframe，**会继承父文档 CSP**；它的 meta CSP 允许内联脚本与 4 个 CDN
@@ -290,7 +290,7 @@ Next 还有 `beforeInteractive` 内联引导脚本（`app/layout.tsx` 的 `theme
 > **状态：已完成（v0.8.152 已发布）。** `--many` 夹具、`bench:sessions`、服务端 `limit/offset`
 > （无 `limit` 保持全量）、侧栏 50 条 + Load more、`docs/session-scale.md`。实测冷 760ms /
 > 热 p95 24ms（1000 会话 / 5 cwd，本机 linux 容器）；单 cwd 1000 会话冷启动 872ms（已知上限）。
-> 冒烟 41/41（`--many 300` 时 44/44，含 Load more）。
+> 冒烟 43/43（`--many 300` 时 46/46，含 Load more）。
 
 **背景**：622 个会话、71 个项目目录、单文件最大 51 MB。当前 `/api/sessions` 一次返回某个 cwd 的**全部**会话摘要，
 侧栏一次性渲染。数据量再翻倍会出现可感知的卡顿（尤其低配机器 + 冷启动投影缓存未命中）。

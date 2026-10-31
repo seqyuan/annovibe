@@ -1,6 +1,6 @@
 {
   "name": "@seqyuan/annovibe",
-  "version": "0.8.161",
+  "version": "0.8.162",
   "description": "AI-native bioinformatics workspace by Annoroad",
   "license": "MIT",
   "bin": {
@@ -88,7 +88,7 @@
     "eslint-config-next": "16.4.3",
     "jszip": "^3.10.1",
     "mermaid": "^11.15.0",
-    "pdfjs-dist": "^5.7.284",
+    "pdfjs-dist": "^6.4.299",
     "playwright": "^1.64.1",
     "postcss": "^8",
     "react-markdown": "^10.1.0",

@@ -6,8 +6,9 @@
 #   npm run smoke:ui
 #
 # Two fake providers (so the models config has content), two projects with one
-# empty chat each (so the sidebar tree has rows). No credentials: the smoke
-# never talks to a model.
+# empty chat each (so the sidebar tree has rows), and a one-page PDF in cwd-a
+# (`smoke.pdf`) for the two pdf.js assertions in scripts/ui-smoke.mjs. No
+# credentials: the smoke never talks to a model.
 set -euo pipefail
 
 BASE="${UI_SMOKE_BASE:-http://127.0.0.1:31234}"
@@ -23,6 +24,49 @@ done
 
 mkdir -p "$ROOT/cwd-a" "$ROOT/cwd-b" "${UI_SMOKE_SHOTS:-/tmp/ui-shots}"
 printf '# Fixture\n\nA file for the workspace-tab smoke.\n' > "$ROOT/cwd-a/README.md"
+
+# A deterministic one-page PDF for the two browser-only pdf.js paths
+# (components/viewers/PdfViewer.tsx -> page.render({ canvas, viewport }) and
+# components/ChatInput.tsx -> page.getTextContent()). Anything that is not a
+# real, parseable PDF makes both smoke assertions fail, so the file is built
+# here instead of being checked in:
+#   - standard Type1 font (Helvetica), one line of extractable text;
+#   - every xref offset is computed from the actual byte layout below at write
+#     time (the `node -e` idea spelled as a heredoc, same as the --many block);
+#     a hand-counted offset breaks the parse as soon as a byte moves;
+#   - idempotent: rerunning overwrites it. No npm dependency is involved.
+node - "$ROOT/cwd-a/smoke.pdf" <<'NODEPDF'
+const fs = require("node:fs");
+const out = process.argv[2];
+const line = "Annovibe PDF smoke";
+
+const objects = {
+  1: "<< /Type /Catalog /Pages 2 0 R >>",
+  2: "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+  3: "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] " +
+     "/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+  4: "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+};
+// 24pt Helvetica at the top-left of the media box: big enough that the canvas
+// assertion sees real ink, small enough to stay on one line.
+const content = `BT /F1 24 Tf 72 700 Td (${line}) Tj ET\n`;
+objects[5] = `<< /Length ${content.length} >>\nstream\n${content}endstream`;
+
+const bytes = (value) => Buffer.byteLength(value, "latin1");
+let body = "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n";
+const offsets = [];
+for (const id of [1, 2, 3, 4, 5]) {
+  offsets.push(bytes(body));
+  body += `${id} 0 obj\n${objects[id]}\nendobj\n`;
+}
+const startxref = bytes(body);
+let xref = "xref\n0 6\n0000000000 65535 f \n";
+for (const offset of offsets) xref += `${String(offset).padStart(10, "0")} 00000 n \n`;
+const pdf = `${body}${xref}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${startxref}\n%%EOF\n`;
+
+fs.writeFileSync(out, Buffer.from(pdf, "latin1"));
+console.log(`wrote ${out} (${bytes(pdf)} bytes)`);
+NODEPDF
 
 cat > "$ROOT/models.json" <<'JSON'
 {
