@@ -1,9 +1,18 @@
 # 0.9 路线图与执行方案
 
-> 基线（工作包 A–G 关闭后刷新，2026-10-30）：AnnoVibe `0.8.152`、pi SDK `1.4.0`、next `16.4.3`。
-> 门禁：`tsc`、lint（0 warning）、`npm test` **434**、`npm audit` **0**；`npm run test:api` **26/26** 与
-> `scripts/ui-smoke.mjs` **33/33**（`--many 300` 时 **36/36**）为 0.8.151 实测，0.8.152 待 CI 复跑。
-> A–G 全部关闭；0.8.146–0.8.151 已发布，0.8.152 为待发布的 release commit。
+> **CLOSED**：A–G 全部完成。本文保留为历史施工图；后续债务见 `docs/tech-debt.md`。
+>
+> 基线（关闭后现状，2026-10-31）：AnnoVibe `0.8.159`（`package.json`；`v0.8.159` 已打 tag 并发布）、
+> pi SDK `1.4.0`、next `16.4.3`；`main` 与 `origin/main` 同步。
+> 门禁：`tsc`、lint（0 warning）、`npm test` **592**；生产审计门禁是 `node scripts/audit-prod.mjs`（通过，
+> 1 条 `GHSA-G3HV-75WG-M249` minimatch allowlist）——`npm audit --omit=dev` 仍报 **3 moderate**
+> （同一条 advisory，上游无 fix，**不再是 0**），全量 `npm audit --include=dev` 为 **29 项**
+> （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）。
+> `npm run test:api` **60/60** 与 `scripts/ui-smoke.mjs` **33/33**（`--many 300` 时 **36/36**）为 0.8.159 基线值。
+> 0.8.146–0.8.152 已发布；0.8.153–0.8.155 见 `CHANGELOG.md`，0.8.156–0.8.159 是模型配置/凭据写-only 往返的连续加固。
+>
+> **下文各工作包内部的门禁数字（例如 `test:api` 26 项、`npm audit` 0）是各包关闭当时的快照，
+> 不随基线漂移；要当前值只看本节。**
 
 这份文档是**给后续 session 用的施工图**：每个工作包（A–G）都有边界、文件级步骤、验收标准与回滚方式，
 并配一条可直接粘贴的提示词（`docs/prompts/05`–`11`）。
@@ -47,7 +56,7 @@
 
 ### A. CI 守卫
 
-> **状态：已完成（未发版，纯 CI/测试脚本）。** `release-preflight.yml` 现有
+> **状态：已完成（纯 CI/测试脚本；随 0.8.146–0.8.152 发布）。** `release-preflight.yml` 现有
 > `typecheck` / `lint` / `build-and-smoke` 三个 job；冒烟脚本已从 Python 移植为
 > `scripts/ui-smoke.mjs`（`npm run smoke:ui`，最终 33 项：原 28 项 + 文件标签 4 项 + widget 1 项）。
 
@@ -88,7 +97,7 @@
 
 ### B. 文档收敛与归档
 
-> **状态：已完成（纯文档，未发版）。** 25 篇移入 `docs/archive/`（另有 `README.md`），`docs/` 顶层现有
+> **状态：已完成（纯文档，不需发版）。** 25 篇移入 `docs/archive/`（另有 `README.md`），`docs/` 顶层现有
 > 17 篇文件 + `adr/ plans/ prompts/ archive/`。`AGENTS.md` 新增 Docs Index；README 补技术栈/安全；
 > primer 与 handoff 基线已刷新。
 
@@ -97,7 +106,8 @@
 **目标**
 1. 归档（不是删除）与当前实现无关的文档到 `docs/archive/`，加 `docs/archive/README.md` 说明归档理由与时间。
 2. `AGENTS.md` 增加一个「文档索引」小节：哪些是**必读**（AGENTS / handoff / roadmap / ADR）、哪些是历史。
-3. `README.md` 更新：pi `1.4.0`、next `16.4.3`、安全模型指向 `docs/adr/0004`、`npm audit 0`。
+3. `README.md` 更新：pi `1.4.0`、next `16.4.3`、安全模型指向 `docs/adr/0004`、`npm audit` 当时的 0
+   （现状：prod 3 moderate + 全量 29 项，见顶部基线）。
 4. `docs/prompts/00-context-primer.md` 更新到 0.8.144 基线（当前还写着 0.8.135 / pi 0.80.2）。
 
 **步骤**
@@ -126,11 +136,12 @@
 
 ### C. API 集成测试
 
-> **状态：已完成（未发版）。** `scripts/api-smoke.mjs` / `npm run test:api`：临时 agent dir +
-> 生产构建，26 项断言（凭据矩阵 1–16、Host/Origin、skills 写边界、无密码模式、debug-models 缓存、
-> IM cwd 校验、Secure cookie）全部通过；
+> **状态：已完成（脚本类，随版本发布）。** `scripts/api-smoke.mjs` / `npm run test:api`：临时 agent dir +
+> 生产构建，当时 26 项断言（凭据矩阵 1–16、Host/Origin、skills 写边界、无密码模式、debug-models 缓存、
+> IM cwd 校验、Secure cookie）全部通过；现脚本已扩到 **60 项**（尾部新增 fork / branch / file-tree
+> symlink / `!cmd` 凭据等，见顶部基线）；
 > CI 的 `build-and-smoke` job 复用同一次构建。故意从 `GATEWAY_PATHS` 移除 `/api/im/projects`
-> 后（当时的 18 项脚本）变为 17/18，已还原；最终脚本为 26 项。
+> 后（当时的 18 项脚本）变为 17/18，已还原；该包关闭时脚本为 26 项（现 **60 项**）。
 
 **背景**：78 个路由只有手工 curl 验证（`docs/manual-verify-checklist.md` §E 的凭据矩阵）。
 历史上两次严重问题（`Host: localhost` 认证绕过、`PATCH /api/skills` 任意文件写）都是**路由级**的，单测覆盖不到。
@@ -223,6 +234,8 @@ PI_CODING_AGENT_DIR=/tmp/ext-verify npx next start -p 31300 &
 
 **验收**
 - `AppShell` ≤ 950 行、`ChatWindow` ≤ 850 行；公共 API（导出的组件 props）不变。
+  （0.8.159 现状：`AppShell` 882、`ChatWindow` 853——`ChatWindow` 已略超当时闸值，后续增长归债务项
+  而不是回工；行数只作量级参考。）
 - 冒烟 33 项全绿（含 4 项文件标签）；`npm test` 全绿。
 - 手动确认：拖拽侧栏宽度、移动端侧栏开合、设置对话框、分支导航器仍正常。
 
@@ -232,11 +245,11 @@ PI_CODING_AGENT_DIR=/tmp/ext-verify npx next start -p 31300 &
 
 ### F. 安全响应头 + CSP-lite + 收口项
 
-> **状态：已完成（待发版）。** `next.config.ts` 对 `/:path*` 下发 nosniff / Referrer-Policy /
+> **状态：已完成（v0.8.152 已发布）。** `next.config.ts` 对 `/:path*` 下发 nosniff / Referrer-Policy /
 > X-Frame-Options SAMEORIGIN / Permissions-Policy / CSP-lite；登录 Cookie 按 `ANNOVIBE_HTTPS=1`
 > 或 `x-forwarded-proto: https` 加 `Secure`；`PATCH /api/im/project` 拒绝不存在的 cwd；
-> `/api/debug-models` 加 60s 缓存 + in-flight 合并。冒烟 **29/29**（新增 widget 渲染检查），
-> `test:api` **26/26**（新增 Secure cookie / 缓存 / IM cwd / 分页断言）。
+> `/api/debug-models` 加 60s 缓存 + in-flight 合并。当时冒烟 **29/29**（新增 widget 渲染检查）、
+> `test:api` **26/26**（新增 Secure cookie / 缓存 / IM cwd / 分页断言；现为 33/33 与 60/60）。
 
 **背景**：主文档没有任何 CSP / 安全响应头（只有导出接口自己加了 `X-Frame-Options` / `nosniff`）。
 **关键约束**：widget 是 `srcdoc` iframe，**会继承父文档 CSP**；它的 meta CSP 允许内联脚本与 4 个 CDN
@@ -265,7 +278,8 @@ Next 还有 `beforeInteractive` 内联引导脚本（`app/layout.tsx` 的 `theme
 3. Cookie Secure：本地 HTTP 下不应带 `Secure`（否则登录失效）；用 curl 断言 `Set-Cookie` 内容。
 4. 凭据矩阵：用 C 的 `npm run test:api` 复跑。
 
-**验收**：冒烟 28+ 项全绿（含 widget）；矩阵全绿；`npm audit` 0；文档更新（ADR-0004 + README「远程访问」段）。
+**验收**：冒烟 28+ 项全绿（含 widget）；矩阵全绿；`npm audit` 无新增 advisory（当时的 0 已不可得，
+现状见顶部基线）；文档更新（ADR-0004 + README「远程访问」段）。
 
 **风险/回滚**：CSP 可能导致浏览器扩展/widget 异常 → 单独提交、单独回滚；响应头与收口项可独立回滚。
 
@@ -273,7 +287,7 @@ Next 还有 `beforeInteractive` 内联引导脚本（`app/layout.tsx` 的 `theme
 
 ### G. 会话规模（622 个会话）
 
-> **状态：已完成（待发版）。** `--many` 夹具、`bench:sessions`、服务端 `limit/offset`
+> **状态：已完成（v0.8.152 已发布）。** `--many` 夹具、`bench:sessions`、服务端 `limit/offset`
 > （无 `limit` 保持全量）、侧栏 50 条 + Load more、`docs/session-scale.md`。实测冷 760ms /
 > 热 p95 24ms（1000 会话 / 5 cwd，本机 linux 容器）；单 cwd 1000 会话冷启动 872ms（已知上限）。
 > 冒烟 33/33（`--many 300` 时 36/36，含 Load more）。

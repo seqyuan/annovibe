@@ -11,15 +11,26 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
+Current baseline (`0.8.159`, `main` == `origin/main`): `npm test` **592**, `npm run test:api` **60**,
+`npm run smoke:ui` **33** (**36** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
+`docs/NEXT-SESSION-HANDOFF.md` in the same commit.
+
 ## Next Work
 
-Remaining roadmap and copy-paste prompts:
+Read `docs/prompts/00-context-primer.md` first in every new session.
 
-- `docs/roadmap-0.9.md` — work packages A–G with evidence, acceptance criteria and prompts
-- `docs/prompts/00-context-primer.md` — read this first in every new session
-- `docs/prompts/05-ci-guardrails.md` … `11-session-scale.md`
-- `docs/prompts/03-regression-verification.md` / `04-release.md` — still valid
-  (`01`, `02` and `05` are completed; kept for history)
+Current debt is tracked in `docs/tech-debt.md` — one entry per item with **现状 / 触发条件 / 验收 /
+出处**. Work from there, not from the roadmap (`docs/plans/2026-10-31-project-review-recommendations.md`
+§8 is the review that produced the initial list).
+
+Historical — 0.9 work packages A–G are **CLOSED**; do not start work from them:
+
+- `docs/roadmap-0.9.md` — **CLOSED**, work packages A–G (kept as history)
+- `docs/prompts/05-ci-guardrails.md` … `11-session-scale.md` (their work packages are done; `01`, `02`
+  and `05` were completed earlier)
+
+Still valid process prompts: `docs/prompts/03-regression-verification.md` / `04-release.md`.
 
 The pi SDK is on `1.4.0` (see “Model runtime (pi 1.4)” below); the 1.4 upgrade shipped in
 `0.8.140` after a live-model regression pass (`docs/pi-1.4-upgrade-notes.md`). `next` is on
@@ -33,7 +44,8 @@ Read these first (current truth):
 |---|---|
 | `AGENTS.md` | architecture, traps, release rules |
 | `docs/NEXT-SESSION-HANDOFF.md` | baseline + history (top section is current) |
-| `docs/roadmap-0.9.md` | remaining work packages A–G |
+| `docs/tech-debt.md` | current debt list (trigger-based; no roadmap) |
+| `docs/roadmap-0.9.md` | **CLOSED** 0.9 work packages A–G (history only) |
 | `docs/prompts/00-context-primer.md` | session primer, code map, invariants |
 | `docs/adr/0001`–`0004` | file/request boundaries, project trust, SSE/context payloads, API credentials |
 
@@ -397,17 +409,28 @@ streaming hooks; dev-server hydration is unreliable in headless Chromium, so alw
 production build. `/smoke` and `/api/smoke/*` are gated behind `ANNOVIBE_ENABLE_SMOKE=1`
 (404 otherwise), so start the smoke server with it set — locally and in CI. CI runs it on every
 PR and main push (`.github/workflows/release-preflight.yml`, `build-and-smoke` job), together
-with `npm run lint`.
+with `npm run lint`. Fork and in-session branch are pinned at the API layer (`test:api`); the browser
+version plus project-trust / deferred-media coverage are tracked in `docs/tech-debt.md`.
 
 The CI audit gate is `node scripts/audit-prod.mjs`, not a bare `npm audit --audit-level=low`.
 It keeps "any production advisory fails" as the default and exempts individual advisory IDs
 only when npm reports **no fix available** and the dependency is transitive. Every exemption
-carries a reason and a review date; lower the list by upgrading, never by relaxing the gate.
+carries a reason and an explicit re-review trigger (e.g. "when pi-coding-agent ships minimatch >= 11.0.1");
+lower the list by upgrading, never by relaxing the gate. The full-tree audit blind spot (bundled
+devDependencies such as mermaid/DOMPurify ship inside `.next`) is tracked in `docs/tech-debt.md`.
 
 `npm run test:api` (`scripts/api-smoke.mjs`) covers the credential matrix end to end: it starts a
 production server on a throwaway `PI_CODING_AGENT_DIR`, then asserts 401/403/200 for cookies,
 gateway bearer, internal token, `Host`/`X-Forwarded-For` spoofing, cross-site origins, the skills
-write boundary, and the password-disabled workflow. It needs a fresh `npm run build`.
+write boundary, the fork / in-session-branch contracts, file-tree symlink escape, and the
+password-disabled workflow. It needs a fresh `npm run build`.
+
+**Audit blind spot**: the published package ships `.next` (`package.json` → `files`), so
+`devDependencies` that a client component imports (currently `mermaid`, and `dompurify` through it)
+end up in the shipped bundle while `npm audit --omit=dev` — our gate — cannot see them. Keep the
+quarterly manual `npm audit --include=dev` review per `docs/tech-debt.md` ("bundled devDependencies");
+do not "fix" it by bumping mermaid a major version or by pinning a top-level `overrides` for
+`minimatch` (it would change the SDK's own glob behaviour).
 
 ### API error responses
 Never return `String(error)`. Route handlers use `apiErrorResponse(error, { context })`
@@ -465,6 +488,10 @@ remote client send `Host: localhost`, read the IM gateway token and run the agen
 - `/api/internal/*` requires `ANNOVIBE_INTERNAL_TOKEN`; the supervisor injects it.
 - Session-cookie tokens carry an issued-at timestamp and expire after 30 days
   server-side; `lib/auth-token.ts` has no default fallback secret.
+- **Adding or reclassifying a path is a security change**: the same commit must carry the
+  matching assertions in `lib/api-auth.test.mjs` and `scripts/api-smoke.mjs`. Accepted risks
+  that look like bugs (the project picker intentionally bypasses the roots, password-disabled
+  LAN mode, discovery allowing private networks) must not be "fixed" by widening a class.
 
 ### Project trust
 Opening a session must not execute `.pi/extensions`, project settings extension entries, or `.agents/skills` from the cwd. `startRpcSession()` passes `projectTrustReloadOptions()` so those stay dormant until `ProjectTrustStore` says the project is trusted (shared with the `pi` CLI). `/api/project-trust` + `ProjectTrustBanner` expose the decision; after trusting, idle wrappers for that cwd are destroyed so the next start reloads resources. Busy wrappers pick it up on their next start.

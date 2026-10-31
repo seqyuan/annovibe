@@ -11,7 +11,7 @@
  */
 import bcrypt from "bcryptjs";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import http from "node:http";
 import { tmpdir } from "node:os";
@@ -59,6 +59,23 @@ function rawRequest({ method = "GET", path, headers = {}, body, timeout = 15000 
     req.on("error", reject);
     if (payload) req.write(payload);
     req.end();
+  });
+}
+
+/**
+ * Bind a throwaway listener on an ephemeral port, read the port and close it.
+ * Anything sent there afterwards is a guaranteed ECONNREFUSED — more portable
+ * than a hard-coded port (busy on CI and dev machines) and more stable than
+ * `:1` (a low port really can be listening, e.g. under some containers).
+ */
+function closedPort() {
+  return new Promise((resolve, reject) => {
+    const probe = http.createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const { port } = probe.address();
+      probe.close(() => resolve(port));
+    });
   });
 }
 
@@ -145,8 +162,11 @@ writeFileSync(
 const encodedCwd = `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
 const sessionsDir = join(agentDir, "sessions", encodedCwd);
 mkdirSync(sessionsDir, { recursive: true });
+// Ids are kept: 18k forks the *root* message (`parentId: null`) of the first one.
+const fixtureSessionIds = [];
 for (let i = 0; i < 3; i += 1) {
   const id = randomUUID();
+  fixtureSessionIds.push(id);
   const stamp = new Date(Date.now() - i * 1000).toISOString();
   const entries = [
     { type: "session", version: 3, id, timestamp: stamp, cwd },
@@ -158,6 +178,70 @@ for (let i = 0; i < 3; i += 1) {
     entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n",
   );
 }
+
+// --- fixtures for the fork / in-session-branch contracts (R1) ---
+// Written straight into the throwaway session dir, in the same format the SDK
+// parses (`lib/session-reader.ts`): header → model_change → messages, every
+// message carrying its real `parentId` chain.
+function writeSessionFixture(id, isoStamp, entries) {
+  const file = join(sessionsDir, `${isoStamp.replace(/[:.]/g, "-")}_${id}.jsonl`);
+  writeFileSync(file, entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+  return file;
+}
+
+// Linear session. Forking at the *last* entry makes the route go through
+// `createBranchedSession(entry.parentId)` (the real history path) instead of
+// the "empty session before the first message" shortcut.
+const forkSessionId = randomUUID();
+const forkStamp = new Date(Date.now() - 10_000).toISOString();
+const forkModelEntryId = randomUUID().slice(0, 8);
+const forkUserEntryId = randomUUID().slice(0, 8);
+const forkAssistantEntryId = randomUUID().slice(0, 8);
+writeSessionFixture(forkSessionId, forkStamp, [
+  { type: "session", version: 3, id: forkSessionId, timestamp: forkStamp, cwd },
+  { type: "model_change", id: forkModelEntryId, parentId: null, timestamp: forkStamp, provider: "alpha", modelId: "alpha-fast" },
+  { type: "message", id: forkUserEntryId, parentId: forkModelEntryId, timestamp: forkStamp, message: { role: "user", content: "fork me" } },
+  {
+    type: "message",
+    id: forkAssistantEntryId,
+    parentId: forkUserEntryId,
+    timestamp: forkStamp,
+    message: {
+      role: "assistant",
+      content: [{ type: "text", text: "forked answer" }],
+      provider: "alpha",
+      model: "alpha-fast",
+      timestamp: Date.now() - 9_000,
+    },
+  },
+]);
+
+// Two assistant entries sharing one `parentId`: `?leafId=` must pick the branch.
+const branchSessionId = randomUUID();
+const branchStamp = new Date(Date.now() - 20_000).toISOString();
+const branchModelEntryId = randomUUID().slice(0, 8);
+const branchUserEntryId = randomUUID().slice(0, 8);
+const branchLeafAId = randomUUID().slice(0, 8);
+const branchLeafBId = randomUUID().slice(0, 8);
+writeSessionFixture(branchSessionId, branchStamp, [
+  { type: "session", version: 3, id: branchSessionId, timestamp: branchStamp, cwd },
+  { type: "model_change", id: branchModelEntryId, parentId: null, timestamp: branchStamp, provider: "alpha", modelId: "alpha-fast" },
+  { type: "message", id: branchUserEntryId, parentId: branchModelEntryId, timestamp: branchStamp, message: { role: "user", content: "branch question" } },
+  {
+    type: "message",
+    id: branchLeafAId,
+    parentId: branchUserEntryId,
+    timestamp: branchStamp,
+    message: { role: "assistant", content: [{ type: "text", text: "answer A" }], provider: "alpha", model: "alpha-fast", timestamp: 1 },
+  },
+  {
+    type: "message",
+    id: branchLeafBId,
+    parentId: branchUserEntryId,
+    timestamp: branchStamp,
+    message: { role: "assistant", content: [{ type: "text", text: "answer B" }], provider: "alpha", model: "alpha-fast", timestamp: 2 },
+  },
+]);
 
 let child = null;
 let serverLog = "";
@@ -242,8 +326,16 @@ try {
 
   const noAuth = (path, extraHeaders = {}, method = "GET", body) =>
     rawRequest({ method, path, headers: extraHeaders, body });
-  const withCookie = (path, extraHeaders = {}, method = "GET", body) =>
-    rawRequest({ method, path, headers: { cookie, ...extraHeaders }, body });
+  // `timeout` is opt-in: starting an AgentSession (fork below) takes longer than
+  // the 15s default because extensions/skills are loaded before the command runs.
+  const withCookie = (path, extraHeaders = {}, method = "GET", body, timeout) =>
+    rawRequest({
+      method,
+      path,
+      headers: { cookie, ...extraHeaders },
+      body,
+      ...(timeout ? { timeout } : {}),
+    });
 
   // --- credential matrix: request metadata must never grant access ---
   check("1 no cookie GET /api/sessions -> 401", (await noAuth("/api/sessions")).status === 401);
@@ -557,6 +649,433 @@ try {
       modelsBBody.defaultModel?.provider ?? "?"
     }/${modelsBBody.defaultModel?.modelId ?? "?"}[${keysB.join(",")}]`,
   );
+
+  // --- fork contract: two consecutive forks of the same session (R1) ---
+  // Pins the *observable* contract: both forks must point their `parentSession`
+  // at the original file. `send("fork")` also calls `this.destroy()`, but that
+  // line is not covered by an assertion: today every fork opens a fresh
+  // `SessionManager.open()` for the source file, so the chain stays correct even
+  // without it (sensitivity probe confirmed). `destroy()` only becomes
+  // load-bearing if fork starts reusing `inner.sessionManager` — see AGENTS.md
+  // "Fork must destroy the wrapper immediately" before changing that code.
+  const jsonOf = (res) => {
+    try { return JSON.parse(res.text); } catch { return {}; }
+  };
+  const sessionFileOf = (body) => (typeof body?.filePath === "string" ? body.filePath : "");
+  const readSessionHeader = (filePath) => {
+    try {
+      return JSON.parse(readFileSync(filePath, "utf8").split("\n")[0]);
+    } catch {
+      return null;
+    }
+  };
+  // Compare through realpath: on hosts where the tmpdir is itself a symlink
+  // (`/tmp` → `/private/tmp`) the same file has two spellings.
+  const sameFile = (a, b) => {
+    if (typeof a !== "string" || typeof b !== "string" || !a || !b) return false;
+    try { return realpathSync(a) === realpathSync(b); } catch { return false; }
+  };
+  const baseName = (value) => String(value ?? "").split("/").pop() || "?";
+
+  const forkSource = await withCookie(`/api/sessions/${forkSessionId}?includeState&limit=50`, {}, "GET", undefined, 90000);
+  const forkSourceBody = jsonOf(forkSource);
+  const forkEntryIds = Array.isArray(forkSourceBody.context?.entryIds) ? forkSourceBody.context.entryIds : [];
+  const forkSourcePath = sessionFileOf(forkSourceBody);
+  const forkSourceMessageCount = Array.isArray(forkSourceBody.context?.messages)
+    ? forkSourceBody.context.messages.length
+    : -1;
+  // `entryIds.length` is deliberately a lower bound: the exact number (2 here)
+  // only reflects the projection detail that `model_change` produces no message
+  // (`lib/session-tail.ts` `projectProducingMessages`). Counting it exactly would
+  // turn an unrelated projection change into a fork-contract failure. What the
+  // fork contract needs is a last entry id to fork at — `at(-1)` below.
+  check(
+    "18a fixture session exposes entryIds and a filePath for forking",
+    forkSource.status === 200 && forkEntryIds.length >= 2 && forkSourcePath.length > 0 && forkSourceMessageCount === 2,
+    `${forkSource.status} entryIds=${forkEntryIds.length} messages=${forkSourceMessageCount}`,
+  );
+
+  const forkEntryId = forkEntryIds[forkEntryIds.length - 1];
+  const postFork = (entryId) =>
+    withCookie(
+      `/api/agent/${forkSessionId}`,
+      { "content-type": "application/json" },
+      "POST",
+      { type: "fork", entryId },
+      120000,
+    );
+
+  const firstFork = await postFork(forkEntryId);
+  const firstForkBody = jsonOf(firstFork);
+  const forkOneId = firstForkBody.data?.newSessionId;
+  check(
+    "18b first POST fork returns a new session id",
+    firstFork.status === 200
+      && firstForkBody.success === true
+      && firstForkBody.data?.cancelled === false
+      && typeof forkOneId === "string"
+      && forkOneId !== forkSessionId,
+    `${firstFork.status} ${firstFork.text.slice(0, 120)}`,
+  );
+
+  const forkOneSession = typeof forkOneId === "string" ? await withCookie(`/api/sessions/${forkOneId}`) : null;
+  const forkOneBody = jsonOf(forkOneSession ?? { text: "{}" });
+  const forkOneHeader = readSessionHeader(sessionFileOf(forkOneBody));
+  check(
+    "18c the forked file exists and its header points at the original session",
+    !!forkOneSession
+      && forkOneSession.status === 200
+      && existsSync(sessionFileOf(forkOneBody))
+      && forkOneHeader?.id === forkOneId
+      && sameFile(forkOneHeader?.parentSession, forkSourcePath),
+    `status=${forkOneSession?.status} parent=${baseName(forkOneHeader?.parentSession)} src=${baseName(forkSourcePath)}`,
+  );
+
+  const secondFork = await postFork(forkEntryId);
+  const secondForkBody = jsonOf(secondFork);
+  const forkTwoId = secondForkBody.data?.newSessionId;
+  check(
+    "18d a second fork of the same session still succeeds with a distinct id",
+    secondFork.status === 200
+      && typeof forkTwoId === "string"
+      && forkTwoId !== forkSessionId
+      && forkTwoId !== forkOneId,
+    `${secondFork.status} ${secondFork.text.slice(0, 120)}`,
+  );
+
+  const forkTwoSession = typeof forkTwoId === "string" ? await withCookie(`/api/sessions/${forkTwoId}`) : null;
+  const forkTwoHeader = readSessionHeader(sessionFileOf(jsonOf(forkTwoSession ?? { text: "{}" })));
+  check(
+    "18e the second fork also points at the original file (wrapper destroyed after fork 1)",
+    !!forkTwoSession
+      && forkTwoSession.status === 200
+      && sameFile(forkTwoHeader?.parentSession, forkSourcePath),
+    `status=${forkTwoSession?.status} parent=${baseName(forkTwoHeader?.parentSession)} src=${baseName(forkSourcePath)}`,
+  );
+
+  const forkSourceAfter = await withCookie(`/api/sessions/${forkSessionId}?includeState&limit=50`, {}, "GET", undefined, 90000);
+  const forkSourceAfterBody = jsonOf(forkSourceAfter);
+  const forkSourceAfterCount = Array.isArray(forkSourceAfterBody.context?.messages)
+    ? forkSourceAfterBody.context.messages.length
+    : -1;
+  check(
+    "18f the original session still loads with an unchanged message count",
+    forkSourceAfter.status === 200
+      && forkSourceAfterCount === forkSourceMessageCount
+      && sessionFileOf(forkSourceAfterBody) === forkSourcePath,
+    `${forkSourceAfter.status} messages=${forkSourceAfterCount} (was ${forkSourceMessageCount})`,
+  );
+
+  // --- in-session branch: `?leafId=` picks the branch inside one file (R1) ---
+  const lastTextOf = (body) => {
+    const messages = Array.isArray(body?.context?.messages) ? body.context.messages : [];
+    const content = messages[messages.length - 1]?.content;
+    if (typeof content === "string") return content;
+    if (Array.isArray(content)) {
+      return content.map((block) => (typeof block?.text === "string" ? block.text : "")).join("");
+    }
+    return "";
+  };
+  const contextRequest = (query) => withCookie(`/api/sessions/${branchSessionId}/context${query}`);
+
+  const branchDefault = await contextRequest("");
+  const branchA = await contextRequest(`?leafId=${branchLeafAId}`);
+  const branchB = await contextRequest(`?leafId=${branchLeafBId}`);
+  const branchBodyA = jsonOf(branchA);
+  const branchBodyB = jsonOf(branchB);
+  const branchBodyDefault = jsonOf(branchDefault);
+  const entryIdsOf = (body) => (Array.isArray(body?.context?.entryIds) ? body.context.entryIds : []);
+
+  check(
+    "18g ?leafId=<leaf A> returns that branch's context",
+    branchA.status === 200
+      && Array.isArray(branchBodyA.context?.messages)
+      && branchBodyA.context.messages.length === 2
+      && lastTextOf(branchBodyA) === "answer A"
+      && entryIdsOf(branchBodyA).at(-1) === branchLeafAId,
+    `${branchA.status} n=${branchBodyA.context?.messages?.length} last=${lastTextOf(branchBodyA)}`,
+  );
+  check(
+    "18h the two leaves resolve to different branches of the same file",
+    branchB.status === 200
+      && branchBodyB.context?.messages?.length === 2
+      && lastTextOf(branchBodyB) === "answer B"
+      && entryIdsOf(branchBodyB).at(-1) === branchLeafBId
+      && lastTextOf(branchBodyA) !== lastTextOf(branchBodyB),
+    `${branchB.status} last=${lastTextOf(branchBodyB)} (A=${lastTextOf(branchBodyA)})`,
+  );
+  // Documented behaviour of `GET /context`, not a guess: the route has no
+  // `leafId` validation. `buildSessionContext()` falls back to the file leaf, so
+  // an unknown id is a 200 with the default branch — *not* a 4xx. Pinned here so
+  // a future "strict leafId" change is a deliberate, visible decision.
+  const branchUnknown = await contextRequest(`?leafId=${randomUUID()}`);
+  const branchBodyUnknown = jsonOf(branchUnknown);
+  check(
+    "18i unknown leafId falls back to the file leaf (200, no leafId validation in the route)",
+    branchUnknown.status === 200
+      && JSON.stringify(branchBodyUnknown.context?.messages) === JSON.stringify(branchBodyDefault.context?.messages)
+      && JSON.stringify(branchBodyUnknown.context?.messages) === JSON.stringify(branchBodyB.context?.messages),
+    `${branchUnknown.status} ${branchUnknown.text.slice(0, 80)}`,
+  );
+  const branchMissing = await withCookie(`/api/sessions/${randomUUID()}/context`);
+  check(
+    "18j GET /context for an unknown session id -> 404",
+    branchMissing.status === 404,
+    `${branchMissing.status} ${branchMissing.text.slice(0, 80)}`,
+  );
+
+  // --- 18k: fork at a *root* entry (`parentId === null`) takes the other branch ---
+  // `lib/rpc-manager.ts` `case "fork"` has two shapes: with a `parentId` it opens a
+  // fresh manager and calls `createBranchedSession()` (18b–18e); without one it goes
+  // through `SessionManager.create()` + `newSession({ parentSession })` — the
+  // "fork before the first message" path, which had no assertion at all.
+  // The base fixture sessions have that shape (user message with `parentId: null`).
+  //
+  // Known gap, pinned as-is: pi 1.4 only creates the `.jsonl` once the session holds
+  // its first user/assistant message (`SessionManager._hasConversation`) and
+  // `newSession()` merely assigns a filename, so the `newSessionId` returned today has
+  // **no file yet** (`resolveSessionPath()` → 404). Worse, the file name that *is* assigned
+  // carries the manager's id while `SessionManager.open()` on the missing file mints yet
+  // another id — the returned id matches neither, so the two must be fixed together.
+  // Both observable forms are accepted
+  // here: today's 404, and 200 + `totalMessages === 0` + a header `parentSession`
+  // pointing back at the original once the route (or the SDK) materializes the file.
+  // A future fix is green either way; a 500 or a dangling id pointing at some *other*
+  // file is not.
+  const rootSourceId = fixtureSessionIds[0];
+  const rootSource = await withCookie(`/api/sessions/${rootSourceId}?limit=50`);
+  const rootSourceBody = jsonOf(rootSource);
+  const rootEntryIds = entryIdsOf(rootSourceBody);
+  const rootSourcePath = sessionFileOf(rootSourceBody);
+  const rootFork = await withCookie(
+    `/api/agent/${rootSourceId}`,
+    { "content-type": "application/json" },
+    "POST",
+    { type: "fork", entryId: rootEntryIds[0] },
+    120000,
+  );
+  const rootForkBody = jsonOf(rootFork);
+  const rootForkId = rootForkBody.data?.newSessionId;
+  const rootForkSession = typeof rootForkId === "string" ? await withCookie(`/api/sessions/${rootForkId}`) : null;
+  const rootForkBodyView = jsonOf(rootForkSession ?? { text: "{}" });
+  const rootForkHeader = readSessionHeader(sessionFileOf(rootForkBodyView));
+  check(
+    "18k fork at a root entry (no parentId) goes through the empty-session branch",
+    rootSource.status === 200
+      && rootEntryIds.length >= 1
+      && rootSourcePath.length > 0
+      && rootFork.status === 200
+      && rootForkBody.success === true
+      && rootForkBody.data?.cancelled === false
+      && typeof rootForkId === "string"
+      && rootForkId !== rootSourceId
+      && (
+        rootForkSession?.status === 404
+        || (
+          rootForkSession?.status === 200
+          && rootForkBodyView.totalMessages === 0
+          && sameFile(rootForkHeader?.parentSession, rootSourcePath)
+        )
+      ),
+    `src=${rootSource.status}/${rootEntryIds.length} fork=${rootFork.status} new=${typeof rootForkId === "string"} `
+      + `view=${rootForkSession?.status} msgs=${rootForkBodyView.totalMessages} parent=${baseName(rootForkHeader?.parentSession)}`,
+  );
+
+  // --- file-tree symlink escape: the entry is authorized, never its target (R2) ---
+  // `escape` lives inside the allowed project root and points outside it. Both
+  // delete and rename must be refused with 403 (`Access denied`), and the file
+  // behind the link must survive untouched.
+  const escapeTargetDir = join(agentDir, "escape-target");
+  const secretFile = join(escapeTargetDir, "secret.txt");
+  const secretRenamed = join(escapeTargetDir, "secret-renamed.txt");
+  const escapeLink = join(cwd, "escape");
+  const deletableFile = join(cwd, "delete-me.txt");
+  const renameSource = join(cwd, "rename-me.txt");
+  const renameTarget = join(cwd, "renamed-me.txt");
+
+  try {
+    mkdirSync(escapeTargetDir, { recursive: true });
+    writeFileSync(secretFile, "must survive\n");
+    symlinkSync(escapeTargetDir, escapeLink, "dir");
+
+    const escapeDelete = await withCookie(
+      "/api/file-tree/delete",
+      { "content-type": "application/json" },
+      "POST",
+      { path: join(escapeLink, "secret.txt") },
+    );
+    check(
+      "19a POST /api/file-tree/delete through a symlinked dir -> 403",
+      escapeDelete.status === 403,
+      `${escapeDelete.status} ${escapeDelete.text.slice(0, 80)}`,
+    );
+
+    const escapeRename = await withCookie(
+      "/api/file-tree/rename",
+      { "content-type": "application/json" },
+      "POST",
+      { oldPath: join(escapeLink, "secret.txt"), newPath: join(escapeLink, "secret-renamed.txt") },
+    );
+    check(
+      "19b POST /api/file-tree/rename through a symlinked dir -> 403",
+      escapeRename.status === 403,
+      `${escapeRename.status} ${escapeRename.text.slice(0, 80)}`,
+    );
+
+    check(
+      "19c the outside target is untouched (not deleted, not renamed)",
+      existsSync(secretFile)
+        && readFileSync(secretFile, "utf8") === "must survive\n"
+        && !existsSync(secretRenamed),
+      `exists=${existsSync(secretFile)} renamed=${existsSync(secretRenamed)}`,
+    );
+
+    // The *write* side uses a different path: `POST /api/file-tree/write` goes
+    // through `isNewFilePathAllowed()` → `resolveNewPathCanonical()` (realpath of the
+    // nearest existing ancestor) instead of the entry-op authorization that 19a/19b
+    // exercise. Writing outside the project is the heavier consequence, so it gets
+    // its own negative assertion. (19f later removes the link, hence the order.)
+    const escapePwn = join(escapeTargetDir, "pwn.txt");
+    rmSync(escapePwn, { force: true });
+    const escapeWrite = await withCookie(
+      "/api/file-tree/write",
+      { "content-type": "application/json" },
+      "POST",
+      { path: join(escapeLink, "pwn.txt"), content: "escaped\n" },
+    );
+    check(
+      "19g POST /api/file-tree/write through a symlinked dir -> 403 and nothing written outside",
+      escapeWrite.status === 403 && !existsSync(escapePwn),
+      `${escapeWrite.status} wrote=${existsSync(escapePwn)} ${escapeWrite.text.slice(0, 60)}`,
+    );
+
+    writeFileSync(deletableFile, "temporary\n");
+    const plainDelete = await withCookie(
+      "/api/file-tree/delete",
+      { "content-type": "application/json" },
+      "POST",
+      { path: deletableFile },
+    );
+    check(
+      "19d POST /api/file-tree/delete on a plain file inside the root -> 200",
+      plainDelete.status === 200 && !existsSync(deletableFile),
+      `${plainDelete.status} gone=${!existsSync(deletableFile)}`,
+    );
+
+    writeFileSync(renameSource, "move me\n");
+    const plainRename = await withCookie(
+      "/api/file-tree/rename",
+      { "content-type": "application/json" },
+      "POST",
+      { oldPath: renameSource, newPath: renameTarget },
+    );
+    check(
+      "19e POST /api/file-tree/rename on a plain file inside the root -> 200",
+      plainRename.status === 200 && !existsSync(renameSource) && existsSync(renameTarget),
+      `${plainRename.status} moved=${existsSync(renameTarget)}`,
+    );
+
+    // The intended contract for the link itself: removing the *entry* is allowed
+    // and must not touch what it points at.
+    const linkDelete = await withCookie(
+      "/api/file-tree/delete",
+      { "content-type": "application/json" },
+      "POST",
+      { path: escapeLink },
+    );
+    check(
+      "19f deleting the escape link itself -> 200 and the outside target survives",
+      linkDelete.status === 200 && !existsSync(escapeLink) && existsSync(secretFile),
+      `${linkDelete.status} link=${existsSync(escapeLink)} target=${existsSync(secretFile)}`,
+    );
+  } finally {
+    rmSync(escapeLink, { force: true });
+    rmSync(renameTarget, { force: true });
+    rmSync(escapeTargetDir, { recursive: true, force: true });
+  }
+
+  // --- POST /api/apps: an out-of-root cwd must be refused (M3) ---
+  // `startExternalApp` spawns a process, so the only thing worth asserting here
+  // is the authorization gate in front of it. (401 is already covered by the
+  // credential matrix / default classifyApiPath branch.)
+  const appsOutsideCwd = join(agentDir, "outside-apps");
+  mkdirSync(appsOutsideCwd, { recursive: true });
+  const appsDenied = await withCookie(
+    "/api/apps",
+    { "content-type": "application/json" },
+    "POST",
+    { action: "start", cwd: appsOutsideCwd, filePath: join(appsOutsideCwd, "session.h5ad") },
+  );
+  check(
+    "20 POST /api/apps start with a cwd outside the roots -> 403",
+    appsDenied.status === 403,
+    `${appsDenied.status} ${appsDenied.text.slice(0, 80)}`,
+  );
+  rmSync(appsOutsideCwd, { recursive: true, force: true });
+
+  // --- 21a/21b: a `!cmd` credential is resolved from *disk only*, never from a request body (I5) ---
+  // `lib/model-config-value.ts` 的 `!cmd` 会真的执行 shell（`/bin/sh -c`），所以「请求体里的
+  // `!…` 绝不执行」是这条凭据路径的核心契约：`POST /api/models-config/discover` 只把**磁盘上**
+  // 的 apiKey / header 值过 `resolveConfigValue()`，请求体里的 key 当字面量原样发出去。
+  // 负向（21a）用不存在的 provider + 一个刚关闭的端口，断言哨兵文件不存在；正向对照（21b）把
+  // 同一个 `!cmd` 写进临时 agent dir 的 models.json，断言它**确实**被执行 —— 否则 21a 只是
+  // 「解析根本没跑到」的空断言。两条都只 `touch` 一个绝对路径：无网络、无 stdout。
+  const bodyExecutedFile = join(agentDir, "request-body-executed");
+  const diskExecutedFile = join(agentDir, "disk-value-executed");
+  const unreachableBaseUrl = `http://127.0.0.1:${await closedPort()}/v1`;
+  const bodyCommand = `!touch ${bodyExecutedFile}`;
+  const diskCommand = `!touch ${diskExecutedFile}`;
+  rmSync(bodyExecutedFile, { force: true });
+  rmSync(diskExecutedFile, { force: true });
+
+  const bodyKeyRun = await withCookie(
+    "/api/models-config/discover",
+    { "content-type": "application/json" },
+    "POST",
+    { baseUrl: unreachableBaseUrl, provider: "no-such-provider", apiKey: bodyCommand },
+  );
+  // 状态码必须是 discover 自己 catch 分支的 500，不能只判 `>= 400`：400 是
+  // `isSupportedBaseUrl()` / `discoveryAddressBlockReason()` 的地址校验分支
+  // (`app/api/models-config/discover/route.ts`)，在那里被拒绝并不会走到凭据解析。
+  // 一旦将来的黑名单把 loopback 也拦掉，`>= 400` 会继续绿而这条断言已经不再验证
+  // 「请求体里的 `!cmd` 不执行」。（正向对照 21b 证明解析器确实会被执行。）
+  check(
+    "21a POST discover with a request-body !cmd fails and never executes it",
+    bodyKeyRun.status === 500 && !existsSync(bodyExecutedFile),
+    `${bodyKeyRun.status} executed=${existsSync(bodyExecutedFile)} ${bodyKeyRun.text.slice(0, 60)}`,
+  );
+
+  // 同一个命令写进磁盘：`storedProviderSecrets()` → `resolveConfigValue()` 必须执行它。
+  const modelsJsonPath = join(agentDir, "models.json");
+  const modelsJsonDisk = JSON.parse(readFileSync(modelsJsonPath, "utf8"));
+  writeFileSync(
+    modelsJsonPath,
+    JSON.stringify(
+      {
+        providers: {
+          ...modelsJsonDisk.providers,
+          execprobe: { api: "openai-completions", baseUrl: unreachableBaseUrl, apiKey: diskCommand },
+        },
+      },
+      null,
+      2,
+    ),
+  );
+  const diskKeyRun = await withCookie(
+    "/api/models-config/discover",
+    { "content-type": "application/json" },
+    "POST",
+    { baseUrl: unreachableBaseUrl, provider: "execprobe" },
+  );
+  check(
+    "21b the same !cmd stored in models.json does execute (positive control) and is not echoed",
+    existsSync(diskExecutedFile)
+      && !diskKeyRun.text.includes(diskExecutedFile)
+      && !diskKeyRun.text.includes(diskCommand),
+    `executed=${existsSync(diskExecutedFile)} echoed=${diskKeyRun.text.includes(diskExecutedFile)} status=${diskKeyRun.status}`,
+  );
+  rmSync(bodyExecutedFile, { force: true });
+  rmSync(diskExecutedFile, { force: true });
 
   // --- password-disabled workflow: Host/Origin still apply ---
   await stopServer();

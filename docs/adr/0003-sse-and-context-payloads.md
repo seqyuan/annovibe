@@ -17,9 +17,12 @@ tool-result images (plots). Loading 50 messages could reach tens of megabytes.
 
 ## Decision
 
-- `projectClientEvent()` in `lib/rpc-manager.ts` strips
-  `assistantMessageEvent` and `tool_execution_update.args` before sequencing and
-  replay.
+- `projectClientEvent()` (now `lib/agent-event-wire.ts`, moved out of `lib/rpc-manager.ts`)
+  forwards `assistantMessageEvent` and deletes only its `partial` field before sequencing and
+  replay; `tool_execution_update.args` is dropped. The object is **not** stripped as a whole.
+  Two related facts worth keeping straight: the top-level `message` snapshot is dropped entirely,
+  and `toolcall_*` deltas get `{id, toolName}` metadata added (read from `partial` before it is
+  deleted) so the client can key tool cards.
 - `/api/sessions/[id]` and `/context` accept `deferThinking=1` / `deferMedia=1`.
   `lib/context-deferral.ts` blanks thinking text and strips inline image data
   **without changing block indices**. Kernel-plot render results are exempt so
@@ -33,5 +36,10 @@ tool-result images (plots). Loading 50 messages could reach tens of megabytes.
 
 - Upgrading to pi 0.84 (delta-only `message_update`) requires porting a delta
   reducer; the current projection is a 0.80 compatibility measure.
+  **Fact note (pi 1.4.0, 2026-10-31)**: `message_update` still carries
+  `assistantMessageEvent.partial` (the cumulative copy), so the projection keeps
+  deleting exactly that field and the wire format stays delta-only. No wire
+  change is needed to move pi versions; `lib/streaming-message.ts` accepts both
+  the delta form and the older cumulative snapshot.
 - Any new context-visible block type must keep the same index in deferred and
   full contexts.

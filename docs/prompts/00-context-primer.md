@@ -7,23 +7,31 @@
 ## 先读这些文件（按顺序）
 
 1. `AGENTS.md` —— 架构、陷阱与发布规则（**必读，尤其是「Key Design Decisions & Traps」里的每一条**）
-2. `docs/roadmap-0.9.md` —— 当前阶段计划（工作包 A–G）与相应提示词索引
-3. `docs/NEXT-SESSION-HANDOFF.md` 顶部基线（余下是历史记录，按需查）
-4. `docs/adr/0001`–`0004` —— 文件/请求边界、项目信任、SSE 与上下文载荷、API 凭据
-5. 与你任务相关的那条提示词：`docs/prompts/05`–`11`
+2. `docs/tech-debt.md` —— **当前债务清单**（每条带 现状 / 触发条件 / 验收 / 出处；从这里开工）
+3. `docs/roadmap-0.9.md` —— **已关闭（CLOSED）** 的 0.9 施工图（工作包 A–G 全部完成），只作历史
+4. `docs/NEXT-SESSION-HANDOFF.md` 顶部基线（余下是历史记录，按需查）
+5. `docs/adr/0001`–`0004` —— 文件/请求边界、项目信任、SSE 与上下文载荷、API 凭据
+6. 与你任务相关的那条提示词（`docs/prompts/05`–`11` 是已关闭的 0.9 包，仅作历史；
+   `03-regression-verification` / `04-release` 仍有效）
 
-## 当前基线（2026-10-30）
+## 当前基线（2026-10-31）
 
-- AnnoVibe `0.8.152`（release commit 已提交；tag `v0.8.152` 与 npm 发布待 CI 通过后执行）——`main` 目前领先 `origin/main`
+- AnnoVibe `0.8.159`（`package.json`；`v0.8.159` 已打 tag 并发布）——`main` 与 `origin/main` 同步
 - pi SDK `1.4.0`、next `16.4.3`、React 19
 - 门禁（改完必须全绿），CI 在 PR 与 main push 上跑同一套（`.github/workflows/release-preflight.yml`）：
 
 ```bash
 node_modules/.bin/tsc --noEmit     # 3–5s
 npm run lint                       # 0 warning（不接受新增警告）
-npm test                           # 434 个用例，全部是 lib/**/*.test.mjs
-npm audit                          # 0 vulnerabilities
+npm test                           # 592 个用例，全部是 lib/**/*.test.mjs
+node scripts/audit-prod.mjs        # 生产审计门禁：通过（1 条 minimatch allowlist：传递依赖无 fix）
 ```
+
+依赖审计现状（**不再是 0**）：`npm audit --omit=dev` 报 **3 moderate**，全部来自同一条 advisory
+`GHSA-G3HV-75WG-M249`（`minimatch` 传递链：pi-coding-agent / pi-kernel-plot，上游无 fix），已在
+`scripts/audit-prod.mjs` 白名单中（带原因与复审条件）；全量 `npm audit --include=dev` 为 **29 项**
+（0C/3H/18M/8L），剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`（需 major 6.x，本轮不做）。
+本机导出了 `NODE_ENV=production`，裸 `npm audit` 会跳过 devDependencies（盲点见 `docs/tech-debt.md`）。
 
 浏览器冒烟（生产构建，不要用 dev 模式）：
 
@@ -32,26 +40,26 @@ npm run build
 PI_CODING_AGENT_DIR=/tmp/ui-test ANNOVIBE_ENABLE_SMOKE=1 node_modules/.bin/next start -p 31234 -H 0.0.0.0 &
 scripts/ui-fixture.sh              # 两个假 provider + 两个项目 + 一个空会话
 npm run smoke:ui                   # 33 项检查（含请求循环、shell 模式、文件标签）
-npm run test:api                   # 26 项凭据/写边界/分页断言（自己起 31299）
+npm run test:api                   # 60 项凭据/写边界/分页/fork/branch/file-tree 断言（自己起 31299）
 scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 36 项（分页）
 ```
 
-括号里的 33 / 26 / 36 是脚本的检查项数量（断言清单），不是本版本的实测结果；
-0.8.152 的实际通过数由 CI `release-preflight` 在 push 后给出。
+断言数以脚本实际输出为准（上面的 592 / 60 / 33 / 36 是 0.8.159 基线值）。脚本里增删断言时，
+同一 commit 更新本节与 `docs/NEXT-SESSION-HANDOFF.md` 的数字。
 
-## 代码地图（2026-10-30 规模；行数只作量级参考，不要当断言）
+## 代码地图（2026-10-31 规模；行数只作量级参考，不要当断言）
 
 ```
-app/            71 个 API route + App Router 页面
-components/     ChatInput 2143 · ModelsConfig 1882 · SessionSidebar 1449 · FileExplorer 1109 ·
-                AppShell 867 · ChatWindow 850 · MessageList 310 · AppToolbar 291
-                + 已拆出：ComposerModelMenu 350 · ComposerOverflowMenu 139 · SessionTreeItem 242 ·
-                  SidebarProjectSwitcher 252 · SessionTitleEditor 135 · TopBarSessionStats 99 ·
+app/            70 个 API route + App Router 页面
+components/     ChatInput 2253 · ModelsConfig 2569 · SessionSidebar 1450 · FileExplorer 1109 ·
+                AppShell 882 · ChatWindow 853 · MessageList 317 · AppToolbar 294
+                + 已拆出：ComposerModelMenu 530 · ComposerOverflowMenu 139 · SessionTreeItem 256 ·
+                  SidebarProjectSwitcher 253 · SessionTitleEditor 135 · TopBarSessionStats 144 ·
                   SubagentFloatingPanel 93 · AutoTitleButton 78
-hooks/          useAgentSession 1827 · useExtensionUi 207 · useAgentStream 128 · useBashLive 117 ·
+hooks/          useAgentSession 2283 · useExtensionUi 207 · useAgentStream 128 · useBashLive 127 ·
                 useWorkspaceTabs 73
-lib/            rpc-manager 1732 · session-reader 611 · agent-event-model 369 ·
-                session-sidebar-model 118 · models-config-model 96 · workspace-tab-model 37 ·
+lib/            rpc-manager 1927 · session-reader 623 · agent-event-model 394 ·
+                session-sidebar-model 118 · models-config-model 150 · workspace-tab-model 40 ·
                 api-auth / api-error / path-security / file-access / request-security / atomic-file …
 bin/            pi-web.js（CLI/守护进程）· annovibe-im-gateway.js（IM sidecar）
 scripts/        check-npm-pack.mjs · ui-fixture.sh · ui-smoke.mjs · api-smoke.mjs · bench-sessions.mjs
@@ -87,4 +95,4 @@ docs/           adr/ plans/ prompts/ archive/ + roadmap-0.9 + handoff + componen
 4. 遇到与本文冲突的旧文档，以 `AGENTS.md` + 本次提示词 + 代码现状为准，并在完成后修正文档。
 5. 不要为了「看起来更快」而降低验证标准；有疑问就当面向用户确认，而不是猜。
 
-现在告诉我：你被分配的是哪个工作包（A–G），以及是否已读过 `AGENTS.md` 与对应提示词。
+现在告诉我：你被分配的是哪个债务项（`docs/tech-debt.md`），以及是否已读过 `AGENTS.md` 与对应提示词。

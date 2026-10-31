@@ -83,7 +83,7 @@
 
 ## E. API 凭据矩阵(0.8.138 安全批次)
 
-> **已自动化：`npm run test:api`**（`scripts/api-smoke.mjs`，26 项；需要先 `npm run build`）。
+> **已自动化：`npm run test:api`**（`scripts/api-smoke.mjs`，60 项；需要先 `npm run build`）。
 > CI 的 `build-and-smoke` job 会跑同一份构建产物。本矩阵保留为人工复核清单（清单第 17/18 行的 gateway
 > 进程行为仍需手工执行）。
 
@@ -118,8 +118,6 @@
 附加检查:`stat -c %a ~/.pi/agent/web-auth.json` = `600`;TOTP 设置页在
 `requireMode=untrusted` 且未设 `ANNOVIBE_TRUST_PROXY_HEADERS` 时显示警告;同一变量也决定
 `X-Forwarded-Host`/`X-Forwarded-Proto` 是否参与同源校验(第 19 行)。
-
----
 
 ## G. 模型配置（多项目 / 凭据写-only）
 
@@ -189,4 +187,20 @@
 3. 在同一会话里点 Fork / Continue：目标 entry 正确（notice 之后的消息仍是原消息），
    不出现错位，也不会把 `:extra:` 形式的合成 entry id 发给 SDK。
 4. 回归：只改推理强度（effort）不写 notice；notice 写盘失败不影响切模型本身。
+
+### G7 `!shell-command` / `$ENV_VAR` 的执行边界（写进磁盘 vs 请求体）
+
+> `test:api` 的 **21a / 21b** 已把这一条转成断言（负向 + 正向对照），下面是人工复核的肉眼版。
+
+1. **磁盘上是会被执行的**：在 `~/.pi/agent/models.json` 里把某个 provider 的 `apiKey` 或某个 header
+   写成 `!cat /tmp/annovibe-sentinel`（或 `$ENV_VAR`），再点「测试连接」/「探测模型」。
+   **期望**：服务端会跑该 shell 命令 / 解析该环境变量（命令把结果写到 `/tmp/annovibe-sentinel`
+   即证明被执行）；这是**已接受的风险**，只对已认证用户开放（`lib/model-config-value.ts` 只解析磁盘值）。
+2. **请求体里不会被执行的**：把同一个 `!cat /tmp/annovibe-sentinel` 放进 `POST /api/models-config`
+   的请求体（discovery / test 的 provider 字段），断言哨兵文件**仍不存在**。
+   **期望**：`!…` 只是字面量；请求体永远不触发 `execFileSync`。
+3. 回归：GET 仍把 `apiKey` / `headers` 值回显为空串（只有 `apiKeyConfigured` / `headersConfigured`
+   布尔可读），响应里不出现命令输出或解析后的密钥。
+4. 如果哪天需要收缩这个能力：默认关闭 `!cmd` 解析（改环境变量开关），**不要**把它从「磁盘也
+   不解析」直接改成「不区分来源就执行」。
 

@@ -69,7 +69,7 @@ ANNOVIBE_PASSWORD=xxx annovibe # 环境变量设置密码
 
 - 运行时：Node.js 22、Next.js `16.4.3`、React 19
 - 智能体：pi SDK `1.4.0`
-- 依赖审计：`npm audit` 0 vulnerabilities
+- 依赖审计：`node scripts/audit-prod.mjs`（生产依赖门禁；当前 1 条 `minimatch` 传递依赖已在白名单，上游暂无修复）。全量 `env -u NODE_ENV npm audit --include=dev` 的结果与盲点见 [`docs/tech-debt.md`](docs/tech-debt.md)
 - 安全模型（API 凭据、文件边界、项目信任、Host/Origin）见
   [`docs/adr/0004-api-credentials.md`](docs/adr/0004-api-credentials.md) 与 [`AGENTS.md`](AGENTS.md)
 

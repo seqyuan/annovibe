@@ -58,6 +58,9 @@
 
 ## 后续（建议顺序）
 
+> **当前实际顺序由 `docs/tech-debt.md` 管**：拆分是 trigger-based 的（下次**功能性**改动该文件时
+> 才搬，且首步限定 `ModelsConfigTree`）。下面各节保留原始边界分析。
+
 ### 2. ~~`components/ChatInput` 的模型座位菜单~~（已完成，见上）
 
 拆分目标：`components/ComposerModelMenu.tsx`（root/model/effort 三级面板）
@@ -78,7 +81,7 @@
 拆分目标：`ModelsConfigForm`（provider/model 编辑）、`ModelsConfigTree`（左栏导航）、
 `ModelsConfigTest`（连通性测试）。该文件已经接近纯表单，收益主要是可读性。
 
-### 5. `hooks/useAgentSession` 剩余 2036 行
+### 5. `hooks/useAgentSession` 剩余 ~2283 行
 
 剩余职责：会话加载/SSE 连接与重连、事件归约、流式消息、子代理、fork/导航、
 模型与工具切换、滚动。建议先做 1，再评估是否把「SSE 连接生命周期」
@@ -92,15 +95,22 @@
   拆散反而更容易漏掉顺序问题。
 - 不在同一步里既搬代码又改行为。
 
-## 0.9 之后的新债务（2026-10-27）
+## 0.9 之后的新债务（2026-10-27，行数于 2026-10-31 复核）
 
-0.9 的 E 包把最后两个大文件降到 `AppShell` 867 行、`ChatWindow` 850 行，但只是搬 JSX：
+0.9 的 E 包把最后两个大文件降到 `AppShell`、`ChatWindow` 量级，但只是搬 JSX。
+**行数只作量级参考，不当验收断言**；真实判据是「边界是否收敛、行为是否被测试钉住」。
+
+当前规模（2026-10-31 `wc -l`）：`ModelsConfig` **2569** · `useAgentSession` **2283** · `ChatInput` **2253** ·
+`rpc-manager` **1927** · `SessionSidebar` **1450** · `AppShell` **882** · `ChatWindow` **853** ·
+`MessageList` **317** · `AppToolbar` **294**。
 
 - `MessageList` 46 个 props、`AppToolbar` 28 个 props，都是纯 pass-through；下一步应按职责分组
   （例如 `MessageList` 拆出 streaming/status 区，`AppToolbar` 用 context 或分组对象），
   否则 memo 化无从下手。
 - `AppShell` 里仍有内联箭头回调传给 `ChatWindow`（fork/session 回调），拆分组件时可一并稳定化。
-- `formatTokens` 仍有重复实现（`TopBarSessionStats`、`kernel state` 等），下次触碰时抽到
-  `lib/format-tokens.ts`。
+- ~~`formatTokens` 仍有重复实现（`TopBarSessionStats`、`kernel state` 等），下次触碰时抽到
+  `lib/format-tokens.ts`。~~ **已完成（0.8.157）**：`lib/format-tokens.ts` 的 `formatTokenCount`
+  是唯一实现（`TopBarSessionStats` / `ComposerModelMenu` / `ContextBreakdown` 均引用，带单测）；
+  不要再新增本地格式化副本。
 - `useWorkspaceTabs` 的 `withTab` 返回原数组（避免无谓 re-render）并做了 `readonly → T[]` 断言；
   调用方不得修改返回值。

@@ -1,4 +1,17 @@
 # Changelog
+## v0.8.160 — 2026-10-31
+
+全仓 review 建议的落地轮：端到端覆盖补洞、发布包依赖升级、文档基线校准。
+
+- **`test:api` 39 → 60 条断言**：新增 fork 契约（连续两次 fork 的 `parentSession` 都指回原文件、原会话消息数不变、空会话 fork 分支）、in-session branch（`GET /context?leafId=` 两个叶子解析到不同消息）、file-tree symlink 逃生（delete / rename / **write** 三条都期望 403，且根外目标未被创建/删除）、`/api/apps` 越界 403、以及 `models.json` 的 `!cmd` 正负对照（磁盘来源会执行、请求体字面量**绝不**执行）
+- **发布包依赖升级（只动 `package-lock.json`）**：`mermaid 11.15.0 → 11.17.2`、`dompurify 3.4.11 → 3.4.17`（critical 清零）、`js-yaml → 4.3.2`。这三个包是 `devDependencies`，但经 client component 打进 `.next` 并随包发布——`npm audit --omit=dev` 结构上看不见它们。全量 `--include=dev` 从 1 critical / 15 high 降到 **0 critical / 3 high**（剩余 `linkify-it` ×2、`pdfjs-dist` 需 major 6.x）
+- **端到端验证**：生产构建副本内 `test:api` **60/60**、`smoke:ui` **33/33**（`--many` 36/36）、浏览器内 mermaid 真实渲染通过；`npm test` **592**
+- **文档校准**：`AGENTS.md` / `docs/prompts/00-context-primer.md` / `docs/NEXT-SESSION-HANDOFF.md` / `docs/roadmap-0.9.md` 统一到 0.8.159 基线与真实门禁数（`npm audit` 不再声称 0）；`docs/roadmap-0.9.md` 顶部标 CLOSED；`README.md` 的审计描述改为 `scripts/audit-prod.mjs` 现状；primer 代码地图按 `wc -l` 重算
+- **ADR-0003 纠错**：补上「顶层 `message` 被丢弃、toolcall delta 补 `{id, toolName}`」两条事实，并记录 pi 1.4 的 `message_update` 仍携带 `partial`
+- **新增 `docs/tech-debt.md`**：每条带触发条件与验收——拆分 ModelsConfig/ChatInput/useAgentSession（trigger-based）、`rpc-manager` 纯逻辑抽测（`classifyCompactionError` / `planFork` / busy 门闩表）、ui-smoke 第二步、bundled devDependencies 审计盲点与季度复核、空会话 fork 的 id/落盘缺陷、models.dev 价格目录（明确不做）
+- **新增 `docs/plans/2026-10-31-project-review-recommendations.md`**：原始 review 建议 + §8 审稿裁决（三个独立 reviewer 的结论、改判与修正后的执行顺序）
+- 门禁：`tsc`、lint（0 warning）、`npm test` **592**、`test:api` **60/60**、`smoke:ui` **33/33**、`node scripts/audit-prod.mjs` 绿
+
 ## v0.8.159 — 2026-10-31
 
 模型配置剩余缺口收尾：`modelOverrides` 的 header 删除、discovery 的凭据值解析，以及端到端验证。

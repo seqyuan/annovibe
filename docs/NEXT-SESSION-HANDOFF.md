@@ -1,27 +1,33 @@
 # AnnoVibe 工作交接
 
-> 当前基线（2026-10-30）
+> 当前基线（2026-10-31）
 >
-> - AnnoVibe `0.8.152`（release commit 已提交；tag `v0.8.152` 与 npm 发布待 CI 通过后执行）
+> - AnnoVibe `0.8.159`（`package.json`；`v0.8.159` 已打 tag 并发布）——`main` 与 `origin/main` 同步
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`
-> - `npm audit` **0**；门禁：`tsc` / lint（0 warning）/ `npm test` **434** /
->   API 集成测试 26/26 与浏览器冒烟 33/33（`--many 300` 36/36）为 0.8.151 实测值，0.8.152 待 CI release-preflight 复跑；
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **592** / `node scripts/audit-prod.mjs`（通过，1 条
+>   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
+>   `GHSA-G3HV-75WG-M249`，上游无 fix，**不再是 0**）；全量 `npm audit --include=dev` 为 **29 项**
+>   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）。
+> - `npm run test:api` **60/60**（含 fork / in-session branch / file-tree symlink 逃生）与浏览器冒烟
+>   **33/33**（`--many 300` 时 36/36）为 0.8.159 基线值；断言数以脚本实际输出为准，增删断言时
+>   同一 commit 改本文与 `docs/prompts/00-context-primer.md`。
 >
-> 0.8.146–0.8.151 已发布，新会话必须知道的行为变化（细节见 `CHANGELOG.md`）：
+> 0.8.146–0.8.152 已发布，新会话必须知道的行为变化（细节见 `CHANGELOG.md`）：
 > 自动 fork 默认关闭 + `forkSettingsVersion: 1` 迁移（0.8.146）；`web-auth.json` 损坏 fail-closed、
 > SVG/HTML 沙箱、`reveal` 去 shell（0.8.148）；会话尾窗 `limit`/`offset` + 流式 markdown 前缀（0.8.149）；
 > 分支叶子 pin 与符号链接写入拒绝（0.8.150）；`X-Forwarded-*` 仅在 `ANNOVIBE_TRUST_PROXY_HEADERS` 为真时参与同源判断（0.8.151）。
 > 0.8.152 改文件树 entry 语义（delete/reveal/rename 不解析最后一段）、授权改用 `realpathSync.native` 语义、
-> 符号链接项目根不再 `ELOOP`、`/smoke` 加生产门禁。
+> 符号链接项目根不再 `ELOOP`、`/smoke` 加生产门禁。0.8.153–0.8.155 见 `CHANGELOG.md`；0.8.156–0.8.159 是模型配置/凭据写-only 往返的连续加固。
 >
-> **下一步计划看 `docs/roadmap-0.9.md`**（工作包 A–G，含证据、验收标准与提示词索引）。
+> **下一步看债务清单，不要从 roadmap 开工**：`docs/tech-debt.md`（每条带现状 / 触发条件 / 验收 /
+> 出处）。0.9 工作包 **A–G 全部已关闭**，`docs/roadmap-0.9.md` 已标 CLOSED，仅作历史施工图。
 > 已完成：**A（CI 守卫）**、**B（文档归档）**、**C（API 集成测试）**、**D（真实模型验证）**、
 > **E（模块拆分）**、**F（安全响应头）**、**G（会话规模）**。D 验证了 plot run / memory / subagent；
 > goal 验证后按用户决定移除，`kernel_plot_render`/save 因缺少 render API 一并移除。
 > 每个工作包都有可直接粘贴的提示词：`docs/prompts/05`–`11`。
 >
-> 先读：`AGENTS.md`、`docs/roadmap-0.9.md`、`docs/prompts/00-context-primer.md`、
-> `docs/adr/0001`–`0004`。本文余下内容是 **pi-web 对齐 v2 阶段的历史记录**，仅作背景参考；
+> 先读：`AGENTS.md`、`docs/prompts/00-context-primer.md`、`docs/tech-debt.md`、`docs/adr/0001`–`0004`。
+> `docs/roadmap-0.9.md` 已 CLOSED，仅作历史。本文余下内容是 **pi-web 对齐 v2 阶段的历史记录**，仅作背景参考；
 > 已完成/已废弃的设计稿已移至 `docs/archive/`（见 `docs/archive/README.md`）。
 
 ---
