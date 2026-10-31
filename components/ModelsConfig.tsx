@@ -32,6 +32,8 @@ import {
   stripEmptyHeaderValues,
   type HeaderRemoval,
 } from "@/lib/models-config-header-draft";
+// 「凭据配没配」的唯一判定（服务端脱敏/合并用的是同一个函数）。纯模块，无 SDK / 文件系统依赖。
+import { isSecretConfigured } from "@/lib/models-config-secrets";
 
 const PROVIDER_ICONS: Record<string, { Icon: IconComponent; hasColor: boolean }> = {
   "anthropic":              { Icon: AnthropicIcon,        hasColor: false },
@@ -178,12 +180,6 @@ async function fetchModelsConfig(): Promise<{
   return { config, apiKeyConfigured, headersConfiguredProvider, configError };
 }
 
-/** 一组 headers 里是否有非空值（判断「配没配」的唯一口径，与 `isSecretConfigured` 一致）。 */
-function hasNonEmptyHeaderValue(headers: Record<string, string> | undefined): boolean {
-  if (!headers) return false;
-  return Object.values(headers).some((value) => typeof value === "string" && value.trim().length > 0);
-}
-
 /**
  * 发往 `/api/models-config/test` / `/api/models-config/discover` 前去掉空的凭据值。
  *
@@ -193,7 +189,7 @@ function hasNonEmptyHeaderValue(headers: Record<string, string> | undefined): bo
  */
 function withoutEmptySecrets(provider: ProviderEntry): ProviderEntry {
   let stripped: ProviderEntry = { ...provider };
-  if (!(provider.apiKey && provider.apiKey.trim())) delete stripped.apiKey;
+  if (!isSecretConfigured(provider.apiKey)) delete stripped.apiKey;
   stripped = stripEmptyHeaderValues(stripped);
   return stripped;
 }
@@ -440,11 +436,16 @@ function AdvancedSection({ label, summary, defaultOpen = false, children }: {
  *
  * 凭据是写-only：GET 回来每个值都是 `""`（键与数量保留），所以**行本身**（有哪些名字）才是
  * 「保留哪些 header」的信号，值只是可选的覆盖：
- * - 值留空 → 保存时按 header 名从磁盘恢复原值（占位符文案随 `configured` 变）；
+ * - 值留空 → 保存时按 header 名从磁盘恢复原值。占位符是**逐行**判断的（`savedNamesRef`：
+ *   该行名字在挂载/外部重建时的基线里出现过才显示「已保存，留空保持不变」），
+ *   新加的空行不会被说成「已保存」；
  * - 值非空 → 覆盖；
  * - 删除行 → 记一条墓碑（`HeaderRemoval`），保存时随 `headersRemoved` 提交，服务端把该 header
  *   从 models.json 里真的删掉。只有**基线里本来就有的名字**才记墓碑：新增后又删掉的行磁盘上
  *   从没出现过，删它没有意义。
+ *
+ * `configured`（服务端 `headersConfiguredProvider`）**只**用于底部那行「磁盘上已有保存的 header
+ * 值」提示，不参与占位符判断：它是 provider 粒度的布尔，任意一行有值就会让所有空行都声称「已保存」。
  *
  * 行用本地自增 `uid` 作稳定身份（渲染 key 为 `下标:uid`）：若直接用 header 名当 key，在名字输入框
  * 里每敲一个字都会换 key → React 重挂载输入框 → 光标丢失。本地行状态只在“外部 headers 变了”时
@@ -458,7 +459,7 @@ function HeaderRowsEditor({
 }: {
   headers: Record<string, string> | undefined;
   onChange: (next: Record<string, string>) => void;
-  /** 磁盘上是否已存了非空 header 值（GET 只给布尔，值不回显）。 */
+  /** 磁盘上是否已存了非空 header 值（GET 只给布尔，值不回显）。**只**控制底部提示文案。 */
   configured: boolean;
   /** 用户删掉了基线里存在的 header 行 → 给父组件记墓碑（保存时真的删掉它）。 */
   onRemoved?: (name: string) => void;
@@ -510,7 +511,7 @@ function HeaderRowsEditor({
     if (patch.name === undefined) return;
     const oldName = previous?.name.trim() ?? "";
     if (!oldName || oldName === patch.name.trim()) return;
-    if (!(previous?.value ?? "").trim()) return;
+    if (!isSecretConfigured(previous?.value)) return;
     if (savedNamesRef.current.has(oldName)) onRemoved?.(oldName);
   };
   const removeRow = (uid: number) => {
@@ -572,7 +573,7 @@ function HeaderRowsEditor({
       </div>
       {/* 三条都是实测口径（见 `lib/models-config-header-draft.ts` 与 `mergeHeaders`）：不要再说
           「服务端按名合并所以删不掉」—— 现在删行有墓碑，保存后真的会删。
-          最后一行只在磁盘上确实存过值（`configured`）时出现，避免占位符与事实不一致。 */}
+          这行只在磁盘上确实存过值（`configured`）时出现；占位符本身是逐行判断的（`savedNamesRef`）。 */}
       {configured && (
         <span style={{ fontSize: 10, color: "var(--text-dim)" }}>
           磁盘上已有保存的 header 值（不回显，留空即沿用）。
@@ -685,7 +686,7 @@ function ProviderDetail({ name, provider, onChange, onRename, onDelete, apiKeyCo
           </span>
         )}
         {/* 新增的同名 provider：名字下已有磁盘凭据时保存会继续沿用，必须先说清楚，但不阻断。 */}
-        {isFreshlyAdded && apiKeyConfigured && !(provider.apiKey ?? "").trim() && (
+        {isFreshlyAdded && apiKeyConfigured && !isSecretConfigured(provider.apiKey) && (
           <span style={{ fontSize: 10, color: "rgba(234,179,8,0.95)", marginTop: 2 }}>
             该名字下已有保存的凭据，保存后会继续沿用；如需替换请直接填写新值。
           </span>
@@ -2197,14 +2198,14 @@ export function ModelsConfig({
         // 从当前 provider 集合重建，删掉的 provider 不会留下陈旧的绿点。
         const configuredAfterSave: Record<string, boolean> = {};
         for (const [name, p] of Object.entries(config.providers ?? {})) {
-          configuredAfterSave[name] = apiKeyConfigured[name] === true || Boolean(p?.apiKey && p.apiKey.trim());
+          configuredAfterSave[name] = apiKeyConfigured[name] === true || isSecretConfigured(p?.apiKey);
         }
         // headers 只算 provider 级（与服务端 `headersConfiguredProvider` 同口径）：原来就有，
         // 或者本次刚输入了 provider 级非空值。model 级的值单独由编辑器自己判断。
         const headersAfterSave: Record<string, boolean> = {};
         for (const [name, p] of Object.entries(config.providers ?? {})) {
           headersAfterSave[name] = headersConfiguredProvider[name] === true
-            || hasNonEmptyHeaderValue(p?.headers);
+            || Object.values(p?.headers ?? {}).some(isSecretConfigured);
         }
         const readBack = await readBackSavedConfig({
           snapshot: stableJson(blanked),

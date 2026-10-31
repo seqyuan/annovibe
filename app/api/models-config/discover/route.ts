@@ -4,6 +4,7 @@ import { join } from "path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { convertToPiModels, createDiscoveryBudget, discoveryAddressBlockReason, enrichModelsWithRemoteMetadata, fetchModelsFromBaseUrl, isSupportedBaseUrl, normalizeBaseUrl } from "@/lib/model-discovery";
 import { apiErrorResponse } from "@/lib/api-error";
+import { resolveConfigValue } from "@/lib/model-config-value";
 import { storedProviderSecrets } from "@/lib/models-config-secrets";
 
 export const dynamic = "force-dynamic";
@@ -46,6 +47,26 @@ function withoutAuthHeaders(
   return kept;
 }
 
+/**
+ * 把磁盘上的 header 值解析成字面量（`$ENV_VAR` / `!shell-command` → 明文）。
+ *
+ * 解析不出来的条目（变量未设置、命令失败/超时/输出过大）**直接丢弃**：
+ * 发一个空值或一个 `!cmd` 原文出去只会让上游 401，比不发更难排查。
+ * 解析结果是凭据，调用方绝不能回显或记录。
+ */
+function resolveHeaderValues(
+  headers: Record<string, string> | undefined,
+): Record<string, string> | undefined {
+  if (!headers) return undefined;
+  const resolved: Record<string, string> = {};
+  for (const [name, raw] of Object.entries(headers)) {
+    const value = resolveConfigValue(raw);
+    if (value === undefined) continue;
+    resolved[name] = value;
+  }
+  return Object.keys(resolved).length > 0 ? resolved : undefined;
+}
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json() as {
@@ -81,13 +102,18 @@ export async function POST(req: NextRequest) {
     //   只靠 header 认证的 provider（`Authorization: Bearer …` / `x-api-key` …）就靠这一项避免 401。
     //   但请求体给了新 key 时，磁盘上的 `authorization` 必须剔除：`buildDiscoveryHeaders()`
     //   的规则是「同名 header 覆盖 Bearer」，不剔就等于用旧 key 静默顶掉用户刚输入的那个。
-    // 读回的值只用于本次探测，绝不写进响应或日志。
+    // 磁盘值可能是 `$ENV_VAR` / `!shell-command` 三种写法，而本路由是裸 `fetch`（不走 SDK 的
+    // 配置解析）→ 一律先过 `resolveConfigValue()`；解析不出来的条目直接丢弃（发原文出去只会 401）。
+    // 请求体里用户刚输入的 key 是**字面量**：不解析，也不会因为写了个 `!` 就执行命令。
+    // 读回/解析出的值只用于本次探测，绝不写进响应或日志。
     const hasRequestedKey = requestedKey.trim().length > 0;
     const stored = provider ? storedProviderSecrets(readModelsJsonFile(), provider) : {};
-    const apiKey = hasRequestedKey ? requestedKey : stored.apiKey ?? "";
+    const storedKey = hasRequestedKey ? undefined : resolveConfigValue(stored.apiKey ?? "");
+    const apiKey = hasRequestedKey ? requestedKey : storedKey ?? "";
+    const resolvedHeaders = resolveHeaderValues(stored.headers);
     const discoveryHeaders = hasRequestedKey
-      ? withoutAuthHeaders(stored.headers)
-      : stored.headers;
+      ? withoutAuthHeaders(resolvedHeaders)
+      : resolvedHeaders;
     const discoveryOptions = { headers: discoveryHeaders };
     const fetched = await fetchModelsFromBaseUrl(baseUrl, apiKey, budget, discoveryOptions);
     const enriched = body.enrich === false

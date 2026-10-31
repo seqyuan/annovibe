@@ -287,9 +287,10 @@ export function getModelListEndpoints(baseUrl: string): string[] {
  * 额外请求头：**provider 级** `headers`（由 `app/api/models-config/discover/route.ts`
  * 用 `storedProviderSecrets()` 从真实 models.json 回填）。
  *
- * 值必须是**字面量**：`$ENV_VAR` / `!shell-command` 在 discovery 路径**不解析**
- * （本模块自己拼请求，不走 SDK 的配置解析）；只有 `POST /api/models-config/test`
- * 把配置交给 `ModelRuntime` 时才解析。写 `$ENV` 的 header 在探测请求里会原样发出去。
+ * 值必须是**字面量**：`$ENV_VAR` / `!shell-command` 的解析是**调用方**的责任
+ * （discover 路由用 `lib/model-config-value.ts` 的 `resolveConfigValue()`，test 路由把配置交给
+ * `ModelRuntime` 由 SDK 自己解析）。本模块只拼请求、不读配置，也不执行任何命令 ——
+ * 把未解析的 `$ENV` / `!cmd` 传进来，它会原样当成字面量发出去。
  */
 export interface DiscoveryOptions {
   headers?: Record<string, string>;

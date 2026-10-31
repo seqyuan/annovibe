@@ -227,15 +227,32 @@ function mergeModelSecrets(model: JsonObject, stored: JsonObject | undefined): J
 }
 
 /**
+ * 墓碑指向哪个 `headers` 位置。
+ *
+ * `headers` 在 models.json schema 里有三处（见文件头注释），三者的删除路径互不相同：
+ * `providers[p].headers` / `providers[p].models[id].headers` /
+ * `providers[p].modelOverrides[id].headers`。
+ */
+type HeaderRemovalKind = "provider" | "model" | "modelOverride";
+
+const HEADER_REMOVAL_KINDS: readonly HeaderRemovalKind[] = ["provider", "model", "modelOverride"];
+
+/**
  * `headersRemoved` 的一条墓碑。
  *
  * 形状（`PUT /api/models-config` 载荷里的顶层数组）：
  * ```jsonc
  * // provider 级：删掉 provider.headers 里的这些名字
- * { "provider": "zenmux", "names": ["Authorization"] }
+ * { "provider": "zenmux", "kind": "provider", "names": ["Authorization"] }
  * // model 级：删掉 providers[p].models[<id>].headers 里的这些名字
- * { "provider": "zenmux", "modelId": "glm-4", "names": ["x-api-key"] }
+ * { "provider": "zenmux", "kind": "model", "modelId": "glm-4", "names": ["x-api-key"] }
+ * // override 级：删掉 providers[p].modelOverrides[<id>].headers 里的这些名字
+ * { "provider": "zenmux", "kind": "modelOverride", "modelId": "glm-4", "names": ["x-tenant"] }
  * ```
+ *
+ * `kind` 是可选的向后兼容字段：缺省时按 `modelId` 推断（有 → `"model"`，没有 → `"provider"`），
+ * 这正是 0.8.158 之前唯一的两种墓碑。`modelOverride` 必须显式写 `kind` ——
+ * 同一个 `modelId` 在 `models[]` 和 `modelOverrides` 里可以同时存在，靠推断分不开。
  *
  * 为什么要有墓碑：`mergeHeaders()` 的默认语义是「省略 = 未编辑，沿用磁盘原值」，
  * 所以「`next` 里没有这个 key」不能再同时表示「删除」。墓碑把删除意图显式写出来，
@@ -244,9 +261,24 @@ function mergeModelSecrets(model: JsonObject, stored: JsonObject | undefined): J
  */
 interface HeaderRemoval {
   provider: string;
-  /** 缺省 = provider 级；给了就是 `models[]` 里该 `id` 的条目。 */
+  /** 缺省按 `modelId` 推断（有 → `model`，没有 → `provider`）。 */
+  kind?: HeaderRemovalKind;
+  /** `kind` 为 `model` / `modelOverride` 时要删的条目 id。 */
   modelId?: string;
   names: string[];
+}
+
+/**
+ * 决定一条墓碑的作用位置。
+ *
+ * 显式的合法 `kind` 优先（`kind: "provider"` 时即使带了 `modelId` 也按 provider 级删）；
+ * 缺省或无法识别的 `kind` 一律退回「有 `modelId` 就是 model 级」的旧行为 ——
+ * 客户端可能把同一份墓碑多送几次，宁可沿用老语义也不要整条丢弃。
+ */
+function removalKind(entry: JsonObject, modelId: string): HeaderRemovalKind {
+  const kind = typeof entry.kind === "string" ? entry.kind.trim() : "";
+  if ((HEADER_REMOVAL_KINDS as readonly string[]).includes(kind)) return kind as HeaderRemovalKind;
+  return modelId ? "model" : "provider";
 }
 
 /** 解析并清洗墓碑数组（畸形条目直接忽略，绝不报错）。 */
@@ -264,7 +296,10 @@ function parseHeaderRemovals(value: unknown): HeaderRemoval[] {
       : [];
     if (names.length === 0) continue;
     const modelId = typeof entry.modelId === "string" ? entry.modelId.trim() : "";
-    removals.push(modelId ? { provider, modelId, names } : { provider, names });
+    const kind = removalKind(entry, modelId);
+    // model / modelOverride 级没有 id 就无处可删；provider 级不需要 id。
+    if (kind !== "provider" && !modelId) continue;
+    removals.push(kind === "provider" ? { provider, kind, names } : { provider, kind, modelId, names });
   }
   return removals;
 }
@@ -285,6 +320,10 @@ function withoutHeaderNames(headers: unknown, lowerNames: Set<string>): JsonObje
  * 删不存在的名字 / 不存在的 provider / 不匹配的 model id 都是 no-op（不报错）：
  * 客户端可能把同一份墓碑多送几次，也可能在同一请求里改了 provider 名。
  * 重复 model id 时遍历全部命中条目一起删（删除语义下“都删掉”比“只删最后一个”安全）。
+ *
+ * `kind` 决定落在哪一处 `headers`：provider 级 / `models[]` 条目 / `modelOverrides[id]` 条目。
+ * `modelOverrides` 是**对象簿**（id → override），所以 override 级是按 key 取值、删完 headers
+ * 后条目本身要留下（override 还带着别的字段，例如 `maxTokens`）。
  */
 function applyHeaderRemovals(providers: JsonObject, removals: HeaderRemoval[]): JsonObject {
   if (removals.length === 0) return providers;
@@ -292,22 +331,37 @@ function applyHeaderRemovals(providers: JsonObject, removals: HeaderRemoval[]): 
   for (const removal of removals) {
     const provider = out[removal.provider];
     if (!isPlainObject(provider)) continue;
+    const kind = removal.kind ?? (removal.modelId ? "model" : "provider");
     const lowerNames = new Set(removal.names.map((name) => name.toLowerCase()));
     const nextProvider: JsonObject = { ...provider };
-    if (removal.modelId === undefined) {
+    if (kind === "provider") {
       const headers = withoutHeaderNames(provider.headers, lowerNames);
       if (headers === undefined) delete nextProvider.headers;
       else nextProvider.headers = headers;
-    } else if (Array.isArray(provider.models)) {
-      nextProvider.models = provider.models.map((model) => {
-        if (!isPlainObject(model) || model.id !== removal.modelId) return model;
-        if (!("headers" in model)) return model;
-        const headers = withoutHeaderNames(model.headers, lowerNames);
-        const rest: JsonObject = { ...model };
-        if (headers === undefined) delete rest.headers;
-        else rest.headers = headers;
-        return rest;
-      });
+    } else if (removal.modelId !== undefined && kind === "model") {
+      if (Array.isArray(provider.models)) {
+        nextProvider.models = provider.models.map((model) => {
+          if (!isPlainObject(model) || model.id !== removal.modelId) return model;
+          if (!("headers" in model)) return model;
+          const headers = withoutHeaderNames(model.headers, lowerNames);
+          const rest: JsonObject = { ...model };
+          if (headers === undefined) delete rest.headers;
+          else rest.headers = headers;
+          return rest;
+        });
+      }
+    } else if (removal.modelId !== undefined) {
+      // modelOverride：`modelOverrides` 是对象簿，只动该 id 的条目。
+      if (isPlainObject(provider.modelOverrides)) {
+        const override = provider.modelOverrides[removal.modelId];
+        if (isPlainObject(override) && "headers" in override) {
+          const headers = withoutHeaderNames(override.headers, lowerNames);
+          const rest: JsonObject = { ...override };
+          if (headers === undefined) delete rest.headers;
+          else rest.headers = headers;
+          nextProvider.modelOverrides = { ...provider.modelOverrides, [removal.modelId]: rest };
+        }
+      }
     }
     out[removal.provider] = nextProvider;
   }
@@ -403,7 +457,7 @@ function mergeProviderSecrets(provider: JsonObject, stored: JsonObject | undefin
  * - `headers` 逐 key 合并（见 `mergeHeaders`）；
  * - `next` 里删掉的 provider 直接消失，它的旧凭据不会被复活；
  * - `next.headersRemoved` 是删除通道：合并之后把墓碑里列出的 header 名删掉
- *   （见 `applyHeaderRemovals`）；
+ *   （见 `applyHeaderRemovals`；`kind` 区分 provider / models[] / modelOverrides[] 三处）；
  * - 落盘前删掉所有 UI 专用键（含 `headersRemoved` 自己）。
  */
 export function mergeModelsConfigSecrets(next: unknown, previous: unknown): JsonObject {

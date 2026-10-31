@@ -253,17 +253,44 @@ npm run lint                     # 0 error / 0 warning
 
 ### 6.3 已知残留
 
-- `modelOverrides[].headers` 没有墓碑通道（只能在 models.json 里手删）。
-- discovery 不解析 `$ENV_VAR` / `!shell-command`（test 路由走 SDK 才解析），UI 文案已写明。
-- `?cwd=` 断言需要生产构建才能实跑：本轮只做了 `node --check` 与静态核对，实际执行在 CI 的
-  `npm run test:api` 上。
-- Aria 金标、价格目录按 §0 仍不做。
+以下三条已在 6.5 闭环；保留原文备查。
 
-### 6.4 验证
+- ~~`modelOverrides[].headers` 没有墓碑通道~~ → **6.5 已支持 `kind: "modelOverride"`**。
+- ~~discovery 不解析 `$ENV_VAR` / `!shell-command`~~ → **6.5 已用 `lib/model-config-value.ts` 解析**。
+- ~~`?cwd=` 断言从未实跑~~ → **6.5 已在生产构建副本上跑通**。
+
+仍然不做（明确的取舍，不是缺口）：
+
+- Aria 金标快照（项目已有 `smoke:ui` 行为断言，新增一套金标需要独立的 refresh 工作流）。
+- models.dev 价格目录（用户决定）。
+- `smoke:ui` 尚未覆盖本轮新增的菜单搜索 / 空态 / headers 占位符（`ui-smoke.mjs` 的 33 条断言已全过，
+  这些新交互目前只有单测与手工清单覆盖；补 4 条断言是下一轮的低成本增量）。
+
+### 6.4 验证（收尾轮）
 
 ```
 node_modules/.bin/tsc --noEmit   # 0
 npm test                         # 571 pass / 0 fail（v0.8.157 时 540）
 npm run lint                     # 0 error / 0 warning
 node --check scripts/api-smoke.mjs  # OK
+```
+
+### 6.5 剩余缺口收尾（v0.8.159）
+
+| 项 | 状态 | 落点 |
+|---|---|---|
+| `modelOverrides[].headers` 墓碑 | ✅ | `headersRemoved` 增加 `kind: "provider" \| "model" \| "modelOverride"`（缺省按有无 `modelId` 推断，向后兼容）；`modelOverrides[id].headers` 删除后为空则删键 |
+| discovery 解析 `$ENV_VAR` / `!shell-command` | ✅ | 新增 `lib/model-config-value.ts`（整串 `$NAME` / `${NAME}`、`!cmd` 5s 超时 / 64 KiB 上限 / 60s 缓存；命令与输出永不记录）；`discover` 路由只对**磁盘来源**的 apiKey 与 header 值解析，用户刚输入的 key 仍按字面量 |
+| `?cwd=` 断言实跑 | ✅ | 生产构建副本（`/tmp` + symlink node_modules）跑 `npm run test:api` **39/39 PASS**（含 15q–15t）、`npm run smoke:ui` **33/33 PASS**、`npm test` 592/592 |
+| Nice：判定去重 | ✅ | `components/ModelsConfig.tsx` 的 `hasNonEmptyHeaderValue` 并入 `isSecretConfigured` |
+| Nice：`stripEmptyHeaderValues({})` | ✅ | 空对象也删键，与旧内联实现一致 |
+
+验证：
+
+```
+node_modules/.bin/tsc --noEmit   # 0
+npm test                         # 592 pass / 0 fail
+npm run lint                     # 0 error / 0 warning
+npm run test:api（生产构建副本）  # 39/39 PASS
+npm run smoke:ui（生产构建副本）  # 33/33 PASS
 ```

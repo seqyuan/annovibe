@@ -205,12 +205,16 @@ export function blankSecretsForBaseline<T extends HeaderDraftConfig>(
  *
  * 凭据是写-only：GET 回来的值恒为空，而空值不等于「没声明」—— 当作凭据发出去会让服务端
  * （以及实际请求）拿一个空 header 去试认证。临时配置里丢掉这些键，才不会凭空多出空 header。
+ *
+ * 空对象（`headers: {}`）也算「没声明」：键要一并删掉（`"headers": {}` 与缺省完全等价），
+ * 免得 test / discover 载荷里多出一份无意义的噪音。
  */
 export function stripEmptyHeaderValues<T extends { headers?: HeaderMap }>(entry: T): T {
   if (!entry.headers) return entry;
   const entries = Object.entries(entry.headers);
   const kept = entries.filter(([, value]) => typeof value === "string" && value.trim().length > 0);
-  if (kept.length === entries.length) return entry;
+  // 全保留且非空 → 原样返回同一个对象（保持引用不变，调用方的 memo 不受影响）。
+  if (kept.length > 0 && kept.length === entries.length) return entry;
   const next = { ...entry };
   if (kept.length > 0) next.headers = Object.fromEntries(kept);
   else delete next.headers;

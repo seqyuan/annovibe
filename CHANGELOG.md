@@ -1,4 +1,16 @@
 # Changelog
+## v0.8.159 — 2026-10-31
+
+模型配置剩余缺口收尾：`modelOverrides` 的 header 删除、discovery 的凭据值解析，以及端到端验证。
+
+- **`modelOverrides[].headers` 的删除通道**：`headersRemoved` 新增 `kind: "provider" | "model" | "modelOverride"`（缺省按有无 `modelId` 推断，向后兼容）；删除后 `headers` 为空即删键，`modelOverrides` 条目本身保留
+- **discovery 解析 `$ENV_VAR` / `!shell-command`**：新增 `lib/model-config-value.ts`（整串 `$NAME` / `${NAME}`；`!cmd` 用固定 `/bin/sh -c`、5s 超时、64 KiB 输出上限、60s 结果缓存；命令与输出**永不记录**）。`discover` 路由只对**磁盘来源**的 `apiKey` / header 值解析，解析不出来就丢弃该条；用户在弹框里刚输入的 key 仍按字面量处理，不会因为写了 `!` 就执行命令
+- **判定去重**：`components/ModelsConfig.tsx` 的 `hasNonEmptyHeaderValue` 并入 `isSecretConfigured`；`stripEmptyHeaderValues({})` 与旧内联实现一致（空对象也删除该键）
+- **端到端验证（首次实跑）**：在 `/tmp` 副本（symlink `node_modules`，不碰开发工作区的 `.next`）里 `npm run build` 后，
+  `npm run test:api` **39/39 PASS**（含 4 条 `?cwd=` 断言：允许目录 200、越界 400、不存在 400、两个 fixture cwd 的默认模型互不污染）、
+  `npm run smoke:ui` **33/33 PASS**、`npm test` **592/592 PASS**
+- 文档：`docs/plans/2026-10-30-model-ui-phase2.md` §6.5 回填本轮结果与仍未做的取舍（Aria 金标、价格目录、新交互的 smoke 断言）
+- 门禁：`tsc`、lint（0 warning）、`npm test` **592**（+18）
 ## v0.8.158 — 2026-10-31
 
 模型配置收尾：discovery 支持请求头、headers 编辑器、`?cwd=` 路由断言。
