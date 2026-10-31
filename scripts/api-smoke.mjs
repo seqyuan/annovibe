@@ -828,20 +828,17 @@ try {
   // `lib/rpc-manager.ts` `case "fork"` has two shapes: with a `parentId` it opens a
   // fresh manager and calls `createBranchedSession()` (18b–18e); without one it goes
   // through `SessionManager.create()` + `newSession({ parentSession })` — the
-  // "fork before the first message" path, which had no assertion at all.
-  // The base fixture sessions have that shape (user message with `parentId: null`).
+  // "fork before the first message" path. The base fixture sessions have that shape
+  // (user message with `parentId: null`).
   //
-  // Known gap, pinned as-is: pi 1.4 only creates the `.jsonl` once the session holds
-  // its first user/assistant message (`SessionManager._hasConversation`) and
-  // `newSession()` merely assigns a filename, so the `newSessionId` returned today has
-  // **no file yet** (`resolveSessionPath()` → 404). Worse, the file name that *is* assigned
-  // carries the manager's id while `SessionManager.open()` on the missing file mints yet
-  // another id — the returned id matches neither, so the two must be fixed together.
-  // Both observable forms are accepted
-  // here: today's 404, and 200 + `totalMessages === 0` + a header `parentSession`
-  // pointing back at the original once the route (or the SDK) materializes the file.
-  // A future fix is green either way; a 500 or a dangling id pointing at some *other*
-  // file is not.
+  // The empty-session fork is a legal shape (branch point before the first message =
+  // an empty session whose `parentSession` points back), so the contract is a single
+  // one: the returned id must be **readable**. pi 1.4 only creates the `.jsonl` once
+  // the session holds its first user/assistant message (`_hasConversation()`), and
+  // `newSession()` merely assigns a filename — `open()` on that missing path mints a
+  // second id, so the id used to 404. The route now materializes the header itself
+  // (same rule as `openOrCreateSessionManager()` for new sessions), which makes these
+  // three assertions the observable form of that line: no 404 form is accepted here.
   const rootSourceId = fixtureSessionIds[0];
   const rootSource = await withCookie(`/api/sessions/${rootSourceId}?limit=50`);
   const rootSourceBody = jsonOf(rootSource);
@@ -856,11 +853,8 @@ try {
   );
   const rootForkBody = jsonOf(rootFork);
   const rootForkId = rootForkBody.data?.newSessionId;
-  const rootForkSession = typeof rootForkId === "string" ? await withCookie(`/api/sessions/${rootForkId}`) : null;
-  const rootForkBodyView = jsonOf(rootForkSession ?? { text: "{}" });
-  const rootForkHeader = readSessionHeader(sessionFileOf(rootForkBodyView));
   check(
-    "18k fork at a root entry (no parentId) goes through the empty-session branch",
+    "18k fork at a root entry (no parentId) returns a new session id",
     rootSource.status === 200
       && rootEntryIds.length >= 1
       && rootSourcePath.length > 0
@@ -868,17 +862,57 @@ try {
       && rootForkBody.success === true
       && rootForkBody.data?.cancelled === false
       && typeof rootForkId === "string"
-      && rootForkId !== rootSourceId
-      && (
-        rootForkSession?.status === 404
-        || (
-          rootForkSession?.status === 200
-          && rootForkBodyView.totalMessages === 0
-          && sameFile(rootForkHeader?.parentSession, rootSourcePath)
-        )
-      ),
-    `src=${rootSource.status}/${rootEntryIds.length} fork=${rootFork.status} new=${typeof rootForkId === "string"} `
-      + `view=${rootForkSession?.status} msgs=${rootForkBodyView.totalMessages} parent=${baseName(rootForkHeader?.parentSession)}`,
+      && rootForkId.length > 0
+      && rootForkId !== rootSourceId,
+    `src=${rootSource.status}/${rootEntryIds.length} fork=${rootFork.status} new=${baseName(rootForkId)}`,
+  );
+
+  // 18l: the id from 18k must be readable right away. The empty-session fork is
+  // materialized as a header-only `.jsonl` (id === filename id), so `?includeState&limit=50`
+  // (the mount request) is a 200 with zero messages.
+  const rootForkSession = typeof rootForkId === "string"
+    ? await withCookie(`/api/sessions/${rootForkId}?includeState&limit=50`)
+    : null;
+  const rootForkBodyView = jsonOf(rootForkSession ?? { text: "{}" });
+  const rootForkFilePath = sessionFileOf(rootForkBodyView);
+  const rootForkHeader = readSessionHeader(rootForkFilePath);
+  const sameIdInName = rootForkFilePath.split("/").pop()?.endsWith(`${rootForkId}.jsonl`) ?? false;
+  // A materialized empty fork is exactly one line (the header). Two lines would mean
+  // the header was appended twice, or an entry leaked into a session that should be empty.
+  const rootForkLineCount = existsSync(rootForkFilePath)
+    ? readFileSync(rootForkFilePath, "utf8").trimEnd().split("\n").length
+    : -1;
+  check(
+    "18l the empty-session fork is readable (200, zero messages, same id in the file)",
+    rootForkSession?.status === 200
+      && Array.isArray(rootForkBodyView.context?.messages)
+      && rootForkBodyView.context.messages.length === 0
+      && rootForkBodyView.totalMessages === 0
+      && existsSync(rootForkFilePath)
+      && sameIdInName
+      && rootForkLineCount === 1
+      && rootForkHeader?.id === rootForkId
+      && rootForkHeader?.type === "session"
+      && sameFile(rootForkHeader?.parentSession, rootSourcePath),
+    `view=${rootForkSession?.status} msgs=${rootForkBodyView.context?.messages?.length} `
+      + `total=${rootForkBodyView.totalMessages} idInName=${sameIdInName} lines=${rootForkLineCount} `
+      + `headerId=${baseName(rootForkHeader?.id)} parent=${baseName(rootForkHeader?.parentSession)}`,
+  );
+
+  // 18m: and it is listed for its cwd, so the sidebar can show the fork.
+  const rootForkList = await withCookie(`/api/sessions?cwd=${encodeURIComponent(cwd)}`);
+  const rootForkListBody = jsonOf(rootForkList);
+  const listedFork = Array.isArray(rootForkListBody.sessions)
+    ? rootForkListBody.sessions.find((session) => session?.id === rootForkId)
+    : undefined;
+  check(
+    "18m GET /api/sessions?cwd= lists the empty-session fork",
+    rootForkList.status === 200
+      && !!listedFork
+      && listedFork.messageCount === 0
+      && listedFork.parentSessionId === rootSourceId,
+    `${rootForkList.status} found=${!!listedFork} msgs=${listedFork?.messageCount} `
+      + `parent=${baseName(listedFork?.parentSessionId)}`,
   );
 
   // --- file-tree symlink escape: the entry is authorized, never its target (R2) ---

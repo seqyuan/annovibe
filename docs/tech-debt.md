@@ -1,6 +1,6 @@
 # AnnoVibe 技术债务清单
 
-> **基线**：`0.8.162`（`main` == `origin/main`），门禁 `npm test` **613** / `npm run test:api` **60** /
+> **基线**：`0.8.163`（`main` == `origin/main`），门禁 `npm test` **613** / `npm run test:api` **62** /
 > `npm run smoke:ui` **43**（`--many 300` 时 **46**）。
 > **来源**：`docs/plans/2026-10-31-project-review-recommendations.md` §8 的审稿裁决（R0–R6）。
 >
@@ -17,7 +17,7 @@
 4. [bundled devDependencies 的审计盲点](#4-bundled-devdependencies-的审计盲点)
 5. [models.dev 价格目录](#5-modelsdev-价格目录)
 6. [已经落地、不要重复做的项](#6-已经落地不要重复做的项)
-7. [空会话 fork 返回的 newSessionId 不可读](#7-空会话-fork-返回的-newsessionid-不可读latentapi-only)
+7. [空会话 fork 的 newSessionId 不可读（已修复）](#7-空会话-fork-的-newsessionid-不可读)
 
 ---
 
@@ -203,7 +203,9 @@ branch、project-trust 横幅、deferred media 的浏览器断言——这几条
 ## 6. 已经落地、不要重复做的项
 
 - **R1 fork / branch（api 层）**：`test:api` 连续 fork 两次（第二个 fork 必须基于干净状态）+
-  `?leafId=` 选分支。
+  `?leafId=` 选分支 + **空会话 fork（18k–18m，本轮定点修复，见 §7）：返回的 id 立刻可读**
+  （`?includeState&limit=50` → 200 / 零消息 / 文件名与 header 的 id 一致 / `GET /api/sessions?cwd=` 能列出）。
+  不要再把这条改回「两形态都接受」。
 - **R2 file-tree entry 语义**：`test:api` 19a–19g（symlink 目录下的 delete/rename/write → 403，root 内普通文件 → 200，删 link 条目本身不删目标）。
 - **M3 `/api/apps` 越界**：`test:api` 20（cwd 在 roots 外 → 403）；401 已由 `session` 默认分支覆盖。
 - **I5 `!cmd` 凭据边界**：`test:api` 21a（请求体 `!cmd` 不执行）+ 21b（磁盘上同一个 `!cmd` 确实执行，正向对照）。
@@ -217,23 +219,35 @@ branch、project-trust 横幅、deferred media 的浏览器断言——这几条
 
 ---
 
-## 7. 空会话 fork 返回的 `newSessionId` 不可读（latent，API-only）
+## 7. 空会话 fork 的 newSessionId 不可读
 
-**现状**：`lib/rpc-manager.ts` 的 `case "fork"` 在 `!entry.parentId` 分支里
-`SessionManager.create()` + `newSession({ parentSession })`，随后再 `SessionManager.open(newSessionFile)`。
-pi 1.4 只在第一条 user/assistant 消息时物化 `.jsonl`，于是：
+> **状态：已修复（0.8.163）** — 见下方「现状」。
 
-- `open()` 打开一个不存在的文件 → 内部重新 `newSession()`，`getSessionId()` 与文件名里的 id 不一致；
-- 路由把**新的** id 与文件名写进缓存，但 `resolveSessionPath()` 用 `statSync` 校验失败 → `GET /api/sessions/<id>` 404。
+**现状（已修复，0.8.163）**：`lib/rpc-manager.ts` 的 `case "fork"` 空会话分支改为
+**id 只取一次 + 立即物化 header**：
 
-`test:api` 18k 把这条可观测契约钉成「两形态都接受」（今天 404；若将来落盘则必须 200 且
-`totalMessages === 0`、`parentSession` 指回原文件）。
+- `newSessionId = newManager.getSessionId()`（不再用 `SessionManager.open()` 去问一个不存在的文件，
+  那会在内部重新 `newSession()` 并铸一个新 id，和文件名里的 id 不一致）；
+- `newManager.getHeader()` 就是 `newSession()` 写进 `fileEntries[0]` 的 header 对象，按 JSONL 单行
+  写入 `newSessionFile`，`flag: "wx"` + 默认 `0o666 & ~umask`（与 SDK `_persist()` 的 `openSync(path, "wx")`
+  完全一致；`version` 由 SDK 给，不硬编码）。文件因此**立刻存在**，且文件名 id === header id，
+  于是 `SessionManager.open()` 读到的就是同一个 id，`resolveSessionPath()` 的 `statSync` 也过得去。
 
-**触发条件**：UI 在首条 user 消息上不渲染 Fork（`MessageView` 的 `idx===0 && role==="user"` 排除），
-所以今天只有直接调 API 会命中。**修法不能只改一行**：要么让文件在建会话时立即物化（写 header），
-要么统一 id 来源（`newManager.getSessionId()`）+ 让 `resolveSessionPath` 接受「已分配但未落盘」的会话。
+这与 `openOrCreateSessionManager()`（新会话建会话时写 header 的老做法）是同一条规则的两个落点。
+一份一次性探针（`/tmp/model-ui-review/fork-probe.mjs`，未入仓）确认：修前 `open()` 铸新 id、修后 id 三次 open 一致、
+首次 `appendMessage` 复用同一文件（2 行，不 `EEXIST`、不双 header）。
+「把空会话 fork 改成返回 `cancelled`」**不要**采用：空会话 fork 是合法语义（首条消息前分叉 = 空会话 + `parentSession`）。
 
-**验收**：18k 从「两形态」收紧为单一期望（200 + 可读 + `totalMessages === 0`），
-且 `GET /api/sessions?cwd=` 能列出该会话。
+**回退**：`lib/rpc-manager.ts` 的 fork 空分支与 `scripts/api-smoke.mjs` 的 18k–18m **必须一起回退**
+（只回退代码会让 18l/18m 立刻变红，反向验证已证）。
 
-**出处**：review 执行轮 18k 探针（`/tmp/model-ui-review/rec-w-f-report.md` §3）。
+**触发条件**：无（已修）。若再动 `case "fork"`，先跑 `test:api` 18k–18m。
+
+**验收**：18k–18m 为**单一形态**（不再接受 404）：18k = 200 + `success` + 新 id；18l =
+`GET /api/sessions/<newId>?includeState&limit=50` 必须 **200**、`context.messages.length === 0`、
+`totalMessages === 0`、文件名以 `<id>.jsonl` 结尾、文件**只有一行** header、header `id` 一致且 `parentSession` 指回原文件；18m =
+`GET /api/sessions?cwd=` 能列出该会话（`messageCount === 0`、`parentSessionId` 是原会话）。
+反向验证：注释掉 header 那一行后 18l/18m 变红（`view=404`、`found=false`），18k 仍绿——缺陷就是这条。
+
+**出处**：review 执行轮 18k 探针（`/tmp/model-ui-review/rec-w-f-report.md` §3）；
+本轮报告 `/tmp/model-ui-review/fork-w1-report.md`。

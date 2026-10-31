@@ -8,7 +8,7 @@
 > 1 条 `GHSA-G3HV-75WG-M249` minimatch allowlist）——`npm audit --omit=dev` 仍报 **3 moderate**
 > （同一条 advisory，上游无 fix，**不再是 0**），全量 `npm audit --include=dev` 为 **29 项**
 > （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）。
-> `npm run test:api` **60/60** 与 `scripts/ui-smoke.mjs` **43/43**（`--many 300` 时 **46/46**）为当前基线值。
+> `npm run test:api` **62/62** 与 `scripts/ui-smoke.mjs` **43/43**（`--many 300` 时 **46/46**）为当前基线值。
 > 0.8.146–0.8.152 已发布；0.8.153–0.8.155 见 `CHANGELOG.md`，0.8.156–0.8.159 是模型配置/凭据写-only 往返的连续加固；0.8.160 是 review 建议落地（覆盖/依赖/文档）。
 >
 > **下文各工作包内部的门禁数字（例如 `test:api` 26 项、`npm audit` 0）是各包关闭当时的快照，
@@ -249,7 +249,7 @@ PI_CODING_AGENT_DIR=/tmp/ext-verify npx next start -p 31300 &
 > X-Frame-Options SAMEORIGIN / Permissions-Policy / CSP-lite；登录 Cookie 按 `ANNOVIBE_HTTPS=1`
 > 或 `x-forwarded-proto: https` 加 `Secure`；`PATCH /api/im/project` 拒绝不存在的 cwd；
 > `/api/debug-models` 加 60s 缓存 + in-flight 合并。当时冒烟 **29/29**（新增 widget 渲染检查）、
-> `test:api` **26/26**（新增 Secure cookie / 缓存 / IM cwd / 分页断言；现为 43/43 与 60/60）。
+> `test:api` **26/26**（新增 Secure cookie / 缓存 / IM cwd / 分页断言；现为 43/43 与 62/62）。
 
 **背景**：主文档没有任何 CSP / 安全响应头（只有导出接口自己加了 `X-Frame-Options` / `nosniff`）。
 **关键约束**：widget 是 `srcdoc` iframe，**会继承父文档 CSP**；它的 meta CSP 允许内联脚本与 4 个 CDN

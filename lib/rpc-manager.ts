@@ -956,22 +956,39 @@ export class AgentSessionWrapper {
 
         const sessionDir = sessionManager.getSessionDir();
         let newSessionFile: string;
+        let newSessionId: string;
 
         const plan = planFork(entry, currentSessionFile);
         if (plan.kind === "empty") {
           // Fork before the first message: create an empty session linked to this one
           const newManager = SessionManager.create(sessionManager.getCwd(), sessionDir);
           newManager.newSession({ parentSession: plan.parentSession });
+          // `newSession()` only *assigns* a filename: pi's `_persist()` refuses to
+          // write anything until the session holds a user/assistant message
+          // (`_hasConversation()`). Materialize the header ourselves — one JSONL
+          // line, `flag: "wx"` and the default 0o666&~umask mode, exactly like
+          // `_persist()`. Without it `SessionManager.open()` would open a *missing*
+          // path, mint a second id, and the id we return would 404 on
+          // `GET /api/sessions/<id>` (the file never appears).
+          // `newManager` is used for exactly two things (id + header) and then thrown
+          // away. Do not cache or reuse it: its `flushed` flag is still false, so its
+          // first `_persist()` would `openSync(path, "wx")` and throw EEXIST on the file
+          // we just wrote. The next request opens the file fresh (`flushed = true`).
+          const header = newManager.getHeader();
+          if (!header) throw new Error("Failed to create forked session header");
+          newSessionId = newManager.getSessionId();
           newSessionFile = newManager.getSessionFile() as string;
+          mkdirSync(dirname(newSessionFile), { recursive: true });
+          writeFileSync(newSessionFile, `${JSON.stringify(header)}\n`, { encoding: "utf8", flag: "wx" });
         } else {
           // Fork after some history: copy path up to (but not including) the fork point
           const sourceManager = SessionManager.open(currentSessionFile, sessionDir);
           const forkedPath = sourceManager.createBranchedSession(plan.fromEntryId);
           if (!forkedPath) throw new Error("Failed to create forked session");
           newSessionFile = forkedPath;
+          newSessionId = SessionManager.open(newSessionFile, sessionDir).getSessionId();
         }
 
-        const newSessionId = SessionManager.open(newSessionFile, sessionDir).getSessionId();
         cacheSessionPath(newSessionId, newSessionFile);
         const forkCwd = getSessionCwd(this.inner);
         const parentMeta = getSessionMeta(this.sessionId);

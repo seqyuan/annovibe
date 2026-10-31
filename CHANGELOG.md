@@ -1,4 +1,26 @@
 # Changelog
+## v0.8.163 — 2026-10-31
+
+修复「空会话 fork 返回一个打不开的会话 id」的 latent bug（API-only）。
+
+- **根因**：`case "fork"` 的空会话分支用 `SessionManager.create()` + `newSession()` 只**分配**了文件名，
+  pi 的 `_persist()` 在会话还没有 user/assistant 消息时不会落盘；随后 `SessionManager.open(不存在的文件)`
+  会内部重新 `newSession()`、**铸出一个与文件名不一致的新 id**，而路由把新 id 与旧路径一起缓存，
+  `resolveSessionPath()` 的 `statSync` 校验失败 → `GET /api/sessions/<id>` 404
+- **修法**：id 只取一次（`newManager.getSessionId()`），并把 `newManager.getHeader()`（就是 `newSession()`
+  放进 `fileEntries[0]` 的同一个对象，`version` 由 SDK 给）按单行 JSONL 立即物化到会话文件
+  （`flag: "wx"`、默认 `0o666&~umask`，与 SDK `_persist()` 的 `openSync(path,"wx")` 一致）。
+  此后 `open()` 读到的就是同一个 id，文件立刻可读、可被侧栏列出。空会话 fork 的语义保持不变
+  （首条消息之前分叉 = 空会话 + `parentSession`），**没有**改成返回 `cancelled`
+- **`test:api` 60 → 62**：18k–18m 从「两种形态都接受」收紧为单一期望 —— 18k = 200 + 新 id；
+  18l = `GET /api/sessions/<id>?includeState&limit=50` **200**、`context.messages.length === 0`、
+  `totalMessages === 0`、文件名以 `<id>.jsonl` 结尾、文件**只有一行** header、`parentSession` 指回原文件；
+  18m = `GET /api/sessions?cwd=` 能列出该会话（`messageCount === 0`、`parentSessionId` 正确）。
+  反向验证：注释掉物化那一行后 18l/18m 变红（`view=404` / `found=false`），18k 仍绿
+- 文档：`docs/tech-debt.md` §7 关闭（含回退说明：代码与 18k–18m 必须一起回退），门禁基线统一为
+  `npm test 613` / `test:api 62` / `smoke:ui 43`（`--many` 46）
+- 门禁：`tsc`、lint（0 warning）、`npm test` **613**、`test:api` **62/62**、`smoke:ui` **43/43**（`--many` **46/46**）
+
 ## v0.8.162 — 2026-10-31
 
 给 pdf.js 的两条真实调用路径补浏览器断言，并据此把 `pdfjs-dist` 升到 6.x。
