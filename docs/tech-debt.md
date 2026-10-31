@@ -1,6 +1,6 @@
 # AnnoVibe 技术债务清单
 
-> **基线**：`0.8.163`（`main` == `origin/main`），门禁 `npm test` **613** / `npm run test:api` **62** /
+> **基线**：`0.8.164`（`main` == `origin/main`），门禁 `npm test` **613** / `npm run test:api` **62** /
 > `npm run smoke:ui` **43**（`--many 300` 时 **46**）。
 > **来源**：`docs/plans/2026-10-31-project-review-recommendations.md` §8 的审稿裁决（R0–R6）。
 >
@@ -24,17 +24,17 @@
 
 ## 1. 拆分 ModelsConfig / ChatInput / useAgentSession
 
-**现状**（2026-10-31 `wc -l`，行数只作量级参考）：`ModelsConfig` **2569** · `useAgentSession` **2283** ·
-`ChatInput` **2253** · `rpc-manager` **1921** · `SessionSidebar` **1450** · `AppShell` **882** ·
-`ChatWindow` **853**。三个巨型模块都**没有再拆**：`ModelsConfig` 的左栏树仍是内联 JSX，
-`components/ModelsConfigTree.tsx` 尚不存在；`handleAgentEvent` 仍是分发器（这条不许破）。
+**现状**（2026-10-31 `wc -l`，行数只作量级参考）：`ModelsConfig` **2380** · `useAgentSession` **2283** ·
+`ChatInput` **2253** · `rpc-manager` **1938** · `SessionSidebar` **1450** · `AppShell` **882** ·
+`ChatWindow` **853**。**左栏树已抽出**（`components/ModelsConfigTree.tsx` 241 行，0.8.164）；
+`ChatInput` / `useAgentSession` 未动；`handleAgentEvent` 仍是分发器（这条不许破）。
 
 **触发条件**：下次对其中**任一文件**做**功能性**改动（新增/改变交互、修行为 bug）时，顺手按边界搬一块。
 **不要**为了行数单独立项、单独提交——0.8.156–0.8.160 连续五版都在同一片代码改行为，
 现在纯搬家会让热区叠冲突，风险最大的是 models.json 凭据写-only 往返（组件层没有冒烟）。
 
-- 首步**只限** `ModelsConfigTree`（左栏 provider/model 导航），边界与目标文件名见
-  `docs/component-split-plan.md` §4：`ModelsConfigForm` / `ModelsConfigTree` / `ModelsConfigTest`。
+- ~~首步只限 `ModelsConfigTree`~~ ✅ 0.8.164 已完成；下一步边界见 `docs/component-split-plan.md` §4
+  （`ModelsConfigForm` / `ModelsConfigTest`），但**只在功能性改动时**继续。
 - 拆分**不得**改变对外 props，也不得改动凭据写-only 往返语义（review §8.5-4）。
 - `ChatInput` / `useAgentSession` 先做「props 穿透收敛」（`MessageList` 46 props、`AppToolbar` 28 props
   按职责分组），不要按行数切 `switch`。

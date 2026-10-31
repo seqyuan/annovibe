@@ -1,4 +1,14 @@
 # Changelog
+## v0.8.164 — 2026-10-31
+
+编辑器左栏拆出（N1a）：纯搬迁，零行为变化。
+
+- **新增 `components/ModelsConfigTree.tsx`（241 行）**：Settings › Models 的左栏导航树（OAuth 订阅 / API-key provider / 自定义 provider 及其 model 行 / `+ model` / `+ Add provider`）改成纯展示组件，props 显式列全（不再把整个 `config` 透传）；`ModelsConfig.tsx` 2569 → **2380** 行，状态与保存逻辑位置不变
+- **`ProviderIcon` 并入 `components/ProviderIcons.tsx`**：注册表（31 个 provider id）与 `ProviderIcon` 组件从 `ModelsConfig.tsx` 搬出，避免 `ModelsConfig ↔ ModelsConfigTree` 循环依赖；同时把 25 个图标的 `displayName` 从 `ProviderIcon` 改成 `ProviderSvgIcon`，DevTools 里不再出现 26 个同名节点
+- **凭据点映射改用 `Map`**：provider 名来自 models.json，`obj["__proto__"] = …` 会走原型 setter 而不是建 own key；`Map` 让树的「名字 → 凭据状态」查找不再依赖这个名字不可达的假设
+- **文档**：`docs/tech-debt.md` §1 记录左栏树已抽出（剩余 `ChatInput` / `useAgentSession` 仍待触发）；`docs/component-split-plan.md` 与 `AGENTS.md` File Map 同步；`docs/plans/2026-10-31-next-steps.md` 标记 N1a 完成，并写明 **N1b 的前置**（前端 `HeaderRemoval` 还没有 `kind` 字段，发不出 `kind: "modelOverride"`）
+- 门禁：`tsc`、lint（0 warning）、`npm test` **613**、`test:api` **62/62**、`smoke:ui` **43/43**（`--many` **46/46**）
+
 ## v0.8.163 — 2026-10-31
 
 修复「空会话 fork 返回一个打不开的会话 id」的 latent bug（API-only）。

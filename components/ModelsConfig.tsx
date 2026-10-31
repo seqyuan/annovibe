@@ -1,19 +1,16 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-// Color icons (have their own fill colors — no background needed)
+import { ProviderIcon } from "@/components/ProviderIcons";
+// 左栏树的组件与两边共用的类型（`ModelEntry` / `ProviderEntry` / `Selection` / `CredentialDot`
+// 只为一份定义留在这里，树那边不需要回头 import 本文件）。
 import {
-  AnthropicIcon, OpenAIIcon, GoogleIcon, DeepSeekIcon, GroqIcon, MistralIcon,
-  MoonshotIcon, MinimaxIcon, FireworksIcon, HuggingFaceIcon, CerebrasIcon,
-  OpenRouterIcon, XAIIcon, CloudflareIcon, VercelIcon, GithubCopilotIcon,
-  AwsIcon, AzureIcon, KimiIcon, QwenIcon, ZhipuIcon, CohereIcon,
-  PerplexityIcon, TogetherIcon, GrokIcon,
-} from "@/components/ProviderIcons";
-
-type IconComponent = React.ComponentType<{ size?: number | string; style?: React.CSSProperties }>;
-
-// hasColor=true → Color icon (self-colored SVG, no wrapper)
-// hasColor=false → Mono icon (rendered with currentColor, inherits theme text color)
+  ModelsConfigTree,
+  type CredentialDot,
+  type ModelEntry,
+  type ProviderEntry,
+  type Selection,
+} from "@/components/ModelsConfigTree";
 import {
   DEFAULT_PROVIDER_API,
   INPUT_CAPABILITIES,
@@ -34,40 +31,6 @@ import {
 } from "@/lib/models-config-header-draft";
 // 「凭据配没配」的唯一判定（服务端脱敏/合并用的是同一个函数）。纯模块，无 SDK / 文件系统依赖。
 import { isSecretConfigured } from "@/lib/models-config-secrets";
-
-const PROVIDER_ICONS: Record<string, { Icon: IconComponent; hasColor: boolean }> = {
-  "anthropic":              { Icon: AnthropicIcon,        hasColor: false },
-  "openai":                 { Icon: OpenAIIcon,           hasColor: false },
-  "openai-codex":           { Icon: OpenAIIcon,           hasColor: false },
-  "google":                 { Icon: GoogleIcon,      hasColor: true },
-  "google-vertex":          { Icon: GoogleIcon,      hasColor: true },
-  "deepseek":               { Icon: DeepSeekIcon,    hasColor: true },
-  "groq":                   { Icon: GroqIcon,             hasColor: false },
-  "mistral":                { Icon: MistralIcon,     hasColor: true },
-  "moonshotai":             { Icon: MoonshotIcon,         hasColor: false },
-  "moonshotai-cn":          { Icon: MoonshotIcon,         hasColor: false },
-  "moonshot":               { Icon: MoonshotIcon,         hasColor: false },
-  "minimax":                { Icon: MinimaxIcon,     hasColor: true },
-  "minimax-cn":             { Icon: MinimaxIcon,     hasColor: true },
-  "fireworks":              { Icon: FireworksIcon,   hasColor: true },
-  "huggingface":            { Icon: HuggingFaceIcon, hasColor: true },
-  "cerebras":               { Icon: CerebrasIcon,    hasColor: true },
-  "openrouter":             { Icon: OpenRouterIcon,       hasColor: false },
-  "xai":                    { Icon: XAIIcon,              hasColor: false },
-  "cloudflare-ai-gateway":  { Icon: CloudflareIcon,  hasColor: true },
-  "cloudflare-workers-ai":  { Icon: CloudflareIcon,  hasColor: true },
-  "vercel-ai-gateway":      { Icon: VercelIcon,           hasColor: false },
-  "github-copilot":         { Icon: GithubCopilotIcon,    hasColor: false },
-  "amazon-bedrock":         { Icon: AwsIcon,         hasColor: true },
-  "azure-openai-responses": { Icon: AzureIcon,       hasColor: true },
-  "kimi-coding":            { Icon: KimiIcon,        hasColor: true },
-  "qwen":                   { Icon: QwenIcon,        hasColor: true },
-  "zai":                    { Icon: ZhipuIcon,       hasColor: true },
-  "cohere":                 { Icon: CohereIcon,      hasColor: true },
-  "perplexity":             { Icon: PerplexityIcon,  hasColor: true },
-  "together":               { Icon: TogetherIcon,    hasColor: true },
-  "grok":                   { Icon: GrokIcon,             hasColor: false },
-};
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -97,22 +60,6 @@ type OAuthLoginState =
   | { phase: "success" }
   | { phase: "error"; message: string };
 
-interface ModelEntry {
-  id: string;
-  name?: string;
-  api?: string;
-  reasoning?: boolean;
-  thinkingLevelMap?: Record<string, string | null>;
-  input?: string[];
-  contextWindow?: number;
-  maxTokens?: number;
-  /** 请求头：值语义与 provider 级 `apiKey` 相同（SDK 会按 apiKey 规则解析），
-   *  所以 GET 回来时值一律是 `""`（键保留）。 */
-  headers?: Record<string, string>;
-  cost?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
-  compat?: Record<string, unknown>;
-}
-
 interface DiscoveredModel {
   id: string;
   name: string;
@@ -120,16 +67,6 @@ interface DiscoveredModel {
   input?: string[];
   contextWindow?: number;
   maxTokens?: number;
-}
-
-interface ProviderEntry {
-  baseUrl?: string;
-  api?: string;
-  apiKey?: string;
-  headers?: Record<string, string>;
-  compat?: Record<string, unknown>;
-  models?: ModelEntry[];
-  modelOverrides?: Record<string, unknown>;
 }
 
 interface ModelsJson {
@@ -194,9 +131,6 @@ function withoutEmptySecrets(provider: ProviderEntry): ProviderEntry {
   return stripped;
 }
 
-/** provider 行凭据点的三种结果：已配置 / 明确未配置 / 无从判断（不画点）。 */
-type CredentialDot = "configured" | "missing" | null;
-
 /**
  * provider 行的凭据状态点。
  *
@@ -233,12 +167,6 @@ type ModelTestState =
   | { phase: "testing" }
   | { phase: "success"; latencyMs?: number; status?: number; responseText?: string }
   | { phase: "error"; message: string; latencyMs?: number; status?: number };
-
-type Selection =
-  | { type: "provider"; name: string }
-  | { type: "model"; providerName: string; index: number }
-  | { type: "oauth"; providerId: string }
-  | { type: "apikey"; providerId: string };
 
 type DiscoverState =
   | { phase: "idle" }
@@ -1503,17 +1431,6 @@ function ApiKeyDetail({ provider, onRefresh }: { provider: ApiKeyProvider; onRef
   );
 }
 
-// ── Provider icon ─────────────────────────────────────────────────────────────
-
-function ProviderIcon({ id, size }: { id: string; size: number }) {
-  const pi = PROVIDER_ICONS[id];
-  if (!pi) return null;
-  // Color icons: self-colored SVG, no wrapper needed
-  if (pi.hasColor) return <pi.Icon size={size} />;
-  // Mono icons: use currentColor so they adapt to light/dark theme
-  return <pi.Icon size={size} style={{ color: "var(--text-muted)" }} />;
-}
-
 // ── Add provider picker ───────────────────────────────────────────────────────
 
 interface AddProviderPickerProps {
@@ -2274,6 +2191,15 @@ export function ModelsConfig({
   const providers = Object.entries(config.providers ?? {});
   const activeOAuth = oauthProviders.filter((p) => p.loggedIn);
   const activeApiKey = apiKeyProviders.filter((p) => p.configured);
+  // 树的凭据点：三个数据源（models.json 的 apiKey、`/api/auth/all-providers`、
+  // `/api/auth/providers`）都在本组件手里，树只拿「名字 → 状态」的映射。
+  // A `Map` rather than `{}`: provider names come from models.json, and assigning
+  // `obj["__proto__"] = "configured"` would hit the prototype setter instead of
+  // creating an own key (unreachable today, but the tree should not depend on that).
+  const providerCredentialDots = new Map<string, CredentialDot>();
+  for (const [pName] of providers) {
+    providerCredentialDots.set(pName, credentialDot(pName, apiKeyProviders, oauthProviders, apiKeyConfigured[pName] === true));
+  }
 
   // Resolve current detail
   const detailContent = (() => {
@@ -2372,136 +2298,21 @@ export function ModelsConfig({
         {/* Body */}
         <div className="models-config-body" style={{ flex: 1, display: "flex", overflow: "hidden" }}>
 
-          {/* Left: tree */}
-          <div className="models-config-tree" style={{ width: 210, borderRight: "1px solid var(--border)", display: "flex", flexDirection: "column", flexShrink: 0, background: "var(--bg-panel)" }}>
-            <div style={{ flex: 1, overflowY: "auto", padding: "8px 6px" }}>
-              {/* Active OAuth subscriptions */}
-              {activeOAuth.map((p) => {
-                const isSelected = selection?.type === "oauth" && selection.providerId === p.id;
-                return (
-                  <div
-                    key={p.id}
-                    onClick={() => setSelection({ type: "oauth", providerId: p.id })}
-                    style={{ display: "flex", alignItems: "center", gap: 7, padding: "5px 8px", borderRadius: 5, cursor: "pointer", background: isSelected ? "var(--bg-selected)" : "none" }}
-                    onMouseEnter={(e) => { if (!isSelected) e.currentTarget.style.background = "var(--bg-hover)"; }}
-                    onMouseLeave={(e) => { if (!isSelected) e.currentTarget.style.background = "none"; }}
-                  >
-                    <ProviderIcon id={p.id} size={16} />
-                    <span style={{ fontSize: 12, color: "var(--text)", flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name}</span>
-                  </div>
-                );
-              })}
-
-              {/* Active API key providers */}
-              {activeApiKey.map((p) => {
-                const isSelected = selection?.type === "apikey" && selection.providerId === p.id;
-                return (
-                  <div
-                    key={p.id}
-                    onClick={() => setSelection({ type: "apikey", providerId: p.id })}
-                    style={{ display: "flex", alignItems: "center", gap: 7, padding: "5px 8px", borderRadius: 5, cursor: "pointer", background: isSelected ? "var(--bg-selected)" : "none" }}
-                    onMouseEnter={(e) => { if (!isSelected) e.currentTarget.style.background = "var(--bg-hover)"; }}
-                    onMouseLeave={(e) => { if (!isSelected) e.currentTarget.style.background = "none"; }}
-                  >
-                    <ProviderIcon id={p.id} size={16} />
-                    <span style={{ fontSize: 12, color: "var(--text)", flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.displayName}</span>
-                  </div>
-                );
-              })}
-
-              {/* Divider before custom providers, only when there are active managed providers */}
-              {(activeOAuth.length > 0 || activeApiKey.length > 0) && providers.length > 0 && (
-                <div style={{ margin: "4px 8px", borderTop: "1px solid var(--border)" }} />
-              )}
-
-              {/* Custom providers */}
-              {loading ? (
-                <div style={{ padding: "10px 8px", fontSize: 12, color: "var(--text-muted)" }}>Loading…</div>
-              ) : providers.map(([pName, pData]) => {
-                const isProviderSelected = selection?.type === "provider" && selection.name === pName;
-                const models = pData.models ?? [];
-                const dot = credentialDot(pName, apiKeyProviders, oauthProviders, apiKeyConfigured[pName] === true);
-                return (
-                  <div key={pName} style={{ marginBottom: 2 }}>
-                    {/* Provider row。列表只来自 models.json，所以不加「自定义」来源标签
-                        （每行都是自制 provider，标签没有区分度）；只补凭据点 + 模型数。 */}
-                    <div
-                      onClick={() => setSelection({ type: "provider", name: pName })}
-                      style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 8px", borderRadius: 5, cursor: "pointer", background: isProviderSelected ? "var(--bg-selected)" : "none" }}
-                      onMouseEnter={(e) => { if (!isProviderSelected) e.currentTarget.style.background = "var(--bg-hover)"; }}
-                      onMouseLeave={(e) => { if (!isProviderSelected) e.currentTarget.style.background = "none"; }}
-                    >
-                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: "var(--text-dim)", flexShrink: 0 }}>
-                        <rect x="4" y="4" width="16" height="16" rx="2" /><rect x="9" y="9" width="6" height="6" />
-                        <line x1="9" y1="1" x2="9" y2="4" /><line x1="15" y1="1" x2="15" y2="4" />
-                        <line x1="9" y1="20" x2="9" y2="23" /><line x1="15" y1="20" x2="15" y2="23" />
-                        <line x1="20" y1="9" x2="23" y2="9" /><line x1="20" y1="14" x2="23" y2="14" />
-                        <line x1="1" y1="9" x2="4" y2="9" /><line x1="1" y1="14" x2="4" y2="14" />
-                      </svg>
-                      <span style={{ fontSize: 12, fontWeight: isProviderSelected ? 600 : 400, color: "var(--text)", fontFamily: "var(--font-mono)", flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                        {pName}
-                      </span>
-                      <span style={{ fontSize: 10, color: "var(--text-dim)", flexShrink: 0 }}>{models.length} models</span>
-                      {dot && (
-                        <span
-                          title={dot === "configured" ? "凭据已配置" : "凭据未配置"}
-                          style={{
-                            width: 7, height: 7, borderRadius: "50%", flexShrink: 0,
-                            background: dot === "configured" ? "#4ade80" : "#ef4444",
-                          }}
-                        />
-                      )}
-                    </div>
-
-                    {/* Model rows */}
-                    {models.map((m, i) => {
-                      const isModelSelected = selection?.type === "model" && selection.providerName === pName && selection.index === i;
-                      return (
-                        <div
-                          key={i}
-                          onClick={() => setSelection({ type: "model", providerName: pName, index: i })}
-                          style={{ display: "flex", alignItems: "center", gap: 6, padding: "5px 8px 5px 26px", borderRadius: 5, cursor: "pointer", background: isModelSelected ? "var(--bg-selected)" : "none" }}
-                          onMouseEnter={(e) => { if (!isModelSelected) e.currentTarget.style.background = "var(--bg-hover)"; }}
-                          onMouseLeave={(e) => { if (!isModelSelected) e.currentTarget.style.background = "none"; }}
-                        >
-                          <span style={{ fontSize: 11, fontFamily: "var(--font-mono)", color: m.id ? "var(--text-muted)" : "var(--text-dim)", flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                            {m.id || "new model"}
-                          </span>
-                          {m.reasoning && (
-                            <span style={{ fontSize: 9, padding: "1px 4px", background: "rgba(99,102,241,0.12)", color: "rgba(99,102,241,0.8)", borderRadius: 3, flexShrink: 0 }}>T</span>
-                          )}
-                        </div>
-                      );
-                    })}
-
-                    {/* Add model button */}
-                    <div
-                      onClick={(e) => { e.stopPropagation(); addModel(pName); }}
-                      style={{ display: "flex", alignItems: "center", gap: 4, padding: "4px 8px 4px 26px", borderRadius: 5, cursor: "pointer", color: "var(--text-dim)" }}
-                      onMouseEnter={(e) => { e.currentTarget.style.color = "var(--accent)"; e.currentTarget.style.background = "var(--bg-hover)"; }}
-                      onMouseLeave={(e) => { e.currentTarget.style.color = "var(--text-dim)"; e.currentTarget.style.background = "none"; }}
-                    >
-                      <span style={{ fontSize: 11 }}>+ model</span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Add provider */}
-            <div style={{ borderTop: "1px solid var(--border)", padding: "8px 6px" }}>
-              <button onClick={() => setPickerOpen(true)} style={{
-                display: "flex", alignItems: "center", justifyContent: "center", gap: 5,
-                width: "100%", padding: "6px 0", background: "none", border: "1px dashed var(--border)", borderRadius: 5,
-                color: "var(--text-muted)", cursor: "pointer", fontSize: 12,
-              }}
-                onMouseEnter={(e) => { e.currentTarget.style.borderColor = "var(--accent)"; e.currentTarget.style.color = "var(--accent)"; }}
-                onMouseLeave={(e) => { e.currentTarget.style.borderColor = "var(--border)"; e.currentTarget.style.color = "var(--text-muted)"; }}
-              >
-                + Add provider
-              </button>
-            </div>
-          </div>
+          {/* Left: tree（纯展示组件，状态与凭据点计算都在本组件里） */}
+          <ModelsConfigTree
+            activeOAuth={activeOAuth}
+            activeApiKey={activeApiKey}
+            providers={providers}
+            selection={selection}
+            loading={loading}
+            credentialDots={providerCredentialDots}
+            onSelectOAuth={(providerId) => setSelection({ type: "oauth", providerId })}
+            onSelectApiKey={(providerId) => setSelection({ type: "apikey", providerId })}
+            onSelectProvider={(name) => setSelection({ type: "provider", name })}
+            onSelectModel={(providerName, index) => setSelection({ type: "model", providerName, index })}
+            onAddModel={addModel}
+            onAddProvider={() => setPickerOpen(true)}
+          />
 
           {/* Right: detail */}
           <div className="models-config-detail" style={{ flex: 1, overflowY: "auto", padding: 20 }}>

@@ -1,6 +1,7 @@
 import React from "react";
 
 type IconProps = { size?: number | string; style?: React.CSSProperties };
+type IconComponent = React.ComponentType<{ size?: number | string; style?: React.CSSProperties }>;
 
 function svgIcon(path: React.ReactNode, viewBox = "0 0 24 24"): React.ComponentType<IconProps> {
   const Icon = ({ size = 24, style }: IconProps) => (
@@ -8,7 +9,7 @@ function svgIcon(path: React.ReactNode, viewBox = "0 0 24 24"): React.ComponentT
       {path}
     </svg>
   );
-  Icon.displayName = "ProviderIcon";
+  Icon.displayName = "ProviderSvgIcon";
   return Icon;
 }
 
@@ -89,3 +90,59 @@ export const TogetherIcon = svgIcon(
 export const GrokIcon = svgIcon(
   <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="1.5" fill="none"/>, "0 0 24 24"
 );
+
+// ── provider id → brand icon ────────────────────────────────────────────────
+// Lives here (not in a second `ProviderIcon.tsx`) so there is exactly one module
+// for "provider identity → icon"; a one-letter-different filename was a trap.
+
+const PROVIDER_ICONS: Record<string, { Icon: IconComponent; hasColor: boolean }> = {
+  "anthropic":              { Icon: AnthropicIcon,        hasColor: false },
+  "openai":                 { Icon: OpenAIIcon,           hasColor: false },
+  "openai-codex":           { Icon: OpenAIIcon,           hasColor: false },
+  "google":                 { Icon: GoogleIcon,      hasColor: true },
+  "google-vertex":          { Icon: GoogleIcon,      hasColor: true },
+  "deepseek":               { Icon: DeepSeekIcon,    hasColor: true },
+  "groq":                   { Icon: GroqIcon,             hasColor: false },
+  "mistral":                { Icon: MistralIcon,     hasColor: true },
+  "moonshotai":             { Icon: MoonshotIcon,         hasColor: false },
+  "moonshotai-cn":          { Icon: MoonshotIcon,         hasColor: false },
+  "moonshot":               { Icon: MoonshotIcon,         hasColor: false },
+  "minimax":                { Icon: MinimaxIcon,     hasColor: true },
+  "minimax-cn":             { Icon: MinimaxIcon,     hasColor: true },
+  "fireworks":              { Icon: FireworksIcon,   hasColor: true },
+  "huggingface":            { Icon: HuggingFaceIcon, hasColor: true },
+  "cerebras":               { Icon: CerebrasIcon,    hasColor: true },
+  "openrouter":             { Icon: OpenRouterIcon,       hasColor: false },
+  "xai":                    { Icon: XAIIcon,              hasColor: false },
+  "cloudflare-ai-gateway":  { Icon: CloudflareIcon,  hasColor: true },
+  "cloudflare-workers-ai":  { Icon: CloudflareIcon,  hasColor: true },
+  "vercel-ai-gateway":      { Icon: VercelIcon,           hasColor: false },
+  "github-copilot":         { Icon: GithubCopilotIcon,    hasColor: false },
+  "amazon-bedrock":         { Icon: AwsIcon,         hasColor: true },
+  "azure-openai-responses": { Icon: AzureIcon,       hasColor: true },
+  "kimi-coding":            { Icon: KimiIcon,        hasColor: true },
+  "qwen":                   { Icon: QwenIcon,        hasColor: true },
+  "zai":                    { Icon: ZhipuIcon,       hasColor: true },
+  "cohere":                 { Icon: CohereIcon,      hasColor: true },
+  "perplexity":             { Icon: PerplexityIcon,  hasColor: true },
+  "together":               { Icon: TogetherIcon,    hasColor: true },
+  "grok":                   { Icon: GrokIcon,             hasColor: false },
+};
+
+// ── Provider icon ─────────────────────────────────────────────────────────────
+
+/**
+ * provider id → 品牌图标。
+ *
+ * 从 `ModelsConfig.tsx` 原样搬出（`PROVIDER_ICONS` 注册表 + 本组件），因为左栏树现在是
+ * 独立模块 `ModelsConfigTree.tsx` —— 让它去 import `ModelsConfig` 会形成循环依赖。
+ * 两处（`ModelsConfig` 的明细头部、`ModelsConfigTree` 的行首）都用这一份。
+ */
+export function ProviderIcon({ id, size }: { id: string; size: number }) {
+  const pi = PROVIDER_ICONS[id];
+  if (!pi) return null;
+  // Color icons: self-colored SVG, no wrapper needed
+  if (pi.hasColor) return <pi.Icon size={size} />;
+  // Mono icons: use currentColor so they adapt to light/dark theme
+  return <pi.Icon size={size} style={{ color: "var(--text-muted)" }} />;
+}

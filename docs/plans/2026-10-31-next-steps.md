@@ -61,7 +61,7 @@ N3  会话 header 物化统一（债务 §8，可与 N1 合并成一次提交）
   - 落盘归一化：`lib/models-config-sanitize.ts` **刻意不动** `modelOverrides`（补默认值会变成重定义）。
 - 缺的只有 UI：`ProviderDetail` 里没有 `modelOverrides` 区块，用户只能手改 JSON。
 
-### 4.2 N1a：抽 `ModelsConfigTree`（先做，纯搬迁）
+### 4.2 N1a：抽 `ModelsConfigTree`（先做，纯搬迁）— ✅ 0.8.164 已完成
 
 **边界**（来自 `docs/component-split-plan.md` §4）：
 
@@ -110,6 +110,11 @@ PUT /api/models-config
 
 - 空 `apiKey` / 空 header 值 = 沿用磁盘值（写-only 语义），**不要**在前端把空值当删除；
 - 删除整条 override = 从 `modelOverrides` 里移除该 key（不需要墓碑，墓碑只用于 headers 里的单个名字）。
+
+**N1b 前置（审稿发现，务必先做）**：前端**还发不出** `kind: "modelOverride"` ——
+`lib/models-config-header-draft.ts` 的 `HeaderRemoval` 没有 `kind` 字段、`addHeaderRemoval()` 没有 kind 形参，
+`headerRemovalPayload()` 判断「用户又手打回来了吗」时只看 `models[]`，`blankSecretsForBaseline()` 也不看
+`modelOverrides`。所以 N1b 的第一个 batch 必须先补这四个点（服务端已支持，只缺前端管线）。
 
 **测试**：
 

@@ -76,10 +76,11 @@
 `SidebarFooter`（Models/Settings 入口）。侧栏的 16 个 `useState` 里有一半只服务
 树，可以在移动 JSX 时一起下移。
 
-### 4. ~~`components/ModelsConfig` 纯逻辑~~（已完成；左栏树仍可再拆成组件）
+### 4. ~~`components/ModelsConfig` 纯逻辑~~（已完成；左栏树已于 0.8.164 抽出）
 
-拆分目标：`ModelsConfigForm`（provider/model 编辑）、`ModelsConfigTree`（左栏导航）、
-`ModelsConfigTest`（连通性测试）。该文件已经接近纯表单，收益主要是可读性。
+拆分目标：`ModelsConfigForm`（provider/model 编辑）、`ModelsConfigTree`（左栏导航，**已落地**，
+`components/ModelsConfigTree.tsx` 241 行）、`ModelsConfigTest`（连通性测试）。
+该文件已经接近纯表单（2377 → 2380 行，2026-10-31 复核），收益主要是可读性。
 
 ### 5. `hooks/useAgentSession` 剩余 ~2283 行
 
@@ -100,8 +101,8 @@
 0.9 的 E 包把最后两个大文件降到 `AppShell`、`ChatWindow` 量级，但只是搬 JSX。
 **行数只作量级参考，不当验收断言**；真实判据是「边界是否收敛、行为是否被测试钉住」。
 
-当前规模（2026-10-31 `wc -l`）：`ModelsConfig` **2569** · `useAgentSession` **2283** · `ChatInput` **2253** ·
-`rpc-manager` **1927** · `SessionSidebar` **1450** · `AppShell` **882** · `ChatWindow` **853** ·
+当前规模（2026-10-31 `wc -l`）：`ModelsConfig` **2380** · `useAgentSession` **2283** · `ChatInput` **2253** ·
+`rpc-manager` **1938** · `SessionSidebar` **1450** · `AppShell` **882** · `ChatWindow` **853** ·
 `MessageList` **317** · `AppToolbar` **294**。
 
 - `MessageList` 46 个 props、`AppToolbar` 28 个 props，都是纯 pass-through；下一步应按职责分组
