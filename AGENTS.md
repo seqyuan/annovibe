@@ -11,7 +11,7 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
-Current baseline (`0.8.164`, `main` == `origin/main`): `npm test` **613**, `npm run test:api` **62**,
+Current baseline (`0.8.165`, `main` == `origin/main`): `npm test` **628**, `npm run test:api` **62**,
 `npm run smoke:ui` **43** (**46** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
 `docs/NEXT-SESSION-HANDOFF.md` in the same commit.

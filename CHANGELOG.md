@@ -1,4 +1,15 @@
 # Changelog
+## v0.8.165 — 2026-11-01
+
+编辑器支持 `modelOverrides`（N1b）：SDK 的「深合并覆盖」机制终于有了 UI。
+
+- **「模型覆盖（modelOverrides）」折叠区**（Settings › Models › provider）：列出每个 `modelId` 与它覆盖了哪些字段，支持新增（内联输入、空/重名禁用）、删除（二次确认）、展开编辑；字段用现有控件实现 —— API override / Reasoning（写显式 `false`）/ thinking level map / context window / max output tokens / request headers。**不提供** `cost` / `compat`（手改 JSON 更清楚）
+- **前端 header 墓碑管线补 `kind: "modelOverride"`**（`lib/models-config-header-draft.ts`）：`HeaderRemoval` 增加 `kind` 与 `headerScopeOf()`；`addHeaderRemoval()` 按 `(provider, scope, modelId)` 三元组去重（同一个 id 可以同时存在于 `models[]` 与 `modelOverrides`，按 id 合并会串台）；`headerRemovalPayload()` 按 scope 取 headers、「用户手打回来了」的判断不再只看 `models[]`；`blankSecretsForBaseline()` 覆盖 `modelOverrides`（值清成 `""`、空结果删键、其它字段原样保留）。服务端**未改**（0.8.160 已支持）
+- **防误写**：手写的 `"modelOverrides": "abc"` 不再被 `Object.entries` 拆成索引行（保存会把字符串改写成对象），现在只显示一条提示并拒绝编辑
+- **测试 613 → 628**：新增 11 条纯逻辑单测（scope 推断、三态墓碑不串台、payload 丢弃已删 override 的墓碑、基线清空语义）+ **4 条跨模块往返测试**（编辑器 `headerRemovalPayload()` 直接喂给服务端 `mergeModelsConfigSecrets()`，断言「没改=沿用磁盘值 / 新值=覆盖 / 墓碑=删一个留其余 / 删整条=不复活」）——把原先只存在于临时 Playwright 探针里的保证固化进 CI
+- **文档**：`docs/tech-debt.md` §1 记录 `ModelsConfig` 回到 2645 行（越过 2400 线）→ **明确不再为行数继续拆**；`docs/component-split-plan.md`、`docs/plans/2026-10-31-next-steps.md`（N1b 完成）、`NEXT-SESSION-HANDOFF.md`（版本漂移修正）同步
+- 门禁：`tsc`、lint（0 warning）、`npm test` **628**、`test:api` **62/62**、`smoke:ui` **43/43**（`--many` **46/46**），后两者在 `/tmp` 生产构建副本内实跑
+
 ## v0.8.164 — 2026-10-31
 
 编辑器左栏拆出（N1a）：纯搬迁，零行为变化。

@@ -1,6 +1,6 @@
 # AnnoVibe 技术债务清单
 
-> **基线**：`0.8.164`（`main` == `origin/main`），门禁 `npm test` **613** / `npm run test:api` **62** /
+> **基线**：`0.8.165`（`main` == `origin/main`），门禁 `npm test` **628** / `npm run test:api` **62** /
 > `npm run smoke:ui` **43**（`--many 300` 时 **46**）。
 > **来源**：`docs/plans/2026-10-31-project-review-recommendations.md` §8 的审稿裁决（R0–R6）。
 >
@@ -24,10 +24,15 @@
 
 ## 1. 拆分 ModelsConfig / ChatInput / useAgentSession
 
-**现状**（2026-10-31 `wc -l`，行数只作量级参考）：`ModelsConfig` **2380** · `useAgentSession` **2283** ·
+**现状**（2026-11-01 `wc -l`，行数只作量级参考）：`ModelsConfig` **2645** · `useAgentSession` **2283** ·
 `ChatInput` **2253** · `rpc-manager` **1938** · `SessionSidebar` **1450** · `AppShell` **882** ·
-`ChatWindow` **853**。**左栏树已抽出**（`components/ModelsConfigTree.tsx` 241 行，0.8.164）；
+`ChatWindow` **853**。**左栏树已抽出**（`components/ModelsConfigTree.tsx` 260 行，0.8.164）；
 `ChatInput` / `useAgentSession` 未动；`handleAgentEvent` 仍是分发器（这条不许破）。
+
+**裁决（2026-11-01）**：N1b（`modelOverrides` 编辑）让 `ModelsConfig` 回到 **2645** 行，已越过
+`docs/plans/2026-10-31-next-steps.md` §4.4 的 2400 行线 → **本文件不再继续拆**。剩下的拆分只有一种合法触发：
+下次**功能性**改动且确实需要动结构时，按 `docs/component-split-plan.md` §4 的边界搬（`ModelsConfigForm` /
+`ModelsConfigTest`），否则不动。
 
 **触发条件**：下次对其中**任一文件**做**功能性**改动（新增/改变交互、修行为 bug）时，顺手按边界搬一块。
 **不要**为了行数单独立项、单独提交——0.8.156–0.8.160 连续五版都在同一片代码改行为，

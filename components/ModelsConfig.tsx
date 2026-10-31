@@ -8,6 +8,7 @@ import {
   ModelsConfigTree,
   type CredentialDot,
   type ModelEntry,
+  type ModelOverrideEntry,
   type ProviderEntry,
   type Selection,
 } from "@/components/ModelsConfigTree";
@@ -28,6 +29,7 @@ import {
   headerRemovalPayload,
   stripEmptyHeaderValues,
   type HeaderRemoval,
+  type HeaderScope,
 } from "@/lib/models-config-header-draft";
 // 「凭据配没配」的唯一判定（服务端脱敏/合并用的是同一个函数）。纯模块，无 SDK / 文件系统依赖。
 import { isSecretConfigured } from "@/lib/models-config-secrets";
@@ -325,9 +327,12 @@ function headersSignature(headers: Record<string, string> | undefined): string {
 
 /**
  * 「高级」折叠区。默认收起（不加重整页的视觉层级），已有内容时默认展开。
+ *
+ * `label` 用 `ReactNode` 只是为了允许在标题里包一个 `textTransform: "none"` 的片段
+ * （标题本身是大写样式，中文 + camelCase 混排时全大写很难认）。现有调用方传字符串，渲染不变。
  */
 function AdvancedSection({ label, summary, defaultOpen = false, children }: {
-  label: string;
+  label: React.ReactNode;
   summary?: string;
   defaultOpen?: boolean;
   children: React.ReactNode;
@@ -544,7 +549,7 @@ function stableJson(value: unknown): string {
   return JSON.stringify(value) ?? "null";
 }
 
-function ProviderDetail({ name, provider, onChange, onRename, onDelete, apiKeyConfigured, providerHeadersConfigured, onHeaderRemoved, isFreshlyAdded }: {
+function ProviderDetail({ name, provider, onChange, onRename, onDelete, apiKeyConfigured, providerHeadersConfigured, onHeaderRemoved, onOverrideHeaderRemoved, isFreshlyAdded }: {
   name: string; provider: ProviderEntry;
   onChange: (p: ProviderEntry) => void;
   /** 重命名；返回错误文案（例如重名）时不改动配置。 */
@@ -556,6 +561,8 @@ function ProviderDetail({ name, provider, onChange, onRename, onDelete, apiKeyCo
   providerHeadersConfigured?: boolean;
   /** 用户删掉了一条基线里的 header 行 → 交给上层记墓碑（保存时提交 `headersRemoved`）。 */
   onHeaderRemoved?: (name: string) => void;
+  /** 同上，但墓碑落在 `modelOverrides[<overrideId>]` 里（`kind: "modelOverride"`）。 */
+  onOverrideHeaderRemoved?: (overrideId: string, name: string) => void;
   /** 本次编辑里新加的 provider（用于提示「名字下已有旧凭据」）。 */
   isFreshlyAdded?: boolean;
 }) {
@@ -644,7 +651,257 @@ function ProviderDetail({ name, provider, onChange, onRename, onDelete, apiKeyCo
           onRemoved={onHeaderRemoved}
         />
       </AdvancedSection>
+
+      {/* 模型覆盖（`providers[p].modelOverrides`）：provider 级 headers 之后的第三处 headers
+          归属地，也是覆盖 API / reasoning / limits 的地方。放在这里而不是 model 详情里，
+          因为它按 provider 成组、可能覆盖 `models[]` 里根本没有的模型 id。 */}
+      <ModelOverridesSection
+        providerName={name}
+        overrides={provider.modelOverrides}
+        onChange={(next) => set("modelOverrides", next)}
+        onHeaderRemoved={onOverrideHeaderRemoved}
+      />
     </div>
+  );
+}
+
+// ── modelOverrides editor ─────────────────────────────────────────────────────
+
+/**
+ * 覆盖条目的「覆盖了哪些字段」摘要（只列存在的项）。
+ *
+ * 顺序固定，方便同一 provider 的多条覆盖横向比较；空条目明说「未覆盖任何字段」，
+ * 免得用户以为新增一条空覆盖已经在生效。
+ */
+function overrideSummary(entry: ModelOverrideEntry | undefined): string {
+  const parts: string[] = [];
+  if (typeof entry?.api === "string" && entry.api) parts.push(`api=${entry.api}`);
+  if (typeof entry?.reasoning === "boolean") parts.push(`reasoning=${entry.reasoning ? "on" : "off"}`);
+  const levels = Object.keys(entry?.thinkingLevelMap ?? {}).length;
+  if (levels > 0) parts.push(`${levels} 档位`);
+  const limits: string[] = [];
+  if (typeof entry?.contextWindow === "number") limits.push(`ctx ${entry.contextWindow}`);
+  if (typeof entry?.maxTokens === "number") limits.push(`max ${entry.maxTokens}`);
+  if (limits.length > 0) parts.push(limits.join(" / "));
+  const headers = Object.keys(entry?.headers ?? {}).length;
+  if (headers > 0) parts.push(`${headers} header`);
+  return parts.length > 0 ? parts.join(" · ") : "未覆盖任何字段";
+}
+
+/** 覆盖条目里编辑器会写的字段；`undefined` = 删掉该键（回到「继承」）。 */
+type OverridePatch = {
+  api?: string | undefined;
+  reasoning?: boolean | undefined;
+  thinkingLevelMap?: Record<string, string | null> | undefined;
+  contextWindow?: number | undefined;
+  maxTokens?: number | undefined;
+  headers?: Record<string, string> | undefined;
+};
+
+/**
+ * `providers.<name>.modelOverrides` 的编辑器（provider 详情里的一个折叠区）。
+ *
+ * 语义（与服务端 `mergeModelOverrides` 一致）：对象簿 `modelId → 覆盖条目`，覆盖在 `models[]`
+ * 与内置目录**之后**深合并，所以不会改动 `models[]`，也不要求 id 已存在于 `models[]`。
+ *
+ * 三条刻意的取舍：
+ * - 删除整条覆盖 = 从簿里删掉这个 key（**没有**墓碑）；墓碑只用于 headers 里的单个名字，
+ *   由 `onHeaderRemoved` 交给上层记 `kind: "modelOverride"`；
+ * - 字段值留空 = 删掉该键（回到继承），而不是写一个空字符串 —— `headers` 的空值另有写-only 语义，
+ *   完全交给 `HeaderRowsEditor`；
+ * - `cost` / `compat` **不提供**：`cost` 容易与 `models[]` 的价格语义混淆（覆盖的是整块对象），
+ *   `compat` 是自由形状，做成表单反而比手改 JSON 更难读。
+ */
+function ModelOverridesSection({ providerName, overrides, onChange, onHeaderRemoved }: {
+  providerName: string;
+  overrides: Record<string, ModelOverrideEntry> | undefined;
+  onChange: (next: Record<string, ModelOverrideEntry> | undefined) => void;
+  /** 删掉了基线里的 header 行 → 上层记 `kind: "modelOverride"` 的墓碑。 */
+  onHeaderRemoved?: (overrideId: string, name: string) => void;
+}) {
+  const entries = Object.entries(overrides ?? {});
+  // 展开展示的是哪一条（本地状态，不进配置）。
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [draftId, setDraftId] = useState("");
+  // ProviderDetail 已按 provider 名挂载成不同实例（key={name}），这里再显式清一次，
+  // 免得将来去掉 key 后展开态/输入框跨 provider 串台。
+  // 保存成功不会重置 `draftId`（embedded 模式下本区块不卸载）：留着半句 id 不影响数据，
+  // 但看到它的人容易以为「没保存」。真需要重置时由父组件给个 resetSignal，别在这里猜。
+  useEffect(() => { setOpenId(null); setDraftId(""); }, [providerName]);
+
+  // A hand-edited `"modelOverrides": "abc"` must not be spread into index rows: saving would
+  // rewrite it into an object. Show the fact and refuse to edit (same stance as `models`
+  // when it is not an array).
+  if (overrides !== undefined && (typeof overrides !== "object" || overrides === null || Array.isArray(overrides))) {
+    return (
+      <div style={{ fontSize: 11, color: "#f87171", lineHeight: 1.6 }}>
+        modelOverrides 不是对象（当前是 {Array.isArray(overrides) ? "数组" : typeof overrides}），
+        请在 models.json 里手改后再回来编辑；这里不会写回该字段。
+      </div>
+    );
+  }
+
+  const setOverride = (id: string, next: ModelOverrideEntry | undefined) => {
+    const map: Record<string, ModelOverrideEntry> = { ...(overrides ?? {}) };
+    if (next) map[id] = next;
+    else delete map[id];
+    // 空簿不留在配置里（`modelOverrides: {}` 与缺省等价，还会让保存后立刻判成 dirty）。
+    onChange(Object.keys(map).length > 0 ? map : undefined);
+  };
+
+  const patchOverride = (id: string, patch: OverridePatch) => {
+    const next: ModelOverrideEntry = { ...(overrides?.[id] ?? {}), ...patch };
+    for (const key of Object.keys(patch) as (keyof OverridePatch)[]) {
+      if (patch[key] === undefined) delete next[key];
+    }
+    setOverride(id, next);
+  };
+
+  const draft = draftId.trim();
+  const duplicate = draft.length > 0 && Object.prototype.hasOwnProperty.call(overrides ?? {}, draft);
+  const canAdd = draft.length > 0 && !duplicate;
+  const addOverride = () => {
+    if (!canAdd) return;
+    // 空覆盖：字段全部继承（用户接着在详情里勾选要覆盖的项）。
+    setOverride(draft, {});
+    setDraftId("");
+    setOpenId(draft);
+  };
+  const removeOverride = (id: string) => {
+    const label = flattenConfirmLabel(id);
+    if (!window.confirm(`删除模型覆盖「${label}」？\n保存后生效；models[] 与内置目录不受影响。`)) return;
+    setOverride(id, undefined);
+    if (openId === id) setOpenId(null);
+  };
+
+  return (
+    <AdvancedSection
+      // 标题本身是大写样式（“REQUEST HEADERS”），中文 + camelCase 混排时全大写很难认：
+      // 整段关掉大写，保持 `modelOverrides` 的原样。
+      label={<span style={{ textTransform: "none" }}>模型覆盖（modelOverrides）</span>}
+      summary={entries.length > 0 ? `${entries.length} 条覆盖` : "未配置"}
+      defaultOpen={entries.length > 0}
+    >
+      <span style={{ fontSize: 10, color: "var(--text-dim)", lineHeight: 1.5 }}>
+        覆盖在 <code style={{ fontFamily: "var(--font-mono)" }}>models[]</code> 与内置目录之后应用：
+        同 id 的模型条目不会被修改，只按字段深合并（未列出的字段照旧继承）。
+        <br />
+        <code style={{ fontFamily: "var(--font-mono)" }}>cost</code> /{" "}
+        <code style={{ fontFamily: "var(--font-mono)" }}>compat</code>{" "}
+        不在这里编辑（价格语义容易与 models[] 混淆、compat 自由形状做成表单更难读），需要时手改 models.json。
+      </span>
+
+      {entries.length === 0 && <span style={{ fontSize: 11, color: "var(--text-dim)" }}>还没有覆盖条目。</span>}
+
+      {entries.map(([id, entry]) => {
+        const isOpen = openId === id;
+        return (
+          <div key={id} style={{ border: "1px solid var(--border)", borderRadius: 6, background: "var(--bg-panel)" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 6px" }}>
+              <button
+                type="button"
+                onClick={() => setOpenId(isOpen ? null : id)}
+                aria-expanded={isOpen}
+                title={isOpen ? "收起该覆盖" : "展开该覆盖"}
+                style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 6, padding: "3px 2px", background: "none", border: "none", cursor: "pointer", textAlign: "left" }}
+              >
+                <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"
+                  style={{ color: "var(--text-dim)", flexShrink: 0, transform: isOpen ? "rotate(90deg)" : "none", transition: "transform 0.12s" }}>
+                  <polyline points="9 18 15 12 9 6" />
+                </svg>
+                <span style={{ fontSize: 11, fontFamily: "var(--font-mono)", color: "var(--text)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{id}</span>
+                <span style={{ fontSize: 10, color: "var(--text-dim)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{overrideSummary(entry)}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => removeOverride(id)}
+                title="删除该覆盖（保存后生效）"
+                style={{ flexShrink: 0, padding: "2px 8px", background: "none", fontSize: 11, cursor: "pointer", border: "1px solid rgba(239,68,68,0.3)", borderRadius: 4, color: "#ef4444" }}
+              >
+                删除
+              </button>
+            </div>
+
+            {isOpen && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 10, padding: "2px 8px 10px", borderTop: "1px solid var(--border)" }}>
+                <Field label="API override">
+                  <Select value={entry.api ?? ""} onChange={(v) => patchOverride(id, { api: v || undefined })} options={API_OPTIONS} />
+                </Field>
+
+                {/* 取消勾选写显式 false（`reasoningValueFor`）：与 model 详情同一个口径。 */}
+                <Check label="Reasoning / thinking" checked={entry.reasoning ?? false} onChange={(v) => patchOverride(id, { reasoning: reasoningValueFor(v) })} />
+
+                <div>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+                    <SectionTitle>Thinking level map</SectionTitle>
+                    {entry.thinkingLevelMap && (
+                      <button
+                        type="button"
+                        onClick={() => patchOverride(id, { thinkingLevelMap: undefined })}
+                        style={{ fontSize: 10, padding: "2px 7px", background: "none", border: "1px solid var(--border)", borderRadius: 4, color: "var(--text-dim)", cursor: "pointer" }}
+                      >
+                        clear all
+                      </button>
+                    )}
+                  </div>
+                  <ThinkingLevelMapEditor value={entry.thinkingLevelMap} onChange={(v) => patchOverride(id, { thinkingLevelMap: v })} />
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                  <Field label="Context window (tokens)">
+                    <NumInput value={entry.contextWindow !== undefined ? String(entry.contextWindow) : ""}
+                      onChange={(v) => patchOverride(id, { contextWindow: v ? parseInt(v) : undefined })} placeholder="128000" />
+                  </Field>
+                  <Field label="Max output tokens">
+                    <NumInput value={entry.maxTokens !== undefined ? String(entry.maxTokens) : ""}
+                      onChange={(v) => patchOverride(id, { maxTokens: v ? parseInt(v) : undefined })} placeholder="16384" />
+                  </Field>
+                </div>
+
+                <div>
+                  <SectionTitle>Request headers</SectionTitle>
+                  <div style={{ marginTop: 8 }}>
+                    <HeaderRowsEditor
+                      headers={entry.headers}
+                      onChange={(next) => patchOverride(id, { headers: Object.keys(next).length > 0 ? next : undefined })}
+                      // 服务端的 `headersConfigured*` 是 provider 粒度的布尔，对单条覆盖不适用。
+                      configured={false}
+                      onRemoved={onHeaderRemoved ? (headerName) => onHeaderRemoved(id, headerName) : undefined}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })}
+
+      {/* 新增：内联输入框 + 按钮（不用 window.prompt）。id 必须非空且与已有 key 不同。 */}
+      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+        <input
+          value={draftId}
+          onChange={(e) => setDraftId(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addOverride(); } }}
+          placeholder="model id（如 claude-sonnet-4-6）"
+          spellCheck={false}
+          autoComplete="off"
+          style={{ ...inputStyle, flex: 1, minWidth: 0, fontFamily: "var(--font-mono)" }}
+        />
+        <button
+          type="button"
+          onClick={addOverride}
+          disabled={!canAdd}
+          style={{
+            flexShrink: 0, padding: "5px 10px", background: "none", borderRadius: 4, fontSize: 11,
+            border: "1px solid var(--border)", color: canAdd ? "var(--text-muted)" : "var(--text-dim)",
+            cursor: canAdd ? "pointer" : "not-allowed",
+          }}
+        >
+          + 添加覆盖
+        </button>
+      </div>
+      {duplicate && <span style={{ fontSize: 10, color: "#ef4444" }}>已存在同名覆盖「{draft}」，换一个 id。</span>}
+    </AdvancedSection>
   );
 }
 
@@ -2179,13 +2436,18 @@ export function ModelsConfig({
   }, [config, embedded, onClose]);
 
   /**
-   * 记一条删除墓碑（provider 级 → `modelId` 缺省；model 级 → 带该 model 的 id）。
+   * 记一条删除墓碑（`kind` 决定删的是 provider / `models[]` / `modelOverrides` 里的 headers）。
    *
    * 只有「基线里本来就有这个名字」才记 —— 判断由 `HeaderRowsEditor` 用挂载时的键集合做，
    * 新加后又删掉的空行不会产生墓碑。
    */
-  const recordHeaderRemoval = useCallback((provider: string, modelId: string | undefined, name: string) => {
-    setHeaderRemovals((prev) => addHeaderRemoval(prev, provider, modelId, name));
+  const recordHeaderRemoval = useCallback((
+    provider: string,
+    modelId: string | undefined,
+    name: string,
+    kind: HeaderScope,
+  ) => {
+    setHeaderRemovals((prev) => addHeaderRemoval(prev, provider, modelId, name, kind));
   }, []);
 
   const providers = Object.entries(config.providers ?? {});
@@ -2224,7 +2486,10 @@ export function ModelsConfig({
           provider={provider}
           apiKeyConfigured={apiKeyConfigured[selection.name] === true}
           providerHeadersConfigured={headersConfiguredProvider[selection.name] === true}
-          onHeaderRemoved={(headerName) => recordHeaderRemoval(selection.name, undefined, headerName)}
+          onHeaderRemoved={(headerName) => recordHeaderRemoval(selection.name, undefined, headerName, "provider")}
+          // 覆盖级 headers 的墓碑带 override id + 显式 kind：同一个 model id 在 models[]
+          // 与 modelOverrides 里各有一份 headers，不区分就会串台。
+          onOverrideHeaderRemoved={(overrideId, headerName) => recordHeaderRemoval(selection.name, overrideId, headerName, "modelOverride")}
           isFreshlyAdded={freshProviderNames[selection.name] === true}
           onChange={(p) => updateProvider(selection.name, p)}
           onRename={(n) => renameProvider(selection.name, n)}
@@ -2246,7 +2511,7 @@ export function ModelsConfig({
         // 墓碑必须带 model id（服务端按 id 定位 models[] 条目）；id 还空着的模型保存时会被
         // sanitize 滤掉，没有可删的磁盘条目，不必记。
         onHeaderRemoved={model.id
-          ? (headerName) => recordHeaderRemoval(selection.providerName, model.id, headerName)
+          ? (headerName) => recordHeaderRemoval(selection.providerName, model.id, headerName, "model")
           : undefined}
       />
     );

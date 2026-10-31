@@ -25,6 +25,24 @@ export interface ModelEntry {
   compat?: Record<string, unknown>;
 }
 
+/**
+ * `providers.<name>.modelOverrides[<modelId>]`：对模型定义做**深合并覆盖**。
+ *
+ * 与 `models[]` 的区别：`models[]` 是整体替换一条模型定义，`modelOverrides` 只覆盖列出的字段，
+ * 其余字段仍来自 `models[]` 或内置目录（覆盖**后**应用）。所以这里只列编辑器会写的字段，
+ * 手写在 models.json 里的其它字段（`cost` / `compat` …）用索引签名保留 —— 编辑器不解释、也不能吞掉它们。
+ */
+export interface ModelOverrideEntry {
+  api?: string;
+  reasoning?: boolean;
+  thinkingLevelMap?: Record<string, string | null>;
+  contextWindow?: number;
+  maxTokens?: number;
+  headers?: Record<string, string>;
+  /** 未在编辑器里建模的字段（`cost` / `compat` …）：原样透传。 */
+  [key: string]: unknown;
+}
+
 /** models.json 里的一个 provider（`providers.<name>`）。 */
 export interface ProviderEntry {
   baseUrl?: string;
@@ -33,7 +51,8 @@ export interface ProviderEntry {
   headers?: Record<string, string>;
   compat?: Record<string, unknown>;
   models?: ModelEntry[];
-  modelOverrides?: Record<string, unknown>;
+  /** 模型覆盖簿：`modelId → 覆盖条目`（不是数组，也不是 `models[]` 的替代品）。 */
+  modelOverrides?: Record<string, ModelOverrideEntry>;
 }
 
 /** 当前选中项：受管 OAuth / 受管 API-key / models.json 里的 provider 或其中一条模型。 */
