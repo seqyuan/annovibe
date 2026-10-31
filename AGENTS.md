@@ -399,6 +399,11 @@ production build. `/smoke` and `/api/smoke/*` are gated behind `ANNOVIBE_ENABLE_
 PR and main push (`.github/workflows/release-preflight.yml`, `build-and-smoke` job), together
 with `npm run lint`.
 
+The CI audit gate is `node scripts/audit-prod.mjs`, not a bare `npm audit --audit-level=low`.
+It keeps "any production advisory fails" as the default and exempts individual advisory IDs
+only when npm reports **no fix available** and the dependency is transitive. Every exemption
+carries a reason and a review date; lower the list by upgrading, never by relaxing the gate.
+
 `npm run test:api` (`scripts/api-smoke.mjs`) covers the credential matrix end to end: it starts a
 production server on a throwaway `PI_CODING_AGENT_DIR`, then asserts 401/403/200 for cookies,
 gateway bearer, internal token, `Host`/`X-Forwarded-For` spoofing, cross-site origins, the skills

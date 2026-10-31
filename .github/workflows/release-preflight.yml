@@ -61,8 +61,13 @@ jobs:
       # Runtime deps only: dev-only advisories in mermaid/pdfjs/katex currently
       # have no compatible fix and would block every PR. The local release gate
       # (`npm audit` with NODE_ENV=production) audits the same prod tree.
+      #
+      # `scripts/audit-prod.mjs` keeps "any advisory fails" as the default and
+      # exempts only advisory IDs listed there (each with a reason and a review
+      # date). Lowering the severity threshold instead would silently accept
+      # every future moderate finding.
       - name: Audit
-        run: npm audit --omit=dev --audit-level=low
+        run: node scripts/audit-prod.mjs
 
   # 0.8.141 shipped a production-only request loop: typecheck and unit tests were
   # green, the smoke (which needs a production build) was never in CI. Build the
