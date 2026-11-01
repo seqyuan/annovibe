@@ -147,6 +147,8 @@ jobs:
         run: scripts/ui-fixture.sh
 
       - name: Browser Smoke
+        env:
+          UI_FIXTURE_DIR: /tmp/ui-test
         run: npm run smoke:ui
 
       # Separate agent dir + port: the paged smoke needs 300 sessions and must
@@ -170,7 +172,11 @@ jobs:
           fi
           PI_CODING_AGENT_DIR="$RM_DIR" UI_SMOKE_BASE=http://127.0.0.1:31235 \
             UI_FIXTURE_DIR="$RM_DIR" scripts/ui-fixture.sh --many 300
-          UI_SMOKE_BASE=http://127.0.0.1:31235 UI_SMOKE_MANY=1 npm run smoke:ui
+          # "Paged List Smoke" hides its fixture in $RM_DIR: the smoke resolves its own
+          # fixture paths from UI_FIXTURE_DIR (PDF sample, branch session) and would
+          # otherwise read the default /tmp/ui-test of a *different* agent dir.
+          UI_SMOKE_BASE=http://127.0.0.1:31235 UI_SMOKE_MANY=1 UI_FIXTURE_DIR="$RM_DIR" \
+            npm run smoke:ui
           kill "$(cat "$RM_DIR/server.pid")" 2>/dev/null || true
 
       - name: Stop The Paged App
