@@ -1,7 +1,7 @@
 # AnnoVibe 技术债务清单
 
 > **基线**：`0.8.165`（`main` == `origin/main`），门禁 `npm test` **628** / `npm run test:api` **62** /
-> `npm run smoke:ui` **43**（`--many 300` 时 **46**）。
+> `npm run smoke:ui` **47**（`--many 300` 时 **50**）。
 > **来源**：`docs/plans/2026-10-31-project-review-recommendations.md` §8 的审稿裁决（R0–R6）。
 >
 > 这里**不是路线图**。每条都是 trigger-based：不到触发条件就不做，做到验收条件即可关闭。
@@ -19,7 +19,7 @@
 6. [已经落地、不要重复做的项](#6-已经落地不要重复做的项)
 7. [空会话 fork 的 newSessionId 不可读（已修复）](#7-空会话-fork-的-newsessionid-不可读)
 8. [两处会话 header 物化的 flag 语义不一致](#8-两处会话-header-物化的-flag-语义不一致)
-9. [smoke:ui 连跑偶发失败（既有）](#9-smokeui-在同一个长命-server-上连跑会偶发失败既有非-n2-引入)
+9. [smoke:ui 连跑偶发失败（已修）](#9-smokeui-在同一个长命-server-上连跑会偶发失败已修2026-11-01)
 
 ---
 
@@ -69,7 +69,7 @@ busy 门闩表 → `lib/agent-command-gate.ts`，三者各带 `*.test.mjs`（`np
 
 ## 3. ui-smoke 第二步：fork / branch / trust / deferred media
 
-**现状（2026-11-01 更新）**：fork 与 in-session branch 的**浏览器版**已落地（2026-11-01，脚本改动、不发版；`smoke:ui` 43 → 45）：
+**现状（2026-11-01 更新）**：fork 与 in-session branch 的**浏览器版**已落地（2026-11-01，脚本改动、不发版；`smoke:ui` 43 → 47）：
 `ui-fixture.sh` 播种一个带分支的 JSONL（`branch root` → `answer A` → 两个共享 parent 的叶子 → `fork me`），
 smoke 断言「Fork from here 后 `/api/sessions` 多一条且 `parentSessionId` 指回原会话」与
 「Branches 卡片切换叶子后正文变化」。契约层（`test:api` 18c–18k、19a–19g、20、21a/21b）照旧。
@@ -288,18 +288,27 @@ helper（`materializeHeaderOnce(path, header)`，**保留 `wx` 语义**），两
 
 ---
 
-## 9. `smoke:ui` 在同一个长命 server 上连跑会偶发失败（既有，非 N2 引入）
+## 9. `smoke:ui` 在同一个长命 server 上连跑会偶发失败（已修，2026-11-01）
 
-**现状**：跑第二次（同一个 `next start` 进程 + 同一份 fixture）时，
-`clicking a session row selects it` 与 `prompt connects the agent SSE stream` 会偶发失败
-（`1 chat`/`3 chats` 的侧栏在会话切换后重排，点击落在刷新中的行上）。
+**现状（已修）**：根因有两层，第二层才是主因：
 
-**已核对是既有问题**：用 0.8.165（N2 之前）的脚本 + fixture 复跑，同样第二次失败
-（run1 43/43、run2 41/43，失败项完全相同）；每次**新起 server + 新 fixture** 则稳定 45/45。
+1. **点击落在被替换的行上**：侧栏由 SSE/timer 驱动重排，`getByText(...).first()` 可能点到正在替换的行；
+   旧断言还用固定 `waitForTimeout(2500)` + 截断的 body 文本判断，失败时无法自愈、detail 也读不出原因。
+2. **跨运行的 `waiting_model` 遗留**：fixture provider 不可达，prompt 后的 turn 停在自动重试里，
+   **该状态活过本次运行**；下一轮同一会话打开时 composer 是 `Steer | Follow-up`（没有 `Send`），
+   agent SSE 也已在页面 mount 时连上（`AGENTS.md`「SSE reconnect on page refresh mid-stream」）。
+3. 连跑还会让侧栏会话数单调增长（fork 子会话），放大第 1 条的竞态。
 
-**影响**：CI 的 `release-preflight` 每次都是全新 server + fixture，所以目前不红；只有本地连跑会红。
+**修法**（只改 `scripts/ui-smoke.mjs`）：会话行点击改成「按 deadline 重试 + 只断言 `?session=` 与 `Send`」；
+prompt 前先 `settleSession`（**先等 `running:true` 再 abort**，否则会在 `busyOperations.add("prompt")`
+之前读到 `running:false` 而空转——这是第一版修复留下的竞态）；断言改成
+「marker 之后出现 `POST /api/agent/<id>`」；fork 子会话断言后删除；Load more / shell mode 的超时
+改成显式 FAIL 而不是静默少跑一条。
 
-**触发条件**：下次为此红过一次、或要并行跑多套 smoke 时修。方向：会话行点击改成先等侧栏稳定
-（`waitForFunction` 断言行数不变 + 目标行可见），或把「无请求循环」与「点击选中」拆成独立 page。
+**残余（trigger）**：下一次因连跑再红时，先看 `settleSession` 的 detail 是 `never started` 还是
+`still running after 15s`——前者说明 abort 又落空，后者说明 run 真的不收敛（那才是产品问题）。
 
-**出处**：N2 的两次运行对比（`/tmp/model-ui-review/n2-w1-report.md` 未生成；结论记录在本文件）。
+**已核对是既有问题**：用 0.8.165（N2 之前）的脚本复跑，同样第二次失败（run1 43/43、run2 41/43）。
+CI 的 `release-preflight` 每次都是全新 server + fixture，所以一直没红。
+
+**出处**：N2 的连跑对比 + `/tmp/model-ui-review/n3-w1-report.md`、`n3-review-r1.md`。

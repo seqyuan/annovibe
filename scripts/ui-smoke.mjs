@@ -35,6 +35,115 @@ function check(name, ok, detail = "") {
   console.log(`${ok ? "PASS" : "FAIL"} ${name}${detail ? ` | ${detail}` : ""}`);
 }
 
+// Poll an observable instead of sleeping: a timeout is a failure that carries
+// the last observed state, never a pass.
+const pollUntil = async (read, done, timeoutMs = 60000, intervalMs = 400) => {
+  const startedAt = Date.now();
+  for (;;) {
+    const value = await read();
+    if (done(value)) return { value, elapsedMs: Date.now() - startedAt, timedOut: false };
+    if (Date.now() - startedAt > timeoutMs) {
+      return { value, elapsedMs: Date.now() - startedAt, timedOut: true };
+    }
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+};
+
+const waitForSendButton = async (target, timeoutMs) => {
+  const startedAt = Date.now();
+  for (;;) {
+    if ((await target.getByRole("button", { name: "Send" }).count()) > 0) return true;
+    if (Date.now() - startedAt > timeoutMs) return false;
+    await target.waitForTimeout(200);
+  }
+};
+
+// The fixture providers are unreachable, so the prompt below can leave the turn
+// sitting in the `waiting_model` retry loop. That state outlives the run that
+// created it: on the same long-lived server the next run opens the same session
+// with a Steer/Follow-up composer (no `Send` button) and an already-open agent
+// SSE stream. It is leftover run state, not what the current assertion is about,
+// so reset it and report what was reset. Returns a detail string, never throws.
+//
+// **Do not read the state once and call it a day.** The client connects the SSE
+// stream *before* it POSTs the prompt (`hooks/useAgentSession.ts`: prepareAgent
+// Session -> connectEvents -> POST prompt), and `busyOperations.add("prompt")`
+// only runs inside the POST handler (`lib/rpc-manager.ts`). A single immediate
+// `GET /api/agent/<id>` therefore lands in the window where `running` is still
+// false: no abort is sent, the old code reported "already idle", and the run
+// started right afterwards and outlived the smoke run. So:
+//   1. poll until the run is really registered (`running === true`) — the run
+//      that a leftover turn started is already running, so it shows up at once;
+//   2. only then POST abort and poll until `running === false`.
+// Only `running === true` counts as started: `apiErrorResponse` bodies carry no
+// `running` field, and treating those as "still running" would blow the timeout
+// and then mislabel it as "still running after 15s".
+const settleSession = (target, sessionId, { startTimeoutMs = 15000, idleTimeoutMs = 15000 } = {}) =>
+  target
+    .evaluate(
+      async ({ id, startTimeoutMs, idleTimeoutMs }) => {
+        const agentPath = `/api/agent/${encodeURIComponent(id)}`;
+        const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        const startedAt = Date.now();
+        let lastError = "";
+        const readRunning = async () => {
+          try {
+            const res = await fetch(agentPath);
+            if (!res.ok) {
+              lastError = `GET ${res.status}`;
+              return false;
+            }
+            const json = await res.json();
+            return json?.running === true;
+          } catch (error) {
+            lastError = String(error).replace(/\s+/g, " ").slice(0, 60);
+            return false;
+          }
+        };
+
+        // 1) wait for the run to register (the race described above)
+        let started = false;
+        for (;;) {
+          if (await readRunning()) {
+            started = true;
+            break;
+          }
+          if (Date.now() - startedAt > startTimeoutMs) break;
+          await sleep(200);
+        }
+        const startMs = Date.now() - startedAt;
+        if (!started) {
+          // Not an error: no run means nothing to clean up. Say so honestly.
+          return `never started (${startMs}ms${lastError ? `, last GET ${lastError}` : ""})`;
+        }
+
+        // 2) abort, then wait for idle — this is the closed loop the old code lacked
+        const abortAt = Date.now();
+        let abortError = "";
+        try {
+          const res = await fetch(agentPath, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ type: "abort" }),
+          });
+          if (!res.ok) abortError = `, abort POST ${res.status}`;
+        } catch (error) {
+          abortError = `, abort POST failed: ${String(error).replace(/\s+/g, " ").slice(0, 60)}`;
+        }
+        for (;;) {
+          if (!(await readRunning())) {
+            return `started in ${startMs}ms, aborted in ${Date.now() - abortAt}ms${abortError}`;
+          }
+          if (Date.now() - abortAt > idleTimeoutMs) {
+            return `started in ${startMs}ms, still running after ${idleTimeoutMs}ms${abortError}${lastError ? `, last GET ${lastError}` : ""}`;
+          }
+          await sleep(250);
+        }
+      },
+      { id: sessionId, startTimeoutMs, idleTimeoutMs },
+    )
+    .catch((error) => `settle failed: ${String(error).replace(/\s+/g, " ").slice(0, 80)}`);
+
 const browser = await chromium.launch({ headless: true });
 
 try {
@@ -42,8 +151,11 @@ try {
   const errors = [];
   const apiCalls = [];
   page.on("pageerror", (e) => errors.push(String(e).slice(0, 200)));
+  // Record `METHOD url`: the SSE assertion only proves a stream was opened (the
+  // client connects it *before* the prompt POST), so the method is what lets the
+  // prompt check below prove the prompt was really sent.
   page.on("request", (r) => {
-    if (r.url().includes("/api/")) apiCalls.push(r.url());
+    if (r.url().includes("/api/")) apiCalls.push(`${r.method()} ${r.url()}`);
   });
 
   await page.goto(BASE, { waitUntil: "load" });
@@ -139,28 +251,116 @@ try {
   }
 
   // selecting the session row (SessionTreeItem -> SessionItem) loads the chat
-  let after = body;
-  const row = page.getByText("fixture cwd-a", { exact: false }).first();
-  if ((await row.count()) > 0) {
-    await row.click();
-    await page.waitForTimeout(2500);
-    await page.screenshot({ path: `${SHOTS}/20b-session-selected.png` });
-    after = await page.innerText("body");
+  //
+  // `scripts/ui-fixture.sh` 里那个名字固定的会话（`sessionName: "fixture cwd-a"`），
+  // 也是下面点的那一行。点击之前先把它上一轮遗留的 run 清掉：fixture provider 不可达，
+  // 上一轮的 turn 可能还在 `waiting_model` 重试里（~15-60s），那样这一轮打开会话时
+  // composer 是 Steer/Follow-up 而不是 Send。遗留 run 早就在跑，`running === true`
+  // 立刻可见，所以 start 窗口只给 2s；这时的 `never started` 就是「干净状态」，
+  // 不进断言，只进 detail。
+  const fixtureCwdA = `${FIXTURE}/cwd-a`;
+  const leftoverSessionId = await page
+    .evaluate(async (cwd) => {
+      const res = await fetch(`/api/sessions?cwd=${encodeURIComponent(cwd)}&limit=200`);
+      const json = await res.json().catch(() => null);
+      const sessions = Array.isArray(json?.sessions) ? json.sessions : [];
+      return sessions.find((s) => s.name === "fixture cwd-a" && !s.parentSessionId)?.id ?? null;
+    }, fixtureCwdA)
+    .catch(() => null);
+  const leftoverSettle = leftoverSessionId
+    ? await settleSession(page, leftoverSessionId, { startTimeoutMs: 2000 })
+    : `fixture session not discoverable in ${fixtureCwdA}`;
+
+  // 侧栏在 SSE/timer 驱动下会重排：点击可能落在正被替换的行上，所以
+  // 「点 → 等 URL 出现 ?session= → 失败再点」按 deadline 循环，断言的是可观测状态。
+  // 之前是 `click()` 之后 sleep 2500ms 再读 body 子串：行被换掉时 URL 没变，
+  // 而 body 里的侧栏文字（截断成 `fixtu`）照样能命中，失败信息也读不出原因。
+  // 固定 3 次 × 800ms 在 `--many 300` 冷启动时不够（侧栏要好几秒才稳定），所以按
+  // 12s deadline 反复尝试；每次失败都记下原因（row=0 / click=… / url=timeout），
+  // 否则三种失败在 detail 里长得完全一样。
+  const pickDeadlineMs = 12000;
+  const pickStartedAt = Date.now();
+  const pickFailures = [];
+  let sessionPickAttempts = 0;
+  let sessionPickedUrl = null;
+  while (Date.now() - pickStartedAt < pickDeadlineMs) {
+    sessionPickAttempts += 1;
+    const row = page.getByText("fixture cwd-a", { exact: false }).first();
+    // count() === 0 是「侧栏正在重取」，不是失败：等一拍再看。
+    if ((await row.count()) === 0) {
+      pickFailures.push("row=0");
+      await page.waitForTimeout(600);
+      continue;
+    }
+    try {
+      await row.click({ timeout: 5000 });
+    } catch (error) {
+      // 行在 count() 与 click() 之间被替换 -> detached，重试
+      const reason = String(error).replace(/\s+/g, " ");
+      pickFailures.push(reason.includes("detached") ? "click=detached" : `click=${reason.slice(0, 50)}`);
+      continue;
+    }
+    try {
+      // 选中会话会 `router.replace("?session=…")`；这是可观测的事实，不是 sleep。
+      await page.waitForFunction(() => window.location.search.includes("session="), null, {
+        timeout: 4000,
+        polling: 100,
+      });
+    } catch {
+      // 点到了正在被替换的行（URL 没变），重试
+      pickFailures.push("url=timeout");
+      continue;
+    }
+    sessionPickedUrl = page.url();
+    break;
   }
+  const pickFailureDetail = (() => {
+    const tally = new Map();
+    for (const reason of pickFailures) tally.set(reason, (tally.get(reason) ?? 0) + 1);
+    return [...tally].map(([reason, n]) => `${reason}${n > 1 ? `x${n}` : ""}`).join(",");
+  })();
+  // 选中会话的 composer 可能还在挂载，也可能开在上一轮遗留的 `waiting_model`
+  // 运行上（见 `settleSession`）：先有界等 Send，再清一次遗留运行重等。
+  let settled = "";
+  let sendReady = false;
+  const pickedSessionId = sessionPickedUrl
+    ? new URL(sessionPickedUrl).searchParams.get("session")
+    : null;
+  if (pickedSessionId) {
+    sendReady = await waitForSendButton(page, 6000);
+    if (!sendReady) {
+      settled = await settleSession(page, pickedSessionId);
+      sendReady = await waitForSendButton(page, 6000);
+    }
+  }
+  await page.screenshot({ path: `${SHOTS}/20b-session-selected.png` });
+  const sendButtons = await page.getByRole("button", { name: "Send" }).count();
   check(
     "clicking a session row selects it",
-    after.includes("fixture cwd-a") && after.includes("Send"),
-    after.slice(0, 60).replace(/\n/g, " "),
+    Boolean(sessionPickedUrl) && sendReady && sendButtons > 0,
+    `${sessionPickAttempts} attempt(s) in ${Date.now() - pickStartedAt}ms${pickFailureDetail ? `, attempts failed: ${pickFailureDetail}` : ""}, url=${(sessionPickedUrl ?? page.url()).replace(BASE, "")}, send=${sendButtons}, before-click: ${leftoverSettle}${settled ? `, after-click: ${settled}` : ""}`,
   );
   // Regression guard: selecting a session must not loop (was 3600+ requests)
   check("no request loop after selecting a session", apiCalls.length < 200, `${apiCalls.length} api calls`);
 
   // Paged session list: only with `scripts/ui-fixture.sh --many N`.
   if (process.env.UI_SMOKE_MANY === "1") {
+    // 选中会话会让侧栏重取列表（300 个会话的 project 要一会儿）；固定 sleep 会读到
+    // 半加载状态，所以这里也是“有界轮询可观测状态”。
     const loadMore = page.getByRole("button", { name: /^Load more/ }).first();
-    check("paged session list shows Load more", (await loadMore.count()) > 0);
-    const before = (await loadMore.count()) > 0 ? await loadMore.innerText() : "";
-    if ((await loadMore.count()) > 0) {
+    const loadMorePoll = await pollUntil(() => loadMore.count(), (count) => count > 0, 10000, 200);
+    const loadMoreVisible = !loadMorePoll.timedOut;
+    check(
+      "paged session list shows Load more",
+      loadMoreVisible,
+      loadMoreVisible ? "" : `no Load more button after ${loadMorePoll.elapsedMs}ms`,
+    );
+    // 按钮没出现时这条也要跑（且是 FAIL）：靠上面的 expectedChecks 等值保护兜底
+    // 只会报「expected N checks, ran N-1」，读不出「分页没出现」这个原因。
+    let grew = false;
+    let grewDetail = `no Load more button after ${loadMorePoll.elapsedMs}ms`;
+    if (loadMoreVisible) {
+      const before = await loadMore.innerText();
       await loadMore.click();
       await page.waitForTimeout(1500);
       const afterLoadMore = page.getByRole("button", { name: /^Load more/ }).first();
@@ -173,43 +373,99 @@ try {
       const leftAfter = remainingOf(after);
       // The button disappearing is only success when this page reached the end;
       // a failed refetch also drops it, so check the arithmetic.
-      const grew = after === "" ? leftBefore <= 50 : leftBefore - leftAfter === 50;
-      check("Load more grows the page", grew, `${before} -> ${after || "(all loaded)"}`);
+      grew = after === "" ? leftBefore <= 50 : leftBefore - leftAfter === 50;
+      grewDetail = `${before} -> ${after || "(all loaded)"}`;
     }
+    check("Load more grows the page", grew, grewDetail);
     check("no request loop after Load more", apiCalls.length < 200, `${apiCalls.length} api calls`);
   }
 
-  // shell mode (`!cmd`) exercises handleBash -> useBashLive begin/finish
+  // shell mode (`!cmd`) exercises handleBash -> useBashLive begin/finish.
+  //
+  // textarea 缺失以前是静默少跑一条 check（靠 expectedChecks 的等值保护兜底，
+  // 只报「ran N-1」）：现在它自己就是一条 check，后面的断言在缺失时也照样跑成 FAIL。
   const ta = page.locator("textarea").first();
-  if ((await ta.count()) > 0) {
+  const composerReady = (await ta.count()) > 0;
+  check("composer textarea is available", composerReady, composerReady ? "" : "no textarea in the composer");
+  let shellOk = false;
+  let shellDetail = "composer textarea not found";
+  if (composerReady) {
     await ta.click();
     await ta.type("!echo UI-BASH-OK", { delay: 15 });
     const send = page.getByRole("button", { name: "Send" });
     if ((await send.count()) > 0) await send.first().click();
     else await page.keyboard.press("Enter");
     await page.waitForTimeout(6000);
-    check("shell mode runs and renders output", (await page.innerText("body")).includes("UI-BASH-OK"));
+    shellOk = (await page.innerText("body")).includes("UI-BASH-OK");
+    shellDetail = shellOk ? "" : "UI-BASH-OK never rendered";
   }
+  check("shell mode runs and renders output", shellOk, shellDetail);
 
   // Prompt path: the fixture providers are unreachable, so this exercises the
   // agent SSE connect + prompt_error handling without any model call.
+  //
+  // The SSE assertion is pinned to the session the row click actually selected
+  // (`/api/agent/<id>/events`) and polled, not "any /api/agent/*/events within a
+  // fixed 6 s": a prompt sent from the *new chat* composer would open a stream
+  // for a session nobody clicked, which is exactly the failure being guarded.
+  const selectedSessionId = new URL(page.url()).searchParams.get("session");
   const marker = apiCalls.length;
+  // apiCalls 里存的是 `METHOD url`（见 `page.on("request")`）：SSE 断言只看“流开了”，
+  // 而客户端在 POST prompt **之前**就连流，所以再加一条“prompt 真的 POST 出去了”。
+  const isAgentSse = (call) =>
+    call.includes(`/api/agent/${selectedSessionId}`) && call.includes("/events");
+  const isPromptPost = (call) => call === `POST ${BASE}/api/agent/${selectedSessionId}`;
   const ta2 = page.locator("textarea").first();
-  if ((await ta2.count()) > 0) {
+  if (!selectedSessionId) {
+    check(
+      "prompt connects the agent SSE stream",
+      false,
+      "会话未选中（URL 没有 ?session=），SSE 断言无从谈起",
+    );
+    check(
+      "prompt POSTs to the selected session",
+      false,
+      "会话未选中（URL 没有 ?session=），prompt 断言无从谈起",
+    );
+  } else if ((await ta2.count()) === 0) {
+    check("prompt connects the agent SSE stream", false, "composer textarea not found");
+    check("prompt POSTs to the selected session", false, "composer textarea not found");
+  } else {
     await ta2.click();
     await ta2.type("hello there", { delay: 10 });
     const send2 = page.getByRole("button", { name: "Send" });
     if ((await send2.count()) > 0) await send2.first().click();
     else await page.keyboard.press("Enter");
-    await page.waitForTimeout(6000);
-    const newCalls = apiCalls.slice(marker);
+    const promptPoll = await pollUntil(
+      () => Promise.resolve(apiCalls.slice(marker)),
+      (calls) => calls.some(isAgentSse) && calls.some(isPromptPost),
+      15000,
+    );
+    const afterMarker = promptPoll.value;
+    const sseCall = afterMarker.find(isAgentSse);
+    const promptPost = afterMarker.find(isPromptPost);
+    // 连跑可重复：这条 prompt 会撞上不可达的 fixture provider，重试状态会活过本次
+    // 运行。断言结果已经拿到，收尾把它 abort 到 idle，下一次运行从干净状态开始。
+    // `still running` 不能只进 detail：那意味着 abort 没生效，要么本次运行的 fixture
+    // 会话被污染，要么 abort 真的坏了。
+    const promptCleanup = await settleSession(page, selectedSessionId);
+    const settledOk = !/still running|settle failed/.test(promptCleanup);
     check(
       "prompt connects the agent SSE stream",
-      newCalls.some((u) => u.includes("/api/agent/") && u.includes("/events")),
-      `${newCalls.length} calls`,
+      Boolean(sseCall) && settledOk,
+      sseCall
+        ? `${promptPoll.elapsedMs}ms ${sseCall.replace(BASE, "")}, ${promptCleanup}`
+        : `${promptPoll.elapsedMs}ms, no /api/agent/${selectedSessionId.slice(0, 8)}…/events in ${afterMarker.length} calls, ${promptCleanup}`,
     );
-    check("prompt round-trip leaves no page error", errors.length === 0, errors.slice(0, 2).join("; "));
+    check(
+      "prompt POSTs to the selected session",
+      Boolean(promptPost),
+      promptPost
+        ? `${promptPoll.elapsedMs}ms POST /api/agent/${selectedSessionId.slice(0, 8)}…`
+        : `${promptPoll.elapsedMs}ms, no POST /api/agent/${selectedSessionId.slice(0, 8)}… after the marker (${afterMarker.length} calls)`,
+    );
   }
+  check("prompt round-trip leaves no page error", errors.length === 0, errors.slice(0, 2).join("; "));
 
   check("no request loop overall", apiCalls.length < 400, `${apiCalls.length} api calls`);
   check("no page errors", errors.length === 0, errors.slice(0, 2).join("; "));
@@ -425,20 +681,6 @@ try {
         sessions: Array.isArray(json?.sessions) ? json.sessions : [],
       };
     }, sessionListPath);
-  // Poll an observable instead of sleeping: a timeout is a failure that carries
-  // the last observed state, never a pass.
-  const pollUntil = async (read, done, timeoutMs = 60000, intervalMs = 400) => {
-    const startedAt = Date.now();
-    for (;;) {
-      const value = await read();
-      if (done(value)) return { value, elapsedMs: Date.now() - startedAt, timedOut: false };
-      if (Date.now() - startedAt > timeoutMs) {
-        return { value, elapsedMs: Date.now() - startedAt, timedOut: true };
-      }
-      await new Promise((resolve) => setTimeout(resolve, intervalMs));
-    }
-  };
-
   // A dedicated page keeps the request/error counters of the main page clean.
   const forkPage = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   // `MessageView` asks for confirmation before forking; without a handler
@@ -501,6 +743,18 @@ try {
           ? `${before.total} -> ${forked.value.total} sessions, child=${child.id.slice(0, 8)}, parent=${child.parentSessionId.slice(0, 8)}, ${forked.elapsedMs}ms`
           : `timedOut=${forked.timedOut} ${before.total} -> ${forked.value.total} sessions, ${forked.elapsedMs}ms`;
         await forkPage.screenshot({ path: `${SHOTS}/49-fork-created.png` });
+        // 连跑可重复：fork 断言完了就把子会话删掉。否则同一份 fixture 每跑一次
+        // 侧栏就多一行（跑到 60+ 会放大会话行重排 / 点击落空的竞态，见
+        // docs/tech-debt.md §9）。删除失败不改变断言结果，只记 detail。
+        if (child) {
+          const cleanup = await forkPage
+            .evaluate(async (id) => {
+              const res = await fetch(`/api/sessions/${id}`, { method: "DELETE" });
+              return res.status;
+            }, child.id)
+            .catch((error) => `error ${String(error).replace(/\s+/g, " ").slice(0, 60)}`);
+          forkDetail += cleanup === 200 ? ", child deleted" : `, cleanup DELETE=${cleanup}`;
+        }
       } else {
         forkDetail = `fixture session messages did not render, ${opened.elapsedMs}ms`;
       }
@@ -728,9 +982,9 @@ try {
   await browser.close();
 }
 
-// 35 base + 8 model-menu/headers checks + 2 fork/branch checks (45);
-// `--many` adds 3 paging checks (48).
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 48 : 45;
+// 35 base + 8 model-menu/headers checks + 2 fork/branch checks + 2 prompt checks
+// + 1 composer-textarea check (47); `--many` adds 3 paging checks (50).
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 50 : 47;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);
