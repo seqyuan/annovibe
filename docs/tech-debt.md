@@ -19,6 +19,7 @@
 6. [已经落地、不要重复做的项](#6-已经落地不要重复做的项)
 7. [空会话 fork 的 newSessionId 不可读（已修复）](#7-空会话-fork-的-newsessionid-不可读)
 8. [两处会话 header 物化的 flag 语义不一致](#8-两处会话-header-物化的-flag-语义不一致)
+9. [smoke:ui 连跑偶发失败（既有）](#9-smokeui-在同一个长命-server-上连跑会偶发失败既有非-n2-引入)
 
 ---
 
@@ -68,14 +69,15 @@ busy 门闩表 → `lib/agent-command-gate.ts`，三者各带 `*.test.mjs`（`np
 
 ## 3. ui-smoke 第二步：fork / branch / trust / deferred media
 
-**现状**：fork 与 in-session branch 的**契约**已在 api 层钉住（`scripts/api-smoke.mjs` 的 R1 段：
-连续 fork 两次、`?leafId=` 选分支）；file-tree symlink 逃生（entry 语义 delete/rename + 写入侧）是 19a–19g；
-`POST /api/apps` 越界 403 是 20；`!cmd` 凭据是 21a/21b。`scripts/ui-smoke.mjs` **仍然没有** fork、
-branch、project-trust 横幅、deferred media 的浏览器断言——这几条只有人工回归
-（`docs/manual-verify-checklist.md` §F）。
+**现状（2026-11-01 更新）**：fork 与 in-session branch 的**浏览器版**已落地（2026-11-01，脚本改动、不发版；`smoke:ui` 43 → 45）：
+`ui-fixture.sh` 播种一个带分支的 JSONL（`branch root` → `answer A` → 两个共享 parent 的叶子 → `fork me`），
+smoke 断言「Fork from here 后 `/api/sessions` 多一条且 `parentSessionId` 指回原会话」与
+「Branches 卡片切换叶子后正文变化」。契约层（`test:api` 18c–18k、19a–19g、20、21a/21b）照旧。
+**仍然没有**：project-trust 横幅、deferred media 的浏览器断言（deferred media 建议钉在 api 层，
+`lib/context-deferral.test.mjs` 已覆盖块索引）。
 
-**触发条件**：下次动 `MessageView` / `BranchNavigator` / `ProjectTrustBanner` / `SessionMediaContext`
-或侧栏右键菜单时，补对应的浏览器断言（一次一条，别一次做完）。
+**触发条件**：下次动 `ProjectTrustBanner` / `SessionMediaContext` 时补对应断言（一次一条）；
+fork / branch 两条已不再需要。
 
 - **fork / in-session branch（浏览器版）**：`scripts/ui-fixture.sh` 播种一个**带对话**的 JSONL
   （user + assistant + 两个共享 parent 的 assistant 叶子，格式见 AGENTS「Pi Session File Format」），
@@ -283,3 +285,21 @@ helper（`materializeHeaderOnce(path, header)`，**保留 `wx` 语义**），两
   `lib/rpc-manager` 的 helper 单测里用临时目录验证，不需要 mock AgentSession）。
 
 **出处**：0.8.163 的 fork 修复审稿（`/tmp/model-ui-review/fork-review-r2.md` S5）。
+
+---
+
+## 9. `smoke:ui` 在同一个长命 server 上连跑会偶发失败（既有，非 N2 引入）
+
+**现状**：跑第二次（同一个 `next start` 进程 + 同一份 fixture）时，
+`clicking a session row selects it` 与 `prompt connects the agent SSE stream` 会偶发失败
+（`1 chat`/`3 chats` 的侧栏在会话切换后重排，点击落在刷新中的行上）。
+
+**已核对是既有问题**：用 0.8.165（N2 之前）的脚本 + fixture 复跑，同样第二次失败
+（run1 43/43、run2 41/43，失败项完全相同）；每次**新起 server + 新 fixture** 则稳定 45/45。
+
+**影响**：CI 的 `release-preflight` 每次都是全新 server + fixture，所以目前不红；只有本地连跑会红。
+
+**触发条件**：下次为此红过一次、或要并行跑多套 smoke 时修。方向：会话行点击改成先等侧栏稳定
+（`waitForFunction` 断言行数不变 + 目标行可见），或把「无请求循环」与「点击选中」拆成独立 page。
+
+**出处**：N2 的两次运行对比（`/tmp/model-ui-review/n2-w1-report.md` 未生成；结论记录在本文件）。

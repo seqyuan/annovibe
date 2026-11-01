@@ -88,7 +88,7 @@ npm run lint
 npm run build
 PI_CODING_AGENT_DIR=/tmp/ui-test node_modules/.bin/next start -p 31234 &
 scripts/ui-fixture.sh
-npm run smoke:ui              # 43 项检查
+npm run smoke:ui              # 45 项检查
 npm run test:api              # 62 项凭据/写边界/分页/fork/file-tree 断言（自己起临时实例）
 
 # 会话规模（分页 / 冷启动）

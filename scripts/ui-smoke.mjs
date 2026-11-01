@@ -388,6 +388,180 @@ try {
   }
   check("no mobile page errors", mobileErrors.length === 0, mobileErrors.slice(0, 2).join("; "));
 
+  // --- fork + in-session branch: the browser paths behind `MessageView` /
+  //     `BranchNavigator` (the API contract already lives in api-smoke R1) ---
+  //
+  // Two things only a browser can cover:
+  //   fork    `MessageView` "Fork from here" -> `window.confirm` ->
+  //           `POST /api/agent/<id> {type:"fork"}` -> a new file whose header
+  //           points back at the original session (`parentSessionId`);
+  //   branch  right panel -> Status tab -> `BranchNavigator` (embedded) ->
+  //           `GET /api/sessions/<id>/context?leafId=` swaps the message list.
+  //
+  // Session state is read with `page.evaluate(fetch)` in the page's own cookie
+  // context, never scraped from the sidebar (its refresh is SSE/timer driven).
+  // The fixture is the plain JSONL from `scripts/ui-fixture.sh` ("branch root"
+  // -> "answer A" -> two assistant leaves sharing a parentId, "fork me" under
+  // branch one): no model call, no credentials.
+  const cwdA = `${FIXTURE}/cwd-a`;
+  const sessionListPath = `/api/sessions?cwd=${encodeURIComponent(cwdA)}&limit=1000`;
+  // Message-area text only: every user/assistant row is wrapped in a
+  // `[data-message-hovered]` shell (components/MessageViewParts.tsx
+  // `MessageShell`), so the branch card's own labels ("fork me" / "branch two")
+  // can never satisfy a body assertion.
+  const readMessageArea = (target) =>
+    target.evaluate(() =>
+      Array.from(document.querySelectorAll("[data-message-hovered]"))
+        .map((el) => el.textContent ?? "")
+        .join("\n"),
+    );
+  const readSessionList = (target) =>
+    target.evaluate(async (path) => {
+      const res = await fetch(path, { headers: { accept: "application/json" } });
+      const json = await res.json().catch(() => null);
+      return {
+        ok: res.ok,
+        total: typeof json?.total === "number" ? json.total : -1,
+        sessions: Array.isArray(json?.sessions) ? json.sessions : [],
+      };
+    }, sessionListPath);
+  // Poll an observable instead of sleeping: a timeout is a failure that carries
+  // the last observed state, never a pass.
+  const pollUntil = async (read, done, timeoutMs = 60000, intervalMs = 400) => {
+    const startedAt = Date.now();
+    for (;;) {
+      const value = await read();
+      if (done(value)) return { value, elapsedMs: Date.now() - startedAt, timedOut: false };
+      if (Date.now() - startedAt > timeoutMs) {
+        return { value, elapsedMs: Date.now() - startedAt, timedOut: true };
+      }
+      await new Promise((resolve) => setTimeout(resolve, intervalMs));
+    }
+  };
+
+  // A dedicated page keeps the request/error counters of the main page clean.
+  const forkPage = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  // `MessageView` asks for confirmation before forking; without a handler
+  // Playwright *dismisses* the dialog and the fork is silently cancelled.
+  forkPage.on("dialog", (dialog) => void dialog.accept());
+  let fixtureSessionId = null;
+  try {
+    await forkPage.goto(BASE, { waitUntil: "load" });
+    // Discover the fixture session instead of hardcoding its id: this also
+    // proves the seeded JSONL is readable as a session. A fork child repeats
+    // the same first message, so children are filtered out by parentSessionId.
+    const listed = await pollUntil(
+      () => readSessionList(forkPage),
+      (list) => list.ok && list.sessions.some((s) => !s.parentSessionId && s.firstMessage === "branch root"),
+      60000,
+    );
+    fixtureSessionId =
+      listed.value.sessions.find((s) => !s.parentSessionId && s.firstMessage === "branch root")?.id ?? null;
+
+    // fork: hover reveals the button (MessageHoverReveal is opacity +
+    // pointer-events), the confirm dialog is accepted by the page handler above.
+    let forkDetail = fixtureSessionId ? "" : `fixture session not found in ${sessionListPath} — run scripts/ui-fixture.sh`;
+    let forkOk = false;
+    if (fixtureSessionId) {
+      await forkPage.goto(`${BASE}/?session=${encodeURIComponent(fixtureSessionId)}`, { waitUntil: "load" });
+      const opened = await pollUntil(
+        () => readMessageArea(forkPage),
+        (text) => text.includes("branch root") && text.includes("fork me"),
+        60000,
+      );
+      if (!opened.timedOut) {
+        const before = await readSessionList(forkPage);
+        const beforeIds = new Set(before.sessions.map((s) => s.id));
+        const forkMessage = forkPage.locator("[data-message-hovered]").filter({ hasText: "fork me" }).first();
+        await forkMessage.hover();
+        const forkButton = forkPage.locator('button[title^="Fork from here"]').first();
+        await forkButton.waitFor({ state: "attached", timeout: 30000 });
+        await forkPage.waitForFunction(() => {
+          const reveal = document.querySelector('button[title^="Fork from here"]')?.parentElement;
+          if (!reveal) return false;
+          const style = getComputedStyle(reveal);
+          return style.opacity === "1" && style.pointerEvents !== "none";
+        }, null, { timeout: 30000 });
+        await forkPage.screenshot({ path: `${SHOTS}/48-fork-hover.png` });
+        await forkButton.click();
+        const forked = await pollUntil(
+          () => readSessionList(forkPage),
+          (list) =>
+            list.ok &&
+            list.sessions.some((s) => !beforeIds.has(s.id) && s.parentSessionId === fixtureSessionId),
+          90000,
+        );
+        const child = forked.value.sessions.find(
+          (s) => !beforeIds.has(s.id) && s.parentSessionId === fixtureSessionId,
+        );
+        // `total` (not `sessions.length`) so the `limit=1000` page can never
+        // make the +1 arithmetic lie in a large cwd.
+        forkOk = !!child && forked.value.total === before.total + 1;
+        forkDetail = child
+          ? `${before.total} -> ${forked.value.total} sessions, child=${child.id.slice(0, 8)}, parent=${child.parentSessionId.slice(0, 8)}, ${forked.elapsedMs}ms`
+          : `timedOut=${forked.timedOut} ${before.total} -> ${forked.value.total} sessions, ${forked.elapsedMs}ms`;
+        await forkPage.screenshot({ path: `${SHOTS}/49-fork-created.png` });
+      } else {
+        forkDetail = `fixture session messages did not render, ${opened.elapsedMs}ms`;
+      }
+    }
+    check(
+      "fork creates a child session whose parentSessionId points at the fixture",
+      forkOk,
+      forkDetail,
+    );
+
+    // branch: reopen the fixture (the fork switched the UI to the child), then
+    // right panel -> Status tab -> the embedded Branches card -> other leaf.
+    let branchOk = false;
+    let branchDetail = fixtureSessionId ? "" : "fixture session not found — run scripts/ui-fixture.sh";
+    if (fixtureSessionId) {
+      try {
+        await forkPage.goto(`${BASE}/?session=${encodeURIComponent(fixtureSessionId)}`, { waitUntil: "load" });
+        const initial = await pollUntil(
+          () => readMessageArea(forkPage),
+          (text) => text.includes("branch root") && text.includes("fork me"),
+          60000,
+        );
+        const beforeText = initial.value;
+        await forkPage.locator('button[title="Show right panel"]').first().click();
+        const panel = forkPage.locator(".right-panel-container");
+        await panel.waitFor({ state: "visible", timeout: 30000 });
+        // TabBar labels the tools tab "Status" (id "tools"); it is the first
+        // "Status" in the panel, the ToolsPanel heading comes after it.
+        await panel.getByText("Status", { exact: true }).first().click();
+        const branchRow = panel.getByText("branch two", { exact: true }).first();
+        await branchRow.waitFor({ state: "visible", timeout: 30000 });
+        await forkPage.screenshot({ path: `${SHOTS}/50-branches-card.png` });
+        await branchRow.click();
+        const switched = await pollUntil(
+          () => readMessageArea(forkPage),
+          (text) => text.includes("branch two") && !text.includes("branch one") && !text.includes("fork me"),
+          30000,
+        );
+        const afterText = switched.value;
+        branchOk =
+          !initial.timedOut &&
+          beforeText.includes("branch one") &&
+          !beforeText.includes("branch two") &&
+          !switched.timedOut;
+        branchDetail = switched.timedOut
+          ? `message body did not switch, ${switched.elapsedMs}ms`
+          : `before[branch one=${beforeText.includes("branch one")} branch two=${beforeText.includes("branch two")} fork me=${beforeText.includes("fork me")}] after[branch one=${afterText.includes("branch one")} branch two=${afterText.includes("branch two")} fork me=${afterText.includes("fork me")}], ${switched.elapsedMs}ms`;
+        await forkPage.screenshot({ path: `${SHOTS}/51-branch-switched.png` });
+      } catch (error) {
+        branchDetail = String(error).replace(/\s+/g, " ").slice(0, 160);
+      }
+    }
+    check(
+      "switching the Branches card leaf replaces the message body in the same session",
+      branchOk,
+      branchDetail,
+    );
+  } finally {
+    await forkPage.close();
+  }
+
   // --- model menu: search box / empty state, and the headers placeholder ---
   //
   // The fixture deliberately stays small (3 models, no `headers` in models.json):
@@ -554,8 +728,9 @@ try {
   await browser.close();
 }
 
-// 35 base + 8 model-menu/headers checks (43); `--many` adds 3 paging checks (46).
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 46 : 43;
+// 35 base + 8 model-menu/headers checks + 2 fork/branch checks (45);
+// `--many` adds 3 paging checks (48).
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 48 : 45;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);

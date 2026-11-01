@@ -149,7 +149,7 @@ UI 上要在折叠区标题旁写一句「覆盖在 `models[]` 与内置目录�
 
 ---
 
-## 5. N2：ui-smoke 第二步（fork / branch 浏览器版）
+## 5. N2：ui-smoke 第二步（fork / branch 浏览器版）— ✅ 2026-11-01 已完成（脚本改动，不发版）
 
 **前提**：债务 §3 说「下次动 `MessageView` / `BranchNavigator` 时补」。如果 N1 没有碰到这些组件，
 本包可以只做**测试与 fixture**，不动产品代码。

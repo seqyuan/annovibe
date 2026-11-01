@@ -109,6 +109,91 @@ if [ "${existing:-0}" -eq 0 ]; then
     -d "{\"cwd\":\"$ROOT/cwd-a\",\"deferPrompt\":true,\"sessionName\":\"fixture cwd-a\"}" >/dev/null
 fi
 
+# A conversation with a branch, for the fork / in-session-branch smoke:
+#
+#   session  -> model_change -> user "branch root" -> assistant "answer A"
+#     -> assistant "branch one"   (parentId = "answer A")
+#     -> assistant "branch two"   (parentId = "answer A")
+#     -> user "fork me"           (parentId = "branch one", last line)
+#
+# `MessageView` hides "Fork from here" on the first user message, so the
+# fork target is the *second* user message (`fork me`, index 3). The two
+# assistants share a `parentId`, which is what makes `BranchNavigator` show a
+# branch (`hasBranch()` -> `firstNode.children.length > 1`; the linear prefix
+# `model_change -> user -> answer A` is contracted by `compress()`). The file
+# tip (`fork me`) is the default leaf, so the opening view is branch one; the
+# smoke switches to branch two.
+#
+# Written straight into the session dir in the format `lib/session-reader.ts`
+# parses (AGENTS "Pi Session File Format"); no model call, no credentials.
+# Idempotent: the file name and the session id are fixed, so rerunning
+# overwrites in place. The id must stay a real UUID — `sessionIdFromPath()`
+# recovers a fork's `parentSessionId` from the file name with a UUID regex.
+python3 - "$ROOT" <<'PYBRANCH'
+import datetime as dt
+import json
+import os
+import sys
+
+root = sys.argv[1]
+cwd = os.path.join(root, "cwd-a")
+encoded = "--" + cwd.lstrip("/").replace("/", "-").replace(":", "-") + "--"
+session_dir = os.path.join(root, "sessions", encoded)
+os.makedirs(session_dir, exist_ok=True)
+
+session_id = "5eed0000-0000-4000-8000-00000000b1a1"
+stamp = dt.datetime(2026, 1, 1, 0, 0, 0, tzinfo=dt.timezone.utc)
+iso = stamp.isoformat().replace("+00:00", "Z")
+
+model_entry, user_root, answer_a, branch_one, branch_two, fork_me = (
+    "b1a10001", "b1a10002", "b1a10003", "b1a10004", "b1a10005", "b1a10006",
+)
+ms = int(stamp.timestamp() * 1000)
+
+def assistant(entry_id, parent, text, offset):
+    return {
+        "type": "message",
+        "id": entry_id,
+        "parentId": parent,
+        "timestamp": iso,
+        "message": {
+            "role": "assistant",
+            "content": [{"type": "text", "text": text}],
+            "api": "openai-completions",
+            "provider": "alpha",
+            "model": "alpha-fast",
+            "usage": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0},
+            "stopReason": "stop",
+            "timestamp": ms + offset,
+        },
+    }
+
+entries = [
+    {"type": "session", "version": 3, "id": session_id, "timestamp": iso, "cwd": cwd},
+    {"type": "model_change", "id": model_entry, "parentId": None, "timestamp": iso, "provider": "alpha", "modelId": "alpha-fast"},
+    {"type": "message", "id": user_root, "parentId": model_entry, "timestamp": iso, "message": {"role": "user", "content": "branch root"}},
+    assistant(answer_a, user_root, "answer A", 1000),
+    assistant(branch_one, answer_a, "branch one", 2000),
+    assistant(branch_two, answer_a, "branch two", 3000),
+    {"type": "message", "id": fork_me, "parentId": branch_one, "timestamp": iso, "message": {"role": "user", "content": "fork me"}},
+]
+
+# Fixed name => rerunning overwrites (the mtime stays fresh, which keeps the
+# session on the first sidebar page). Any stray copy from an older stamp with
+# the same id is removed so the id always resolves to exactly one file.
+filename = "2026-01-01T00-00-00-000Z_" + session_id + ".jsonl"
+path = os.path.join(session_dir, filename)
+for name in os.listdir(session_dir):
+    if name.endswith("_" + session_id + ".jsonl") and name != filename:
+        os.remove(os.path.join(session_dir, name))
+with open(path, "w", encoding="utf-8") as handle:
+    for entry in entries:
+        # Compact separators, like pi's own writer: `countMessageMarkers()`
+        # greps the raw head text for `"type":"message"`.
+        handle.write(json.dumps(entry, separators=(",", ":")) + "\n")
+print(f"wrote branch fixture {path}")
+PYBRANCH
+
 if [ "$MANY" -gt 0 ]; then
   # Minimal legal sessions for the scale benchmark and the "Load more" smoke:
   # header + model_change + one user message, spread over cwd-a and many-1..4

@@ -9,7 +9,7 @@
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不再是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）。
 > - `npm run test:api` **62/62**（含 fork / in-session branch / file-tree symlink 逃生）与浏览器冒烟
->   **43/43**（`--many 300` 时 46/46）为当前基线值；断言数以脚本实际输出为准，增删断言时
+>   **45/45**（`--many 300` 时 48/48）为当前基线值；断言数以脚本实际输出为准，增删断言时
 >   同一 commit 改本文与 `docs/prompts/00-context-primer.md`。
 >
 > 0.8.146–0.8.152 已发布，新会话必须知道的行为变化（细节见 `CHANGELOG.md`）：
