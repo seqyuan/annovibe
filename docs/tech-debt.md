@@ -20,6 +20,7 @@
 7. [空会话 fork 的 newSessionId 不可读（已修复）](#7-空会话-fork-的-newsessionid-不可读)
 8. [两处会话 header 物化的 flag 语义不一致](#8-两处会话-header-物化的-flag-语义不一致)
 9. [smoke:ui 连跑偶发失败（已修）](#9-smokeui-在同一个长命-server-上连跑会偶发失败已修2026-11-01)
+10. [models.json 写入前没有 schema 闸门](#10-modelsjson-写入前没有-schema-闸门)
 
 ---
 
@@ -312,3 +313,38 @@ prompt 前先 `settleSession`（**先等 `running:true` 再 abort**，否则会�
 CI 的 `release-preflight` 每次都是全新 server + fixture，所以一直没红。
 
 **出处**：N2 的连跑对比 + `/tmp/model-ui-review/n3-w1-report.md`、`n3-review-r1.md`。
+
+---
+
+## 10. models.json 写入前没有 schema 闸门
+
+**现状**：编辑器的 `PUT /api/models-config` 只做 `sanitizeModelsConfig()`（丢空 id、归一化 cost），
+**不校验这份配置 pi 能不能加载**。两条实测症状：
+
+1. **数值域会让整个文件失效**：`contextWindow: 0`（或负数）命中 pi schema 的 `exclusiveMinimum: 0`，
+   `ModelRuntime.create({ modelsPath })` 报 `Invalid models.json schema: providers.p.models.0.contextWindow:
+   must be > 0` → 该 provider 的模型整体消失（只剩内置 catalog），**而编辑器在保存时是静默成功的**。
+   UI 侧 `NumInput` 是裸 `<input type="number">`，没有任何下限约束（`components/ModelsConfig.tsx:286`）。
+2. **`models[]` 没有身份校验**：`addModel` 造的 `{ id: "" }` 会在保存时被 `sanitizeModelsConfig()`
+   静默滤掉（回读后那一行凭空消失）；重复 id 也允许，且 header 读写按 id 配对 → 两行串台。
+   同一个组件里 `ModelOverridesSection` **有**重复校验，所以只是这条路径漏了。
+
+**触发条件**：下次动 `app/api/models-config/route.ts`（写盘路径）或 `ModelsConfig` 的数字/模型行输入时。
+拆成两件小事，可分开做：
+
+- **数值闸门**：`NumInput` 支持 `min`/`integer`；保存前把 `contextWindow <= 0` / `maxTokens <= 0`
+  当作字段错误就地提示（不写盘），不要靠 pi 在加载时才发现。
+- **身份闸门**：`models[]` 的 `id` 必填且在 provider 内唯一（与 `modelOverrides` 的校验同构）；
+  `sanitizeModelsConfig()` 保留现有过滤作为最后一道，但编辑器不该再产出这种条目。
+
+**验收**：
+- `PUT /api/models-config` 收到 `contextWindow: 0` 时返回 400（或编辑器根本不发），
+  `~/.pi/agent/models.json` 内容不变；
+- `models[]` 两行同 id 时保存被阻止并就地提示；
+- `npm test` 只增不减（`lib/models-config-sanitize.test.mjs` 里补「数值域 / 重复 id」用例）；
+- `smoke:ui` 的 ModelsConfig 五条断言仍绿。
+
+**出处**：2026-11-01 的 models/provider 只读审稿（`ModelRuntime.create({modelsPath})` 实测 +
+`components/ModelsConfig.tsx` 代码走读）。参考实现在 `/Volumes/process/tmp/agents/deepseek-harness` 的
+`packages/client/ui-settings-models`（组件内 `schema.validate(node, next)` + 宿主侧校验），
+**抄结构，不要抄代码**。
