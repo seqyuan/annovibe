@@ -1,4 +1,25 @@
 # Changelog
+## v0.8.169 — 2026-11-02
+
+写盘闸门的第二批（债务 §10）：编辑器与脚本都无法再写出「pi 自己加载不了」的 `models.json`。
+
+三条**用户可感知的行为变化**（发版前审核要求逐条写明）：
+
+- **保存会收敛 `input` 模态**：`models[].input` 与 `modelOverrides.<id>.input` 里的 `pdf` / `audio` 在写盘时被收敛成 SDK 的 `["text","image"]`（过滤后为空则删键，回落到 schema 默认 `["text"]`）。编辑器的输入模态复选框本来就没有这两个值，用户无从察觉；而这类值今天已经让**整份** `models.json` 加载失败，收敛是修复不是损失
+- **`+ model` 后不填 `id` 现在会阻塞保存**：`models[].id` 必填、非空、同 provider 内唯一。旧行为是保存时被 `sanitizeModelsConfig()` 静默丢弃那一行（回读后凭空消失，且 header 按 id 配对时还会串台）；现在 footer 显示首条字段路径 + `（共 N 处）` 并把 Save 置灰，服务端同一份规则返回 400
+- **只填了部分价格时，保存后磁盘上会出现 `output` / `cacheRead` / `cacheWrite: 0`**：SDK 的 `ModelCostSchema` 四个 rate 全是必填的 `Type.Number()`，缺一个就整份文件作废 —— 只填「input 价格」曾经等于写出一份 pi 不认的文件。`cost.tiers[]` 同样逐条补齐（阈值算不出来的条目丢弃）
+
+- **闸门顺序：`① body → ② 形状 → ③ 读盘 → ④ 字段 → merge → sanitize → 写盘`**（`app/api/models-config/route.ts`，注释里的编号就是这道管线）。字段闸门 `validateModelsConfigFields()`（`lib/models-config-validate.ts`，纯函数、零 import，编辑器 footer 与服务端共用同一份规则）跑在 `mergeModelsConfigSecrets()` **之前**、`sanitizeModelsConfig()` **之前**：sanitize 会静默丢弃空 id 的 model 行，校验放在它后面就只剩「你刚才那行不见了」。所以非法配置是**拒绝写盘**（磁盘字节不变），不是静默丢行
+- **`400` + `code: "MODELS_CONFIG_INVALID"` + `fields[]` 字段路径**（`apiErrorResponse(..., expose: true)`，`summary` 是 `models.json 有 N 处字段不合法，未写盘`，单次响应最多 20 条 issue）。规则表逐条对照 SDK schema 并由单测钉住：`contextWindow` / `maxTokens` 必须是大于 0 的**整数**；`cost` 的四个 rate 与 `tiers[]` 的阈值必须非负；`promptCache.{short,long}` > 0；`inputLimits.*` 是 >= 1 的整数、`jpegQuality` 是 1..100；`models[].id` 与同 provider 内的重复 id
+- **`cost` 的四 rate 完整性（写盘层收敛）**：`sanitizeModelCost()` 只补 `input` / `output` 的历史写法改成补全 `input` / `output` / `cacheRead` / `cacheWrite`，`tiers[]` 改为**逐条**清洗（只有 tiers 的组也算「有内容」，不再整组丢掉）；同时把 provider / model 的 `name` / `api` / `baseUrl` 空串删键（schema 是 `minLength: 1`，空串的语义就是「未设 / 继承」）
+- **`modelOverrides` 的写盘缺口（审计补的两处）**：override 面板没有 `cost` / `input` 字段，编辑器造不出非法形状，但 `PUT` 脚本能。`ModelOverrideSchema.cost` 是 `Type.Partial(ModelCostSchema)` —— 顶层四个 rate **可以缺省**（「只覆盖 input 价格」是正常用法），而 `tiers[]` 的元素仍是完整的 `ModelCostTierSchema`（阈值 + 四个 rate 全必填）；`input[]` 必须是 `MODEL_INPUT_MODALITIES` 的枚举。于是 override 的 tiers 缺键 / input 非法值现在都 `400`，sanitize 对 override **只收敛不补全**（补默认 rate 会把「只覆盖 input 价格」变成「重定义整块价格」，丢半填 tier 则是在改用户写过的价格档位）
+- **客户端：数字字段只有一个取值口径**：新增 `parseNumericField(raw, { min, integer })`（`lib/models-config-model.ts`，纯函数 + 3 条单测）—— 空 / 空白 / `NaN` / `Infinity` → `undefined`（= 继承），`integer` 取整数部分，低于 `min` **clamp 到 min**（不静默丢弃）。`NumInput` 增 `min` / `integer`（默认 `min: 0, integer: true`）并落到 DOM 的 `min` / `step`，6 个调用点（两组 `contextWindow`/`maxTokens`、`setCost` 与 cost 四框）不再各自 `parseInt` / `parseFloat`（旧代码让 `0`、负数、小数直接进 state）；footer 用同一份闸门的首条 issue 提示并禁用 Save，不做 per-field 就地红字
+- **`INPUT_CAPABILITIES` 收窄到 `["text","image"]`**（`lib/models-config-model.ts`）并加一条**直接**断言它逐字等于 pi-ai 的 `MODEL_INPUT_MODALITIES` —— 原来只有 `toggleInputCapability` 的输出顺序用例在常量改回四值时**碰巧**变红
+- **新增/扩充的单测（`npm test` 641 → 664）**：`lib/models-config-validate.test.mjs` 21 条（形状 8 + 数值/身份 8 + `modelOverrides` 4 + issue 上限 1）、`lib/models-config-sanitize.test.mjs` 13 条（新增 cost 四键、tiers-only 保留、空串删键、`input` 收敛、override 只收敛 `input`）、`lib/models-config-model.test.mjs` 18 条（`parseNumericField` 3 条 + `INPUT_CAPABILITIES` 对 SDK 枚举的直接断言）
+- **`test:api` 72 → 78**：22c（`contextWindow: 0` → 400 + 字段路径 + 磁盘字节不变）、22d（同 provider 两行同 id → 400）、22e（正常往返：留空 `apiKey` 仍沿用磁盘值）、22f（只填 `cost.input` → 落盘四键齐全）、22g（`input: ["text","pdf"]` → 落盘没有 `pdf`）、22h（`modelOverrides` 半填 tier → 400 + 字段路径 + 字节不变，完整 override → 200 且原样落盘）。22c–22g 的 payload 由 GET 派生，失败时降级成「检查失败」而不是抛异常中断整段；22h 用固定 payload
+- **已知副作用**：磁盘上本来就非法的手写配置会**暂时存不了**（footer 显示原因），直到用户改对为止 —— 这正是目的，回退方式是按提交回退（客户端提交单独 revert 即恢复「能存但存坏」）
+- 门禁：`tsc`、lint（0 warning）、`npm test` **664/664**、`node scripts/audit-prod.mjs` 通过（1 条 minimatch 白名单，未扩大）、`test:api` **78/78**、`smoke:ui` **47/47**（`--many 300` **50/50**），后两者在 `/tmp` 生产构建副本内实跑
+
 ## v0.8.168 — 2026-11-02
 
 `PUT /api/models-config` 新增形状护栏：`providers` 必须存在且是对象，否则 `400`（客户端错误不再走 500）。

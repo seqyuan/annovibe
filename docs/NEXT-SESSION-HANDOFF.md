@@ -2,7 +2,7 @@
 
 > 当前基线（2026-11-02）
 >
-> - AnnoVibe `0.8.167`（`package.json`；`v0.8.167` 已打 tag 并发布，npm `latest` = 0.8.167）——`main` == `origin/main`
+> - AnnoVibe `0.8.169`（`package.json`；`v0.8.169` 已打 tag 并发布，npm `latest` = 0.8.169）——`main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`
 > - 门禁：`tsc` / lint（0 warning）/ `npm test` **664** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
@@ -12,6 +12,14 @@
 >   header 物化、file-tree symlink 逃生、ADR-0005 的 Host 闸门）与浏览器冒烟
 >   **47/47**（`--many 300` 时 50/50）为当前基线值；断言数以脚本实际输出为准，增删断言时
 >   同一 commit 改本文与 `docs/prompts/00-context-primer.md`。
+> - 2026-11-02 的 models.json 写盘闸门两批（`npm test` 633 → 664，`test:api` 70 → 78）：**0.8.168**（债务 §13
+>   的形状护栏）—— `PUT` 的 `providers` 必须存在且是对象，否则 `400 MODELS_CONFIG_SHAPE`，`test:api` 22a/22b；
+>   **0.8.169**（债务 §10 关账）—— 写盘管线 `① body → ② 形状 → ③ 读盘 → ④ 字段 → merge → sanitize → 写盘`，
+>   字段闸门 `validateModelsConfigFields()` 拦住 `contextWindow`/`maxTokens` 非正整数、`models[].id` 空/重复、
+>   cost 负价、`tiers[]`/`promptCache`/`inputLimits` 越界与 `modelOverrides` 的 `tiers[]`/`input[]` 缺口
+>   （`400 MODELS_CONFIG_INVALID` + `fields[]`，`test:api` 22c–22h）；`sanitize` 补齐 cost 四个 rate、逐条清洗
+>   `tiers[]`、`input` 收敛到 `["text","image"]`；客户端 `parseNumericField()` + footer 首条 issue + Save 禁用。
+>   细节见 `CHANGELOG.md`；下一步的 revision/409 进阶项见 `docs/tech-debt.md` §15。
 > - 2026-11-02 随 0.8.167 发布的三个提交（`npm test` 630 → 633，`test:api` 68 → 70）：N3 `bc9c037`
 >   （会话 header 物化统一）、Host 白名单细化 `eae4432`、`test:api` 18n/18o `35028ec` —— 18n/18o 钉住
 >   `POST /api/agent/new` 带 `parentSessionId` 时先物化子会话 header（首行且只一条、`parentSession` 指回父文件、

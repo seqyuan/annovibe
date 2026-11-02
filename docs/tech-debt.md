@@ -1,6 +1,6 @@
 # AnnoVibe 技术债务清单
 
-> **基线**：`0.8.168`（`main` == `origin/main`），门禁 `npm test` **641** / `npm run test:api` **72** /
+> **基线**：`0.8.169`（`main` == `origin/main`），门禁 `npm test` **664** / `npm run test:api` **78** /
 > `npm run smoke:ui` **47**（`--many 300` 时 **50**）。
 > **来源**：`docs/plans/2026-10-31-project-review-recommendations.md` §8 的审稿裁决（R0–R6）。
 >
@@ -20,11 +20,13 @@
 7. [空会话 fork 的 newSessionId 不可读（已修复）](#7-空会话-fork-的-newsessionid-不可读)
 8. [三处会话 header 物化的 flag 语义不一致（已统一，0.8.167）](#8-三处会话-header-物化的-flag-语义不一致已统一08167)
 9. [smoke:ui 连跑偶发失败（已修）](#9-smokeui-在同一个长命-server-上连跑会偶发失败已修2026-11-01)
-10. [models.json 写入前没有 schema 闸门](#10-modelsjson-写入前没有-schema-闸门)
+10. [models.json 写入前没有 schema 闸门（已修复，0.8.169）](#10-modelsjson-写入前没有-schema-闸门已修复08169)
 11. [改 model id 会静默丢掉 model 级 headers](#11-改-model-id-会静默丢掉-model-级-headers)
 12. [provider 的内联 apiKey 没有删除通道](#12-provider-的内联-apikey-没有删除通道)
 13. [PUT /api/models-config 既无并发栅栏也无形状护栏（已修复，0.8.168）](#13-put-apimodels-config-既无并发栅栏也无形状护栏已修复08168)
 14. [ModelsConfig 增删路径的局部杂质](#14-modelsconfig-增删路径的局部杂质)
+15. [models.json 的 revision / 409 并发栅栏（§13 的进阶项）](#15-modelsjson-的-revision--409-并发栅栏13-的进阶项)
+16. [`smoke:ui` 对 ModelsConfig 的 Save 按钮零覆盖](#16-smokeui-对-modelsconfig-的-save-按钮零覆盖)
 
 ---
 
@@ -226,6 +228,12 @@ fork / branch 两条已不再需要。
   不要再在组件里写本地格式化副本。
 - **ADR-0003 事实注记**：`projectClientEvent()` 是转发 `assistantMessageEvent` 只删 `partial`
   （`lib/agent-event-wire.ts`），pi 1.4 的 `message_update` 仍携带 `partial`，wire 保持 delta-only。
+- **§10 models.json 写入前的 schema 闸门（0.8.169）**：`validateModelsConfigFields()`（`lib/models-config-validate.ts`）
+  在 merge 之前拦住 `contextWindow`/`maxTokens` 非正整数、`models[].id` 空/重复、cost 负价、`tiers[]`/
+  `promptCache`/`inputLimits` 越界与 `modelOverrides` 的 `tiers[]`/`input[]` 缺口（`400 MODELS_CONFIG_INVALID`
+  + `fields[]`）；`sanitizeModelsConfig()` 只收敛（cost 四 rate、tiers 逐条、空串删键、`input` 到
+  `["text","image"]`）。不要再把校验塞回 sanitize 或反过来在 `validate` 里补默认值。
+  断言：`test:api` 22c–22h，`lib/models-config-{validate,sanitize,model}.test.mjs`（详见 §10）。
 
 **出处**：`scripts/api-smoke.mjs`（19a–21b、R1 段）、`lib/format-tokens.ts`、
 `docs/adr/0003-sse-and-context-payloads.md`。
@@ -337,36 +345,63 @@ CI 的 `release-preflight` 每次都是全新 server + fixture，所以一直没
 
 ---
 
-## 10. models.json 写入前没有 schema 闸门
+## 10. models.json 写入前没有 schema 闸门（已修复，0.8.169）
 
-**现状**：编辑器的 `PUT /api/models-config` 只做 `sanitizeModelsConfig()`（丢空 id、归一化 cost），
-**不校验这份配置 pi 能不能加载**。两条实测症状：
+> **状态：已落地（0.8.169）** —— 数值/身份闸门在 `PUT` 的 merge 之前，`cost`/`input` 的完整性在
+> `sanitizeModelsConfig()`；见下方「现状（已修复）」与 §6 的指针。
 
-1. **数值域会让整个文件失效**：`contextWindow: 0`（或负数）命中 pi schema 的 `exclusiveMinimum: 0`，
-   `ModelRuntime.create({ modelsPath })` 报 `Invalid models.json schema: providers.p.models.0.contextWindow:
-   must be > 0` → 该 provider 的模型整体消失（只剩内置 catalog），**而编辑器在保存时是静默成功的**。
-   UI 侧 `NumInput` 是裸 `<input type="number">`，没有任何下限约束（`components/ModelsConfig.tsx:286`）。
+**现状（已修复，0.8.169）**：写盘管线是
+`① body → ② 形状（0.8.168）→ ③ 读盘 → ④ 字段 → merge → sanitize → 写盘`，两道闸门都是纯函数、零 import：
+
+- `validateModelsConfigFields()`（`lib/models-config-validate.ts`）跑在 `mergeModelsConfigSecrets()` **之前**、
+  `sanitizeModelsConfig()` **之前**：sanitize 会静默丢弃空 id 的 model 行，校验放在它后面就只剩
+  「你刚才那行不见了」。非法配置一律 `400` + `code: MODELS_CONFIG_INVALID` + `fields[]` 字段路径
+  （`apiErrorResponse(..., expose: true)`，`summary` = 「models.json 有 N 处字段不合法，未写盘」，
+  单次响应最多 20 条 issue），**磁盘字节不变**。
+- 规则表逐条对照 SDK schema：`models[].id` 必填/非空/同 provider 内唯一；`contextWindow`/`maxTokens`
+  必须是大于 0 的整数；`cost` 四个 rate 与 `tiers[]` 的阈值必须非负；`promptCache.{short,long}` > 0；
+  `inputLimits.*` >= 1、`jpegQuality` 1..100；`modelOverrides` 的 `tiers[]` 必须完整（`Partial` 只放宽顶层
+  四个 rate）、`input[]` 必须在 `["text","image"]` 内。客户端 footer 用**同一份**函数判断「能不能保存」。
+- `sanitizeModelsConfig()` 从此只负责**收敛**：补齐 cost 四个 rate（`ModelCostSchema` 四个 rate 全必填，
+  只补两个等于「只填一个价格框就让整份文件作废」）、`tiers[]` 逐条清洗（阈值算不出来的丢弃，其余补全，
+  只有 tiers 的组不再整组丢掉）、`name`/`api`/`baseUrl` 空串删键（schema 是 `minLength: 1`）、
+  `models[].input` 与 `modelOverrides.<id>.input` 收敛到 `["text","image"]`（过滤后为空删键）。
+  override 的 `cost`/`tiers` **不补不丢**（补默认 rate 会把「只覆盖 input 价格」变成「重定义整块价格」）。
+- 客户端：`parseNumericField(raw, { min, integer })`（`lib/models-config-model.ts`）是数字字段的唯一取值口径
+  —— 空/空白/`NaN`/`Infinity` → `undefined`（= 继承），`integer` 取整数部分，低于 `min` **clamp 到 min**；
+  `NumInput` 增 `min`/`integer` 并落到 DOM 的 `min`/`step`；footer 显示首条 issue（`path：message` +
+  「（共 N 处）」）并禁用 Save，不做 per-field 就地红字。
+
+**触发条件**：无（已落地）。新规则一律加到 `validateModelsConfigFields()` 的规则表 + 单测，
+不要在 `sanitizeModelsConfig()` 里抛错（它只收敛）。
+
+**原问题（0.8.168 之前）**：`PUT /api/models-config` 只做 `sanitizeModelsConfig()`（丢空 id、归一化 cost），
+**不校验这份配置 pi 能不能加载**。两条实测症状（记录当时的事实，其中“模型整体消失”已按实测修正为“整份文件作废”）：
+
+1. **数值域或模态会让整份文件失效**：`contextWindow: 0`（或负数）命中 `exclusiveMinimum: 0`，
+   `ModelConfig.load()` 校验失败 → **整份 models.json 作废**（回落到空配置，不是「该 provider 的模型消失」），
+   **而编辑器在保存时是静默成功的**。UI 侧 `NumInput` 是裸 `<input type="number">`，没有任何下限约束。
+   同一个 failure mode 还有两处：只填一个价格框（`cost` 缺 rate）、`input` 里写了 `pdf`/`audio`。
 2. **`models[]` 没有身份校验**：`addModel` 造的 `{ id: "" }` 会在保存时被 `sanitizeModelsConfig()`
    静默滤掉（回读后那一行凭空消失）；重复 id 也允许，且 header 读写按 id 配对 → 两行串台。
-   同一个组件里 `ModelOverridesSection` **有**重复校验，所以只是这条路径漏了。
 
-**触发条件**：下次动 `app/api/models-config/route.ts`（写盘路径）或 `ModelsConfig` 的数字/模型行输入时。
-拆成两件小事，可分开做：
+**验收**（断言位置）：
 
-- **数值闸门**：`NumInput` 支持 `min`/`integer`；保存前把 `contextWindow <= 0` / `maxTokens <= 0`
-  当作字段错误就地提示（不写盘），不要靠 pi 在加载时才发现。
-- **身份闸门**：`models[]` 的 `id` 必填且在 provider 内唯一（与 `modelOverrides` 的校验同构）；
-  `sanitizeModelsConfig()` 保留现有过滤作为最后一道，但编辑器不该再产出这种条目。
-
-**验收**：
-- `PUT /api/models-config` 收到 `contextWindow: 0` 时返回 400（或编辑器根本不发），
-  `~/.pi/agent/models.json` 内容不变；
-- `models[]` 两行同 id 时保存被阻止并就地提示；
-- `npm test` 只增不减（`lib/models-config-sanitize.test.mjs` 里补「数值域 / 重复 id」用例）；
-- `smoke:ui` 的 ModelsConfig 五条断言仍绿。
+- 数值 / 身份：`test:api` **22c**（`contextWindow: 0` → 400 + `fields[].path` + 磁盘字节不变）、
+  **22d**（同 provider 两行同 id → 400）；
+- `cost` 四 rate：**22f**（只填 `cost.input` → 落盘四键齐全）；`input` 模态：**22g**（`input: ["text","pdf"]`
+  → 落盘没有 `pdf`）；
+- `modelOverrides` 的 `tiers[]`/`input[]`：**22h**（半填 tier → 400 + 字段路径 + 字节不变，完整 override
+  → 200 且原样落盘）；
+- 「留空 = 沿用」仍成立：**22e**（GET 脱敏往返，`apiKey` 在磁盘上仍是原值）；
+- 单测：`lib/models-config-validate.test.mjs`（21 条）、`lib/models-config-sanitize.test.mjs`（13 条）、
+  `lib/models-config-model.test.mjs`（`parseNumericField` 3 条 + `INPUT_CAPABILITIES` 对 SDK 枚举的直接断言）；
+  `smoke:ui` 的 ModelsConfig 五条检查仍绿（47/47）；
+- 回退：客户端提交单独 revert 即恢复「能存但存坏」；回退 sanitize 必须同时回退 22f/22g。
 
 **出处**：2026-11-01 的 models/provider 只读审稿（`ModelRuntime.create({modelsPath})` 实测 +
-`components/ModelsConfig.tsx` 代码走读）。参考实现在 `/Volumes/process/tmp/agents/deepseek-harness` 的
+`components/ModelsConfig.tsx` 代码走读）；0.8.169 落地时的两处审计补充（`INPUT_CAPABILITIES` 直接断言、
+`modelOverrides` 的 `tiers`/`input` 闸门）。参考实现在 `/Volumes/process/tmp/agents/deepseek-harness` 的
 `packages/client/ui-settings-models`（组件内 `schema.validate(node, next)` + 宿主侧校验），
 **抄结构，不要抄代码**。
 
@@ -437,7 +472,7 @@ model 级**没有等价物**—— 同一套语义只做了一半。
 > 在 route 的 `req.json()` 之后、读盘 / merge 之前把「`providers` 不存在或不是对象」的 body 退成
 > `400` + `code: MODELS_CONFIG_SHAPE`，磁盘字节不变；断言在 `scripts/api-smoke.mjs` 的 22a/22b 与
 > `lib/models-config-validate.test.mjs`。**并发栅栏（`revision` / `expectedRevision` / 409
-> `MODELS_CONFIG_CONFLICT`）仍未做**，按下方「验收」第二、三条推进。
+> `MODELS_CONFIG_CONFLICT`）仍未做**，已拆成独立条目 **§15**（版本位预留 0.8.172）。
 
 **现状**：`app/api/models-config/route.ts` 的 PUT 只拒绝「非对象」，随后**整份覆盖**：
 
@@ -503,3 +538,60 @@ model 级**没有等价物**—— 同一套语义只做了一半。
 
 **出处**：同 §10；对照 `CustomProviderCard.tsx:122-140`（`ready` 门禁）与
 `ModelListEditor.tsx:adoptPicked`（只合并 `models`、已存在 id 默认不勾选）。
+
+---
+
+## 15. models.json 的 revision / 409 并发栅栏（§13 的进阶项）
+
+**现状**：形状护栏（0.8.168）与字段闸门（0.8.169）已经消掉「整份文件报废」这个损失面，但
+`PUT /api/models-config` 仍是**无条件整份覆盖**：另一个标签页 / 手改编辑器 / 同 `agentDir` 的第二个进程
+在中间改了 `models.json`，这一次保存就把**非凭据字段**整段回滚（凭据因为 `mergeModelsConfigSecrets()`
+侥幸活下来，反而让丢失更难察觉）。设计已定版，只是没排期：
+
+- revision 用**内容 sha256**（`sha256(raw).slice(0,32)`，文件不存在 → `""`），不用 mtime+size
+  （原子写在幂等重存时会变 mtime，制造假冲突）；`readModelsJson()` 需要同时返回 `raw`；
+- 传递走 **HTTP 头**：`GET` 响应加 `X-Models-Config-Revision`，`PUT` 读 `x-models-config-revision`，
+  **无该头 = 无条件写**（老客户端 / 脚本零影响）。不要走 body 字段 —— 那要把新键加进 `UI_ONLY_KEYS` 与
+  `fetchModelsConfig()` 的 delete 名单两处，否则「GET 原样 PUT 回来」会把 revision 落进磁盘；
+- 比较时机：`readModelsJson()` 之后、`merge` 之前；不匹配 → `409 MODELS_CONFIG_CONFLICT` + `expose: true`
+  + 磁盘字节不变；
+- 客户端：`fetchModelsConfig()` 存 revision、`handleSave` 带头、409 → 提示「配置已在别处被修改，已重新加载」
+  并走现有 `loadModelsConfig()`；回读失败时 revision 置 `null`（下次无条件写，避免假冲突）。
+
+**触发条件（什么时候做）**：三条任一 —— ①第二个标签页真实出现「保存把另一边的改动回滚」的反馈；
+②给脚本 / 扩展正式开这条路由；③同 `agentDir` 多进程成为常态。**版本位已预留 0.8.172**。成本依据：
+`getModelsPath()` 在 SDK `dist/` 内只有定义、没有调用点 → pi CLI 1.4 不写 `models.json`，真实冲突源只剩
+第二个标签页、手改编辑器与第二个进程。
+
+**验收**：
+
+- `lib/models-config-revision.test.mjs`：同字节同 hash / 不同字节不同 hash / `null` → `""` / 32 位 hex；
+- `test:api` 25a（过期 revision → 409 + `MODELS_CONFIG_CONFLICT` + 磁盘字节不变）、25b（当前 revision
+  与不带该头 → 200，脚本行为不变）；
+- 残余 TOCTOU（比较与 `rename` 之间的毫秒级窗口）记录为**接受风险**，不引入文件锁。
+
+**出处**：§13 的进阶项；2026-11-02 三轨评审的 track-a §13（定了头方案，否决 body 字段与 mtime+size）。
+
+---
+
+## 16. `smoke:ui` 对 ModelsConfig 的 Save 按钮零覆盖
+
+**现状**：0.8.169 给 footer 加了两条新状态 —— `saveBlocked`（首条 issue + Save 置灰）与
+`+ model` 后空 `id` 的行。`scripts/ui-smoke.mjs` 现有的 ModelsConfig 检查只**打开**编辑器
+（Models tab / alpha / beta / provider detail / headers 占位符），从不点 Save，也不看 `disabled`：
+把 `saveBlocked` 恒设为 `true`（谁都存不了）或把那条 footer 提示删掉，47 条检查全绿。
+服务端闸门由 `test:api` 22c–22h 钉住，客户端这一侧没有任何断言。
+
+**触发条件（什么时候做）**：下一批动 `components/ModelsConfig.tsx` 的 footer / Save / 数值输入时
+（批次 3 的 `ProviderDetail` 与 `handleSave` 预检正好在这个窗口）；或第一次出现「Save 该亮没亮 /
+该灰没灰」的反馈。
+
+**验收**：在既有 `menuPage` 的 `MODELS_CONFIG_API` mock 上补 2 条检查（在那时的 `expectedChecks` 上 +2；
+当前基线 47，`--many 300` 时 50），同一提交改 `scripts/ui-smoke.mjs` 里 `expectedChecks` 与其上方的分组注释：
+
+- 合法 fixture（mock 返回全合法配置）上 Save **可点**（`disabled === false`）；
+- 点 `+ model`（新行 `id` 为空）后 Save **被禁用**且 footer 出现 `models.<n>.id` 字段路径。
+
+不 PUT（会污染 fixture），只断言按钮状态与文案，写路径继续由 `test:api` 覆盖。
+
+**出处**：0.8.169 发版前审核（客户端 footer 的 `fieldIssues` / `saveBlocked` 只被单测间接覆盖）。
