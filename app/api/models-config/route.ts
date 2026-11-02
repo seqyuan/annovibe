@@ -7,7 +7,7 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { apiErrorResponse } from "@/lib/api-error";
 import { sanitizeModelsConfig } from "@/lib/models-config-sanitize";
 import { mergeModelsConfigSecrets, redactModelsConfigSecrets } from "@/lib/models-config-secrets";
-import { validateModelsConfigShape } from "@/lib/models-config-validate";
+import { validateModelsConfigFields, validateModelsConfigShape } from "@/lib/models-config-validate";
 
 export const dynamic = "force-dynamic";
 
@@ -109,6 +109,18 @@ export async function PUT(req: Request) {
       return apiErrorResponse(new Error("models.json 解析失败，拒绝覆盖"), {
         context: "PUT /api/models-config",
         status: 500,
+      });
+    }
+    // ④ 字段闸门：数值范围与 model 身份。跑在 merge 之前：merge 只按名补回**非空**凭据，
+    // 不会引入新的非法值，所以「先拦再合并」既拦住了非法写入，又让报错路径指向用户能改的字段。
+    const fields = validateModelsConfigFields((body as { providers?: unknown }).providers);
+    if (!fields.ok) {
+      return apiErrorResponse(new Error(fields.summary), {
+        context: "PUT /api/models-config",
+        status: 400,
+        code: fields.code,
+        expose: true,
+        extra: { fields: fields.issues },
       });
     }
     // 编辑器拿不到 key，所以 PUT 里空/缺省的凭据表示「保持不变」，不是「清空」：

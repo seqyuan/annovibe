@@ -1261,6 +1261,59 @@ try {
     `${shapeNull.status} code=${shapeNullBody.code} untouched=${modelsConfigBytes() === shapeNullBefore} ${shapeNull.text.slice(0, 60)}`,
   );
 
+  // --- 22c/22d/22e: 字段闸门（数值范围与 model 身份）+「留空 = 沿用」往返 ---
+  // 三条都从真实的 GET 响应出发（编辑器就是这么做的：GET 脱敏后的整份配置改两笔再 PUT），
+  // 负向断言 400 + 磁盘字节不变，正向断言磁盘上的 apiKey 仍是原值。
+  const modelsConfigOf = async () => jsonOf(await withCookie("/api/models-config"));
+  const clone = (value) => JSON.parse(JSON.stringify(value));
+  const modelsConfigBefore = await modelsConfigOf();
+
+  const badContextPayload = clone(modelsConfigBefore);
+  badContextPayload.providers.alpha.models[0].contextWindow = 0;
+  const bytesBeforeContext = modelsConfigBytes();
+  const badContext = await withCookie("/api/models-config", { "content-type": "application/json" }, "PUT", badContextPayload);
+  const badContextBody = jsonOf(badContext);
+  check(
+    "22c PUT models-config with contextWindow: 0 -> 400 MODELS_CONFIG_INVALID, field path, file untouched",
+    badContext.status === 400
+      && badContextBody.code === "MODELS_CONFIG_INVALID"
+      && Array.isArray(badContextBody.fields)
+      && badContextBody.fields.some((field) => String(field?.path).includes("contextWindow"))
+      && modelsConfigBytes() === bytesBeforeContext,
+    `${badContext.status} code=${badContextBody.code} fields=${JSON.stringify(badContextBody.fields ?? null)} untouched=${modelsConfigBytes() === bytesBeforeContext}`,
+  );
+
+  const duplicateIdsPayload = clone(modelsConfigBefore);
+  duplicateIdsPayload.providers.alpha.models = [{ id: "alpha-fast", name: "Alpha Fast" }, { id: "alpha-fast" }];
+  const bytesBeforeDuplicate = modelsConfigBytes();
+  const duplicateIds = await withCookie("/api/models-config", { "content-type": "application/json" }, "PUT", duplicateIdsPayload);
+  const duplicateIdsBody = jsonOf(duplicateIds);
+  check(
+    "22d PUT models-config with a duplicate model id -> 400 MODELS_CONFIG_INVALID, file untouched",
+    duplicateIds.status === 400
+      && duplicateIdsBody.code === "MODELS_CONFIG_INVALID"
+      && Array.isArray(duplicateIdsBody.fields)
+      && duplicateIdsBody.fields.some((field) => String(field?.path).endsWith(".id"))
+      && modelsConfigBytes() === bytesBeforeDuplicate,
+    `${duplicateIds.status} code=${duplicateIdsBody.code} fields=${JSON.stringify(duplicateIdsBody.fields ?? null)} untouched=${modelsConfigBytes() === bytesBeforeDuplicate}`,
+  );
+
+  // 正向往返：GET 的 `apiKey` 是脱敏后的 ""，原样 PUT 回去必须把磁盘上的值留着。
+  const roundTripPayload = clone(modelsConfigBefore);
+  roundTripPayload.providers.alpha.models.push({ id: "alpha-extra", name: "Alpha Extra" });
+  const roundTrip = await withCookie("/api/models-config", { "content-type": "application/json" }, "PUT", roundTripPayload);
+  const roundTripDisk = JSON.parse(modelsConfigBytes());
+  const roundTripAfter = await modelsConfigOf();
+  check(
+    "22e a normal round trip stays 200 and a blank apiKey keeps the stored value",
+    roundTrip.status === 200
+      && roundTripPayload.providers.alpha.apiKey === ""
+      && roundTripDisk.providers?.alpha?.apiKey === "fixture-a"
+      && (roundTripDisk.providers?.alpha?.models ?? []).some((model) => model?.id === "alpha-extra")
+      && roundTripAfter.apiKeyConfigured?.alpha === true,
+    `${roundTrip.status} diskKey=${roundTripDisk.providers?.alpha?.apiKey} extra=${(roundTripDisk.providers?.alpha?.models ?? []).some((model) => model?.id === "alpha-extra")} configured=${roundTripAfter.apiKeyConfigured?.alpha}`,
+  );
+
   // --- password-disabled workflow: Host/Origin still apply ---
   await stopServer();
   rmSync(authFile, { force: true });

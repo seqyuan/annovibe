@@ -23,7 +23,7 @@
 ```bash
 node_modules/.bin/tsc --noEmit     # 3–5s
 npm run lint                       # 0 warning（不接受新增警告）
-npm test                           # 641 个用例，全部是 lib/**/*.test.mjs
+npm test                           # 650 个用例，全部是 lib/**/*.test.mjs
 node scripts/audit-prod.mjs        # 生产审计门禁：通过（1 条 minimatch allowlist：传递依赖无 fix）
 ```
 
@@ -40,11 +40,11 @@ npm run build
 PI_CODING_AGENT_DIR=/tmp/ui-test ANNOVIBE_ENABLE_SMOKE=1 node_modules/.bin/next start -p 31234 -H 0.0.0.0 &
 scripts/ui-fixture.sh              # 两个假 provider + 两个项目 + 一个空会话
 npm run smoke:ui                   # 47 项检查（含请求循环、shell 模式、文件标签、模型菜单搜索/空态、headers 占位符）
-npm run test:api                   # 72 项凭据/写边界/分页/fork/branch/agent-new/file-tree/Host 闸门断言（自己起 31299）
+npm run test:api                   # 75 项凭据/写边界/分页/fork/branch/agent-new/file-tree/Host 闸门断言（自己起 31299）
 scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 50 项（含分页）
 ```
 
-断言数以脚本实际输出为准（上面的 641 / 72 / 47 / 50 是当前基线值）。脚本里增删断言时，
+断言数以脚本实际输出为准（上面的 650 / 75 / 47 / 50 是当前基线值）。脚本里增删断言时，
 同一 commit 更新本节与 `docs/NEXT-SESSION-HANDOFF.md` 的数字。
 
 ## 代码地图（2026-10-31 规模；行数只作量级参考，不要当断言）
