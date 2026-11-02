@@ -1,6 +1,6 @@
 # AnnoVibe 技术债务清单
 
-> **基线**：`0.8.166` 已发布（`main` 另有两个未发版的 N3/补测提交），门禁 `npm test` **633** / `npm run test:api` **70** /
+> **基线**：`0.8.167`（`main` == `origin/main`），门禁 `npm test` **633** / `npm run test:api` **70** /
 > `npm run smoke:ui` **47**（`--many 300` 时 **50**）。
 > **来源**：`docs/plans/2026-10-31-project-review-recommendations.md` §8 的审稿裁决（R0–R6）。
 >
@@ -18,7 +18,7 @@
 5. [models.dev 价格目录](#5-modelsdev-价格目录)
 6. [已经落地、不要重复做的项](#6-已经落地不要重复做的项)
 7. [空会话 fork 的 newSessionId 不可读（已修复）](#7-空会话-fork-的-newsessionid-不可读)
-8. [三处会话 header 物化的 flag 语义不一致（已统一，未发版）](#8-三处会话-header-物化的-flag-语义不一致已统一未发版)
+8. [三处会话 header 物化的 flag 语义不一致（已统一，0.8.167）](#8-三处会话-header-物化的-flag-语义不一致已统一08167)
 9. [smoke:ui 连跑偶发失败（已修）](#9-smokeui-在同一个长命-server-上连跑会偶发失败已修2026-11-01)
 10. [models.json 写入前没有 schema 闸门](#10-modelsjson-写入前没有-schema-闸门)
 11. [改 model id 会静默丢掉 model 级 headers](#11-改-model-id-会静默丢掉-model-级-headers)
@@ -267,9 +267,9 @@ fork / branch 两条已不再需要。
 
 ---
 
-## 8. 三处会话 header 物化的 flag 语义不一致（已统一，未发版）
+## 8. 三处会话 header 物化的 flag 语义不一致（已统一，0.8.167）
 
-> **状态：已落地（N3，未发版）** — 见下方「现状」。
+> **状态：已落地（N3，0.8.167）** — 见下方「现状」。
 
 **现状（已落地，N3）**：仓库里有**三处**「自己写一行 session header」的代码，原来规则相同、写法不同：
 

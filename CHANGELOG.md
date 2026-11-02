@@ -1,4 +1,14 @@
 # Changelog
+## v0.8.167 — 2026-11-02
+
+会话 header 物化统一 + Host 白名单不再把绑定地址当成「显式配置」。
+
+- **三处会话 header 物化统一（N3，债务 §8）**：新增 `lib/session-header-file.ts` 的 `materializeSessionHeader(sessionFile, header)`（递归建父目录 + 单行 JSONL + `flag: "wx"`，与 SDK `_persist()` 的 `openSync(path, "wx")` 一致），三处调用点全部改用它 —— `lib/rpc-manager.ts` 的 fork 空会话分支与 `openOrCreateSessionManager()`，以及 `app/api/agent/new/route.ts` 的 `parentSessionId` 分支（审稿时发现的第三处）。失败语义因此统一：文件已存在一律 `EEXIST`，去掉默认 `w` 的「已存在即截断」写法，也关掉 `existsSync` → 写 之间的 TOCTOU 窗口
+- **新增 `lib/session-header-file.test.mjs`（3 条）**：钉住单行 JSONL + 结尾换行 + 父目录递归创建、二次调用抛 `EEXIST` 且第一次写入的内容一字不变、`parentSession` / `id` / `version` 原样落盘；`npm test` **630 → 633**
+- **Host 白名单细化（ADR-0005 Amendment）**：`hasExplicitHostAllowList()` 改为通过 `isUnconditionallyAllowedHostname()` 判断，把**通配绑定地址 / IP 字面量 / loopback 名**排除在「显式白名单」之外 —— 这些值本来就被 `isApiRequestHostAllowed()` 无条件放行，算作操作者意图只会把默认值重新收紧。修掉 `annovibe -H 192.168.1.10`（反代 + 自定义域名 + 已设密码）又 403 的回归；`isApiRequestHostAllowed()` 的闸门本身**不变**（未列出的 `Host` 仍拒绝，含 `ANNOVIBE_ALLOWED_HOSTS` 里只有 LAN IP 的情形）。`lib/request-security.test.mjs` 补用例，`AGENTS.md` / `README.md` / ADR-0005 同步
+- **`test:api` 68 → 70**：新增 18n/18o 钉住 `POST /api/agent/new` 带 `parentSessionId` 时的子会话 header 物化 —— 文件首行且**恰好一条** `type: "session"`、`id` 与返回的 sessionId / 文件名一致、`parentSession` 指回父文件，随后 `GET /api/sessions/<id>` 可读（`context.messages.length === 0`）并能被 `GET /api/sessions?cwd=` 列出（`parentSessionId` 指向父 fork）；反向验证：不物化 header 时该 id 会 404
+- 门禁：`tsc`、lint（0 warning）、`npm test` **633/633**、`node scripts/audit-prod.mjs` 通过（1 条 minimatch 白名单，未扩大）、`test:api` **70/70**、`smoke:ui` **47/47**（`--many 300` **50/50**），后三者均在 `/tmp` 生产构建副本内实跑
+
 ## v0.8.166 — 2026-11-02
 
 自定义域名开箱可用：Host 白名单只在「没有别的门」时才强制（ADR-0005）。
