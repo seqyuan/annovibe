@@ -1,4 +1,19 @@
 # Changelog
+## v0.8.166 — 2026-11-02
+
+自定义域名开箱可用：Host 白名单只在「没有别的门」时才强制（ADR-0005）。
+
+- **已设密码时自定义域名零配置可用**：新增 `hostAllowListRequired(state, explicitHostAllowList)`（`lib/auth-config.ts`），只在三种情况下要求 `Host` 命中白名单 —— `web-auth.json` 不可读（可能意味着密码没了，fail closed）、没有密码（文件缺失或 `enabled: false`）、或显式配置过域名。有密码时未列出的 `Host` 放行，请求停在 401，`proxy.ts` 为此把 Host 与 Origin **两道门拆开评估**（Origin 永不放宽，仍是 bearer/internal 通道的 CSRF 门）；旧的合并版 `isApiRequestAllowed()` 只为测试保留，生产路径不再调用
+- **放行会留痕但不刷屏**：每个进程、每个未列出的 `Host` 只 warn 一次（上限 20 条，字段先 sanitize 再截断到 100 字符），随机 Host 扫描填不满日志
+- **`X-Forwarded-Host` / `X-Forwarded-Proto` 始终参与同源推导**，不再需要 `ANNOVIBE_TRUST_PROXY_HEADERS` —— TLS 在代理终结的部署开箱可用（这两个头只喂「和 `Origin` 比一比的推导值」，能伪造它们的客户端本来就可以干脆不发 `Origin` / `Sec-Fetch-Site` 跳过整个比较）。该变量现在只管 `X-Forwarded-For`：TOTP 受信 IP（`lib/auth.ts`）与登录限速（`lib/auth-rate-limit.ts`），那里伪造的客户端 IP 才真能换到东西
+- **新增 `hasExplicitHostAllowList()`**（`lib/request-security.ts`）：`-H host` / `ANNOVIBE_ALLOWED_HOSTS` / `ANNOVIBE_HOSTNAME` 一旦配置就恢复强制白名单，因此该改动只能放宽默认值、不会解开有人刻意收紧的设置；`--hostname 0.0.0.0` / `::` / `0:0:0:0:0:0:0:0` / `[::]` 视为**绑定地址**而非显式白名单（`bin/pi-web.js` 会把绑定地址塞进 `ANNOVIBE_HOSTNAME`）
+- **安全边界没有放宽**：无密码模式（`web-auth.json` 缺失 / `enabled: false`）仍强制白名单，配置不可读仍 fail closed，Host 校验仍只读 `Host` 头（伪造的 `X-Forwarded-Host` 不能放行请求）。残留风险写进 ADR-0005「Accepted risks」：有密码时 rebound 页面可以渲染登录页、探知是否设了密码、发起密码猜测（全局 10 次/小时 + 30 分钟锁定），拿不到 cookie、读不到文件、跑不了 agent
+- **测试 628 → 630**：`lib/auth-config.test.mjs` 新增 `hostAllowListRequired` 矩阵（有密码 / 无密码 / 配置损坏 / 显式配置四态）；`lib/request-security.test.mjs` 重写 Host/Origin 评估（转发头在 flag 关闭时也生效、`Host` 被代理改写时靠 `X-Forwarded-Host` 复原、跨源仍 403）并新增 `hasExplicitHostAllowList` 用例（含通配绑定地址）
+- **`test:api` 62 → 68**：11a–11c（密码模式下陌生 Host → 401 / 带 cookie → 200 / 公开路径 → 200）、12b–12c（`X-Forwarded-Proto: https` + https `Origin` → 200 且无需 flag；缺转发头时仍 403）、16c–16d（显式 `ANNOVIBE_ALLOWED_HOSTS` 恢复 403，列出的域名 → 401）
+- **文档**：新增 `docs/adr/0005-host-allow-list-auth-gated.md`（决策 / Accepted risks / 被否方案）；`AGENTS.md`「Host / Origin security」按「两种门不同强度」重写，`README.md` 的远程访问与 HTTPS 反代两节改为零配置描述；`docs/manual-verify-checklist.md` §F 第 14/19/20 行与 `docs/prompts/03-regression-verification.md` 的 curl 矩阵同步；门禁基线统一为 `npm test 630` / `test:api 68`
+- **`docs/tech-debt.md` 新增 §11–§14**（同一轮 models / provider 增删审稿的后半部分）：改 model id 会静默丢掉 model 级 headers（缺 `apiKeyFrom` 的等价物）、provider 内联 `apiKey` 没有删除通道、`PUT /api/models-config` 既无并发栅栏也无形状护栏（`{}` 能把配置清成 `providers: {}`）、`ModelsConfig` 增删路径的局部杂质（挂载副作用改配置、updater 里 setState、index 当身份、新建 provider 零校验、Discover 导入会改到别人、删模型不清同名覆盖）
+- 门禁：`tsc`、lint（0 warning）、`npm test` **630/630**、`test:api` **68/68**（在 `/tmp` 生产构建副本内实跑）；`smoke:ui` 本次未重跑（改动不涉及 UI）
+
 ## v0.8.165 — 2026-11-01
 
 编辑器支持 `modelOverrides`（N1b）：SDK 的「深合并覆盖」机制终于有了 UI。
