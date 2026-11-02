@@ -1,4 +1,14 @@
 # Changelog
+## v0.8.168 — 2026-11-02
+
+`PUT /api/models-config` 新增形状护栏：`providers` 必须存在且是对象，否则 `400`（客户端错误不再走 500）。
+
+- **`PUT /api/models-config` 的形状闸门（债务 §13）**：新增 `lib/models-config-validate.ts` 的 `validateModelsConfigShape()`（纯函数、零 import，编辑器 footer 与服务端共用同一份规则）—— body 必须是对象且 `providers` 是 plain object，否则 `400` + `code: "MODELS_CONFIG_SHAPE"`（`apiErrorResponse(..., expose: true)`，`fields` 给出出错路径）。校验位置在 `req.json()` 之后、读盘 / `mergeModelsConfigSecrets()` 之前，所以被拒绝的请求**磁盘字节完全不变**。原来只拒绝「body 不是对象」，`{}` 会被 `stripUiOnlyKeys()` 原样写盘 —— 一次请求就把用户的 models.json（连同凭据）清空
+- **编辑器路径碰不到这条 400**：GET 恒返回 `providers` 对象（`redactModelsConfigSecrets` 对非对象按 `{}` 归位），客户端 `fetchModelsConfig()` 再兜一层 `providers: data.providers ?? {}`；能触发它的只有脚本 / 手写请求
+- **新增 `lib/models-config-validate.test.mjs`（8 条纯逻辑单测）**：`{}` / `{providers: null}` / 数组 / `providers` 是字符串 / `providers` 缺省 / 正常 body 都有断言；`npm test` **633 → 641**
+- **`test:api` 70 → 72**：新增 22a/22b —— `PUT {}` 与 `PUT {providers: null}` 都断言 `400` + `code: MODELS_CONFIG_SHAPE` 且**磁盘字节与请求前逐字节一致**（不只看状态码：写了一次等价的空文件同样是事故）；正常往返仍 `200`
+- 门禁：`tsc`、lint（0 warning）、`npm test` **641/641**、`node scripts/audit-prod.mjs` 通过、`test:api` **72/72**（后两者在 `/tmp` 生产构建副本内实跑）
+
 ## v0.8.167 — 2026-11-02
 
 会话 header 物化统一 + Host 白名单不再把绑定地址当成「显式配置」。

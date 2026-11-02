@@ -1,6 +1,6 @@
 # AnnoVibe 技术债务清单
 
-> **基线**：`0.8.167`（`main` == `origin/main`），门禁 `npm test` **633** / `npm run test:api` **70** /
+> **基线**：`0.8.168`（`main` == `origin/main`），门禁 `npm test` **641** / `npm run test:api` **72** /
 > `npm run smoke:ui` **47**（`--many 300` 时 **50**）。
 > **来源**：`docs/plans/2026-10-31-project-review-recommendations.md` §8 的审稿裁决（R0–R6）。
 >
@@ -23,7 +23,7 @@
 10. [models.json 写入前没有 schema 闸门](#10-modelsjson-写入前没有-schema-闸门)
 11. [改 model id 会静默丢掉 model 级 headers](#11-改-model-id-会静默丢掉-model-级-headers)
 12. [provider 的内联 apiKey 没有删除通道](#12-provider-的内联-apikey-没有删除通道)
-13. [PUT /api/models-config 既无并发栅栏也无形状护栏](#13-put-apimodels-config-既无并发栅栏也无形状护栏)
+13. [PUT /api/models-config 既无并发栅栏也无形状护栏（已修复，0.8.168）](#13-put-apimodels-config-既无并发栅栏也无形状护栏已修复08168)
 14. [ModelsConfig 增删路径的局部杂质](#14-modelsconfig-增删路径的局部杂质)
 
 ---
@@ -431,7 +431,13 @@ model 级**没有等价物**—— 同一套语义只做了一半。
 
 ---
 
-## 13. PUT /api/models-config 既无并发栅栏也无形状护栏
+## 13. PUT /api/models-config 既无并发栅栏也无形状护栏（已修复，0.8.168）
+
+> **状态：形状护栏已落地（0.8.168）** —— `validateModelsConfigShape()`（`lib/models-config-validate.ts`）
+> 在 route 的 `req.json()` 之后、读盘 / merge 之前把「`providers` 不存在或不是对象」的 body 退成
+> `400` + `code: MODELS_CONFIG_SHAPE`，磁盘字节不变；断言在 `scripts/api-smoke.mjs` 的 22a/22b 与
+> `lib/models-config-validate.test.mjs`。**并发栅栏（`revision` / `expectedRevision` / 409
+> `MODELS_CONFIG_CONFLICT`）仍未做**，按下方「验收」第二、三条推进。
 
 **现状**：`app/api/models-config/route.ts` 的 PUT 只拒绝「非对象」，随后**整份覆盖**：
 
