@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { ProviderIcon } from "@/components/ProviderIcons";
 // 左栏树的组件与两边共用的类型（`ModelEntry` / `ProviderEntry` / `Selection` / `CredentialDot`
 // 只为一份定义留在这里，树那边不需要回头 import 本文件）。
@@ -16,6 +16,7 @@ import {
   DEFAULT_PROVIDER_API,
   INPUT_CAPABILITIES,
   hasDeepseekCompat,
+  parseNumericField,
   reasoningValueFor,
   setDeepseekCompat,
   toggleInputCapability,
@@ -33,6 +34,9 @@ import {
 } from "@/lib/models-config-header-draft";
 // 「凭据配没配」的唯一判定（服务端脱敏/合并用的是同一个函数）。纯模块，无 SDK / 文件系统依赖。
 import { isSecretConfigured } from "@/lib/models-config-secrets";
+// 写盘闸门的客户端副本：footer 用它决定「现在能不能保存」。同一份规则、零 import，
+// 服务端与浏览器不能有第二套口径（否则就是「按钮亮着，保存才 400」）。
+import { validateModelsConfigFields } from "@/lib/models-config-validate";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -283,8 +287,37 @@ function SecretTextInput({
   );
 }
 
-function NumInput({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder?: string }) {
-  return <input type="number" value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} style={inputStyle} />;
+/**
+ * 数字输入框。受控值是数字（`undefined` = 未设 / 继承），取值全部交给 `parseNumericField()`：
+ * 空串、非法文本、整数化、下限 clamp 都在那一处，6 个调用点不再各自 `parseInt`。
+ *
+ * `min` / `integer` 同时落到 DOM 属性（`min` / `step`）与取值逻辑：浏览器只负责不显示上调箭头，
+ * 真正拦住 `0`（`contextWindow` 会被 pi 整份拒绝）的是取值前的 clamp。
+ */
+function NumInput({
+  value,
+  onChange,
+  placeholder,
+  min = 0,
+  integer = true,
+}: {
+  value: number | undefined;
+  onChange: (v: number | undefined) => void;
+  placeholder?: string;
+  min?: number;
+  integer?: boolean;
+}) {
+  return (
+    <input
+      type="number"
+      value={value === undefined ? "" : String(value)}
+      onChange={(e) => onChange(parseNumericField(e.target.value, { min, integer }))}
+      placeholder={placeholder}
+      min={min}
+      step={integer ? 1 : "any"}
+      style={inputStyle}
+    />
+  );
 }
 
 function Select({ value, onChange, options, required }: { value: string; onChange: (v: string) => void; options: readonly string[]; required?: boolean }) {
@@ -849,12 +882,12 @@ function ModelOverridesSection({ providerName, overrides, onChange, onHeaderRemo
 
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
                   <Field label="Context window (tokens)">
-                    <NumInput value={entry.contextWindow !== undefined ? String(entry.contextWindow) : ""}
-                      onChange={(v) => patchOverride(id, { contextWindow: v ? parseInt(v) : undefined })} placeholder="128000" />
+                    <NumInput value={entry.contextWindow} min={1}
+                      onChange={(v) => patchOverride(id, { contextWindow: v })} placeholder="128000" />
                   </Field>
                   <Field label="Max output tokens">
-                    <NumInput value={entry.maxTokens !== undefined ? String(entry.maxTokens) : ""}
-                      onChange={(v) => patchOverride(id, { maxTokens: v ? parseInt(v) : undefined })} placeholder="16384" />
+                    <NumInput value={entry.maxTokens} min={1}
+                      onChange={(v) => patchOverride(id, { maxTokens: v })} placeholder="16384" />
                   </Field>
                 </div>
 
@@ -1065,10 +1098,10 @@ function ModelDetail({
   const set = <K extends keyof ModelEntry>(k: K, v: ModelEntry[K]) => onChange({ ...model, [k]: v });
   // 已有的 header 行数（GET 只脱敏值，键保留）—— 用于折叠区的摘要与默认展开。
   const modelHeaderCount = Object.keys(model.headers ?? {}).length;
-  const costVal = (k: keyof NonNullable<ModelEntry["cost"]>) => model.cost?.[k] !== undefined ? String(model.cost[k]) : "";
-  const setCost = (k: keyof NonNullable<ModelEntry["cost"]>, v: string) => {
-    const n = parseFloat(v);
-    onChange({ ...model, cost: { ...(model.cost ?? {}), [k]: isNaN(n) ? undefined : n } });
+  const costVal = (k: keyof NonNullable<ModelEntry["cost"]>) => model.cost?.[k];
+  // 价格可以带小数（`integer: false`）；下限 0 由 `parseNumericField()` 的 clamp 保证。
+  const setCost = (k: keyof NonNullable<ModelEntry["cost"]>, v: number | undefined) => {
+    onChange({ ...model, cost: { ...(model.cost ?? {}), [k]: v } });
   };
   const updateModel = (next: ModelEntry) => {
     // 只有 id / name 真的变化且目标命中 GPT-5 时才补默认值，
@@ -1277,12 +1310,12 @@ function ModelDetail({
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
         <Field label="Context window (tokens)">
-          <NumInput value={model.contextWindow !== undefined ? String(model.contextWindow) : ""}
-            onChange={(v) => set("contextWindow", v ? parseInt(v) : undefined)} placeholder="128000" />
+          <NumInput value={model.contextWindow} min={1}
+            onChange={(v) => set("contextWindow", v)} placeholder="128000" />
         </Field>
         <Field label="Max output tokens">
-          <NumInput value={model.maxTokens !== undefined ? String(model.maxTokens) : ""}
-            onChange={(v) => set("maxTokens", v ? parseInt(v) : undefined)} placeholder="16384" />
+          <NumInput value={model.maxTokens} min={1}
+            onChange={(v) => set("maxTokens", v)} placeholder="16384" />
         </Field>
       </div>
 
@@ -1291,7 +1324,7 @@ function ModelDetail({
         <div style={{ marginTop: 8, display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 8 }}>
           {(["input", "output", "cacheRead", "cacheWrite"] as const).map((k) => (
             <Field key={k} label={k}>
-              <NumInput value={costVal(k)} onChange={(v) => setCost(k, v)} placeholder="0" />
+              <NumInput value={costVal(k)} onChange={(v) => setCost(k, v)} placeholder="0" min={0} integer={false} />
             </Field>
           ))}
         </div>
@@ -2453,6 +2486,14 @@ export function ModelsConfig({
   }, []);
 
   const providers = Object.entries(config.providers ?? {});
+  // 保存前的字段闸门（与 `PUT /api/models-config` 同一份规则）。有问题就禁用 Save 并在 footer
+  // 显示首条 `path + message`：校验在服务端会 400，但那时用户已经点过一次保存、也看不出是哪一行。
+  // 已知副作用：磁盘上本来就非法的手写配置会暂时存不了，直到改对为止（这正是目的）。
+  const fieldIssues = useMemo(() => {
+    const check = validateModelsConfigFields(config.providers);
+    return check.ok ? [] : check.issues;
+  }, [config]);
+  const saveBlocked = fieldIssues.length > 0;
   const activeOAuth = oauthProviders.filter((p) => p.loggedIn);
   const activeApiKey = apiKeyProviders.filter((p) => p.configured);
   // 树的凭据点：三个数据源（models.json 的 apiKey、`/api/auth/all-providers`、
@@ -2595,20 +2636,25 @@ export function ModelsConfig({
         <div className="models-config-footer" style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 10, padding: "10px 18px", borderTop: "1px solid var(--border)", flexShrink: 0 }}>
           {saveError ? (
             <span style={{ fontSize: 12, color: "#f87171", flex: 1 }}>{saveError}</span>
+          ) : saveBlocked ? (
+            <span style={{ fontSize: 12, color: "#f87171", flex: 1 }}>
+              {fieldIssues[0].path}：{fieldIssues[0].message}
+              {fieldIssues.length > 1 ? `（共 ${fieldIssues.length} 处）` : ""}
+            </span>
           ) : saveNotice ? (
             <span style={{ fontSize: 12, color: "var(--text-muted)", flex: 1 }}>{saveNotice}</span>
           ) : null}
           <button onClick={handleCancel} style={{ padding: "6px 14px", background: "none", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text-muted)", cursor: "pointer", fontSize: 13 }}>
             Cancel
           </button>
-          <button onClick={handleSave} disabled={saving || savedOk} style={{
+          <button onClick={handleSave} disabled={saving || savedOk || saveBlocked} style={{
             position: "relative",
             padding: "6px 16px",
             minWidth: 92,
-            background: savedOk ? "#16a34a" : saving ? "var(--bg-panel)" : "var(--accent)",
+            background: savedOk ? "#16a34a" : (saving || saveBlocked) ? "var(--bg-panel)" : "var(--accent)",
             border: "none", borderRadius: 6,
-            color: savedOk ? "#fff" : saving ? "var(--text-muted)" : "#fff",
-            cursor: (saving || savedOk) ? "default" : "pointer", fontSize: 13, fontWeight: 600,
+            color: savedOk ? "#fff" : (saving || saveBlocked) ? "var(--text-muted)" : "#fff",
+            cursor: (saving || savedOk || saveBlocked) ? "default" : "pointer", fontSize: 13, fontWeight: 600,
             display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6,
             transition: "background-color 0.2s ease, color 0.2s ease",
             animation: savedOk ? "saved-pop 0.45s ease" : undefined,

@@ -140,6 +140,33 @@ export function toggleInputCapability(
   return [...known, ...unknown];
 }
 
+export interface NumericFieldOptions {
+  /** 下界（含）。低于它的值会被 **clamp** 到它，而不是静默丢弃。 */
+  min?: number;
+  /** 只保留整数部分（`Math.trunc`，不四舍五入）。 */
+  integer?: boolean;
+}
+
+/**
+ * 数字输入框的唯一取值口径（`NumInput` 的每一个 `onChange` 都走这里）。
+ *
+ * 四条规则对应四种真实输入：
+ * - 空串 / 纯空白 → `undefined`，语义是「未设 / 继承」—— 这是受控输入框清除值的唯一办法；
+ * - `NaN` / `Infinity` 等非法文本（粘贴、浏览器允许的 `e` / `-` 中间态）→ `undefined`；
+ * - `integer` 时取整数部分（token 数没有小数）；
+ * - 低于 `min` 的值 clamp 到 `min`：`contextWindow: 0` 会被 pi 整份拒绝，而静默丢弃字段会让
+ *   「用户明明填了」变成「继承默认」—— clamp 是唯一能看出发生过什么的行为。
+ */
+export function parseNumericField(raw: string, options: NumericFieldOptions = {}): number | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed)) return undefined;
+  let value = options.integer ? Math.trunc(parsed) : parsed;
+  if (options.min !== undefined && value < options.min) value = options.min;
+  return value;
+}
+
 export function hasDeepseekCompat(model: ModelEntryLike): boolean {
   return model.compat?.thinkingFormat === "deepseek";
 }
