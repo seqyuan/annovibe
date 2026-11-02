@@ -1,10 +1,10 @@
 # AnnoVibe 工作交接
 
-> 当前基线（2026-10-31）
+> 当前基线（2026-11-02）
 >
-> - AnnoVibe `0.8.165`（`package.json`；`v0.8.165` 已打 tag 并发布）——`main` 与 `origin/main` 同步
+> - AnnoVibe `0.8.166`（`package.json`；`v0.8.166` 已打 tag 并发布，npm `latest` = 0.8.166）——`main` 比 tag 多一个未发版的 N3 提交（`a19b84f`，`npm test` 630 → 633）
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **630** / `node scripts/audit-prod.mjs`（通过，1 条
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **633** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不再是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）。
@@ -65,8 +65,20 @@
 `next build` 后实测两次：`68/68`，含 11a–11c / 12b / 12c / 16b–16d）。本工作区正被 `next dev` 占用，
 所以没在本目录 build（AGENTS 的规矩）。
 
-**本机那台还是 0.8.164，没有这个行为**：要生效得发版（`annovibe-release`）+ `annovibe update`；
-在那之前临时顶：`ANNOVIBE_ALLOWED_HOSTS=<域名> ANNOVIBE_TRUST_PROXY_HEADERS=1 annovibe restart`。
+**本机那台还是 0.8.164，没有这个行为**：已在 0.8.166 发布（npm `latest` 已指向 0.8.166）；远端机器 `annovibe update` 后即生效。0.8.165 及更早仍需临时顶：
+`ANNOVIBE_ALLOWED_HOSTS=<域名> ANNOVIBE_TRUST_PROXY_HEADERS=1 annovibe restart`。
+
+### N3：会话 header 物化统一（未发版，`a19b84f`）
+
+债务 §8 落地：新增 `lib/session-header-file.ts` 的 `materializeSessionHeader(path, header)`
+（递归建父目录 + 单行 JSONL + `flag: "wx"`，与 SDK `_persist()` 的 `openSync(path, "wx")` 一致），
+**三处**调用点全部改用它 —— `lib/rpc-manager.ts` 的 fork 空会话分支与 `openOrCreateSessionManager()`，
+以及 `app/api/agent/new/route.ts` 的 `parentSessionId` 分支（审稿时发现的第三处，原本也是 `w`）。
+失败语义因此统一：文件已存在一律 `EEXIST`，不再有「截断别人的会话」的写法。
+新单测 `lib/session-header-file.test.mjs`（3 条）钉住单行 JSONL、`EEXIST` + 第一次内容一字不变、
+`parentSession`/`id`/`version` 原样落盘；`npm test` **630 → 633**。
+`test:api` **68/68**（18k–18m 与新建会话路径在 `/tmp` 生产构建副本内实测，含 `parentSessionId` 分支的一次性探针）。
+**尚未发版**：`main` 领先 `v0.8.166` 一个提交，下次发版（0.8.167）一并带出。
 
 ### models / provider 增删审稿 → `docs/tech-debt.md` §10–§14
 

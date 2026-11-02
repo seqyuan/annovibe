@@ -21,7 +21,7 @@ import {
   getGlobalSoulPath,
   getProjectMemoryPath,
 } from "./context-files";
-import { readFileSync, existsSync, statSync, mkdirSync, writeFileSync } from "fs";
+import { readFileSync, existsSync, statSync } from "fs";
 import { dirname, join, resolve } from "path";
 import { createRequire } from "module";
 import { randomUUID } from "crypto";
@@ -34,6 +34,7 @@ import { injectImChannelPrompt } from "./im/system-prompt";
 import { parseWorkbenchKernelState, buildKernelStateSummary } from "./workbench-kernel-state";
 import { planEventReplay } from "./sse-replay";
 import { planFork } from "./fork-plan";
+import { materializeSessionHeader } from "./session-header-file";
 import { commandRequiresIdle } from "./agent-command-gate";
 import { CompactionError, classifyCompactionError } from "./compaction-error";
 import { installStreamReadErrorRetryCompat } from "./agent-retry-compat";
@@ -978,8 +979,7 @@ export class AgentSessionWrapper {
           if (!header) throw new Error("Failed to create forked session header");
           newSessionId = newManager.getSessionId();
           newSessionFile = newManager.getSessionFile() as string;
-          mkdirSync(dirname(newSessionFile), { recursive: true });
-          writeFileSync(newSessionFile, `${JSON.stringify(header)}\n`, { encoding: "utf8", flag: "wx" });
+          materializeSessionHeader(newSessionFile, header);
         } else {
           // Fork after some history: copy path up to (but not including) the fork point
           const sourceManager = SessionManager.open(currentSessionFile, sessionDir);
@@ -1778,8 +1778,10 @@ function openOrCreateSessionManager(
   const header = manager.getHeader();
   if (!target || !header) return manager;
 
-  mkdirSync(dirname(target), { recursive: true });
-  writeFileSync(target, `${JSON.stringify(header)}\n`, "utf8");
+  // `wx` (via the helper), not the default `w`: a session file created between
+  // the `existsSync` fast path above and this write must raise `EEXIST` instead
+  // of being truncated.
+  materializeSessionHeader(target, header);
   return SessionManager.open(target, undefined);
 }
 

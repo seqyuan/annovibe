@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
-import { existsSync, mkdirSync, writeFileSync } from "fs";
-import { dirname } from "path";
+import { existsSync } from "fs";
 import { randomUUID } from "crypto";
 import { startRpcSession, isSessionBusyError } from "@/lib/rpc-manager";
+import { materializeSessionHeader } from "@/lib/session-header-file";
 import { allowFileRoot } from "@/lib/file-access";
 import { resolveSessionPath } from "@/lib/session-reader";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -51,10 +51,7 @@ export async function POST(req: Request) {
       // of regenerating one for the not-yet-existing file.
       if (sessionFile) {
         const header = newManager.getHeader();
-        if (header) {
-          mkdirSync(dirname(sessionFile), { recursive: true });
-          writeFileSync(sessionFile, `${JSON.stringify(header)}\n`, "utf8");
-        }
+        if (header) materializeSessionHeader(sessionFile, header);
       }
     }
 

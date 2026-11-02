@@ -1,6 +1,6 @@
 # AnnoVibe 技术债务清单
 
-> **基线**：`0.8.165`（`main` == `origin/main`），门禁 `npm test` **630** / `npm run test:api` **68** /
+> **基线**：`0.8.166` 已发布（`main` 另有一个未发版的 N3 提交），门禁 `npm test` **633** / `npm run test:api` **68** /
 > `npm run smoke:ui` **47**（`--many 300` 时 **50**）。
 > **来源**：`docs/plans/2026-10-31-project-review-recommendations.md` §8 的审稿裁决（R0–R6）。
 >
@@ -18,7 +18,7 @@
 5. [models.dev 价格目录](#5-modelsdev-价格目录)
 6. [已经落地、不要重复做的项](#6-已经落地不要重复做的项)
 7. [空会话 fork 的 newSessionId 不可读（已修复）](#7-空会话-fork-的-newsessionid-不可读)
-8. [两处会话 header 物化的 flag 语义不一致](#8-两处会话-header-物化的-flag-语义不一致)
+8. [三处会话 header 物化的 flag 语义不一致（已统一，未发版）](#8-三处会话-header-物化的-flag-语义不一致已统一未发版)
 9. [smoke:ui 连跑偶发失败（已修）](#9-smokeui-在同一个长命-server-上连跑会偶发失败已修2026-11-01)
 10. [models.json 写入前没有 schema 闸门](#10-modelsjson-写入前没有-schema-闸门)
 11. [改 model id 会静默丢掉 model 级 headers](#11-改-model-id-会静默丢掉-model-级-headers)
@@ -267,29 +267,41 @@ fork / branch 两条已不再需要。
 
 ---
 
-## 8. 两处会话 header 物化的 flag 语义不一致
+## 8. 三处会话 header 物化的 flag 语义不一致（已统一，未发版）
 
-**现状**：仓库里有**两处**「自己写一行 session header 再 `open()`」的代码，规则相同、写法不同：
+> **状态：已落地（N3，未发版）** — 见下方「现状」。
 
-| 位置 | 写法 | 语义 |
+**现状（已落地，N3）**：仓库里有**三处**「自己写一行 session header」的代码，原来规则相同、写法不同：
+
+| 位置 | 原写法 | 原语义 |
 |---|---|---|
 | `lib/rpc-manager.ts` 的 `case "fork"` 空会话分支（0.8.163 起） | `writeFileSync(path, header, { flag: "wx" })` | 文件已存在 → 抛 `EEXIST`，不会覆盖别人的会话 |
 | `openOrCreateSessionManager()`（同文件，新建会话的兜底路径） | `existsSync(path)` 之后 `writeFileSync(path, header, "utf8")` | 默认 `w`：**会截断**已存在的文件；`existsSync` 与写之间是 TOCTOU |
+| `app/api/agent/new/route.ts`（仅 body 带 `parentSessionId` 的分支） | `mkdirSync` + `writeFileSync(path, header, "utf8")` | 默认 `w`：同样是「已存在即截断」的写法 |
 
-两处都只写 `getHeader()` 的一行 JSONL，`version` 由 SDK 给。今天没有已知的触发场景
-（`openOrCreateSessionManager` 的 `existsSync` 分支会先 `open()` 返回，走不到覆写），但两条路径的
-失败语义不一致，将来「统一」时很容易把 `wx` 改成 `w`，等于悄悄放弃「不覆盖已有会话」的保护。
+三处都只写 `getHeader()` 的一行 JSONL，`version` 由 SDK 给。当时没有已知的触发场景
+（`openOrCreateSessionManager` 的 `existsSync` 分支会先 `open()` 返回，走不到覆写；new 路由的路径是刚铸出来的），
+但失败语义不一致，将来「统一」时很容易把 `wx` 改成 `w`，等于悄悄放弃「不覆盖已有会话」的保护。
 
-**触发条件**：下次动 `openOrCreateSessionManager()` 或 fork 的空会话分支时，把物化逻辑抽成一个
-helper（`materializeHeaderOnce(path, header)`，**保留 `wx` 语义**），两处都改用它。
+**现状（已统一）**：物化逻辑抽到 `lib/session-header-file.ts` 的 `materializeSessionHeader(path, header)`
+（`mkdirSync` 递归建父目录 + 单行 JSONL + `flag: "wx"`，与 SDK `_persist()` 的 `openSync(path, "wx")` 一致），
+上表三处全部改用它：fork 空会话分支的行为不变；`openOrCreateSessionManager()` 保留 `existsSync` 快路径，
+但「`existsSync` 之后文件被别人建出来」从**截断**变成抛 **`EEXIST`**；`app/api/agent/new` 的
+`parentSessionId` 分支同样变成 `EEXIST` 而不是覆写。
+新增单测 `lib/session-header-file.test.mjs` 钉住：单行 JSONL + 结尾换行 + 父目录递归创建、
+二次调用抛 `EEXIST` 且**第一次写入的内容一字不变**（不截断的回归断言）、`parentSession`/`id`/`version` 原样落盘。
+
+**触发条件**：无（已统一）。若再出现「自己写 session header」的代码，直接调 `materializeSessionHeader()`，
+不要复制 `writeFileSync(..., "utf8")`。
 
 **验收**：
 - `test:api` 的 18k–18m（空会话 fork 可读、单行 header、`parentSession` 正确）仍绿；
 - 新建会话路径（`POST /api/agent/new` 后 `GET /api/sessions/<id>` 200）仍绿；
-- 已有会话文件不被截断：构造「文件已存在」的场景下必须抛错而不是覆写（可在
-  `lib/rpc-manager` 的 helper 单测里用临时目录验证，不需要 mock AgentSession）。
+- 已有会话文件不被截断：`lib/session-header-file.test.mjs` 用临时目录验证「文件已存在必须抛错而不是覆写」
+  （不需要 mock AgentSession）。
 
-**出处**：0.8.163 的 fork 修复审稿（`/tmp/model-ui-review/fork-review-r2.md` S5）。
+**出处**：0.8.163 的 fork 修复审稿（`/tmp/model-ui-review/fork-review-r2.md` S5）；
+N3（`docs/plans/2026-10-31-next-steps.md` §6）。
 
 ---
 

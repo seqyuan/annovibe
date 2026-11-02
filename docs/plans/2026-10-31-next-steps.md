@@ -170,9 +170,20 @@ UI 上要在折叠区标题旁写一句「覆盖在 `models[]` 与内置目录�
 
 ---
 
-## 6. N3：会话 header 物化统一（债务 §8）
+## 6. N3：会话 header 物化统一（债务 §8）— ✅ 2026-11-02 已完成（未发版，`a19b84f`）
 
-**做法**：`lib/rpc-manager.ts` 里抽 `materializeHeaderOnce(path, header)`（`flag: "wx"`），
+**实际做法**（与下面的原计划略有出入，以这里为准）：helper 落在**新模块** `lib/session-header-file.ts`
+（`materializeSessionHeader(path, header)`：递归建父目录 + 单行 JSONL + `flag: "wx"`），而不是写在
+`lib/rpc-manager.ts` 里——因为 `npm test` 只跑 `lib/**/*.test.mjs`，helper 必须能脱离 SDK 用纯 node 导入。
+调用点原本以为只有两处，实现时审稿发现**第三处**：`app/api/agent/new/route.ts` 的 `parentSessionId` 分支
+（同样是 `writeFileSync(..., "utf8")` 的 `w` 语义），一并统一。`openOrCreateSessionManager()` 保留
+`existsSync` 快路径，只是末尾那步改成 helper（于是 TOCTOU 窗口内从不截断变成抛 `EEXIST`）。
+
+**验收（已过）**：`test:api` 68/68（18k–18m + 新建会话路径，含 `parentSessionId` 分支的一次性探针）；
+新单测 `lib/session-header-file.test.mjs`（3 条：单行 JSONL + 递归建目录、`EEXIST` 且第一次内容一字不变、
+`parentSession`/`id`/`version` 原样落盘）；`npm test` 630 → **633**。
+
+**原计划（保留作历史）**：`lib/rpc-manager.ts` 里抽 `materializeHeaderOnce(path, header)`（`flag: "wx"`），
 `case "fork"` 与 `openOrCreateSessionManager()` 都用它；`openOrCreateSessionManager` 的
 「`existsSync` 后 `w`」改成「先试 `open()`，否则 `wx` 物化」。
 
