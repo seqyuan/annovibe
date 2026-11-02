@@ -7,6 +7,7 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { apiErrorResponse } from "@/lib/api-error";
 import { sanitizeModelsConfig } from "@/lib/models-config-sanitize";
 import { mergeModelsConfigSecrets, redactModelsConfigSecrets } from "@/lib/models-config-secrets";
+import { validateModelsConfigShape } from "@/lib/models-config-validate";
 
 export const dynamic = "force-dynamic";
 
@@ -81,13 +82,25 @@ export async function GET() {
 
 export async function PUT(req: Request) {
   try {
+    // ① 畸形 JSON 走 catch（500）；其余一切先过 ②。
     const body: unknown = await req.json();
-    // 畸形 body（null / 数组 / 字符串 / 数字）必须在校验层就退回：
-    // `sanitizeModelsConfig` 对它们会退成 `{ providers: {} }`，直接写盘等于
-    // 一次错误请求就把用户的 models.json 清空。
-    if (!body || typeof body !== "object" || Array.isArray(body)) {
-      return NextResponse.json({ error: "models.json 必须是一个 JSON 对象" }, { status: 400 });
+    // ② 形状闸门：body 是对象，且 `providers` 是对象。`null` / 数组 / 字符串 / 缺 `providers`
+    // 的 body 都在这里退回：`sanitizeModelsConfig` 对它们会退成 `{ providers: {} }`，而
+    // `mergeModelsConfigSecrets` 对缺 `providers` 的 body 只是 `stripUiOnlyKeys()` 原样返回 ——
+    // 一次 `{}` 的 PUT 就等于把用户的 models.json（连同凭据）清空。
+    // 现有 UI 路径碰不到这条 400：GET 恒返回 `providers` 对象，客户端再兜一层 `?? {}`
+    // （见 `validateModelsConfigShape()` 的注释）。
+    const shape = validateModelsConfigShape(body);
+    if (!shape.ok) {
+      return apiErrorResponse(new Error(shape.summary), {
+        context: "PUT /api/models-config",
+        status: 400,
+        code: shape.code,
+        expose: true,
+        extra: { fields: shape.issues },
+      });
     }
+    // ③ 读盘（解析失败 → 500，见下）。
     const disk = readModelsJson();
     // 磁盘文件解析失败时**不能**合并：`mergeModelsConfigSecrets()` 会认为「磁盘上没有凭据」，
     // 于是把本次 payload（`apiKey: ""`）写成一份无 key 的配置，覆盖掉那份可能还能手工抢救的

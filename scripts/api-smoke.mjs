@@ -1227,6 +1227,40 @@ try {
   rmSync(bodyExecutedFile, { force: true });
   rmSync(diskExecutedFile, { force: true });
 
+  // --- 22a/22b: PUT /api/models-config 的形状闸门（`providers` 必存在且是对象） ---
+  // 编辑器路径碰不到这条 400（GET 恒返回 `providers` 对象，客户端再兜一层 `?? {}`），它保护的是
+  // 脚本 / 手写请求：body 缺 `providers` 时既不进 merge 也不写盘 —— 否则一次 `{}` 的 PUT 会把
+  // models.json（连同凭据）清空。两条都断言**磁盘字节完全一致**，而不是只看状态码：
+  // 状态码对了但写了一次等价的空文件，同样是事故。
+  const modelsConfigBytes = () => readFileSync(modelsJsonPath, "utf8");
+
+  const shapeEmptyBefore = modelsConfigBytes();
+  const shapeEmpty = await withCookie("/api/models-config", { "content-type": "application/json" }, "PUT", {});
+  const shapeEmptyBody = jsonOf(shapeEmpty);
+  check(
+    "22a PUT models-config with {} -> 400 MODELS_CONFIG_SHAPE, file untouched",
+    shapeEmpty.status === 400
+      && shapeEmptyBody.code === "MODELS_CONFIG_SHAPE"
+      && modelsConfigBytes() === shapeEmptyBefore,
+    `${shapeEmpty.status} code=${shapeEmptyBody.code} untouched=${modelsConfigBytes() === shapeEmptyBefore} ${shapeEmpty.text.slice(0, 60)}`,
+  );
+
+  const shapeNullBefore = modelsConfigBytes();
+  const shapeNull = await withCookie(
+    "/api/models-config",
+    { "content-type": "application/json" },
+    "PUT",
+    { providers: null, apiKeyConfigured: { alpha: true } },
+  );
+  const shapeNullBody = jsonOf(shapeNull);
+  check(
+    "22b PUT models-config with providers: null -> 400 MODELS_CONFIG_SHAPE, file untouched",
+    shapeNull.status === 400
+      && shapeNullBody.code === "MODELS_CONFIG_SHAPE"
+      && modelsConfigBytes() === shapeNullBefore,
+    `${shapeNull.status} code=${shapeNullBody.code} untouched=${modelsConfigBytes() === shapeNullBefore} ${shapeNull.text.slice(0, 60)}`,
+  );
+
   // --- password-disabled workflow: Host/Origin still apply ---
   await stopServer();
   rmSync(authFile, { force: true });
