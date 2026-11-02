@@ -72,6 +72,23 @@ buys an attacker nothing; refusing them breaks every TLS-terminating proxy by de
 stays exported for tests that want "no relaxation", but production code must not call it (it would
 re-introduce the unconditional Host gate).
 
+### Amendment (2026-11-02, found in review)
+
+Decision 4's bind-address filter was too narrow. `--hostname` also accepts a concrete LAN address, so
+`annovibe -H 192.168.1.10` (password set, custom domain behind a reverse proxy) injected
+`ANNOVIBE_HOSTNAME=192.168.1.10`, which counted as "the operator configured a host allow-list" — so the
+gate was re-tightened and the domain 403'd again, exactly the failure this ADR exists to remove. `-H
+localhost` `/` `-H 127.0.0.1` had the same effect.
+
+The gate admits loopback names and IP literals **unconditionally** (`isApiRequestHostAllowed()`), so
+counting any of them as operator intent buys nothing and can only re-tighten the default.
+`hasExplicitHostAllowList()` therefore ignores three kinds of value — wildcard bind addresses, IP
+literals, and loopback names (`isUnconditionallyAllowedHostname()` in `lib/request-security.ts`). A real
+hostname in `ANNOVIBE_HOSTNAME` / `ANNOVIBE_ALLOWED_HOSTS` / `-H` still counts, and the gate itself is
+unchanged: an unlisted `Host` is still rejected (`lib/request-security.test.mjs`). The wildcard check
+stays separate from `isIP()` because `0.0.0.0` / `::` mean "the operator named no host at all", not "an
+address the gate happens to admit".
+
 ## Consequences
 
 - A custom domain works with zero configuration as long as a password is set. TLS behind a proxy works

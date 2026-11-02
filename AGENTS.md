@@ -480,8 +480,9 @@ Security-relevant realpath calls go through `realpathForSecurity()` (`lib/realpa
   and the first unlisted `Host` per process is logged once. `hasExplicitHostAllowList()` — `-H host`,
   `ANNOVIBE_ALLOWED_HOSTS`, `ANNOVIBE_HOSTNAME` — always re-tightens it, so a deliberate setup is never
   loosened. The list reads **only** the `Host` header (a spoofed `X-Forwarded-Host` must not admit a
-  request), allows loopback names and IP literals, and treats `0.0.0.0` / `::` from `--hostname` as a bind
-  address rather than a hostname. `bin/pi-web.js` injects `ANNOVIBE_HOSTNAME` for the bound host — that is
+  request) and allows loopback names and IP literals. Bind addresses, IP literals and loopback names
+  never count as an explicit allow-list (the gate admits them unconditionally, so counting them would
+  only re-tighten the default). `bin/pi-web.js` injects `ANNOVIBE_HOSTNAME` for the bound host — that is
   a bind address, so a proxy-fronted custom domain never needed it.
 
 `X-Forwarded-Host` / `X-Forwarded-Proto` **always** feed the derived origin (`getRequestOrigin()`), with no

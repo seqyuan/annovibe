@@ -75,9 +75,34 @@ function configuredHostnamesFromEnvironment(): string[] {
  * `annovibe -H 0.0.0.0` injects that address as `ANNOVIBE_HOSTNAME`, so without
  * this filter "bind everything" would look like "the operator configured a
  * host allow-list" and silently re-enable the Host gate with one useless entry.
+ *
+ * `isIP()` covers these values too, but the reason is a different one: `0.0.0.0`
+ * / `::` are not "an address the gate happens to admit", they are what the CLI
+ * writes when the operator named **no** host at all. Keeping the check separate
+ * preserves that reason if the gate ever stops admitting IP literals.
  */
 function isWildcardBindAddress(hostname: string): boolean {
   return hostname === "0.0.0.0" || hostname === "::" || hostname === "0:0:0:0:0:0:0:0";
+}
+
+/**
+ * Hostnames `isApiRequestHostAllowed()` admits **unconditionally**, i.e. without
+ * ever consulting the allow-list.
+ *
+ * None of them expresses operator intent, so counting one as "the operator
+ * configured a host allow-list" would only re-tighten the default: it makes the
+ * Host gate mandatory for a value no request ever needs it for. `annovibe -H
+ * 192.168.1.10` behind a reverse proxy with a custom domain is the case that
+ * found this — the bind address leaked into `ANNOVIBE_HOSTNAME` and the domain
+ * 403'd again.
+ */
+function isUnconditionallyAllowedHostname(hostname: string): boolean {
+  // A wildcard listen address is not a hostname a browser ever sends.
+  if (isWildcardBindAddress(hostname)) return true;
+  // IP literals cannot be DNS-rebound: the browser keeps the literal in `Host`.
+  if (isIP(hostname) !== 0) return true;
+  // `localhost` and `*.localhost` are loopback by definition.
+  return isLoopbackHostname(hostname);
 }
 
 /**
@@ -87,11 +112,13 @@ function isWildcardBindAddress(hostname: string): boolean {
  * `proxy.ts` uses this to keep an explicit allow-list authoritative: anyone who
  * configured hosts gets the gate enforced even when a password is set, so this
  * change can only ever *loosen* the default, never a deliberate setup.
+ * Bind addresses, IP literals and loopback names do not count — the gate already
+ * admits them unconditionally (see `isUnconditionallyAllowedHostname()`).
  */
 export function hasExplicitHostAllowList(): boolean {
   return configuredHostnamesFromEnvironment()
     .map((value) => normalizeConfiguredHostname(value))
-    .some((hostname) => hostname !== null && !isWildcardBindAddress(hostname));
+    .some((hostname) => hostname !== null && !isUnconditionallyAllowedHostname(hostname));
 }
 
 function canonicalOrigin(value: string): string | null {
