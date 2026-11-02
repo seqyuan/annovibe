@@ -1314,6 +1314,33 @@ try {
     `${roundTrip.status} diskKey=${roundTripDisk.providers?.alpha?.apiKey} extra=${(roundTripDisk.providers?.alpha?.models ?? []).some((model) => model?.id === "alpha-extra")} configured=${roundTripAfter.apiKeyConfigured?.alpha}`,
   );
 
+  // --- 22f/22g: sanitize 的写盘收敛（cost 四键 / input 模态） ---
+  // 编辑器允许半填 cost、也允许勾选历史遗留的 `pdf`；落盘必须被补全 / 收敛到 SDK 认可的枚举，
+  // 否则整份 models.json 会被 `ModelConfig.load()` 判为无效。
+  const costPayload = clone(await modelsConfigOf());
+  costPayload.providers.alpha.models[0].cost = { input: 2 };
+  const costRoundTrip = await withCookie("/api/models-config", { "content-type": "application/json" }, "PUT", costPayload);
+  const costDisk = JSON.parse(modelsConfigBytes());
+  const costOnDisk = (costDisk.providers?.alpha?.models ?? []).find((model) => model?.id === "alpha-fast")?.cost;
+  check(
+    "22f a half-filled cost group is stored with all four rates",
+    costRoundTrip.status === 200
+      && JSON.stringify(costOnDisk) === JSON.stringify({ input: 2, output: 0, cacheRead: 0, cacheWrite: 0 }),
+    `${costRoundTrip.status} cost=${JSON.stringify(costOnDisk ?? null)}`,
+  );
+
+  const modalityPayload = clone(await modelsConfigOf());
+  modalityPayload.providers.alpha.models[0].input = ["text", "pdf"];
+  const modalityRoundTrip = await withCookie("/api/models-config", { "content-type": "application/json" }, "PUT", modalityPayload);
+  const modalityDisk = JSON.parse(modelsConfigBytes());
+  const inputOnDisk = (modalityDisk.providers?.alpha?.models ?? []).find((model) => model?.id === "alpha-fast")?.input;
+  check(
+    "22g an input modality pi cannot load (pdf) is narrowed away on write",
+    modalityRoundTrip.status === 200
+      && JSON.stringify(inputOnDisk) === JSON.stringify(["text"]),
+    `${modalityRoundTrip.status} input=${JSON.stringify(inputOnDisk ?? null)}`,
+  );
+
   // --- password-disabled workflow: Host/Origin still apply ---
   await stopServer();
   rmSync(authFile, { force: true });

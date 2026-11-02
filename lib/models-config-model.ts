@@ -18,8 +18,14 @@ export interface ModelEntryLike {
 export const DEFAULT_PROVIDER_API = "openai-completions";
 export const GPT5_RESPONSES_THINKING_MAP: Record<string, string> = { off: "none", xhigh: "xhigh" };
 
-/** `input` 数组里编辑器会画成复选框的已知能力值（其余值原样保留）。 */
-export const INPUT_CAPABILITIES = ["text", "image", "pdf", "audio"] as const;
+/**
+ * `input` 数组里编辑器会画成复选框的能力值。
+ *
+ * 只包含 SDK `MODEL_INPUT_MODALITIES`（`["text","image"]`）里的值 —— 写 `pdf` / `audio` 会让
+ * `ModelConfig.load()` 把**整份** models.json 判为无效，所以不提供这两个复选框。手写文件里的旧值
+ * 由 `sanitizeModelsConfig()` 在保存时收敛（`toggleInputCapability` 仍会原样保留未知值）。
+ */
+export const INPUT_CAPABILITIES = ["text", "image"] as const;
 
 const DEEPSEEK_COMPAT = {
   thinkingFormat: "deepseek",

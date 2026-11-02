@@ -1239,7 +1239,9 @@ function ModelDetail({
               key={cap}
               label={cap}
               checked={cap === "text" || (model.input?.includes(cap) ?? false)}
-              // text 是模型必填能力：取消勾选时自动勾回，不写脏数据；未知的 input 值由 toggleInputCapability 保留
+              // text 是模型必填能力：取消勾选时自动勾回，不写脏数据；未知的 input 值由 toggleInputCapability 保留。
+              // 复选框只有 SDK 枚举内的值（text / image）：手写文件里的 pdf / audio 在这里不可勾选，
+              // 保存时由 `sanitizeModelsConfig()` 收敛掉（否则整份 models.json 会被 pi 判为无效）。
               onChange={(v) => { if (cap === "text") return; set("input", toggleInputCapability(model.input, cap, v)); }}
             />
           ))}
