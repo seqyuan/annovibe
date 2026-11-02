@@ -951,6 +951,86 @@ try {
       + `parent=${baseName(listedFork?.parentSessionId)}`,
   );
 
+  // 18n/18o: `POST /api/agent/new` takes a *different* call site into the same
+  // header materialization as 18k (`SessionManager.create()` +
+  // `newSession({ parentSession })` in the route, not the fork command). The
+  // child is created *before* the first message exists, so without the
+  // materialized header `startRpcSession()` would regenerate the id and the
+  // child would 404 — these two checks are the observable form of that line.
+  // `deferPrompt: true` stops at session creation, so no model call is made and
+  // the fixture provider (`https://example.invalid/v1`) is never contacted.
+  const newChild = await withCookie(
+    "/api/agent/new",
+    { "content-type": "application/json" },
+    "POST",
+    {
+      cwd,
+      message: "agent/new child session (deferred)",
+      toolNames: [],
+      deferPrompt: true,
+      parentSessionId: rootForkId,
+    },
+    120000,
+  );
+  const newChildBody = jsonOf(newChild);
+  const newChildId = newChildBody.sessionId;
+  const newChildView = typeof newChildId === "string"
+    ? await withCookie(`/api/sessions/${newChildId}?includeState&limit=50`)
+    : null;
+  const newChildViewBody = jsonOf(newChildView ?? { text: "{}" });
+  const newChildFile = sessionFileOf(newChildViewBody);
+  const newChildHeader = readSessionHeader(newChildFile);
+  // Exactly one materialized header, as the file's first line — a second
+  // `type: "session"` line would mean the header was written twice (or that
+  // `startRpcSession()` opened a file the route had not written yet and minted
+  // a new id). The file is deliberately **not** asserted to be one line total:
+  // unlike 18l's fork, `agent/new` actually starts the session, and pi records
+  // the startup `model_change` + `thinking_level_change` on first persist. That
+  // is SDK persistence behaviour, not the header contract N3 changed.
+  const newChildEntries = existsSync(newChildFile)
+    ? readFileSync(newChildFile, "utf8").trimEnd().split("\n").map((line) => {
+      try { return JSON.parse(line); } catch { return null; }
+    })
+    : [];
+  const newChildHeaderCount = newChildEntries.filter((entry) => entry?.type === "session").length;
+  const newChildStartsWithHeader = newChildEntries[0]?.type === "session";
+  check(
+    "18n POST /api/agent/new with parentSessionId materializes a readable child header",
+    newChild.status === 200
+      && newChildBody.success === true
+      && typeof newChildId === "string"
+      && newChildId.length > 0
+      && newChildView?.status === 200
+      && Array.isArray(newChildViewBody.context?.messages)
+      && newChildViewBody.context.messages.length === 0
+      && existsSync(newChildFile)
+      && newChildHeaderCount === 1
+      && newChildStartsWithHeader
+      && newChildHeader?.id === newChildId
+      && sameFile(newChildHeader?.parentSession, rootForkFilePath),
+    `new=${newChild.status}/${baseName(newChildId)} view=${newChildView?.status} `
+      + `msgs=${newChildViewBody.context?.messages?.length} lines=${newChildEntries.length} `
+      + `headers=${newChildHeaderCount} first=${newChildEntries[0]?.type} `
+      + `headerId=${baseName(newChildHeader?.id)} parent=${baseName(newChildHeader?.parentSession)}`,
+  );
+
+  // 18o: the child is browsable for its cwd, and its `parentSessionId` points at
+  // the *fork* it was created under (not at the fixture root session), which is
+  // what the sidebar tree draws.
+  const newChildList = await withCookie(`/api/sessions?cwd=${encodeURIComponent(cwd)}`);
+  const newChildListBody = jsonOf(newChildList);
+  const listedChild = Array.isArray(newChildListBody.sessions)
+    ? newChildListBody.sessions.find((session) => session?.id === newChildId)
+    : undefined;
+  check(
+    "18o GET /api/sessions?cwd= lists the agent/new child under its parent",
+    newChildList.status === 200
+      && !!listedChild
+      && listedChild.parentSessionId === rootForkId
+      && listedChild.parentSessionId !== rootSourceId,
+    `${newChildList.status} found=${!!listedChild} parent=${baseName(listedChild?.parentSessionId)}`,
+  );
+
   // --- file-tree symlink escape: the entry is authorized, never its target (R2) ---
   // `escape` lives inside the allowed project root and points outside it. Both
   // delete and rename must be refused with 403 (`Access denied`), and the file

@@ -2,15 +2,20 @@
 
 > 当前基线（2026-11-02）
 >
-> - AnnoVibe `0.8.166`（`package.json`；`v0.8.166` 已打 tag 并发布，npm `latest` = 0.8.166）——`main` 比 tag 多一个未发版的 N3 提交（`a19b84f`，`npm test` 630 → 633）
+> - AnnoVibe `0.8.166`（`package.json`；`v0.8.166` 已打 tag 并发布，npm `latest` = 0.8.166）——`main` 比 tag 多**三个未发版提交**：N3 `bc9c037`（`npm test` 630 → 633）、Host 白名单细化 `eae4432`、`test:api` 18n/18o `d253435`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`
 > - 门禁：`tsc` / lint（0 warning）/ `npm test` **633** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不再是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）。
-> - `npm run test:api` **68/68**（含 fork / in-session branch / file-tree symlink 逃生、ADR-0005 的 Host 闸门）与浏览器冒烟
+> - `npm run test:api` **70/70**（含 fork / in-session branch / `POST /api/agent/new` 的 `parentSessionId`
+>   header 物化、file-tree symlink 逃生、ADR-0005 的 Host 闸门）与浏览器冒烟
 >   **47/47**（`--many 300` 时 50/50）为当前基线值；断言数以脚本实际输出为准，增删断言时
 >   同一 commit 改本文与 `docs/prompts/00-context-primer.md`。
+> - 2026-11-02 两个未发版提交（`test:api` 68 → 70，`npm test` 仍 633）：`test:api` 新增 18n/18o 钉住
+>   `POST /api/agent/new` 带 `parentSessionId` 时先物化子会话 header（单行、`parentSession` 指回父文件、
+>   随后可读可列）；`hasExplicitHostAllowList()` 不再把绑定地址 / IP 字面量 / loopback 名算作显式白名单
+>   （ADR-0005 Amendment）。
 >
 > 0.8.146–0.8.152 已发布，新会话必须知道的行为变化（细节见 `CHANGELOG.md`）：
 > 自动 fork 默认关闭 + `forkSettingsVersion: 1` 迁移（0.8.146）；`web-auth.json` 损坏 fail-closed、
@@ -68,7 +73,7 @@
 **本机那台还是 0.8.164，没有这个行为**：已在 0.8.166 发布（npm `latest` 已指向 0.8.166）；远端机器 `annovibe update` 后即生效。0.8.165 及更早仍需临时顶：
 `ANNOVIBE_ALLOWED_HOSTS=<域名> ANNOVIBE_TRUST_PROXY_HEADERS=1 annovibe restart`。
 
-### N3：会话 header 物化统一（未发版，`a19b84f`）
+### N3：会话 header 物化统一（未发版，`bc9c037`）
 
 债务 §8 落地：新增 `lib/session-header-file.ts` 的 `materializeSessionHeader(path, header)`
 （递归建父目录 + 单行 JSONL + `flag: "wx"`，与 SDK `_persist()` 的 `openSync(path, "wx")` 一致），
@@ -77,8 +82,9 @@
 失败语义因此统一：文件已存在一律 `EEXIST`，不再有「截断别人的会话」的写法。
 新单测 `lib/session-header-file.test.mjs`（3 条）钉住单行 JSONL、`EEXIST` + 第一次内容一字不变、
 `parentSession`/`id`/`version` 原样落盘；`npm test` **630 → 633**。
-`test:api` **68/68**（18k–18m 与新建会话路径在 `/tmp` 生产构建副本内实测，含 `parentSessionId` 分支的一次性探针）。
-**尚未发版**：`main` 领先 `v0.8.166` 一个提交，下次发版（0.8.167）一并带出。
+`test:api` 当时 **68/68**（18k–18m 与新建会话路径在 `/tmp` 生产构建副本内实测，含 `parentSessionId` 分支的一次性探针）；
+随后 `d253435` 把那份一次性探针固化成 18n/18o，基线因此变成 **70/70**。
+**尚未发版**：`main` 领先 `v0.8.166` 三个提交，下次发版（0.8.167）一并带出。
 
 ### models / provider 增删审稿 → `docs/tech-debt.md` §10–§14
 

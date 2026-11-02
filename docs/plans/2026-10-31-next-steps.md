@@ -170,7 +170,7 @@ UI 上要在折叠区标题旁写一句「覆盖在 `models[]` 与内置目录�
 
 ---
 
-## 6. N3：会话 header 物化统一（债务 §8）— ✅ 2026-11-02 已完成（未发版，`a19b84f`）
+## 6. N3：会话 header 物化统一（债务 §8）— ✅ 2026-11-02 已完成（未发版，`bc9c037`）
 
 **实际做法**（与下面的原计划略有出入，以这里为准）：helper 落在**新模块** `lib/session-header-file.ts`
 （`materializeSessionHeader(path, header)`：递归建父目录 + 单行 JSONL + `flag: "wx"`），而不是写在

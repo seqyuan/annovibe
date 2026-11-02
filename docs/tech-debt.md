@@ -1,6 +1,6 @@
 # AnnoVibe 技术债务清单
 
-> **基线**：`0.8.166` 已发布（`main` 另有一个未发版的 N3 提交），门禁 `npm test` **633** / `npm run test:api` **68** /
+> **基线**：`0.8.166` 已发布（`main` 另有两个未发版的 N3/补测提交），门禁 `npm test` **633** / `npm run test:api` **70** /
 > `npm run smoke:ui` **47**（`--many 300` 时 **50**）。
 > **来源**：`docs/plans/2026-10-31-project-review-recommendations.md` §8 的审稿裁决（R0–R6）。
 >
@@ -287,7 +287,7 @@ fork / branch 两条已不再需要。
 （`mkdirSync` 递归建父目录 + 单行 JSONL + `flag: "wx"`，与 SDK `_persist()` 的 `openSync(path, "wx")` 一致），
 上表三处全部改用它：fork 空会话分支的行为不变；`openOrCreateSessionManager()` 保留 `existsSync` 快路径，
 但「`existsSync` 之后文件被别人建出来」从**截断**变成抛 **`EEXIST`**；`app/api/agent/new` 的
-`parentSessionId` 分支同样变成 `EEXIST` 而不是覆写。
+`parentSessionId` 分支同样变成 `EEXIST` 而不是覆写（该分支的 api 常量断言见下方验收 18n/18o）。
 新增单测 `lib/session-header-file.test.mjs` 钉住：单行 JSONL + 结尾换行 + 父目录递归创建、
 二次调用抛 `EEXIST` 且**第一次写入的内容一字不变**（不截断的回归断言）、`parentSession`/`id`/`version` 原样落盘。
 
@@ -296,7 +296,12 @@ fork / branch 两条已不再需要。
 
 **验收**：
 - `test:api` 的 18k–18m（空会话 fork 可读、单行 header、`parentSession` 正确）仍绿；
-- 新建会话路径（`POST /api/agent/new` 后 `GET /api/sessions/<id>` 200）仍绿；
+- `test:api` 的 18n/18o 覆盖 `POST /api/agent/new` 的 `parentSessionId` 分支（原来只有一次性探针，没有常量断言）：
+  200 + 新 id、`GET /api/sessions/<id>?includeState&limit=50` 200 且 `context.messages.length === 0`、
+  文件里**恰好一行** `type: "session"` 且是首行、`header.id` 一致、`header.parentSession` 指回父文件、
+  `GET /api/sessions?cwd=` 列出且 `parentSessionId` 指向父 fork。**注意**：这条路径的文件**不止一行**
+  （`startRpcSession()` 会补 `model_change` + `thinking_level_change`），断言只钉 header 不重复，
+  不钉总行数——那属于 pi 的首次持久化行为；
 - 已有会话文件不被截断：`lib/session-header-file.test.mjs` 用临时目录验证「文件已存在必须抛错而不是覆写」
   （不需要 mock AgentSession）。
 
