@@ -32,7 +32,7 @@
 > goal 验证后按用户决定移除，`kernel_plot_render`/save 因缺少 render API 一并移除。
 > 每个工作包都有可直接粘贴的提示词：`docs/prompts/05`–`11`。
 >
-> 先读：`AGENTS.md`、`docs/prompts/00-context-primer.md`、`docs/tech-debt.md`、`docs/adr/0001`–`0004`。
+> 先读：`AGENTS.md`、`docs/prompts/00-context-primer.md`、`docs/tech-debt.md`、`docs/adr/0001`–`0005`。
 > `docs/roadmap-0.9.md` 已 CLOSED，仅作历史。本文余下内容是 **pi-web 对齐 v2 阶段的历史记录**，仅作背景参考；
 > 已完成/已废弃的设计稿已移至 `docs/archive/`（见 `docs/archive/README.md`）。
 
@@ -71,7 +71,7 @@
 `next build` 后实测两次：`68/68`，含 11a–11c / 12b / 12c / 16b–16d）。本工作区正被 `next dev` 占用，
 所以没在本目录 build（AGENTS 的规矩）。
 
-**本机那台还是 0.8.164，没有这个行为**：已在 0.8.166 发布（npm `latest` 已指向 0.8.166）；远端机器 `annovibe update` 后即生效。0.8.165 及更早仍需临时顶：
+**本机那台还是 0.8.164，没有这个行为**：已在 0.8.166 发布（`latest` 现为 0.8.167）；远端机器 `annovibe update` 后即生效。0.8.165 及更早仍需临时顶：
 `ANNOVIBE_ALLOWED_HOSTS=<域名> ANNOVIBE_TRUST_PROXY_HEADERS=1 annovibe restart`。
 
 ### N3：会话 header 物化统一（0.8.167，`bc9c037`）

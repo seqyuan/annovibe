@@ -10,13 +10,13 @@
 2. `docs/tech-debt.md` —— **当前债务清单**（每条带 现状 / 触发条件 / 验收 / 出处；从这里开工）
 3. `docs/roadmap-0.9.md` —— **已关闭（CLOSED）** 的 0.9 施工图（工作包 A–G 全部完成），只作历史
 4. `docs/NEXT-SESSION-HANDOFF.md` 顶部基线（余下是历史记录，按需查）
-5. `docs/adr/0001`–`0004` —— 文件/请求边界、项目信任、SSE 与上下文载荷、API 凭据
+5. `docs/adr/0001`–`0005` —— 文件/请求边界、项目信任、SSE 与上下文载荷、API 凭据、Host 白名单按鉴权强制
 6. 与你任务相关的那条提示词（`docs/prompts/05`–`11` 是已关闭的 0.9 包，仅作历史；
    `03-regression-verification` / `04-release` 仍有效）
 
-## 当前基线（2026-10-31）
+## 当前基线（2026-11-02）
 
-- AnnoVibe `0.8.160`（`package.json`；`v0.8.160` 已打 tag 并发布）——`main` 与 `origin/main` 同步
+- AnnoVibe `0.8.167`（`package.json`；`v0.8.167` 已打 tag 并发布，npm `latest` = 0.8.167）——`main` 与 `origin/main` 同步
 - pi SDK `1.4.0`、next `16.4.3`、React 19
 - 门禁（改完必须全绿），CI 在 PR 与 main push 上跑同一套（`.github/workflows/release-preflight.yml`）：
 

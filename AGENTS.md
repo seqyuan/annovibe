@@ -47,7 +47,7 @@ Read these first (current truth):
 | `docs/tech-debt.md` | current debt list (trigger-based; no roadmap) |
 | `docs/roadmap-0.9.md` | **CLOSED** 0.9 work packages A–G (history only) |
 | `docs/prompts/00-context-primer.md` | session primer, code map, invariants |
-| `docs/adr/0001`–`0004` | file/request boundaries, project trust, SSE/context payloads, API credentials |
+| `docs/adr/0001`–`0005` | file/request boundaries, project trust, SSE/context payloads, API credentials, Host allow-list gated on auth |
 
 Supporting material: `docs/plans/` (dated work logs), `docs/prompts/` (task prompts),
 `docs/component-split-plan.md`, `docs/pi-1.4-upgrade-notes.md`, `docs/manual-verify-checklist.md`.
