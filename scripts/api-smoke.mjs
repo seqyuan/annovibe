@@ -1267,9 +1267,25 @@ try {
   const modelsConfigOf = async () => jsonOf(await withCookie("/api/models-config"));
   const clone = (value) => JSON.parse(JSON.stringify(value));
   const modelsConfigBefore = await modelsConfigOf();
+  // 下面的 payload 都从 GET 响应重建（编辑器就是这么用的），因此磁盘被前面某一步弄坏时
+  // `models[0]` / `models` 可能是 undefined。一行赋值抛 TypeError 会把整个 try 段跳到 catch，
+  // 后面二十多条检查全部不再执行、一条根因看起来像「22 之后的全部挂了」。用两个小助手把
+  // 这种情形降级成「检查失败」而不是「整段中断」，断言含义不变（磁盘正常时取值完全一样）。
+  const alphaModelsOf = (payload) => {
+    if (!Array.isArray(payload.providers?.alpha?.models)) {
+      payload.providers = { ...(payload.providers ?? {}), alpha: { ...(payload.providers?.alpha ?? {}), models: [] } };
+    }
+    return payload.providers.alpha.models;
+  };
+  /** 编辑器里改的是 `providers.alpha.models[0]`；找不到就现造一条，好让负向 payload 仍然「不合法」。 */
+  const firstAlphaModelOf = (payload) => {
+    const models = alphaModelsOf(payload);
+    if (!models[0]) models[0] = { id: "alpha-fast", name: "Alpha Fast" };
+    return models[0];
+  };
 
   const badContextPayload = clone(modelsConfigBefore);
-  badContextPayload.providers.alpha.models[0].contextWindow = 0;
+  firstAlphaModelOf(badContextPayload).contextWindow = 0;
   const bytesBeforeContext = modelsConfigBytes();
   const badContext = await withCookie("/api/models-config", { "content-type": "application/json" }, "PUT", badContextPayload);
   const badContextBody = jsonOf(badContext);
@@ -1284,7 +1300,9 @@ try {
   );
 
   const duplicateIdsPayload = clone(modelsConfigBefore);
-  duplicateIdsPayload.providers.alpha.models = [{ id: "alpha-fast", name: "Alpha Fast" }, { id: "alpha-fast" }];
+  const duplicateModels = alphaModelsOf(duplicateIdsPayload);
+  duplicateModels.length = 0;
+  duplicateModels.push({ id: "alpha-fast", name: "Alpha Fast" }, { id: "alpha-fast" });
   const bytesBeforeDuplicate = modelsConfigBytes();
   const duplicateIds = await withCookie("/api/models-config", { "content-type": "application/json" }, "PUT", duplicateIdsPayload);
   const duplicateIdsBody = jsonOf(duplicateIds);
@@ -1300,7 +1318,7 @@ try {
 
   // 正向往返：GET 的 `apiKey` 是脱敏后的 ""，原样 PUT 回去必须把磁盘上的值留着。
   const roundTripPayload = clone(modelsConfigBefore);
-  roundTripPayload.providers.alpha.models.push({ id: "alpha-extra", name: "Alpha Extra" });
+  alphaModelsOf(roundTripPayload).push({ id: "alpha-extra", name: "Alpha Extra" });
   const roundTrip = await withCookie("/api/models-config", { "content-type": "application/json" }, "PUT", roundTripPayload);
   const roundTripDisk = JSON.parse(modelsConfigBytes());
   const roundTripAfter = await modelsConfigOf();
@@ -1318,7 +1336,7 @@ try {
   // 编辑器允许半填 cost、也允许勾选历史遗留的 `pdf`；落盘必须被补全 / 收敛到 SDK 认可的枚举，
   // 否则整份 models.json 会被 `ModelConfig.load()` 判为无效。
   const costPayload = clone(await modelsConfigOf());
-  costPayload.providers.alpha.models[0].cost = { input: 2 };
+  firstAlphaModelOf(costPayload).cost = { input: 2 };
   const costRoundTrip = await withCookie("/api/models-config", { "content-type": "application/json" }, "PUT", costPayload);
   const costDisk = JSON.parse(modelsConfigBytes());
   const costOnDisk = (costDisk.providers?.alpha?.models ?? []).find((model) => model?.id === "alpha-fast")?.cost;
@@ -1330,7 +1348,7 @@ try {
   );
 
   const modalityPayload = clone(await modelsConfigOf());
-  modalityPayload.providers.alpha.models[0].input = ["text", "pdf"];
+  firstAlphaModelOf(modalityPayload).input = ["text", "pdf"];
   const modalityRoundTrip = await withCookie("/api/models-config", { "content-type": "application/json" }, "PUT", modalityPayload);
   const modalityDisk = JSON.parse(modelsConfigBytes());
   const inputOnDisk = (modalityDisk.providers?.alpha?.models ?? []).find((model) => model?.id === "alpha-fast")?.input;
@@ -1339,6 +1357,63 @@ try {
     modalityRoundTrip.status === 200
       && JSON.stringify(inputOnDisk) === JSON.stringify(["text"]),
     `${modalityRoundTrip.status} input=${JSON.stringify(inputOnDisk ?? null)}`,
+  );
+
+  // --- 22h: `modelOverrides` 的写盘闸门（override 的 tiers 必须完整 / input 枚举必须合法） ---
+  // 与 22c–22g 不同：这条用**固定 payload**，不继承前面任何请求之后的磁盘状态。`ModelOverrideSchema.cost`
+  // 是 `Type.Partial(ModelCostSchema)`（顶层 rate 可缺），但它的 `tiers[]` 元素仍是完整的
+  // `ModelCostTierSchema`；一个半填 tier 就是整份 models.json 作废，而这正是 override 面板造不出来、
+  // `PUT` 脚本能造的形状。负向 + 正向两半放在同一条检查里：只断言 400 而不断言「合法 override 仍能存」
+  // 的话，一个「override 一律拒绝」的实现也会绿。
+  const fixedModelsPayload = (overrides) => ({
+    providers: {
+      alpha: {
+        api: "openai-completions",
+        baseUrl: "https://example.invalid/v1",
+        apiKey: "",
+        models: [{ id: "alpha-fast", name: "Alpha Fast" }],
+        modelOverrides: overrides,
+      },
+      beta: {
+        api: "openai-completions",
+        baseUrl: "https://example.invalid/v1",
+        apiKey: "",
+        models: [{ id: "beta-slow", name: "Beta Slow" }],
+      },
+    },
+  });
+  const validOverride = {
+    "alpha-fast": {
+      cost: { input: 0.5, tiers: [{ inputTokensAbove: 200000, input: 2, output: 3, cacheRead: 0, cacheWrite: 0 }] },
+      input: ["text", "image"],
+    },
+  };
+  const bytesBeforeOverride = modelsConfigBytes();
+  const badOverride = await withCookie(
+    "/api/models-config",
+    { "content-type": "application/json" },
+    "PUT",
+    fixedModelsPayload({ "alpha-fast": { cost: { tiers: [{ inputTokensAbove: 5, input: 1, output: 2, cacheRead: 0 }] } } }),
+  );
+  const badOverrideBody = jsonOf(badOverride);
+  const badOverrideField = (badOverrideBody.fields ?? []).find((field) => String(field?.path).includes("modelOverrides"));
+  const badOverrideUntouched = modelsConfigBytes() === bytesBeforeOverride;
+  const goodOverride = await withCookie(
+    "/api/models-config",
+    { "content-type": "application/json" },
+    "PUT",
+    fixedModelsPayload(validOverride),
+  );
+  const overrideOnDisk = JSON.parse(modelsConfigBytes()).providers?.alpha?.modelOverrides;
+  check(
+    "22h a half-filled modelOverride tier is rejected (file untouched) and a complete override still saves",
+    badOverride.status === 400
+      && badOverrideBody.code === "MODELS_CONFIG_INVALID"
+      && String(badOverrideField?.path) === "providers.alpha.modelOverrides.alpha-fast.cost.tiers.0.cacheWrite"
+      && badOverrideUntouched
+      && goodOverride.status === 200
+      && JSON.stringify(overrideOnDisk) === JSON.stringify(validOverride),
+    `${badOverride.status} path=${String(badOverrideField?.path)} untouched=${badOverrideUntouched} good=${goodOverride.status} disk=${JSON.stringify(overrideOnDisk ?? null)}`,
   );
 
   // --- password-disabled workflow: Host/Origin still apply ---

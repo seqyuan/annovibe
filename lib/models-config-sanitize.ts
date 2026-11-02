@@ -16,9 +16,10 @@
  * - `models[].input` 收敛到 SDK 的 `MODEL_INPUT_MODALITIES`（`["text","image"]`）：手写文件里的
  *   `pdf` / `audio` 在保存后消失，而不是让整份配置失效。过滤后为空则删键（回落到 schema 默认）。
  *
- * 刻意**不**处理 `modelOverrides`（除下面那两条与 models[] 共用的收敛规则之外）：那里的语义是
- * 「覆盖继承来的模型」，`cost` 是 `Type.Partial(ModelCostSchema)`，补默认值会把它变成一次完整
- * 的重定义。
+ * `modelOverrides.<id>` 只收敛 `input`（与 `models[]` 同口径），**不补也不丢** `cost`：
+ * `cost` 是 `Type.Partial(ModelCostSchema)`，补默认 rate 会把它从「只覆盖 input 价格」变成
+ * 「重定义整块价格」；`tiers[]` 里缺 rate 的条目由 `lib/models-config-validate.ts` 的
+ * `checkOverrideCost()` 拦下（在这里补 0 或丢掉一条都在改用户没写过的价格档位）。
  */
 
 type JsonObject = Record<string, unknown>;
@@ -164,10 +165,38 @@ export function sanitizeModelsConfig(data: JsonObject): JsonObject {
     // 非对象 provider 原样留着，交给 SDK 自己报错，不要在编辑器这一层悄悄删数据
     if (!isPlainObject(provider)) return [id, provider];
     const withCleanStrings = withoutBlankOptionalStrings(provider);
-    const models = provider.models;
-    if (!Array.isArray(models)) return [id, withCleanStrings];
-    const kept = models.filter(isUsableModelEntry).map(sanitizeModelEntry);
-    return [id, { ...withCleanStrings, models: kept }];
+    const models = withCleanStrings.models;
+    const withCleanModels = Array.isArray(models)
+      ? { ...withCleanStrings, models: models.filter(isUsableModelEntry).map(sanitizeModelEntry) }
+      : withCleanStrings;
+    return [id, sanitizeProviderOverrides(withCleanModels)];
   }));
   return { ...data, providers: cleaned };
+}
+
+/**
+ * 收敛单个 override 条目：只碰 `input`，`cost` / `tiers` 原样保留（见文件头的取舍）。
+ */
+function sanitizeModelOverride(override: JsonObject): JsonObject {
+  if (!("input" in override)) return override;
+  const { input, ...rest } = override;
+  const nextInput = sanitizeModelInput(input);
+  return nextInput ? { ...rest, input: nextInput } : rest;
+}
+
+/**
+ * provider 的 `modelOverrides` 簿：逐条收敛 `input` 枚举，其余键（含 `cost`）不动。
+ *
+ * 非对象（手写的 `"modelOverrides": "abc"`）**原样保留**：编辑器只提示、拒绝编辑，删掉数据比留着更糟。
+ */
+function sanitizeProviderOverrides(provider: JsonObject): JsonObject {
+  const overrides = provider.modelOverrides;
+  if (!isPlainObject(overrides)) return provider;
+  return {
+    ...provider,
+    modelOverrides: Object.fromEntries(Object.entries(overrides).map(([id, override]) => [
+      id,
+      isPlainObject(override) ? sanitizeModelOverride(override) : override,
+    ])),
+  };
 }
