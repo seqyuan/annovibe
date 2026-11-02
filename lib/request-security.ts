@@ -8,13 +8,25 @@ import { isIP } from "node:net";
  * rely on authentication alone: a malicious page can DNS-rebind its own
  * hostname to 127.0.0.1 and then talk to the API with that page's origin.
  *
- * Two independent gates:
+ * Two independent gates, with different strengths:
  *  1. Host allow-list — loopback names, IP literals, and explicitly configured
- *     hostnames only.
- *  2. Origin check for browser API requests — same-origin only.
+ *     hostnames only. This is the **only** defense against DNS rebinding, so it
+ *     stays mandatory whenever nothing else stops an unauthenticated caller
+ *     (see `hostAllowListRequired()` in `lib/auth-config.ts`; driven by
+ *     `proxy.ts`).
+ *  2. Origin check for browser API requests — same-origin only. Browser-only:
+ *     non-browser clients (curl, IM sidecars) send no Origin/Sec-Fetch-Site and
+ *     are unaffected.
  *
- * Non-browser clients (curl, IM sidecars) send no Origin/Sec-Fetch-Site and
- * are unaffected by the second gate.
+ * `X-Forwarded-Host` / `X-Forwarded-Proto` are **always** honoured, for the
+ * derived origin only. That is not a trust decision: this value is compared
+ * against the browser-supplied `Origin`, and a client able to forge the header
+ * could equally omit `Origin` / `Sec-Fetch-Site` and skip the comparison
+ * entirely (a browser cannot forge either without a CORS preflight the API
+ * never answers). The flag `ANNOVIBE_TRUST_PROXY_HEADERS` therefore no longer
+ * affects this module — it still gates `X-Forwarded-For` for login rate
+ * limiting (`lib/auth-rate-limit.ts`) and TOTP trusted IPs (`lib/auth.ts`),
+ * where a forged value would actually buy something.
  */
 
 function normalizeHostname(value: string): string {
@@ -56,6 +68,32 @@ function configuredHostnamesFromEnvironment(): string[] {
   ].filter((value): value is string => Boolean(value?.trim()));
 }
 
+/**
+ * Wildcard **bind** addresses: they describe a listening socket, never a value a
+ * browser puts in `Host`.
+ *
+ * `annovibe -H 0.0.0.0` injects that address as `ANNOVIBE_HOSTNAME`, so without
+ * this filter "bind everything" would look like "the operator configured a
+ * host allow-list" and silently re-enable the Host gate with one useless entry.
+ */
+function isWildcardBindAddress(hostname: string): boolean {
+  return hostname === "0.0.0.0" || hostname === "::" || hostname === "0:0:0:0:0:0:0:0";
+}
+
+/**
+ * Whether the operator named at least one usable hostname (`-H host`, or
+ * `ANNOVIBE_ALLOWED_HOSTS` / `ANNOVIBE_HOSTNAME`).
+ *
+ * `proxy.ts` uses this to keep an explicit allow-list authoritative: anyone who
+ * configured hosts gets the gate enforced even when a password is set, so this
+ * change can only ever *loosen* the default, never a deliberate setup.
+ */
+export function hasExplicitHostAllowList(): boolean {
+  return configuredHostnamesFromEnvironment()
+    .map((value) => normalizeConfiguredHostname(value))
+    .some((hostname) => hostname !== null && !isWildcardBindAddress(hostname));
+}
+
 function canonicalOrigin(value: string): string | null {
   try {
     return new URL(value).origin;
@@ -68,23 +106,16 @@ function firstHeaderValue(value: string | null): string | undefined {
   return value?.split(",")[0]?.trim() || undefined;
 }
 
-const TRUST_PROXY_HEADERS_RE = /^(1|true|yes|on)$/i;
-
-function trustForwardedOriginHeaders(): boolean {
-  return TRUST_PROXY_HEADERS_RE.test(process.env.ANNOVIBE_TRUST_PROXY_HEADERS ?? "");
-}
-
+/**
+ * The origin this request claims to have. Forwarded headers are always
+ * consulted: they only feed the same-origin comparison (see the module comment).
+ */
 function getRequestOrigin(request: Request): string | null {
   const requestUrl = new URL(request.url);
-  const trustForwarded = trustForwardedOriginHeaders();
-  const forwardedHost = trustForwarded
-    ? firstHeaderValue(request.headers.get("x-forwarded-host"))
-    : undefined;
+  const forwardedHost = firstHeaderValue(request.headers.get("x-forwarded-host"));
   const host = forwardedHost ?? request.headers.get("host");
   if (!host) return null;
-  const forwardedProto = trustForwarded
-    ? firstHeaderValue(request.headers.get("x-forwarded-proto"))
-    : undefined;
+  const forwardedProto = firstHeaderValue(request.headers.get("x-forwarded-proto"));
   const proto = forwardedProto ?? requestUrl.protocol.replace(/:$/, "");
   return canonicalOrigin(`${proto}://${host}`);
 }

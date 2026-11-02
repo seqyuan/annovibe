@@ -381,13 +381,49 @@ try {
   check("10 no credential GET /api/internal/runtime -> 401", (await noAuth("/api/internal/runtime")).status === 401);
 
   // --- Host / Origin gate ---
-  check("11 Host: evil.example -> 403", (await noAuth("/api/sessions", { host: "evil.example" })).status === 403);
+  // ADR-0005: with a password set, the Host allow-list is no longer forced, so a
+  // custom domain works with zero configuration and the request is stopped by the
+  // credential instead of by 403. These four checks pin both halves.
+  check(
+    "11a Host: annovibe.example.cn + no credential -> 401 (Host relaxed, credential decides)",
+    (await noAuth("/api/sessions", { host: "annovibe.example.cn" })).status === 401,
+  );
+  check(
+    "11b Host: annovibe.example.cn + cookie -> 200 (custom domain, zero configuration)",
+    (await withCookie("/api/sessions", { host: "annovibe.example.cn" })).status === 200,
+  );
+  check(
+    "11c Host: annovibe.example.cn on a public path -> 200",
+    (await noAuth("/api/auth/status", { host: "annovibe.example.cn" })).status === 200,
+  );
   check(
     "12 cross-site Origin -> 403 even with a cookie",
     (
       await withCookie("/api/sessions", {
         origin: "https://evil.example",
         "sec-fetch-site": "cross-site",
+      })
+    ).status === 403,
+  );
+  check(
+    "12b Origin https + X-Forwarded-Proto https -> 200 without ANNOVIBE_TRUST_PROXY_HEADERS (TLS behind a proxy)",
+    (
+      await withCookie("/api/sessions", {
+        origin: "https://annovibe.example.cn",
+        "sec-fetch-site": "same-origin",
+        host: "annovibe.example.cn",
+        "x-forwarded-proto": "https",
+        "x-forwarded-host": "annovibe.example.cn",
+      })
+    ).status === 200,
+  );
+  check(
+    "12c Origin https without any forwarded proto still -> 403 (the comparison is not disabled)",
+    (
+      await withCookie("/api/sessions", {
+        origin: "https://annovibe.example.cn",
+        "sec-fetch-site": "same-origin",
+        host: "annovibe.example.cn",
       })
     ).status === 403,
   );
@@ -1119,6 +1155,23 @@ try {
   check(
     "16b no web-auth.json but Host: evil.example -> 403",
     (await rawRequest({ path: "/api/sessions", headers: { host: "evil.example" } })).status === 403,
+  );
+
+  // --- an explicit allow-list is authoritative even when a password is set (ADR-0005) ---
+  await stopServer();
+  writeFileSync(
+    authFile,
+    JSON.stringify({ enabled: true, passwordHash: bcrypt.hashSync(PASSWORD, 10) }, null, 2),
+    { mode: 0o600 },
+  );
+  await startServer({ ANNOVIBE_ALLOWED_HOSTS: "app.example.com" });
+  check(
+    "16c an explicit ANNOVIBE_ALLOWED_HOSTS restores the Host gate -> 403",
+    (await rawRequest({ path: "/api/sessions", headers: { host: "evil.example" } })).status === 403,
+  );
+  check(
+    "16d the listed hostname is admitted (401 without a cookie)",
+    (await rawRequest({ path: "/api/sessions", headers: { host: "app.example.com" } })).status === 401,
   );
 
   // --- HTTPS deployments opt in to Secure cookies ---

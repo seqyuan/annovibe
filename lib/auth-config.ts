@@ -121,3 +121,34 @@ export function decideProxyAuth(access: ApiAccessClass, state: AuthConfigState):
   }
   return { action: "allow" };
 }
+
+/**
+ * Whether the Host allow-list gate must be enforced for this request.
+ *
+ * ADR-0005. The list exists to stop DNS rebinding, and rebinding only pays off
+ * when the victim's browser already holds a credential it can be tricked into
+ * using. With a password set:
+ *
+ * - the session cookie is `HttpOnly; SameSite=Lax` and scoped to the host the
+ *   operator logged in on, so the rebound page (its own hostname) never sees it;
+ * - what an unauthenticated caller can still reach is the `public` class only
+ *   (`/login`, `/api/auth/login`, `/api/auth/status`, see `lib/api-auth.ts`);
+ * - password guessing is limited to 10 failures/hour globally, then a 30 minute
+ *   lockout (`lib/auth-rate-limit.ts`), which lands on the real operator's IP.
+ *
+ * So the list buys almost nothing while making every custom domain a 403 until
+ * the operator finds `ANNOVIBE_ALLOWED_HOSTS`. Without a password it is the
+ * only gate there is — that path keeps it unconditionally, and an explicit
+ * allow-list (`-H host`, `ANNOVIBE_ALLOWED_HOSTS`, `ANNOVIBE_HOSTNAME`) always
+ * wins so a deliberate setup is never loosened by this default.
+ *
+ * @param state - the auth config state for this request.
+ * @param explicitHostAllowList - `hasExplicitHostAllowList()` from `lib/request-security.ts`.
+ * @returns whether `Host` must be allow-listed (403 otherwise).
+ */
+export function hostAllowListRequired(state: AuthConfigState, explicitHostAllowList: boolean): boolean {
+  // A broken config could mean “password gone”: fail closed and keep the gate.
+  if (state.kind === "invalid") return true;
+  if (explicitHostAllowList) return true;
+  return !(state.kind === "ok" && state.enabled && state.passwordHash);
+}

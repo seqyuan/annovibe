@@ -107,17 +107,18 @@
 | 11 | 登录后 `PATCH /api/skills` 指向 allowed roots 外的文件 | 403 |
 | 12 | 登录后 `PATCH /api/skills` 指向 loader 返回的 `SKILL.md` | 200,文件只改 frontmatter |
 | 13 | 无 cookie → `GET /api/debug-models` | 401 |
-| 14 | `Host: evil.example` → 任意 API | 403 |
+| 14 | 设密码时 `Host: evil.example` → `GET /api/sessions`（无 cookie） | 401（Host 放行，凭据拦住；ADR-0005） |
+| 14b | 无密码模式 `Host: evil.example` → 任意 API | 403（白名单在无密码时仍强制） |
 | 15 | 跨站 `Origin` + `Sec-Fetch-Site: cross-site` → 任意 API | 403 |
 | 16 | 删除 `web-auth.json`(无密码模式)→ `GET /api/sessions` | 200 |
 | 17 | 删除 `im/gateway.json` 后启动 `node bin/annovibe-im-gateway.js` | 自生成 token,日志无 401、无 sync 请求 |
 | 18 | 同一 agent dir 启第二个 gateway | 退出并提示 `another gateway is already running` |
-| 19 | 反代拓扑（`ANNOVIBE_TRUST_PROXY_HEADERS=1` + 代理发 `X-Forwarded-Host: <域名>` 与 `X-Forwarded-Proto: https`），浏览器带 `Origin: https://<域名>` → `GET /api/models` | 200；不设该变量时同一请求 403 |
-| 20 | 同上但未把域名放进 `ANNOVIBE_ALLOWED_HOSTS`，`Host: <域名>` → 任意 API | 403（Host 允许列表只看 `Host`） |
+| 19 | 反代拓扑（代理发 `X-Forwarded-Host: <域名>` 与 `X-Forwarded-Proto: https`，**不设** `ANNOVIBE_TRUST_PROXY_HEADERS`），浏览器带 `Origin: https://<域名>` → `GET /api/models` | 200（ADR-0005：转发头始终参与同源判断） |
+| 20 | 显式 `ANNOVIBE_ALLOWED_HOSTS=<域名>` 启动后，`Host: other.example` → 任意 API | 403（显式配置恢复强制白名单）；`Host: <域名>` 仍 200/401 |
 
 附加检查:`stat -c %a ~/.pi/agent/web-auth.json` = `600`;TOTP 设置页在
-`requireMode=untrusted` 且未设 `ANNOVIBE_TRUST_PROXY_HEADERS` 时显示警告;同一变量也决定
-`X-Forwarded-Host`/`X-Forwarded-Proto` 是否参与同源校验(第 19 行)。
+`requireMode=untrusted` 且未设 `ANNOVIBE_TRUST_PROXY_HEADERS` 时显示警告;同一变量现在只管
+`X-Forwarded-For`（TOTP 受信 IP / 登录限速），不再影响同源校验(第 19 行)。
 
 ## G. 模型配置（多项目 / 凭据写-only）
 

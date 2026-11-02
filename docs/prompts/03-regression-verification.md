@@ -44,12 +44,21 @@ PI_CODING_AGENT_DIR=/tmp/annovibe-regress \
 
 ### Host / Origin
 
+> ADR-0005：**设了密码**时 Host 白名单不强制（客户端域名开箱可用），请求拦在凭据上；
+> **无密码**时才强制。Origin 同源校验两种模式都强制，且转发头始终参与推导。
+
 ```bash
 # 正常
 curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:30142/api/auth/status
-# 恶意 Host -> 403
-curl -s -o /dev/null -w "%{http_code}\n" -H 'Host: evil.example' http://127.0.0.1:30142/api/auth/status
-# 跨站 Origin -> 403
+# 有密码时：陌生 Host 不再 403，拦在凭据上（401）
+curl -s -o /dev/null -w "%{http_code}\n" -H 'Host: evil.example' http://127.0.0.1:30142/api/sessions
+# 无密码模式（删掉 web-auth.json）：陌生 Host -> 403
+# TLS 终止在代理后面：带 X-Forwarded-Proto: https + Origin https -> 200（不再需要任何变量）
+curl -s -o /dev/null -w "%{http_code}\n" \
+  -H 'Host: app.example.com' -H 'X-Forwarded-Proto: https' \
+  -H 'Origin: https://app.example.com' -H 'Sec-Fetch-Site: same-origin' \
+  http://127.0.0.1:30142/api/auth/status
+# 跨站 Origin -> 403（任何模式）
 curl -s -o /dev/null -w "%{http_code}\n" \
   -H 'Origin: https://evil.example' -H 'Sec-Fetch-Site: cross-site' \
   http://127.0.0.1:30142/api/auth/status

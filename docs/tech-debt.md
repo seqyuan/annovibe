@@ -1,6 +1,6 @@
 # AnnoVibe 技术债务清单
 
-> **基线**：`0.8.165`（`main` == `origin/main`），门禁 `npm test` **628** / `npm run test:api` **62** /
+> **基线**：`0.8.165`（`main` == `origin/main`），门禁 `npm test` **630** / `npm run test:api` **68** /
 > `npm run smoke:ui` **47**（`--many 300` 时 **50**）。
 > **来源**：`docs/plans/2026-10-31-project-review-recommendations.md` §8 的审稿裁决（R0–R6）。
 >
@@ -21,6 +21,10 @@
 8. [两处会话 header 物化的 flag 语义不一致](#8-两处会话-header-物化的-flag-语义不一致)
 9. [smoke:ui 连跑偶发失败（已修）](#9-smokeui-在同一个长命-server-上连跑会偶发失败已修2026-11-01)
 10. [models.json 写入前没有 schema 闸门](#10-modelsjson-写入前没有-schema-闸门)
+11. [改 model id 会静默丢掉 model 级 headers](#11-改-model-id-会静默丢掉-model-级-headers)
+12. [provider 的内联 apiKey 没有删除通道](#12-provider-的内联-apikey-没有删除通道)
+13. [PUT /api/models-config 既无并发栅栏也无形状护栏](#13-put-apimodels-config-既无并发栅栏也无形状护栏)
+14. [ModelsConfig 增删路径的局部杂质](#14-modelsconfig-增删路径的局部杂质)
 
 ---
 
@@ -348,3 +352,131 @@ CI 的 `release-preflight` 每次都是全新 server + fixture，所以一直没
 `components/ModelsConfig.tsx` 代码走读）。参考实现在 `/Volumes/process/tmp/agents/deepseek-harness` 的
 `packages/client/ui-settings-models`（组件内 `schema.validate(node, next)` + 宿主侧校验），
 **抄结构，不要抄代码**。
+
+---
+
+> 下面四条与 §10 同一轮审稿的后半部分（同一份对照阅读，触发条件各自独立，可各自单独做）。
+
+## 11. 改 model id 会静默丢掉 model 级 headers
+
+**现状**：model 级 `headers` 的值只能从磁盘按 **id** 取回
+（`mergeModelEntries` → `mergeModelSecrets`，`lib/models-config-secrets.ts:497`）。把 `glm-4` 改成
+`glm-4.5` 再保存：新 id 在磁盘上查不到 → 所有空值 header 走到「磁盘上没有可保留的值」分支被丢 →
+**这个模型的认证头静默消失**，而编辑器里的那几行名字还显示着（下一次回读才消失）。
+既然 header 值从不回传浏览器，这个丢失不可恢复。
+
+provider 重命名有专门的别名通道扛住同一件事（`apiKeyFrom`：UI `ModelsConfig.tsx:2191` 收集映射，
+服务端 `storedProvider()` 按旧名取凭据，provider 级 header、`models[]`、`modelOverrides` 一起迁）。
+model 级**没有等价物**—— 同一套语义只做了一半。
+
+**触发条件**：下次动 `mergeModelEntries()` / `storedModelSecrets()`，或第一次收到「改完 model id
+这个模型就 401 了」的反馈。
+
+**方案**：加一条与 `apiKeyFrom` 同构的 `modelIdFrom`：`{ [provider]: { 新id: 旧id } }`，随 PUT 提交，
+`mergeModelEntries()` 在直连查不到时按别名取 `stored`；保存成功后清空（与 `apiKeyFrom` 同一生命周期）。
+
+**验收**：
+
+- `lib/models-config-secrets.test.mjs`：`models: [{id:"b", headers:{Authorization:""}}]` +
+  `{modelIdFrom:{p:{b:"a"}}}` + 磁盘上的 `a` 有值 → 落盘结果里 `b.headers.Authorization` 是磁盘原值；
+  不带别名时保持现状（丢）；
+- `lib/models-config-header-draft.test.mjs`：保存成功后的基线回填不把旧 id 的 header 行复活；
+- 三条既有的硬行为（留空 = 沿用、`headersRemoved` 墓碑、`apiKeyFrom`）全绿。
+
+**出处**：同 §10（`lib/models-config-secrets.ts` 的 `storedProvider()` / `apiKeyFrom` 段对照阅读）。
+
+---
+
+## 12. provider 的内联 apiKey 没有删除通道
+
+**现状**：`mergeProviderSecrets()` 的语义是「空 / 缺省 = 沿用磁盘现值」，而唯一显式的删除通道
+`headersRemoved` 只管 `headers`。用户想撤掉一个内联 key（换成 `$ENV_VAR`、清掉误存的字面量）时
+**UI 里没有出口**：只能删掉整个 provider 再重建，或手改 `models.json`。
+`auth.json` 里的凭据另有设置页可登出，不受此影响。
+
+对照：deepseek-harness 的凭据是独立 credential store，`removeCredential(ref)` 是幂等的独立动作
+（`operations.ts:storeCredential/removeCredential`），与 provider 档案解耦。
+
+**触发条件**：下次动 `mergeProviderSecrets()` / provider 详情的 API Key 字段，或第一次收到
+「怎么把已经存进去的 key 删掉」的反馈。
+
+**方案**：加顶层 `apiKeyRemoved: string[]`（与 `headersRemoved` 同形、同解析风格：畸形条目忽略、
+`stripUiOnlyKeys` 里登记），合并之后按键删除；UI 在「已保存」占位符旁给一个 `Clear` 按钮（二次确认，
+与删模型一致）。
+
+**验收**：
+
+- `lib/models-config-secrets.test.mjs`：空 `apiKey` + 墓碑 → 落盘无 `apiKey` 键（不是 `""`）；
+- 反向：不带墓碑时空 `apiKey` 仍沿用磁盘值（现有断言不能破）；
+- `apiKeyFrom` 与墓碑同时出现时，改名迁移先于删除生效（写一条断言钉住顺序）。
+
+**出处**：同 §10。
+
+---
+
+## 13. PUT /api/models-config 既无并发栅栏也无形状护栏
+
+**现状**：`app/api/models-config/route.ts` 的 PUT 只拒绝「非对象」，随后**整份覆盖**：
+
+1. 另一个标签页 / `pi` CLI 在中间改了 `models.json` → 这里的保存把**非凭据字段**整段回滚。
+   凭据因为 `mergeModelsConfigSecrets()` 侥幸活下来，反而让丢失更难察觉（模型数组、baseUrl、
+   modelOverrides 会静默回到旧值）；
+2. `{}` 这种合法 body 会把文件写成 `{providers:{}}`，连同凭据一起没
+   （`mergeModelsConfigSecrets` 在 `providers` 缺失时直接返回 `next`）。现有保护只覆盖
+   「文件本身解析失败」（`parseError` → 500），不覆盖「body 太瘦」。
+
+**触发条件**：多标签页同时打开设置时；或给非 UI 客户端（脚本 / 扩展）开这条路由时。
+
+**方案**：最小改动是形状护栏——`providers` 必须存在且是对象，否则 400（不改任何现有 UI 路径）；
+进阶（照 deepseek-harness）是 GET 返回 `revision`（文件 mtime+size 或内容 hash），PUT 带
+`expectedRevision`，不匹配 → 409 + `MODELS_CONFIG_CONFLICT`，UI 提示「配置已被别处改动，请重新加载」。
+
+**验收**：
+
+- `npm run test:api`：PUT `{}` → 400 且磁盘字节不变；正常往返 → 200（`apiKeyConfigured` 语义不变）；
+- （进阶项落地后）PUT 带过期 revision → 409 + `MODELS_CONFIG_CONFLICT`，磁盘字节不变；
+- `lib/models-config-secrets.test.mjs`：`{}` / `{providers:null}` 不产出「清空」的结果（纯函数层先挡一道）。
+
+**出处**：同 §10；对照 `operations.ts:writeSettings(ns, ops, expectedRevision)` 的 `settings/conflict` 分支
+（`CustomProviderCard.tsx:171-186` 连「这次创建会不会撞上别人刚建的 route」都用 revision 兜）。
+
+---
+
+## 14. ModelsConfig 增删路径的局部杂质
+
+**现状**（每条都很小，合并成一次「动 ModelsConfig 时」的清扫即可）：
+
+- **挂载副作用改配置**：`ModelsConfig.tsx:573-576` 的 `useEffect(() => { if (!provider.api) onChange(…) })`
+  在挂载时就补 `api: "openai-completions"` → 只要点开一个手写的 provider，`stableJson(config)` 立刻偏离
+  基线 → 打开设置即 dirty，Cancel 弹「放弃未保存的修改？」，下一次 Save 会把手写文件里「故意不写 api」
+  的 provider 补成默认值。补齐应该发生在保存时的归一化里（`sanitize`），不在挂载副作用里；
+- **updater 里调 setState**：`deleteProvider`（`:2240`）与 `addModel`（`:2259`）把 `setSelection(...)` 写在
+  `setConfig(prev => …)` 的 updater 内。updater 必须是纯的，现在靠 StrictMode 双跑时的幂等侥幸成立；
+- **index 当身份**：选中项是 `{ type: "model", providerName, index }`，树行 `key={i}`、详情
+  `key={`${providerName}-${index}`}`。删中间一行后下标整体漂移，今天因为「删完就切回 provider 详情」才没炸；
+  一旦加上「树行内删除」就会错位；
+- **新建 provider 零校验**：`addCustomProvider` 造 `{ api: "openai-completions" }`（无 baseUrl、无 models），
+  名字是 `new-provider[-N]`，重命名只查重名，不查字符集、不查是否和内置 provider id 撞名。
+  schema 层这些都合法（实测 `emptyProvider` / `emptyModels` 都 ok），所以错误一路延后到发请求时才出现。
+  对照 `CustomProviderCard` 的 `ready` 门禁：route 正则 + 未占用 + baseUrl 必须是 http URL + 至少一个模型
+  + 每行校验 + key 格式；
+- **Discover 导入会改到别人**：`importSelected`（`:1894`）按 baseUrl 命中的 provider 会被整体重写
+  `baseUrl` + `api` + `models`（无二次确认），且 `setSelected(new Set(d.piModels.map(…)))` **默认全选**
+  （已存在的模型按 id 跳过、不会覆盖，但「N selected」与实际新增条数对不上）。对照 `adoptPicked`：只碰
+  `models` 数组、已存在 id 默认不勾选、行内已调好的值优先；
+- **删模型不清同名覆盖**：`removeModel` 不碰 `modelOverrides[<同一 id>]`，删掉 `models[]` 里的 `glm-4` 之后，
+  覆盖簿里的 `glm-4` 仍会去覆盖同 id 的内置模型；
+- **空数组两种写法**：`removeModel` 删空时写 `models: undefined`（删键），`sanitizeModelsConfig` 在
+  「全被过滤」时写 `models: []`。两者 schema 都接受，但落盘形状不一致，回读基线因此可能多一次 dirty。
+
+**触发条件**：下次对 `ModelsConfig` 做**功能性**改动时顺手清（与 §1 的「只在功能性改动时动结构」同一窗口）。
+
+**验收**：
+
+- 打开一个手写（无 `api` 字段）的 provider 后不改任何东西：`dirty === false`，Cancel 不弹确认；
+- `deleteProvider` / `addModel` 的 updater 内不再出现 `setSelection`；
+- 新建 provider 在缺 baseUrl / 缺模型时 Save 给出可读提示（不是延后到运行时）；
+- `npm run smoke:ui` 的 models config 检查仍绿；`lib/models-config-*.test.mjs` 全绿。
+
+**出处**：同 §10；对照 `CustomProviderCard.tsx:122-140`（`ready` 门禁）与
+`ModelListEditor.tsx:adoptPicked`（只合并 `models`、已存在 id 默认不勾选）。

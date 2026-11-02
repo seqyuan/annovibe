@@ -11,7 +11,7 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
-Current baseline (`0.8.165`, `main` == `origin/main`): `npm test` **628**, `npm run test:api` **62**,
+Current baseline (`0.8.165`, `main` == `origin/main`): `npm test` **630**, `npm run test:api` **68**,
 `npm run smoke:ui` **47** (**50** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
 `docs/NEXT-SESSION-HANDOFF.md` in the same commit.
@@ -467,9 +467,31 @@ The project picker is the one intentional exception: `GET`/`POST /api/projects/b
 Security-relevant realpath calls go through `realpathForSecurity()` (`lib/realpath.ts`), which uses `fs.realpathSync.native`. The plain `fs.realpathSync` folds `..` **lexically** before following a symlink (`root/link/../x` with `link -> outside` reports `root/x`), while `open`/`lstat`/`unlink` follow the kernel and hit `outside/x` — using it for authorization lets a delete/rename escape the roots.
 
 ### Host / Origin security
-`proxy.ts` validates Host/Origin before authentication (`lib/request-security.ts`), so the password-disabled LAN workflow is protected too. Loopback names and IP literals are allowed; custom hostnames require `ANNOVIBE_ALLOWED_HOSTS` (comma-separated) or the CLI `--hostname`. The Host allow-list reads **only** the `Host` header. `bin/pi-web.js` injects `ANNOVIBE_HOSTNAME` for the bound host — that is a bind address, so a proxy-fronted custom domain still needs `ANNOVIBE_ALLOWED_HOSTS`. Browser API requests with an `Origin` / `Sec-Fetch-Site` must be same-origin; non-browser clients without those headers still work.
+`proxy.ts` validates Host/Origin before authentication (`lib/request-security.ts`). The two gates have
+**different strengths** (ADR-0005) — do not merge them into one boolean again:
 
-`X-Forwarded-Host` / `X-Forwarded-Proto` feed **only** the same-origin comparison, and only when `ANNOVIBE_TRUST_PROXY_HEADERS` is `1`/`true`/`yes`/`on` (`trustForwardedOriginHeaders()` in `lib/request-security.ts`). With TLS terminated at a proxy and http reaching Next, an untrusted `Origin: https://…` can never match the derived `http://…` origin, so every browser API request 403s — that is the only reason the flag exists. The same flag also gates `X-Forwarded-For` for TOTP trusted-IP and login rate limiting (`isProxyHeaderTrusted()` in `lib/auth.ts`, `trustProxyHeaders()` in `lib/auth-rate-limit.ts`). Cookie `Secure` is a third, independent switch (`app/api/auth/login/route.ts`, below).
+- **Origin** — browser requests carrying `Origin` / `Sec-Fetch-Site` must be same-origin; non-browser
+  clients without those headers still work. Never relaxed: it is the CSRF gate for the bearer/internal
+  sidecar channels.
+- **Host allow-list** — the *only* anti-DNS-rebinding gate, so it is enforced **only when nothing else
+  stops an anonymous caller**: no password (`web-auth.json` missing / `enabled: false`), an unreadable
+  config, or an explicit allow-list. With a password set, a custom domain works with zero configuration
+  (the request is stopped by 401, and the residual surface is the `public` class + the rate-limited login),
+  and the first unlisted `Host` per process is logged once. `hasExplicitHostAllowList()` — `-H host`,
+  `ANNOVIBE_ALLOWED_HOSTS`, `ANNOVIBE_HOSTNAME` — always re-tightens it, so a deliberate setup is never
+  loosened. The list reads **only** the `Host` header (a spoofed `X-Forwarded-Host` must not admit a
+  request), allows loopback names and IP literals, and treats `0.0.0.0` / `::` from `--hostname` as a bind
+  address rather than a hostname. `bin/pi-web.js` injects `ANNOVIBE_HOSTNAME` for the bound host — that is
+  a bind address, so a proxy-fronted custom domain never needed it.
+
+`X-Forwarded-Host` / `X-Forwarded-Proto` **always** feed the derived origin (`getRequestOrigin()`), with no
+flag. That is not a trust decision: the value is only compared against the browser-supplied `Origin`, and a
+client able to forge it could omit `Origin` / `Sec-Fetch-Site` and skip the comparison altogether (a browser
+cannot forge either without a CORS preflight this API never answers). Consequence: TLS terminated at a proxy
+works out of the box. `ANNOVIBE_TRUST_PROXY_HEADERS` now gates **only** `X-Forwarded-For` — TOTP trusted IPs
+(`isProxyHeaderTrusted()` in `lib/auth.ts`) and login rate limiting (`trustProxyHeaders()` in
+`lib/auth-rate-limit.ts`) — because a forged client IP would actually buy something there. Cookie `Secure` is
+a third, independent switch (`app/api/auth/login/route.ts`, below).
 
 ### Security headers are CSP-lite on purpose
 `next.config.ts` sets nosniff, `Referrer-Policy: no-referrer`, `X-Frame-Options: SAMEORIGIN`,

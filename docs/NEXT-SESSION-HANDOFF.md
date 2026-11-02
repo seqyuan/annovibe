@@ -4,11 +4,11 @@
 >
 > - AnnoVibe `0.8.165`（`package.json`；`v0.8.165` 已打 tag 并发布）——`main` 与 `origin/main` 同步
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **628** / `node scripts/audit-prod.mjs`（通过，1 条
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **630** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不再是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）。
-> - `npm run test:api` **62/62**（含 fork / in-session branch / file-tree symlink 逃生）与浏览器冒烟
+> - `npm run test:api` **68/68**（含 fork / in-session branch / file-tree symlink 逃生、ADR-0005 的 Host 闸门）与浏览器冒烟
 >   **47/47**（`--many 300` 时 50/50）为当前基线值；断言数以脚本实际输出为准，增删断言时
 >   同一 commit 改本文与 `docs/prompts/00-context-primer.md`。
 >
@@ -29,6 +29,53 @@
 > 先读：`AGENTS.md`、`docs/prompts/00-context-primer.md`、`docs/tech-debt.md`、`docs/adr/0001`–`0004`。
 > `docs/roadmap-0.9.md` 已 CLOSED，仅作历史。本文余下内容是 **pi-web 对齐 v2 阶段的历史记录**，仅作背景参考；
 > 已完成/已废弃的设计稿已移至 `docs/archive/`（见 `docs/archive/README.md`）。
+
+---
+
+## 零、本轮改动（2026-06-19）
+
+### ADR-0005：自定义域名访问不再需要任何参数
+
+**现场**：`https://<自定义域名>`（Cloudflare 隧道 + 密码已设）→ `403 {"error":"Untrusted request"}`，
+即使把域名加进 `ANNOVIBE_ALLOWED_HOSTS`，浏览器请求仍 403（TLS 终止在隧道，`Origin: https://…` 永远比不上
+推导出的 `http://…`）。两项都要环境变量，漏一个就是同一个无法诊断的 403。
+
+**为什么不是「删掉白名单」**：Origin 检查挡不住 DNS rebinding（rebind 后请求在浏览器眼里就是同源，
+`Origin` 与 `Host` 推导值必然相等），Host 白名单是唯一的 anti-rebinding 门。但它只在「没人别的门时」才有价值：
+设了密码后，cookie 是 `HttpOnly; SameSite=Lax` 且按 host 分发（rebind 页面拿不到），剩下可碰的只有
+`public` 类（登录页 / `/api/auth/login` / `/api/auth/status`），唯一的写路径是**全局 10 次/小时 + 30 分钟锁定**的
+密码猜测（`lib/auth-rate-limit.ts`，而且锁的是你自己的 IP）。
+
+**改动**（三个文件 + 一个 ADR）：
+
+- `lib/auth-config.ts` 新增 `hostAllowListRequired(state, explicitHostList)`：配置不可读 / 无密码 / 显式配置 → 强制；
+  有密码且无显式配置 → 不强制。
+- `proxy.ts` 把 Host 与 Origin 两道门拆开评估（Origin 永不放宽），放行未列出的 Host 时**每进程每个 Host 只**
+  打一行 warn（上限 20 条，字段先 sanitize + 截断）。
+- `lib/request-security.ts`：`X-Forwarded-Host` / `-Proto` 始终参与同源推导（不再受 flag 控制；
+  `ANNOVIBE_TRUST_PROXY_HEADERS` 现在只管 `X-Forwarded-For`），新增 `hasExplicitHostAllowList()`
+  （并把 `--hostname 0.0.0.0` / `::` 这种**绑定地址**从「显式配置」里排除）。
+
+**安全边界没变的地方**：无密码模式（`web-auth.json` 缺失 / `enabled: false`）仍强制白名单；
+配置不可读仍强制（fail closed）；显式 `ANNOVIBE_ALLOWED_HOSTS` / `ANNOVIBE_HOSTNAME` / `-H host`
+永远优先——这个改动只能**放宽默认值**，不会解开有人刻意收紧的设置。残留风险写进了 ADR 的
+「Accepted risks」（无密码 + Host 改写的反代仍按 loopback 放行，这是旧有局限）。
+
+**验证**：`tsc` / `lint` 干净；`npm test` **628 → 630**；`npm run test:api` **62 → 68**（在仓库副本内
+`next build` 后实测两次：`68/68`，含 11a–11c / 12b / 12c / 16b–16d）。本工作区正被 `next dev` 占用，
+所以没在本目录 build（AGENTS 的规矩）。
+
+**本机那台还是 0.8.164，没有这个行为**：要生效得发版（`annovibe-release`）+ `annovibe update`；
+在那之前临时顶：`ANNOVIBE_ALLOWED_HOSTS=<域名> ANNOVIBE_TRUST_PROXY_HEADERS=1 annovibe restart`。
+
+### models / provider 增删审稿 → `docs/tech-debt.md` §10–§14
+
+结论：凭据写-only 的往返（墓碑 / `apiKeyFrom` / header 名大小写不敏感）是扎实的，缺的是
+**落盘前的第二道闸门**。§10 已由上一轮并入；本轮补上 §11–§14（model id 改名丢 model 级 header、
+provider 内联 apiKey 无删除通道、整份 PUT 无并发 / 形状护栏、`ModelsConfig` 增删路径的局部杂质）。
+两条「立刻」仍然有效：数值域会让整份 `models.json` 变非法；`models[]` 无身份校验。
+对照实现：`/Volumes/process/tmp/agents/deepseek-harness` 的 `packages/client/ui-settings-models`
+（**抄结构，不要抄代码**）。
 
 ---
 
