@@ -1,6 +1,6 @@
 # AnnoVibe 技术债务清单
 
-> **基线**：`0.8.171`（`main` == `origin/main`），门禁 `npm test` **687** / `npm run test:api` **83** /
+> **基线**：`0.8.172`（`main` == `origin/main`），门禁 `npm test` **691** / `npm run test:api` **85** /
 > `npm run smoke:ui` **49**（`--many 300` 时 **52**）。
 > **来源**：`docs/plans/2026-10-31-project-review-recommendations.md` §8 的审稿裁决（R0–R6）。
 >
@@ -25,7 +25,7 @@
 12. [provider 的内联 apiKey 没有删除通道（已修复）](#12-provider-的内联-apikey-没有删除通道已修复-08171)
 13. [PUT /api/models-config 既无并发栅栏也无形状护栏（已修复，0.8.168）](#13-put-apimodels-config-既无并发栅栏也无形状护栏已修复08168)
 14. [ModelsConfig 增删路径的局部杂质（已修复 6/7）](#14-modelsconfig-增删路径的局部杂质已修复-670-08170)
-15. [models.json 的 revision / 409 并发栅栏（§13 的进阶项）](#15-modelsjson-的-revision--409-并发栅栏13-的进阶项)
+15. [models.json 的 revision / 409 并发栅栏（已落地）](#15-modelsjson-的-revision--409-并发栅栏已落地-08172)
 16. [`smoke:ui` 对 ModelsConfig 的 Save 按钮零覆盖](#16-smokeui-对-modelsconfig-的-save-按钮零覆盖)
 
 ---
@@ -581,7 +581,17 @@ model 级**没有等价物**—— 同一套语义只做了一半。
 
 ---
 
-## 15. models.json 的 revision / 409 并发栅栏（§13 的进阶项）
+## 15. models.json 的 revision / 409 并发栅栏（已落地，0.8.172）
+
+> **状态：已落地（0.8.172）** —— 内容 sha256 版本号走 HTTP 头（`X-Models-Config-Revision`），
+> `lib/models-config-revision.ts` 单测钉住「同字节同 hash / 一字节差异不同 hash / `null` → `""` / 32 位 hex」；
+> `GET` 带版本号、`PUT` 比对（`readModelsJson()` 之后、merge 之前），不匹配 → `409 MODELS_CONFIG_CONFLICT`
+> **且磁盘字节不变**；**不带该头 = 无条件写**（老客户端 / 脚本零影响）。客户端 `fetchModelsConfig()` 记下
+> 版本号、`handleSave` 带上、409 时提示并重新载入；回读失败时 revision 置 `null`（下次无条件写，避免假冲突）。
+> `test:api` 25a/25b 覆盖过期 → 409 字节不变、当前版本与无头 → 200 且**内容不变时 revision 保持不变**
+> （这条正是「不用 mtime」的原因：原子写会换 mtime）。
+> **接受风险**：比较与 `rename` 之间仍有毫秒级 TOCTOU，不引入文件锁（并发写者只有第二个标签页 / 手改编辑器）。
+>
 
 **现状**：形状护栏（0.8.168）与字段闸门（0.8.169）已经消掉「整份文件报废」这个损失面，但
 `PUT /api/models-config` 仍是**无条件整份覆盖**：另一个标签页 / 手改编辑器 / 同 `agentDir` 的第二个进程

@@ -1,4 +1,17 @@
 # Changelog
+## v0.8.172 — 2026-11-02
+
+`models.json` 有了并发栅栏：另一个标签页改过之后，你的保存不会再把它整份回滚（债务 §15，方案预留的最后一版）。
+
+- **revision 用内容 sha256**（`lib/models-config-revision.ts`，取前 32 位 hex；文件不存在 → `""`）。刻意不用 mtime+size：写盘走「临时文件 + rename」的原子写，一次内容没变的重存也会换 mtime —— 那会把用户自己的保存变成假冲突
+- **走 HTTP 头而不是 body 字段**：`GET /api/models-config` 响应带 `X-Models-Config-Revision`，`PUT` 读同名头。**不带这个头 = 无条件写**，老客户端 / 脚本 / curl 零影响；放 body 的话，「GET 响应原样 PUT 回去」会把版本号落进磁盘
+- **冲突时磁盘一个字节都不动**：比对发生在读盘之后、合并与写盘之前，不匹配返回 `409` + `code: MODELS_CONFIG_CONFLICT`；客户端据此提示「配置已在别处被修改」并**重新载入最新配置**（不会用本地那份把别人的改动盖掉）
+- **回读失败时 revision 置 `null`**：下一次保存不带版本头 = 无条件写，避免在网络抖动后制造假冲突
+- **`test:api` 83 → 85**：`25a`（过期版本 → 409 + 字节不变 + code）、`25b`（当前版本与**无头**都能写，且内容不变时 revision 保持不变 —— 这条钉住「不用 mtime」的取舍）
+- **`npm test` 687 → 691**：`lib/models-config-revision.test.mjs`（同字节同 hash / 一字节差异不同 hash / `null` 与 `undefined` → `""` / 空内容照常哈希 / 32 位小写 hex）
+- **接受风险**：比对与 rename 之间仍有毫秒级 TOCTOU，不引入文件锁（真实写者只有第二个标签页、手改编辑器、第二个进程）
+- 门禁：`tsc`、lint（0 warning）、`npm test` **691/691**、`node scripts/audit-prod.mjs` 通过、`test:api` **85/85**、`smoke:ui` **49/49**（`--many 300` **52/52**）
+
 ## v0.8.171 — 2026-11-02
 
 改名不再丢 model 级认证头，内联 `apiKey` 终于能删；保存成功后编辑器采用磁盘回读当基线（债务 §11 + §12 + §14-7）。
