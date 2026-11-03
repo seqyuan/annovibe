@@ -40,6 +40,7 @@ import {
 import { THINKING_LEVELS, type ThinkingLevel } from "@/lib/thinking-levels";
 import { normalizeBaseUrl } from "@/lib/base-url";
 import {
+  apiKeyRemovalPayload,
   modelIdAliasPayload,
   type ModelIdAliases,
 } from "@/lib/models-config-credential-draft";
@@ -204,7 +205,7 @@ const API_OPTIONS = ["openai-completions", "openai-responses", "anthropic-messag
 // ── Provider detail ───────────────────────────────────────────────────────────
 
 
-function ProviderDetail({ name, provider, onChange, onRename, onDelete, apiKeyConfigured, providerHeadersConfigured, onHeaderRemoved, onOverrideHeaderRemoved, isFreshlyAdded }: {
+function ProviderDetail({ name, provider, onChange, onRename, onDelete, apiKeyConfigured, apiKeyRemovalPending, onClearApiKey, providerHeadersConfigured, onHeaderRemoved, onOverrideHeaderRemoved, isFreshlyAdded }: {
   name: string; provider: ProviderEntry;
   onChange: (p: ProviderEntry) => void;
   /** 重命名；返回错误文案（例如重名）时不改动配置。 */
@@ -212,6 +213,9 @@ function ProviderDetail({ name, provider, onChange, onRename, onDelete, apiKeyCo
   onDelete: () => void;
   /** 磁盘上该 provider 是否已存了 apiKey（GET 已脱敏，只能知道布尔值）。 */
   apiKeyConfigured?: boolean;
+  /** 用户点了 Clear：保存后删除磁盘上的 key（占位符与按钮文案都要反映这个待删状态）。 */
+  apiKeyRemovalPending?: boolean;
+  onClearApiKey?: () => void;
   /** 磁盘上该 provider 的 **provider 级** headers 是否有非空值（model 级不算）。 */
   providerHeadersConfigured?: boolean;
   /** 用户删掉了一条基线里的 header 行 → 交给上层记墓碑（保存时提交 `headersRemoved`）。 */
@@ -275,13 +279,23 @@ function ProviderDetail({ name, provider, onChange, onRename, onDelete, apiKeyCo
         {/* 凭据是写-only：GET 不回传 key，所以这里永远是空输入框 + 占位符。
             留空保存 = 沿用磁盘上的现值（服务端 mergeModelsConfigSecrets 负责）。 */}
         <SecretTextInput value={provider.apiKey ?? ""} onChange={(v) => set("apiKey", v)}
-          placeholder={apiKeyConfigured ? "已保存，留空保持不变" : "ENV_VAR_NAME, !shell-command, or literal key"} mono />
+          placeholder={apiKeyRemovalPending
+            ? "保存后删除该 key"
+            : (apiKeyConfigured ? "已保存，留空保持不变" : "ENV_VAR_NAME, !shell-command, or literal key")} mono />
         <span style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 2 }}>
           Prefix with <code style={{ fontFamily: "var(--font-mono)" }}>!</code> to run a shell command, or use an env var name
         </span>
-        {apiKeyConfigured && (
-          <span style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 2 }}>
-            已保存的 key 不会回显；<strong style={{ fontWeight: 600 }}>留空不会删除已有 key</strong>（保存时沿用磁盘上的现值）。
+        {(apiKeyConfigured || apiKeyRemovalPending) && (
+          <span style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 2, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <span>
+              已保存的 key 不会回显；<strong style={{ fontWeight: 600 }}>留空不会删除已有 key</strong>（保存时沿用磁盘上的现值）。
+            </span>
+            {apiKeyConfigured && onClearApiKey && (
+              <button type="button" onClick={onClearApiKey}
+                style={{ padding: "1px 8px", background: "none", border: "1px solid rgba(239,68,68,0.3)", borderRadius: 4, color: "#ef4444", cursor: "pointer", fontSize: 10 }}>
+                删除已保存的 key
+              </button>
+            )}
           </span>
         )}
         {/* 新增的同名 provider：名字下已有磁盘凭据时保存会继续沿用，必须先说清楚，但不阻断。 */}
@@ -1819,6 +1833,12 @@ export function ModelsConfig({
    * 与 `apiKeyFrom` 同生命周期（保存成功清空、失败保留、重新载入清空）。
    */
   const [modelIdFrom, setModelIdFrom] = useState<ModelIdAliases>(new Map());
+  /**
+   * 用户点了 Clear 的 provider：`apiKey` 的语义是「空 / 缺省 = 沿用磁盘值」，
+   * 所以删除必须走显式墓碑（`apiKeyRemoved`），保存后磁盘上**没有这个键**。
+   * 与 `apiKeyFrom` / `modelIdFrom` 同生命周期。
+   */
+  const [apiKeyRemoved, setApiKeyRemoved] = useState<Record<string, true>>({});
   /** 内存里的「磁盘视图」：只在载入/保存成功时更新，供 `updateModel` 比较旧 id。 */
   const baselineConfigRef = useRef<ModelsJson>({ providers: {} });
   // 本次编辑里新加（或删后重建）的 provider 名：用于「该名字下已有保存的凭据」提示。
@@ -1863,6 +1883,7 @@ export function ModelsConfig({
         // 重新载入 = 新的磁盘基线，之前的重命名别名与删除墓碑都不再成立。
         setApiKeyFrom(null);
         setModelIdFrom(new Map());
+        setApiKeyRemoved({});
         setHeaderRemovals([]);
         setFreshProviderNames({});
         const keys = Object.keys(loaded.providers ?? {});
@@ -1895,6 +1916,20 @@ export function ModelsConfig({
     setConfig((prev) => ({ ...prev, providers: { ...(prev.providers ?? {}), [name]: p } }));
   }, []);
 
+  /** 磁盘上有 key 且没有待删墓碑 —— 占位符 / 绿点都用这个派生值，不改写 `apiKeyConfigured` 本身。 */
+  const keyConfiguredFor = useCallback(
+    (name: string) => apiKeyConfigured[name] === true && apiKeyRemoved[name] !== true,
+    [apiKeyConfigured, apiKeyRemoved],
+  );
+
+  const clearApiKey = useCallback((name: string) => {
+    if (!window.confirm(
+      `删除 provider「${flattenConfirmLabel(name)}」已保存的 apiKey？\n`
+      + "保存后 models.json 里不再有这个字段；auth.json 的登录凭据不受影响。",
+    )) return;
+    setApiKeyRemoved((prev) => ({ ...prev, [name]: true }));
+  }, []);
+
   const renameProvider = useCallback((oldName: string, newName: string): string | null => {
     if (newName === oldName) return null;
     // provider 名就是 `models.json` 的键，也会进 `/api/models` 里的 `provider:model` 标识，
@@ -1920,6 +1955,14 @@ export function ModelsConfig({
       if (!(oldName in prev)) return prev;
       const next = { ...prev, [newName]: prev[oldName] };
       delete next[oldName];
+      return next;
+    });
+    // 待删墓碑同样按 provider 名索引。
+    setApiKeyRemoved((prev) => {
+      if (!(oldName in prev)) return prev;
+      const next = { ...prev };
+      delete next[oldName];
+      next[newName] = true;
       return next;
     });
     // model id 别名簿也要跟着换 provider 键，否则改名后保存时别名查不到、model 级 header 会丢。
@@ -2115,6 +2158,12 @@ export function ModelsConfig({
     if (Object.keys(pendingAliases).length > 0) extra.apiKeyFrom = pendingAliases;
     if (pendingRemovals.length > 0) extra.headersRemoved = pendingRemovals;
     if (Object.keys(pendingModelAliases).length > 0) extra.modelIdFrom = pendingModelAliases;
+    // 待删 key：只提交「provider 还在、用户没有又填一个新 key」的部分（那种情况是替换不是删除）。
+    const pendingKeyRemovals = apiKeyRemovalPayload(
+      Object.keys(apiKeyRemoved).filter((name) => apiKeyRemoved[name] === true),
+      config.providers,
+    );
+    if (pendingKeyRemovals.length > 0) extra.apiKeyRemoved = pendingKeyRemovals;
     const payload = stableJson(config);
     try {
       const res = await fetch("/api/models-config", {
@@ -2146,7 +2195,8 @@ export function ModelsConfig({
         // 从当前 provider 集合重建，删掉的 provider 不会留下陈旧的绿点。
         const configuredAfterSave: Record<string, boolean> = {};
         for (const [name, p] of Object.entries(config.providers ?? {})) {
-          configuredAfterSave[name] = apiKeyConfigured[name] === true || isSecretConfigured(p?.apiKey);
+          // 待删的 provider：保存后磁盘上没有 key，绿点必须灭（否则用户以为删失败了）。
+          configuredAfterSave[name] = keyConfiguredFor(name) || isSecretConfigured(p?.apiKey);
         }
         // headers 只算 provider 级（与服务端 `headersConfiguredProvider` 同口径）：原来就有，
         // 或者本次刚输入了 provider 级非空值。model 级的值单独由编辑器自己判断。
@@ -2191,11 +2241,12 @@ export function ModelsConfig({
     } finally {
       setSaving(false);
     }
-  }, [config, apiKeyConfigured, apiKeyFrom, modelIdFrom, headersConfiguredProvider, headerRemovals, embedded, onClose, onSaved, readBackSavedConfig]);
+  }, [config, keyConfiguredFor, apiKeyFrom, modelIdFrom, apiKeyRemoved, headersConfiguredProvider, headerRemovals, embedded, onClose, onSaved, readBackSavedConfig]);
 
   /** 有未保存改动时取消要先确认；embedded 模式只回滚编辑器，不把整个 SettingsDialog 关掉。 */
   const handleCancel = useCallback(() => {
-    const dirty = stableJson(config) !== savedSnapshotRef.current;
+    const dirty = stableJson(config) !== savedSnapshotRef.current
+      || Object.keys(apiKeyRemoved).length > 0;
     if (dirty && !window.confirm("放弃未保存的修改？")) return;
     if (embedded) {
       try {
@@ -2208,7 +2259,7 @@ export function ModelsConfig({
       return;
     }
     onClose();
-  }, [config, embedded, onClose]);
+  }, [config, apiKeyRemoved, embedded, onClose]);
 
   /**
    * 记一条删除墓碑（`kind` 决定删的是 provider / `models[]` / `modelOverrides` 里的 headers）。
@@ -2243,7 +2294,7 @@ export function ModelsConfig({
   // creating an own key (unreachable today, but the tree should not depend on that).
   const providerCredentialDots = new Map<string, CredentialDot>();
   for (const [pName] of providers) {
-    providerCredentialDots.set(pName, credentialDot(pName, apiKeyProviders, oauthProviders, apiKeyConfigured[pName] === true));
+    providerCredentialDots.set(pName, credentialDot(pName, apiKeyProviders, oauthProviders, keyConfiguredFor(pName)));
   }
 
   // Resolve current detail
@@ -2267,7 +2318,9 @@ export function ModelsConfig({
           key={selection.name}
           name={selection.name}
           provider={provider}
-          apiKeyConfigured={apiKeyConfigured[selection.name] === true}
+          apiKeyConfigured={keyConfiguredFor(selection.name)}
+          apiKeyRemovalPending={apiKeyRemoved[selection.name] === true}
+          onClearApiKey={() => clearApiKey(selection.name)}
           providerHeadersConfigured={headersConfiguredProvider[selection.name] === true}
           onHeaderRemoved={(headerName) => recordHeaderRemoval(selection.name, undefined, headerName, "provider")}
           // 覆盖级 headers 的墓碑带 override id + 显式 kind：同一个 model id 在 models[]
