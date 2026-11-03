@@ -1416,6 +1416,50 @@ try {
     `${badOverride.status} path=${String(badOverrideField?.path)} untouched=${badOverrideUntouched} good=${goodOverride.status} disk=${JSON.stringify(overrideOnDisk ?? null)}`,
   );
 
+  // 22i: provider 完整性闸门（`providerDraftErrors()`，照抄 pi 的合成规则）。
+  // 一个只剩 `api` 的 provider 今天只会在 pi 合成时报
+  // `must specify "baseUrl", "headers", "compat", "modelOverrides", or "models".`，
+  // 而编辑器里「+ Add provider」刚建出来的就是这种形状 —— 保存前就该拦住。
+  const bytesBeforeDraft = modelsConfigBytes();
+  const emptyProvider = await withCookie(
+    "/api/models-config",
+    { "content-type": "application/json" },
+    "PUT",
+    {
+      providers: {
+        alpha: { api: "openai-completions", baseUrl: "https://example.invalid/v1", models: [{ id: "alpha-fast" }] },
+        draft: { api: "openai-completions" },
+      },
+    },
+  );
+  const emptyProviderBody = jsonOf(emptyProvider);
+  const emptyProviderIssue = (emptyProviderBody.fields ?? []).find((field) => String(field?.path) === "providers.draft");
+  const emptyProviderUntouched = modelsConfigBytes() === bytesBeforeDraft;
+  const oauthWithoutBaseUrl = await withCookie(
+    "/api/models-config",
+    { "content-type": "application/json" },
+    "PUT",
+    {
+      providers: {
+        alpha: { api: "openai-completions", baseUrl: "https://example.invalid/v1", models: [{ id: "alpha-fast" }] },
+        draft: { oauth: "anthropic" },
+      },
+    },
+  );
+  const oauthBody = jsonOf(oauthWithoutBaseUrl);
+  const oauthIssue = (oauthBody.fields ?? []).find((field) => String(field?.path) === "providers.draft.baseUrl");
+  check(
+    "22i a provider pi cannot compose is rejected before the write",
+    emptyProvider.status === 400
+      && emptyProviderBody.code === "MODELS_CONFIG_INVALID"
+      && String(emptyProviderIssue?.message ?? "").includes("还是空的")
+      && emptyProviderUntouched
+      && oauthWithoutBaseUrl.status === 400
+      && String(oauthIssue?.message ?? "").includes("oauth")
+      && modelsConfigBytes() === bytesBeforeDraft,
+    `${emptyProvider.status} issue=${emptyProviderIssue?.path}/${emptyProviderIssue?.message ?? ""} untouched=${emptyProviderUntouched} oauth=${oauthWithoutBaseUrl.status} oauthPath=${oauthIssue?.path ?? "-"}`,
+  );
+
   // --- password-disabled workflow: Host/Origin still apply ---
   await stopServer();
   rmSync(authFile, { force: true });

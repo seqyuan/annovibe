@@ -640,6 +640,13 @@ function ProviderDetail({ name, provider, onChange, onRename, onDelete, apiKeyCo
       <Field label="Base URL">
         <TextInput value={provider.baseUrl ?? ""} onChange={(v) => set("baseUrl", v || undefined)}
           placeholder="https://api.example.com/v1" mono />
+        {/* 提前告知：pi 合成 provider 时要求要么有 models、要么有这些字段之一，否则保存会被拒。 */}
+        {!provider.baseUrl && !(provider.models?.length) && !provider.apiKey
+          && !provider.headers && !provider.compat && !provider.modelOverrides && (
+          <span style={{ fontSize: 10, color: "rgba(234,179,8,0.95)", marginTop: 2 }}>
+            还没有 baseUrl 或模型：保存会被拒绝（pi 合成不出这个 provider）。
+          </span>
+        )}
       </Field>
 
       <Field label="API Key">
@@ -2227,6 +2234,9 @@ export function ModelsConfig({
 
   const renameProvider = useCallback((oldName: string, newName: string): string | null => {
     if (newName === oldName) return null;
+    // provider 名就是 `models.json` 的键，也会进 `/api/models` 里的 `provider:model` 标识，
+    // 还会出现在 `ANNOVIBE_*` 把持的环境变量名里 —— 只允许一个保守的字符集。
+    if (!/^[A-Za-z0-9._-]+$/.test(newName)) return "只能包含字母、数字、. _ -";
     // 重名不能静默覆盖：目标名已被另一个 provider 占据时直接拒绝
     if (config.providers?.[newName]) return "已存在同名 provider";
     setConfig((prev) => {

@@ -245,6 +245,47 @@ function checkInputLimits(issues: ModelsConfigIssue[], inputLimits: unknown, pre
   checkNumbers(issues, resize, ["maxWidth", "maxHeight", "maxBytes"], resizePath, (v) => isIntegerAtLeast(v, 1), "必须是 >= 1 的整数");
   checkNumbers(issues, resize, ["jpegQuality"], resizePath, (v) => isIntegerAtLeast(v, 1) && (v as number) <= 100, "必须是 1..100 的整数");
 }
+/**
+ * provider 草稿的完整性（**照抄 pi 的合成规则**，不是我们自创的规则）。
+ *
+ * `applyModelsJson()`（`dist/core/provider-composer.js`）在合成 provider 时有两处会抛错：
+ * 1. 设了 `oauth` 却没 `baseUrl` → `"baseUrl" is required when "oauth" is set.`；
+ * 2. 既没有 `models`，也没有 `baseUrl` / `headers` / `compat` / `modelOverrides` / `apiKey` / `oauth` /
+ *    `authHeader` → `must specify "baseUrl", "headers", "compat", "modelOverrides", or "models".`
+ *
+ * 以前这两种只能等 pi 去合成（或用户真的用到那个 provider）时才炸；编辑器可以在保存前就说清楚。
+ * 同一份规则也被 `validateModelsConfigFields()` 收进字段闸门，所以脚本走 `PUT` 也拦得住。
+ */
+export interface ProviderDraftError {
+  path: string;
+  message: string;
+}
+
+export function providerDraftErrors(providers: unknown): ProviderDraftError[] {
+  if (!isPlainObject(providers)) return [];
+  const errors: ProviderDraftError[] = [];
+  for (const [name, provider] of Object.entries(providers)) {
+    if (!isPlainObject(provider)) continue;
+    const path = `providers.${name}`;
+    if (provider.oauth && !provider.baseUrl) {
+      errors.push({ path: `${path}.baseUrl`, message: `provider「${name}」设了 oauth，必须同时写 baseUrl（pi 合成时会报错）` });
+      continue;
+    }
+    // 与 pi 的判断逐字对齐：`config.modelOverrides && Object.keys(...).length > 0` ——
+    // 连手写的 `"modelOverrides": "abc"` 在 pi 眼里也算「有内容」（字符串也有索引键），
+    // 所以这里也不能用 `isPlainObject` 先筛掉，否则我们比 pi 更严、把能加载的文件拒了。
+    const overrides = provider.modelOverrides;
+    const hasOverrides = Boolean(overrides) && Object.keys(overrides as object).length > 0;
+    const hasModels = Array.isArray(provider.models) && provider.models.length > 0;
+    if (hasModels || provider.baseUrl || provider.headers || provider.compat || hasOverrides
+      || provider.apiKey || provider.oauth || provider.authHeader !== undefined) continue;
+    errors.push({
+      path,
+      message: `provider「${name}」还是空的：至少要有 baseUrl / models / headers / compat / modelOverrides / 凭据之一，否则 pi 无法合成它`,
+    });
+  }
+  return errors;
+}
 
 /**
  * ④ 字段闸门（`providers` 层面；形状已由 `validateModelsConfigShape()` 保证）。
@@ -263,13 +304,14 @@ function checkInputLimits(issues: ModelsConfigIssue[], inputLimits: unknown, pre
  *   （那个复选框就在编辑器里）。`modelOverrides.<id>.input[]` 相反：面板没有这个字段，只能拒绝
  *   （`checkOverrideInput`）。
  * - `promptCache.{short,long}` 与 `inputLimits.*`：`minimum: 1` / `maximum: 100`。
- * - **不做** provider 完整性（`oauth` 无 `baseUrl` 等）：留给编辑器保存前的 `providerDraftErrors()`。
+ * - provider 完整性（`oauth` 无 `baseUrl`、整个 provider 空着）：由 `providerDraftErrors()` 提供，
+ *   在这里一并收进闸门 —— 编辑器 footer 与服务端 `PUT` 是同一份规则。
  */
 export function validateModelsConfigFields(providers: unknown): ModelsConfigValidation {
   // 形状闸门拥有这一层（route 里它先跑，客户端只管 footer）。
   if (!isPlainObject(providers)) return { ok: true };
 
-  const issues: ModelsConfigIssue[] = [];
+  const issues: ModelsConfigIssue[] = providerDraftErrors(providers);
 
   for (const [providerName, provider] of Object.entries(providers)) {
     // 非对象 provider 由 sanitize 原样保留、由 SDK 报错（编辑器不能悄悄删数据）。
