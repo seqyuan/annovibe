@@ -17,6 +17,7 @@ import {
   INPUT_CAPABILITIES,
   hasDeepseekCompat,
   parseNumericField,
+  preselectDiscoveredModels,
   reasoningValueFor,
   setDeepseekCompat,
   toggleInputCapability,
@@ -24,6 +25,7 @@ import {
   withModelIdDefaults,
 } from "@/lib/models-config-model";
 import { THINKING_LEVELS, type ThinkingLevel } from "@/lib/thinking-levels";
+import { normalizeBaseUrl } from "@/lib/base-url";
 import {
   addHeaderRemoval,
   blankSecretsForBaseline,
@@ -1925,25 +1927,44 @@ function DiscoverModelsDialog({
         return;
       }
       setState({ phase: "success", endpoint: d.endpoint, models: d.models, piModels: d.piModels });
-      setSelected(new Set(d.piModels.map((m) => m.id)));
+      // 只默认勾选目标 provider 里还没有的 id：已存在的模型导入时会被按 id 跳过，
+      // 全勾会让「N selected」与实际新增条数对不上。
+      const target = Object.entries(existingProviders).find(([, provider]) =>
+        normalizeBaseUrl(provider.baseUrl ?? "") === normalizeBaseUrl(trimmedBaseUrl)
+      )?.[0] ?? providerName.trim();
+      setSelected(preselectDiscoveredModels(
+        d.piModels.map((m) => m.id),
+        (existingProviders[target]?.models ?? []).map((m) => m.id),
+      ));
     } catch (error) {
       setState({ phase: "error", message: error instanceof Error ? error.message : String(error) });
     }
-  }, [apiKey, baseUrl, providerName, state.phase]);
+  }, [apiKey, baseUrl, existingProviders, providerName, state.phase]);
 
   const success = state.phase === "success" ? state : null;
   const selectedCount = selected.size;
-  const canImport = Boolean(success && providerName.trim() && selectedCount > 0);
+  // 导入目标：按 baseUrl 命中已有 provider 时写进那一个，否则按输入的名字新建。
+  // 结果同时用于默认勾选、footer 文案与 Import 按钮的可用性。
+  const targetProviderName = Object.entries(existingProviders).find(([, provider]) =>
+    normalizeBaseUrl(provider.baseUrl ?? "") === normalizeBaseUrl(baseUrl)
+  )?.[0] ?? providerName.trim();
+  const existingTarget = existingProviders[targetProviderName];
+  const existingIds = new Set((existingTarget?.models ?? []).map((model) => model.id));
+  const newCount = success ? success.piModels.filter((model) => !existingIds.has(model.id)).length : 0;
+  const selectedNewCount = success
+    ? success.piModels.filter((model) => selected.has(model.id) && !existingIds.has(model.id)).length
+    : 0;
+  const canImport = Boolean(success && providerName.trim() && selectedNewCount > 0);
 
   const importSelected = () => {
     if (!success || !canImport) return;
-    const normalizedBaseUrl = baseUrl.trim().replace(/\/+$/, "");
+    const normalizedBaseUrl = normalizeBaseUrl(baseUrl);
     const trimmedApiKey = apiKey.trim();
     // 只按 baseUrl 认「同一个端点」：apiKey 在 UI 里已经脱敏成常量空串（无区分能力），
     // 继续比较它等于永不命中，会为同一个端点建出重复 provider。
     // 同一 baseUrl 命中多个时取第一个（Object.entries 顺序 = models.json 键序）。
     const matched = Object.entries(existingProviders).find(([, provider]) =>
-      (provider.baseUrl ?? "").replace(/\/+$/, "") === normalizedBaseUrl
+      normalizeBaseUrl(provider.baseUrl ?? "") === normalizedBaseUrl
     );
     const name = matched?.[0] ?? providerName.trim();
     const existingProvider = existingProviders[name];
@@ -1968,11 +1989,13 @@ function DiscoverModelsDialog({
 
   const toggleAll = () => {
     if (!success) return;
-    if (selected.size === success.piModels.length) {
+    // 全选只针对**会真的新增**的条数：已存在的模型导入时会被跳过，把它们算进「已全选」
+    // 会让按钮状态与实际写入条数不一致。
+    if (selectedNewCount >= newCount) {
       setSelected(new Set());
       return;
     }
-    setSelected(new Set(success.piModels.map((m) => m.id)));
+    setSelected(preselectDiscoveredModels(success.piModels.map((model) => model.id), [...existingIds]));
   };
 
   const toggleModel = (id: string) => {
@@ -2098,7 +2121,12 @@ function DiscoverModelsDialog({
         </div>
 
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "10px 16px", borderTop: "1px solid var(--border)", flexShrink: 0 }}>
-          <span style={{ fontSize: 11, color: "var(--text-dim)" }}>{selectedCount} selected</span>
+          <span style={{ fontSize: 11, color: "var(--text-dim)" }}>
+            {selectedNewCount} new / {selectedCount} selected
+            {success && targetProviderName
+              ? ` · ${existingTarget ? "将写入已有 provider" : "将新建 provider"}「${flattenConfirmLabel(targetProviderName)}」`
+              : ""}
+          </span>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <button onClick={onClose} style={{ padding: "6px 14px", background: "none", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text-muted)", cursor: "pointer", fontSize: 13 }}>
               Cancel

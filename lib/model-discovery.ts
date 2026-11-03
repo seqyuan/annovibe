@@ -62,6 +62,15 @@ function unique(items: string[]): string[] {
   return Array.from(new Set(items));
 }
 
+/**
+ * 去首尾空白 + 去掉结尾 `/`。
+ *
+ * 这里保留一份**本地实现**（不改成本地文件之间的 import）：`npm test` 用
+ * `node --experimental-strip-types` 直接跑 `.mjs`，而 strip-types 要求相对 import 带扩展名 ——
+ * 本仓库的约定是「被单测加载的 `lib/*.ts` 不引入相对运行时 import」（见 `lib/models-config-validate.ts`
+ * 的「零 import」注释）。客户端侧的同名函数在 `lib/base-url.ts`，两者的一致性由
+ * `lib/base-url.test.mjs` 钉住。
+ */
 export function normalizeBaseUrl(baseUrl: string): string {
   return baseUrl.trim().replace(/\/+$/, "");
 }

@@ -181,3 +181,15 @@ export function setDeepseekCompat<T extends ModelEntryLike>(model: T, enabled: b
   delete rest.requiresReasoningContentOnAssistantMessages;
   return { ...model, compat: Object.keys(rest).length ? rest : undefined } as T;
 }
+
+/**
+ * 「探测模型」成功后的默认勾选：**只勾目标 provider 里还没有的 id**。
+ *
+ * 旧行为是 `setSelected(new Set(d.piModels.map(m => m.id)))` —— 已存在的模型也被勾上，
+ * 于是 footer 的「N selected」与「导入后实际新增的条数」对不上（`importSelected` 按 id 跳过已存在的）。
+ * 一个都没有新增时返回空集合，Import 按钮保持禁用，用户不会误按一个什么都不做的按钮。
+ */
+export function preselectDiscoveredModels(discoveredIds: readonly string[], existingIds: readonly string[]): Set<string> {
+  const existing = new Set(existingIds);
+  return new Set(discoveredIds.filter((id) => typeof id === "string" && id.length > 0 && !existing.has(id)));
+}
