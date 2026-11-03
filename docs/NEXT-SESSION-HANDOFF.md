@@ -4,13 +4,13 @@
 >
 > - AnnoVibe `0.8.169`（`package.json`；`v0.8.169` 已打 tag 并发布，npm `latest` = 0.8.169）——`main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **664** / `node scripts/audit-prod.mjs`（通过，1 条
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **665** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不再是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）。
 > - `npm run test:api` **78/78**（含 fork / in-session branch / `POST /api/agent/new` 的 `parentSessionId`
 >   header 物化、file-tree symlink 逃生、ADR-0005 的 Host 闸门）与浏览器冒烟
->   **47/47**（`--many 300` 时 50/50）为当前基线值；断言数以脚本实际输出为准，增删断言时
+>   **48/48**（`--many 300` 时 51/51）为当前基线值；断言数以脚本实际输出为准，增删断言时
 >   同一 commit 改本文与 `docs/prompts/00-context-primer.md`。
 > - 2026-11-02 的 models.json 写盘闸门两批（`npm test` 633 → 664，`test:api` 70 → 78）：**0.8.168**（债务 §13
 >   的形状护栏）—— `PUT` 的 `providers` 必须存在且是对象，否则 `400 MODELS_CONFIG_SHAPE`，`test:api` 22a/22b；

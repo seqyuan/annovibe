@@ -976,15 +976,68 @@ try {
     check("saved provider header shows the 已保存，留空保持不变 placeholder", false, "Models tab not found");
   }
 
+  // 4) 打开一个「手写、没有 api 字段」的 provider 不能把编辑器变成 dirty。
+  //    旧实现里 ProviderDetail 挂了 `useEffect(() => { if (!provider.api) onChange({...}) })`，
+  //    一打开就把 `api: "openai-completions"` 写进 config → `stableJson(config)` 立刻偏离基线，
+  //    Cancel 每次都弹「放弃未保存的修改？」，embedded 回滚又让它永不收敛。
+  await menuPage.unroute(MODELS_CONFIG_API);
+  await menuPage.route(MODELS_CONFIG_API, async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    const json = await response.json();
+    const alphaWithoutApi = { ...(json.providers?.alpha ?? {}) };
+    delete alphaWithoutApi.api;
+    await route.fulfill({
+      response,
+      json: { ...json, providers: { ...(json.providers ?? {}), alpha: alphaWithoutApi } },
+    });
+  });
+  let confirmFired = 0;
+  const countDialog = (dialog) => { confirmFired += 1; void dialog.dismiss(); };
+  menuPage.on("dialog", countDialog);
+  // 设置里的 ModelsConfig 是 embedded（Cancel 只回退到列表，不关设置），所以第二次尝试
+  // 直接在列表里再点一次 alpha，而不是重新点 Settings（否则会点到已打开对话框的遮罩上）。
+  const openAlphaAndCancel = async (attempt) => {
+    if (attempt === 1) {
+      await menuPage.locator('button[title="Settings"]').first().click();
+      await menuPage.waitForTimeout(1000);
+      const tab = menuPage.getByText("Models", { exact: true });
+      if ((await tab.count()) === 0) return false;
+      await tab.first().click();
+      await menuPage.waitForTimeout(1200);
+    }
+    const tile = menuPage.getByText("alpha", { exact: true });
+    if ((await tile.count()) === 0) return false;
+    await tile.first().click();
+    await menuPage.waitForTimeout(700);
+    const cancel = menuPage.getByRole("button", { name: "Cancel" }).last();
+    if ((await cancel.count()) === 0) return false;
+    await cancel.click();
+    await menuPage.waitForTimeout(500);
+    await menuPage.screenshot({ path: `${SHOTS}/48-clean-open-${attempt}.png` });
+    return true;
+  };
+  await menuPage.reload({ waitUntil: "load" });
+  await menuPage.waitForSelector(MODEL_SEAT, { timeout: 30000 });
+  await menuPage.waitForTimeout(1200);
+  const firstAttempt = await openAlphaAndCancel(1);
+  const secondAttempt = await openAlphaAndCancel(2);
+  menuPage.off("dialog", countDialog);
+  check(
+    "a provider saved without an api field opens clean (Cancel never confirms)",
+    firstAttempt && secondAttempt && confirmFired === 0,
+    `attempts=${firstAttempt}/${secondAttempt} confirms=${confirmFired}`,
+  );
+
   check("no page errors in the mocked model-menu checks", menuErrors.length === 0, menuErrors.slice(0, 2).join("; "));
   await menuPage.close();
 } finally {
   await browser.close();
 }
 
-// 35 base + 8 model-menu/headers checks + 2 fork/branch checks + 2 prompt checks
-// + 1 composer-textarea check (47); `--many` adds 3 paging checks (50).
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 50 : 47;
+// 35 base + 9 model-menu/headers/baseline checks + 2 fork/branch checks + 2 prompt checks
+// + 1 composer-textarea check (48); `--many` adds 3 paging checks (51).
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 51 : 48;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);

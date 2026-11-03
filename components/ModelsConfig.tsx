@@ -604,10 +604,12 @@ function ProviderDetail({ name, provider, onChange, onRename, onDelete, apiKeyCo
   useEffect(() => { setEditingName(name); setRenameError(null); }, [name]);
   const set = <K extends keyof ProviderEntry>(k: K, v: ProviderEntry[K]) => onChange({ ...provider, [k]: v });
 
-  useEffect(() => {
-    if (!provider.api) onChange({ ...provider, api: "openai-completions" });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [provider.api]);
+  // 这里**不要**再补 `api` 的默认值。pi 的 `ProviderConfigSchema` 每个字段都是 Optional，
+  // 运行时有 fallback（`provider-composer` 取 `definition.api ?? config.api ?? defaults`），
+  // 下面的 Select 也用 `provider.api ?? "openai-completions"` 显示默认项。写成副作用只会：
+  // ① 一打开手写的 provider（无 `api`）就让 `stableJson(config)` 偏离基线 → 立刻 dirty；
+  // ② `handleCancel` 的 embedded 回滚让 dirty 永远不收敛 → 确认框每次都会弹；
+  // ③ 一次「什么都没改」的保存把手写文件里「故意不写 api」的 provider 补成默认值。
 
   // 已有的 header 行数（GET 只脱敏值，键保留）—— 用于折叠区的摘要与默认展开。
   const headerCount = Object.keys(provider.headers ?? {}).length;
@@ -2279,30 +2281,28 @@ export function ModelsConfig({
       `删除 provider「${flattenConfirmLabel(name)}」？\n`
       + "其下的模型配置会从 models.json 移除；已保存的登录凭据不受影响（可在凭据页单独移除）。",
     )) return;
+    // 选中项要跟着走，否则删完当前 provider 后右栏还指向一个不存在的条目。
+    // 这里从闭包的 `config.providers` 算出结果，而不是在 `setConfig` 的 updater 里 `setSelection`：
+    // updater 必须是纯的（StrictMode 会双跑），在里面改别的 state 只是靠幂等侬幸成立。
+    const remaining = Object.keys(config.providers ?? {}).filter((other) => other !== name);
     setConfig((prev) => {
       const providers = { ...(prev.providers ?? {}) };
       delete providers[name];
       return { ...prev, providers };
     });
-    setConfig((prev) => {
-      const remaining = Object.keys(prev.providers ?? {});
-      setSelection(remaining.length > 0 ? { type: "provider", name: remaining[0] } : null);
-      return prev;
-    });
-  }, []);
+    setSelection(remaining.length > 0 ? { type: "provider", name: remaining[0] } : null);
+  }, [config.providers]);
 
   const addModel = useCallback((providerName: string) => {
+    // 新行的 index 同样从闭包算（= 现有行数），updater 保持只改 config。
+    const index = config.providers?.[providerName]?.models?.length ?? 0;
     setConfig((prev) => {
       const provider = prev.providers?.[providerName] ?? {};
       const models = [...(provider.models ?? []), { id: "" }];
       return { ...prev, providers: { ...(prev.providers ?? {}), [providerName]: { ...provider, models } } };
     });
-    setConfig((prev) => {
-      const idx = (prev.providers?.[providerName]?.models?.length ?? 1) - 1;
-      setSelection({ type: "model", providerName, index: idx });
-      return prev;
-    });
-  }, []);
+    setSelection({ type: "model", providerName, index });
+  }, [config.providers]);
 
   const updateModel = useCallback((providerName: string, index: number, m: ModelEntry) => {
     setConfig((prev) => {
@@ -2314,13 +2314,36 @@ export function ModelsConfig({
   }, []);
 
   const removeModel = useCallback((providerName: string, index: number) => {
-    const label = flattenConfirmLabel(config.providers?.[providerName]?.models?.[index]?.id || "new model");
-    if (!window.confirm(`删除模型「${label}」？\n保存后生效。`)) return;
+    const provider = config.providers?.[providerName] ?? {};
+    const removedId = provider.models?.[index]?.id ?? "";
+    const label = flattenConfirmLabel(removedId || "new model");
+    // 同名覆盖条目会继续覆盖**内置目录**里同 id 的模型，不会随着 `models[]` 里那一行一起消失。
+    const hasOverride = Boolean(removedId) && Boolean(provider.modelOverrides?.[removedId]);
+    if (!window.confirm(
+      `删除模型「${label}」？\n保存后生效。`
+      + (hasOverride ? `\n其同名覆盖条目（modelOverrides."${flattenConfirmLabel(removedId)}"）会一并删除。` : ""),
+    )) return;
     setConfig((prev) => {
-      const provider = prev.providers?.[providerName] ?? {};
-      const models = [...(provider.models ?? [])];
+      const current = prev.providers?.[providerName] ?? {};
+      const models = [...(current.models ?? [])];
       models.splice(index, 1);
-      return { ...prev, providers: { ...(prev.providers ?? {}), [providerName]: { ...provider, models: models.length ? models : undefined } } };
+      const overrides = current.modelOverrides;
+      const nextOverrides = removedId && overrides?.[removedId]
+        ? (() => {
+          const rest = { ...overrides };
+          delete rest[removedId];
+          return Object.keys(rest).length > 0 ? rest : undefined;
+        })()
+        : overrides;
+      return {
+        ...prev,
+        providers: {
+          ...(prev.providers ?? {}),
+          // 删空时保留 `[]`（不再写 `undefined`）：`sanitizeModelsConfig` 的权威形状是数组，
+          // 两种写法虽然 schema 都收，但回读基线会因为形状不同多算一次 dirty。
+          [providerName]: { ...current, models, ...(nextOverrides === overrides ? {} : { modelOverrides: nextOverrides }) },
+        },
+      };
     });
     setSelection({ type: "provider", name: providerName });
   }, [config.providers]);
