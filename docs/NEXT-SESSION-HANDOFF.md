@@ -8,7 +8,7 @@
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不再是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）。
-> - `npm run test:api` **79/79**（含 fork / in-session branch / `POST /api/agent/new` 的 `parentSessionId`
+> - `npm run test:api` **82/82**（含 fork / in-session branch / `POST /api/agent/new` 的 `parentSessionId`
 >   header 物化、file-tree symlink 逃生、ADR-0005 的 Host 闸门）与浏览器冒烟
 >   **48/48**（`--many 300` 时 51/51）为当前基线值；断言数以脚本实际输出为准，增删断言时
 >   同一 commit 改本文与 `docs/prompts/00-context-primer.md`。

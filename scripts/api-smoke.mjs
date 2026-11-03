@@ -243,6 +243,53 @@ writeSessionFixture(branchSessionId, branchStamp, [
   },
 ]);
 
+// 23a–23c: deferred media 的块索引契约。`deferMedia=1` 只剥 tool-result 里的内联图片，
+// **不改变块索引**（AGENTS：`lib/context-deferral.ts` 的不变量），`/media?blockIndex=`
+// 必须能用同一个索引取回原 base64。三类形状一起钉：块在 content 里的位置、payload 形状、
+// 以及「不带 deferMedia 时 data 还在」的反向对照。
+const mediaSessionId = randomUUID();
+const mediaStamp = new Date(Date.now() - 30_000).toISOString();
+const mediaModelEntryId = randomUUID().slice(0, 8);
+const mediaUserEntryId = randomUUID().slice(0, 8);
+const mediaCallEntryId = randomUUID().slice(0, 8);
+const mediaResultEntryId = randomUUID().slice(0, 8);
+const MEDIA_TOOL_CALL_ID = "call-media";
+// 一个 1x1 透明 PNG：足够小、内容可断言，且不是任何库会「修正」的乱码。
+const MEDIA_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+writeSessionFixture(mediaSessionId, mediaStamp, [
+  { type: "session", version: 3, id: mediaSessionId, timestamp: mediaStamp, cwd },
+  { type: "model_change", id: mediaModelEntryId, parentId: null, timestamp: mediaStamp, provider: "alpha", modelId: "alpha-fast" },
+  { type: "message", id: mediaUserEntryId, parentId: mediaModelEntryId, timestamp: mediaStamp, message: { role: "user", content: "look at this screenshot" } },
+  {
+    type: "message",
+    id: mediaCallEntryId,
+    parentId: mediaUserEntryId,
+    timestamp: mediaStamp,
+    message: {
+      role: "assistant",
+      content: [{ type: "toolCall", id: MEDIA_TOOL_CALL_ID, name: "screenshot", arguments: {} }],
+      provider: "alpha",
+      model: "alpha-fast",
+      timestamp: Date.now() - 29_000,
+    },
+  },
+  {
+    type: "message",
+    id: mediaResultEntryId,
+    parentId: mediaCallEntryId,
+    timestamp: mediaStamp,
+    message: {
+      role: "toolResult",
+      toolCallId: MEDIA_TOOL_CALL_ID,
+      toolName: "screenshot",
+      content: [
+        { type: "text", text: "captured" },
+        { type: "image", mimeType: "image/png", data: MEDIA_BASE64 },
+      ],
+    },
+  },
+]);
+
 let child = null;
 let serverLog = "";
 
@@ -1458,6 +1505,50 @@ try {
       && String(oauthIssue?.message ?? "").includes("oauth")
       && modelsConfigBytes() === bytesBeforeDraft,
     `${emptyProvider.status} issue=${emptyProviderIssue?.path}/${emptyProviderIssue?.message ?? ""} untouched=${emptyProviderUntouched} oauth=${oauthWithoutBaseUrl.status} oauthPath=${oauthIssue?.path ?? "-"}`,
+  );
+
+  // --- 23a–23c: deferred media keeps the block index and the payload is fetchable ---
+  const deferredMedia = await withCookie(`/api/sessions/${mediaSessionId}?includeState&limit=50&deferMedia=1`);
+  const deferredBody = jsonOf(deferredMedia);
+  const deferredResult = (deferredBody.context?.messages ?? []).find((message) => message?.role === "toolResult");
+  const deferredImage = deferredResult?.content?.[1];
+  check(
+    "23a deferMedia=1 keeps the image block (index 1) and strips only its payload",
+    deferredMedia.status === 200
+      && deferredResult?.content?.length === 2
+      && deferredResult?.content?.[0]?.type === "text"
+      && deferredImage?.type === "image"
+      && deferredImage?.mimeType === "image/png"
+      && deferredImage?.deferred === true
+      && !("data" in (deferredImage ?? {})),
+    `${deferredMedia.status} blocks=${deferredResult?.content?.length} image=${JSON.stringify(deferredImage ?? null).slice(0, 120)}`,
+  );
+
+  const mediaPayload = await withCookie(
+    `/api/sessions/${mediaSessionId}/media?kind=image&toolCallId=${MEDIA_TOOL_CALL_ID}&blockIndex=1`,
+  );
+  const mediaPayloadBody = jsonOf(mediaPayload);
+  check(
+    "23b the media endpoint returns the stripped payload for that block index",
+    mediaPayload.status === 200
+      && mediaPayloadBody.data === MEDIA_BASE64
+      && mediaPayloadBody.mimeType === "image/png",
+    `${mediaPayload.status} data=${String(mediaPayloadBody.data ?? "").slice(0, 16)}... mime=${mediaPayloadBody.mimeType ?? "-"}`,
+  );
+
+  // 反向对照：不带 deferMedia 时 base64 原样在 context 里 —— 证明「剥」是 defer 干的，
+  // 也不是会话文件本身缺数据。
+  const inlineMedia = await withCookie(`/api/sessions/${mediaSessionId}?includeState&limit=50`);
+  const inlineBody = jsonOf(inlineMedia);
+  const inlineImage = (inlineBody.context?.messages ?? [])
+    .find((message) => message?.role === "toolResult")?.content?.[1];
+  check(
+    "23c without deferMedia the inline base64 is still in the context payload",
+    inlineMedia.status === 200
+      && inlineImage?.type === "image"
+      && inlineImage?.data === MEDIA_BASE64
+      && inlineImage?.deferred === undefined,
+    `${inlineMedia.status} data=${String(inlineImage?.data ?? "").slice(0, 16)}...`,
   );
 
   // --- password-disabled workflow: Host/Origin still apply ---

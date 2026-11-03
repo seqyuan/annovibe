@@ -11,7 +11,7 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
-Current baseline (`0.8.169`, `main` == `origin/main`): `npm test` **672**, `npm run test:api` **79**,
+Current baseline (`0.8.169`, `main` == `origin/main`): `npm test` **672**, `npm run test:api` **82**,
 `npm run smoke:ui` **48** (**51** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
 `docs/NEXT-SESSION-HANDOFF.md` in the same commit.
@@ -420,8 +420,10 @@ streaming hooks; dev-server hydration is unreliable in headless Chromium, so alw
 production build. `/smoke` and `/api/smoke/*` are gated behind `ANNOVIBE_ENABLE_SMOKE=1`
 (404 otherwise), so start the smoke server with it set — locally and in CI. CI runs it on every
 PR and main push (`.github/workflows/release-preflight.yml`, `build-and-smoke` job), together
-with `npm run lint`. Fork and in-session branch are pinned at the API layer (`test:api`); the browser
-version plus project-trust / deferred-media coverage are tracked in `docs/tech-debt.md`.
+with `npm run lint`. Fork, in-session branch and deferred media are pinned at the API layer
+(`test:api` 23a–23c: `deferMedia=1` keeps the block index and `/media` returns the stripped payload);
+the browser version of fork/branch landed on 2026-11-01, and the remaining project-trust banner /
+deferred-media browser assertions are tracked in `docs/tech-debt.md` §3.
 
 The CI audit gate is `node scripts/audit-prod.mjs`, not a bare `npm audit --audit-level=low`.
 It keeps "any production advisory fails" as the default and exempts individual advisory IDs
