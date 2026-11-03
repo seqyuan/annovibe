@@ -2123,17 +2123,25 @@ export function ModelsConfig({
    * 回读结果同时带回 `apiKeyConfigured` / `headersConfiguredProvider`：GET 已脱敏，这是保存后
    * 唯一能确认「凭据真的在」的信息。
    */
-  const readBackSavedConfig = useCallback(async (
-    fallback: { snapshot: string; configured: Record<string, boolean>; configuredHeaders: Record<string, boolean> },
-  ): Promise<{ snapshot: string; configured: Record<string, boolean>; configuredHeaders: Record<string, boolean> }> => {
+  type ReadBack = {
+    snapshot: string;
+    config: ModelsJson;
+    configured: Record<string, boolean>;
+    configuredHeaders: Record<string, boolean>;
+  };
+
+  const readBackSavedConfig = useCallback(async (fallback: ReadBack): Promise<ReadBack> => {
     try {
       const loaded = await fetchModelsConfig();
       return {
         snapshot: stableJson(loaded.config),
+        config: loaded.config,
         configured: loaded.apiKeyConfigured,
         configuredHeaders: loaded.headersConfiguredProvider,
       };
     } catch {
+      // 回读失败时退回「本地清空凭据后的 payload」：形状可能与磁盘略有差异（服务端 sanitize
+      // 会补 cost 四键、滤掉空 id 行），下一次保存前的 dirty 判断会多弹一次确认，但不会丢数据。
       return fallback;
     }
   }, []);
@@ -2207,14 +2215,27 @@ export function ModelsConfig({
         }
         const readBack = await readBackSavedConfig({
           snapshot: stableJson(blanked),
+          config: blanked,
           configured: configuredAfterSave,
           configuredHeaders: headersAfterSave,
         });
         savedSnapshotRef.current = readBack.snapshot;
+        baselineConfigRef.current = readBack.config;
         setConfigError(null);
         setApiKeyConfigured(readBack.configured);
         setHeadersConfiguredProvider(readBack.configuredHeaders);
-        setConfig(blanked);
+        // 状态跟随**回读**（磁盘真实形状），不是本地 payload：服务端 sanitize 会补齐 cost 四键、
+        // 收敛 input 模态、滤掉空 id 行，用 payload 当基线就永远差一点点 → 保存完立刻 dirty。
+        setConfig(readBack.config);
+        // 回读可能因为 sanitize 而少了某一行：当前选中的 model 下标越界时退回 provider 详情。
+        setSelection((prev) => {
+          if (!prev || prev.type !== "model") return prev;
+          const models = readBack.config.providers?.[prev.providerName]?.models;
+          if (Array.isArray(models) && prev.index < models.length) return prev;
+          return readBack.config.providers?.[prev.providerName]
+            ? { type: "provider", name: prev.providerName }
+            : null;
+        });
         // 别名已生效（key 已跟着改名落盘），清掉以免下次保存重复提交；
         // 墓碑同理：目标 header 已从磁盘删除，重复提交会在下次保存时无意义地再删一遍。
         setApiKeyFrom(null);

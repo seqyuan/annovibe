@@ -1023,6 +1023,65 @@ try {
   const firstAttempt = await openAlphaAndCancel(1);
   const secondAttempt = await openAlphaAndCancel(2);
   menuPage.off("dialog", countDialog);
+  // 5) 保存成功后编辑器采用**回读**的配置作为基线。服务端 sanitize 会改写形状（补 cost 四键、
+  //    收敛 input 模态、滤掉空 id 行），用本地 payload 当基线就会「保存成功却立刻 dirty」，
+  //    再点 Cancel 又要确认一次。
+  let savedConfirm = 0;
+  const countSavedDialog = (dialog) => { savedConfirm += 1; void dialog.dismiss(); };
+  menuPage.on("dialog", countSavedDialog);
+  await menuPage.unroute(MODELS_CONFIG_API);
+  // 关键：只有**保存之后**的 GET 才补 cost。第一次 GET 必须给出编辑器能原样收下的形状，
+  // 否则编辑器一开始就带着 cost，脏判断永远相等、这条检查会变成空转（实测过）。
+  let modelsConfigGets = 0;
+  await menuPage.route(MODELS_CONFIG_API, async (route) => {
+    if (route.request().method() === "PUT") return route.fulfill({ json: { success: true } });
+    modelsConfigGets += 1;
+    const response = await route.fetch();
+    const json = await response.json();
+    if (modelsConfigGets === 1) return route.fulfill({ response, json });
+    const alpha = { ...(json.providers?.alpha ?? {}) };
+    // 服务端总会给每个 model 补上 cost 四键；编辑器从不发送这个字段。
+    alpha.models = (Array.isArray(alpha.models) ? alpha.models : []).map((model) => ({
+      ...model,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    }));
+    await route.fulfill({ response, json: { ...json, providers: { ...(json.providers ?? {}), alpha } } });
+  });
+  await menuPage.reload({ waitUntil: "load" });
+  await menuPage.waitForSelector(MODEL_SEAT, { timeout: 30000 });
+  await menuPage.waitForTimeout(1200);
+  await menuPage.locator('button[title="Settings"]').first().click();
+  await menuPage.waitForTimeout(1000);
+  const savedTab = menuPage.getByText("Models", { exact: true });
+  let saveClicked = false;
+  if ((await savedTab.count()) > 0) {
+    await savedTab.first().click();
+    await menuPage.waitForTimeout(1200);
+    const savedTile = menuPage.getByText("alpha", { exact: true });
+    if ((await savedTile.count()) > 0) {
+      await savedTile.first().click();
+      await menuPage.waitForTimeout(700);
+      const save = menuPage.getByRole("button", { name: /^(Save|Saved|Saving…)$/ }).last();
+      if ((await save.count()) > 0 && (await save.isEnabled())) {
+        await save.click();
+        await menuPage.waitForTimeout(1500);
+        saveClicked = true;
+      }
+    }
+  }
+  const cancelAfterSave = menuPage.getByRole("button", { name: "Cancel" }).last();
+  if ((await cancelAfterSave.count()) > 0) {
+    await cancelAfterSave.click();
+    await menuPage.waitForTimeout(500);
+  }
+  await menuPage.screenshot({ path: `${SHOTS}/49-saved-not-dirty.png` });
+  menuPage.off("dialog", countSavedDialog);
+  check(
+    "a saved config becomes the editor baseline (Cancel right after Save never confirms)",
+    saveClicked && savedConfirm === 0,
+    `saved=${saveClicked} confirms=${savedConfirm}`,
+  );
+
   check(
     "a provider saved without an api field opens clean (Cancel never confirms)",
     firstAttempt && secondAttempt && confirmFired === 0,
@@ -1035,9 +1094,9 @@ try {
   await browser.close();
 }
 
-// 35 base + 9 model-menu/headers/baseline checks + 2 fork/branch checks + 2 prompt checks
-// + 1 composer-textarea check (48); `--many` adds 3 paging checks (51).
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 51 : 48;
+// 35 base + 10 model-menu/headers/baseline checks + 2 fork/branch checks + 2 prompt checks
+// + 1 composer-textarea check (49); `--many` adds 3 paging checks (52).
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 52 : 49;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);

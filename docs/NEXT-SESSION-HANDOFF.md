@@ -10,7 +10,7 @@
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）。
 > - `npm run test:api` **83/83**（含 fork / in-session branch / `POST /api/agent/new` 的 `parentSessionId`
 >   header 物化、file-tree symlink 逃生、ADR-0005 的 Host 闸门）与浏览器冒烟
->   **48/48**（`--many 300` 时 51/51）为当前基线值；断言数以脚本实际输出为准，增删断言时
+>   **49/49**（`--many 300` 时 52/52）为当前基线值；断言数以脚本实际输出为准，增删断言时
 >   同一 commit 改本文与 `docs/prompts/00-context-primer.md`。
 > - 2026-11-02 的 models.json 写盘闸门两批（`npm test` 633 → 664，`test:api` 70 → 78）：**0.8.168**（债务 §13
 >   的形状护栏）—— `PUT` 的 `providers` 必须存在且是对象，否则 `400 MODELS_CONFIG_SHAPE`，`test:api` 22a/22b；
