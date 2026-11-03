@@ -1,6 +1,6 @@
 # AnnoVibe 技术债务清单
 
-> **基线**：`0.8.169`（`main` == `origin/main`），门禁 `npm test` **664** / `npm run test:api` **78** /
+> **基线**：`0.8.169` 已发布（`main` 另有未发版的 0.8.170 批次），门禁 `npm test` **672** / `npm run test:api` **82** /
 > `npm run smoke:ui` **47**（`--many 300` 时 **50**）。
 > **来源**：`docs/plans/2026-10-31-project-review-recommendations.md` §8 的审稿裁决（R0–R6）。
 >
@@ -24,7 +24,7 @@
 11. [改 model id 会静默丢掉 model 级 headers](#11-改-model-id-会静默丢掉-model-级-headers)
 12. [provider 的内联 apiKey 没有删除通道](#12-provider-的内联-apikey-没有删除通道)
 13. [PUT /api/models-config 既无并发栅栏也无形状护栏（已修复，0.8.168）](#13-put-apimodels-config-既无并发栅栏也无形状护栏已修复08168)
-14. [ModelsConfig 增删路径的局部杂质](#14-modelsconfig-增删路径的局部杂质)
+14. [ModelsConfig 增删路径的局部杂质（已修复 6/7）](#14-modelsconfig-增删路径的局部杂质已修复-670-08170)
 15. [models.json 的 revision / 409 并发栅栏（§13 的进阶项）](#15-modelsjson-的-revision--409-并发栅栏13-的进阶项)
 16. [`smoke:ui` 对 ModelsConfig 的 Save 按钮零覆盖](#16-smokeui-对-modelsconfig-的-save-按钮零覆盖)
 
@@ -80,8 +80,9 @@ busy 门闩表 → `lib/agent-command-gate.ts`，三者各带 `*.test.mjs`（`np
 `ui-fixture.sh` 播种一个带分支的 JSONL（`branch root` → `answer A` → 两个共享 parent 的叶子 → `fork me`），
 smoke 断言「Fork from here 后 `/api/sessions` 多一条且 `parentSessionId` 指回原会话」与
 「Branches 卡片切换叶子后正文变化」。契约层（`test:api` 18c–18k、19a–19g、20、21a/21b）照旧。
-**仍然没有**：project-trust 横幅、deferred media 的浏览器断言（deferred media 建议钉在 api 层，
-`lib/context-deferral.test.mjs` 已覆盖块索引）。
+**仍然没有**：project-trust 横幅、deferred media 的**浏览器**断言。deferred media 的 **api 层**契约已在
+0.8.170 钉住（`test:api` 23a–23c：`deferMedia=1` 保留块索引 1、只剥 `data`、`/media?kind=image&toolCallId=…&blockIndex=1`
+取回原 base64，以及「不带 `deferMedia` 时 `data` 仍在」的反向对照）。
 
 **触发条件**：下次动 `ProjectTrustBanner` / `SessionMediaContext` 时补对应断言（一次一条）；
 fork / branch 两条已不再需要。
@@ -500,9 +501,33 @@ model 级**没有等价物**—— 同一套语义只做了一半。
 
 ---
 
-## 14. ModelsConfig 增删路径的局部杂质
+## 14. ModelsConfig 增删路径的局部杂质（已修复 6/7，0.8.170）
 
-**现状**（每条都很小，合并成一次「动 ModelsConfig 时」的清扫即可）：
+> **状态：已落地（0.8.170）** —— 除「index 当身份」之外全部清掉；那一条的触发条件改写成「真的加树行内删除时」。
+> 逐条对应见下面的 ~~删除线~~ 与「现状（已修复）」。
+
+**现状（已修复，0.8.170）**：六条已落地 ——
+
+- ~~挂载副作用改配置~~ → **删掉 effect**，不搬进 `sanitize`（`ProviderDetail` 的 Select 用
+  `provider.api ?? "openai-completions"` 显示默认值，pi 的 schema 全 Optional、合成时也有 fallback）。
+  0.8.170 新增 `smoke:ui` 检查「a provider saved without an api field opens clean」（打开 → 连点两次
+  Cancel → `confirmFired === 0`），把「打开即 dirty」钉成浏览器断言；
+- ~~updater 里调 setState~~ → `deleteProvider` / `addModel` 改成从闭包 `config.providers` 算出
+  `remaining` / `index`，updater 恢复纯函数（依赖数组 `[config.providers]`）；
+- ~~新建 provider 零校验~~ → `lib/models-config-validate.ts` 的 `providerDraftErrors()`（照抄 pi
+  `provider-composer` 的两条判据）并进字段闸门，所以 footer 会挡住 Save、`PUT` 也返回 400；
+  `renameProvider` 增加字符集闸门 `/^[A-Za-z0-9._-]+$/`；`ProviderDetail` 在缺 baseUrl/models 时给提示行；
+- ~~Discover 导入会改到别人~~ → `discover()` 成功后只默认勾选**目标 provider 还没有**的 id
+  （`preselectDiscoveredModels()`），footer 变成「N new / M selected · 将写入已有 provider「x」」，
+  baseUrl 归一化统一走 `lib/base-url.ts`（客户端）与 `lib/model-discovery.ts`（服务端，两份由
+  `lib/base-url.test.mjs` 钉住一致）；
+- ~~删模型不清同名覆盖~~ → `removeModel` 连带删除同名 `modelOverrides` 条目，确认框里写明；
+- ~~空数组两种写法~~ → `removeModel` 删空时保留 `models: []`（与 `sanitizeModelsConfig` 的权威形状一致），
+  并配一条 sanitize 单测。
+
+**仍然存在的（1 条，触发式）**：**index 当身份** —— 选中项是 `{ type: "model", providerName, index }`，
+树行 `key={i}`。今天靠「删完就切回 provider 详情」没炸；**触发条件：真的加「树行内删除/拖拽排序」时**
+（那时必须先把身份换成 `modelId`，否则删中间一行会错位）。
 
 - **挂载副作用改配置**：`ModelsConfig.tsx:573-576` 的 `useEffect(() => { if (!provider.api) onChange(…) })`
   在挂载时就补 `api: "openai-completions"` → 只要点开一个手写的 provider，`stableJson(config)` 立刻偏离

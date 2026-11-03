@@ -1,4 +1,25 @@
 # Changelog
+## v0.8.170 — 2026-11-02
+
+编辑器不再「打开即 dirty」，新建/改名 provider 在保存前就被拦住；deferred media 的块索引契约钉在 api 层；
+`ModelsConfig` 的第一块表单基础件搬出（债务 §14 六条 + §3 + §1 首步）。
+
+三条**用户可感知的行为变化**：
+
+- **打开手写的 provider 不再变成「未保存的修改」**：`ProviderDetail` 挂载时补 `api: "openai-completions"` 的副作用已删除（Select 用 `provider.api ?? "openai-completions"` 显示默认值，pi 的 schema 全 Optional、合成时也有 fallback）。以前只要点开一个没写 `api` 的 provider，`stableJson(config)` 立刻偏离基线 → Cancel 必弹「放弃未保存的修改？」，embedded 回滚又让它永不收敛
+- **「+ Add provider」不填内容就存不了**：`providerDraftErrors()`（照抄 pi `provider-composer` 的两条判据：`oauth` 必须带 `baseUrl`；整个 provider 空着则合成不出来）并入字段闸门，footer 显示原因并禁用 Save，`PUT` 同样 400。provider 重命名只允许 `[A-Za-z0-9._-]`（名字是 `models.json` 的键，也会进 `provider:model` 标识）
+- **「探测模型」默认只勾选新增项**：`preselectDiscoveredModels()` 只勾目标 provider 里还没有的 id，footer 变成「N new / M selected · 将写入已有 provider「x」」——以前全勾会让计数与实际新增条数对不上
+
+其余：
+
+- **删除模型会连带删掉同名 `modelOverrides`**（确认框写明）；删到空时保留 `models: []`，与 `sanitizeModelsConfig` 的权威形状一致（形状不一致会多算一次 dirty）
+- **`deleteProvider` / `addModel` 的 updater 恢复纯函数**：选中项从闭包 `config.providers` 算出，不再在 `setConfig(prev => …)` 里 `setSelection`
+- **`test:api` 78 → 82**：23a–23c 钉住 deferred media —— `deferMedia=1` **保留块索引**、只剥 `data`（`deferred: true`）、`/media?kind=image&toolCallId=…&blockIndex=1` 取回原 base64，以及「不带 `deferMedia` 时 `data` 仍在」的反向对照
+- **`smoke:ui` 47 → 48**：「a provider saved without an api field opens clean」（打开 → 连点两次 Cancel → 零 confirm）；反向验证过：把 effect 加回去会弹两次确认并让该检查变红
+- **结构（§1 首步）**：新增 `components/ModelsConfigFields.tsx`（412 行），`ModelsConfig.tsx` 2645 → **2371**；`FlattenConfirmLabel` / `stableJson` / `inputStyle` 一并搬出（`inputStyle` 因为 `ModelOverridesSection` 还在用，导出），props 逐字未改、行为零变化
+- **`lib/base-url.ts`**：`normalizeBaseUrl()` 抽成零 import 的纯函数（客户端组件不能 import `lib/model-discovery.ts`，它依赖 `node:net`，webpack 会以 `UnhandledSchemeError` 失败）；与服务端那份的一致性由 `lib/base-url.test.mjs` 钉住
+- 门禁：`tsc`、lint（0 warning）、`npm test` **672/672**、`node scripts/audit-prod.mjs` 通过、`test:api` **82/82**、`smoke:ui` **48/48**（`--many 300` **51/51**）
+
 ## v0.8.169 — 2026-11-02
 
 写盘闸门的第二批（债务 §10）：编辑器与脚本都无法再写出「pi 自己加载不了」的 `models.json`。
