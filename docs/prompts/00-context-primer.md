@@ -16,7 +16,7 @@
 
 ## 当前基线（2026-11-02）
 
-- AnnoVibe `0.8.169`（`package.json`；`v0.8.169` 已打 tag 并发布，npm `latest` = 0.8.169）——`main` 与 `origin/main` 同步
+- AnnoVibe `0.8.170`（`package.json`；`v0.8.170` 已打 tag 并发布）——本版 `0.8.171` 已合入，见 `CHANGELOG.md`——`main` 与 `origin/main` 同步
 - pi SDK `1.4.0`、next `16.4.3`、React 19
 - 门禁（改完必须全绿），CI 在 PR 与 main push 上跑同一套（`.github/workflows/release-preflight.yml`）：
 

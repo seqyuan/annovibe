@@ -1,4 +1,21 @@
 # Changelog
+## v0.8.171 — 2026-11-02
+
+改名不再丢 model 级认证头，内联 `apiKey` 终于能删；保存成功后编辑器采用磁盘回读当基线（债务 §11 + §12 + §14-7）。
+
+三条**用户可感知的行为变化**：
+
+- **改 model id 不再静默丢掉 model 级 headers**：model 级 `headers` 的值只在磁盘上按 id 存、从不回传浏览器，以前改个 id 保存一次就把认证头永久删掉。现在编辑器在改 id 的那一刻记下「新 id → 磁盘旧 id」（`modelIdFrom`，与 `apiKeyFrom` 同构），服务端按旧 id 取回原值（单跳、只在同 provider 内生效）
+- **可以删除已保存的内联 `apiKey`**：provider 详情里「已保存的 key 不会回显」那一行多了「删除已保存的 key」（`window.confirm` 二次确认，文案说明 `auth.json` 的登录凭据不受影响）。`apiKey` 的语义是「空 = 沿用磁盘值」，所以删除走显式墓碑 `apiKeyRemoved`：落盘后**没有这个键**，不是 `""`；清空后占位符变成「保存后删除该 key」
+- **保存成功后不再立刻变成「未保存的修改」**：保存后编辑器采用 `GET` 回读的配置作为新基线，而不是自己发出去的 payload。服务端 `sanitize` 会补齐 `cost` 四键、收敛 `input` 模态、滤掉空 id 行 —— 用 payload 当基线永远差一点点，于是保存完立刻 dirty、再点 Cancel 又要确认一次
+
+其余：
+
+- **`modelIdFrom` 与「header 墓碑」互通**：改 id 时把同名墓碑的 `modelId` 一起换成新 id（否则保存后墓碑指向不存在的 id 被丢弃，用户删掉的 header 会在新 id 上复活）；`blankSecretsForBaseline()` 增加第 5 个参数按别名找回基线行
+- **新增 `lib/models-config-credential-draft.ts`**（零 import 的纯逻辑）：`parseModelIdAliases` / `modelIdAliasPayload` / `parseApiKeyRemovals` / `apiKeyRemovalPayload`，畸形输入一律忽略、绝不阻断保存；`apiKeyRemovalPayload` 会剔掉「Clear 之后又打了新 key」的条目（那是替换，不是删除）
+- **测试**：`npm test` 672 → **687**（别名解析/过滤、单跳与跨 provider 隔离、别名 + 墓碑顺序、`apiKeyFrom` 先于 `apiKeyRemoved`、两个 UI 键被 `stripUiOnlyKeys` 摘掉、回读基线的派生布尔…）；`test:api` 82 → **83**（24a：写 header → GET 脱敏 → 改 id + 带别名 PUT → 磁盘上新 id 仍是原值）；`smoke:ui` 48 → **49**（「a saved config becomes the editor baseline」——反向验证过：不采用回读基线时该检查变红、弹一次 confirm）
+- 门禁：`tsc`、lint（0 warning）、`npm test` **687/687**、`node scripts/audit-prod.mjs` 通过、`test:api` **83/83**、`smoke:ui` **49/49**（`--many 300` **52/52**）
+
 ## v0.8.170 — 2026-11-02
 
 编辑器不再「打开即 dirty」，新建/改名 provider 在保存前就被拦住；deferred media 的块索引契约钉在 api 层；

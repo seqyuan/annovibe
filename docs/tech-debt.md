@@ -1,7 +1,7 @@
 # AnnoVibe 技术债务清单
 
-> **基线**：`0.8.169` 已发布（`main` 另有未发版的 0.8.170 批次），门禁 `npm test` **687** / `npm run test:api` **83** /
-> `npm run smoke:ui` **47**（`--many 300` 时 **50**）。
+> **基线**：`0.8.171`（`main` == `origin/main`），门禁 `npm test` **687** / `npm run test:api` **83** /
+> `npm run smoke:ui` **49**（`--many 300` 时 **52**）。
 > **来源**：`docs/plans/2026-10-31-project-review-recommendations.md` §8 的审稿裁决（R0–R6）。
 >
 > 这里**不是路线图**。每条都是 trigger-based：不到触发条件就不做，做到验收条件即可关闭。
@@ -21,8 +21,8 @@
 8. [三处会话 header 物化的 flag 语义不一致（已统一，0.8.167）](#8-三处会话-header-物化的-flag-语义不一致已统一08167)
 9. [smoke:ui 连跑偶发失败（已修）](#9-smokeui-在同一个长命-server-上连跑会偶发失败已修2026-11-01)
 10. [models.json 写入前没有 schema 闸门（已修复，0.8.169）](#10-modelsjson-写入前没有-schema-闸门已修复08169)
-11. [改 model id 会静默丢掉 model 级 headers](#11-改-model-id-会静默丢掉-model-级-headers)
-12. [provider 的内联 apiKey 没有删除通道](#12-provider-的内联-apikey-没有删除通道)
+11. [改 model id 会静默丢掉 model 级 headers（已修复）](#11-改-model-id-会静默丢掉-model-级-headers已修复-08171)
+12. [provider 的内联 apiKey 没有删除通道（已修复）](#12-provider-的内联-apikey-没有删除通道已修复-08171)
 13. [PUT /api/models-config 既无并发栅栏也无形状护栏（已修复，0.8.168）](#13-put-apimodels-config-既无并发栅栏也无形状护栏已修复08168)
 14. [ModelsConfig 增删路径的局部杂质（已修复 6/7）](#14-modelsconfig-增删路径的局部杂质已修复-670-08170)
 15. [models.json 的 revision / 409 并发栅栏（§13 的进阶项）](#15-modelsjson-的-revision--409-并发栅栏13-的进阶项)
@@ -410,7 +410,15 @@ CI 的 `release-preflight` 每次都是全新 server + fixture，所以一直没
 
 > 下面四条与 §10 同一轮审稿的后半部分（同一份对照阅读，触发条件各自独立，可各自单独做）。
 
-## 11. 改 model id 会静默丢掉 model 级 headers
+## 11. 改 model id 会静默丢掉 model 级 headers（已修复，0.8.171）
+
+> **状态：已落地（0.8.171）** —— `modelIdFrom` 别名通道（与 `apiKeyFrom` 同构）。编辑器在
+> `updateModel()` 里记「新 id → 基线旧 id」（链压平成单跳），`handleSave` 只提交「provider 与
+> 新 id 都还在」的部分；服务端 `mergeModelEntries()` 直连未命中时才查别名（单跳、只在本 provider
+> 内生效）。`test:api` 24a 端到端钉住：写 header → GET 脱敏成 `""` → 只改 id + 带别名 PUT →
+> 磁盘上新 id 上仍是原值。剩余风险：**只改 id 不带别名**仍会丢（这是 `modelIdFrom` 存在的理由，
+> 脚本调用方必须自己提供别名，与 `apiKeyFrom` 同一契约）。
+>
 
 **现状**：model 级 `headers` 的值只能从磁盘按 **id** 取回
 （`mergeModelEntries` → `mergeModelSecrets`，`lib/models-config-secrets.ts:497`）。把 `glm-4` 改成
@@ -440,7 +448,14 @@ model 级**没有等价物**—— 同一套语义只做了一半。
 
 ---
 
-## 12. provider 的内联 apiKey 没有删除通道
+## 12. provider 的内联 apiKey 没有删除通道（已修复，0.8.171）
+
+> **状态：已落地（0.8.171）** —— 顶层 `apiKeyRemoved: string[]` 墓碑 + provider 详情的
+> 「删除已保存的 key」按钮（`window.confirm` 二次确认，文案说明 `auth.json` 的登录凭据不受影响）。
+> 合并**之后**按 provider 删键（落盘没有 `apiKey` 键，不是 `""`），且排在 `apiKeyFrom` 迁移之后
+> ——「改名 + 删除」同时出现时以删除为准。清空后占位符变成「保存后删除该 key」，绿点用派生布尔
+> （不改写 `apiKeyConfigured`），`handleCancel` 也把这些待删项算进 dirty。
+>
 
 **现状**：`mergeProviderSecrets()` 的语义是「空 / 缺省 = 沿用磁盘现值」，而唯一显式的删除通道
 `headersRemoved` 只管 `headers`。用户想撤掉一个内联 key（换成 `$ENV_VAR`、清掉误存的字面量）时
