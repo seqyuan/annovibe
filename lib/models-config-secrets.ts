@@ -22,6 +22,13 @@
  * 纯函数、无依赖，`npm test` 能直接跑（不 import SDK，也不碰文件系统）。
  */
 
+// 带扩展名的相对 import：`npm test` 用 `node --experimental-strip-types` 直接跑 `.mjs`，
+// 那种加载方式要求相对路径带扩展名（`allowImportingTsExtensions` 已开，webpack 也接受）。
+import {
+  parseApiKeyRemovals,
+  parseModelIdAliases,
+} from "./models-config-credential-draft.ts";
+
 type JsonObject = Record<string, unknown>;
 
 function isPlainObject(value: unknown): value is JsonObject {
@@ -49,6 +56,8 @@ export const isApiKeyConfigured = isSecretConfigured;
  */
 const UI_ONLY_KEYS = [
   "apiKeyFrom",
+  "modelIdFrom",
+  "apiKeyRemoved",
   "headersRemoved",
   "apiKeyConfigured",
   "headersConfigured",
@@ -368,8 +377,36 @@ function applyHeaderRemovals(providers: JsonObject, removals: HeaderRemoval[]): 
   return out;
 }
 
-/** `models[]` 按 `id` 配对：同一个 id 才共享 header 原值。 */
-function mergeModelEntries(next: unknown, stored: unknown): unknown {
+/**
+ * `apiKeyRemoved` 删除通道：合并**之后**把列出的 provider 的 `apiKey` 整键删掉。
+ *
+ * 落盘结果是「没有这个键」而不是 `"apiKey": ""` —— 空串在 schema 里是 `minLength: 1` 的非法值，
+ * 而「没有键」正是「沿用环境变量 / 不内联」的写法。不在 `providers` 里的名字直接忽略
+ * （删掉 provider 又提交它的墓碑不该复活任何东西）。
+ */
+function applyApiKeyRemovals(providers: JsonObject, removals: Set<string>): JsonObject {
+  if (removals.size === 0) return providers;
+  let out = providers;
+  for (const name of removals) {
+    const provider = providers[name];
+    if (!isPlainObject(provider) || !("apiKey" in provider)) continue;
+    if (out === providers) out = { ...providers };
+    const next: JsonObject = { ...provider };
+    delete next.apiKey;
+    out[name] = next;
+  }
+  return out;
+}
+
+/**
+ * `models[]` 按 `id` 配对：同一个 id 才共享 header 原值。
+ *
+ *
+ * `aliases` 是「新 id → 旧 id」的单跳映射（`modelIdFrom`）：改 id 时磁盘上只有旧 id 的条目，
+ * 直连查不到就按别名取回原值。**只查一跳**（不跟随链）—— 编辑器已经把它压平，
+ * 服务端再跟随只会让「a→b、b→a 互换」这类输入产生环。
+ */
+function mergeModelEntries(next: unknown, stored: unknown, aliases?: Map<string, string>): unknown {
   if (!Array.isArray(next)) return next;
   const storedById = new Map<string, JsonObject>();
   if (Array.isArray(stored)) {
@@ -379,8 +416,10 @@ function mergeModelEntries(next: unknown, stored: unknown): unknown {
   }
   return next.map((model) => {
     if (!isPlainObject(model)) return model;
-    const storedModel = typeof model.id === "string" ? storedById.get(model.id) : undefined;
-    return mergeModelSecrets(model, storedModel);
+    const id = typeof model.id === "string" ? model.id : undefined;
+    const direct = id ? storedById.get(id) : undefined;
+    const aliased = !direct && id ? storedById.get(aliases?.get(id) ?? "") : undefined;
+    return mergeModelSecrets(model, direct ?? aliased);
   });
 }
 
@@ -423,7 +462,11 @@ function storedProvider(
 }
 
 /** 合并单个 provider：`apiKey` + 三处 `headers`。 */
-function mergeProviderSecrets(provider: JsonObject, stored: JsonObject | undefined): JsonObject {
+function mergeProviderSecrets(
+  provider: JsonObject,
+  stored: JsonObject | undefined,
+  modelAliases?: Map<string, string>,
+): JsonObject {
   const result: JsonObject = { ...provider };
 
   // apiKey：非空字符串才覆盖，否则按名从磁盘恢复；磁盘本来就没有时**不写**这个键
@@ -440,7 +483,7 @@ function mergeProviderSecrets(provider: JsonObject, stored: JsonObject | undefin
   if (mergedHeaders === undefined) delete result.headers;
   else result.headers = mergedHeaders;
 
-  if ("models" in provider) result.models = mergeModelEntries(provider.models, stored?.models);
+  if ("models" in provider) result.models = mergeModelEntries(provider.models, stored?.models, modelAliases);
   if ("modelOverrides" in provider) {
     result.modelOverrides = mergeModelOverrides(provider.modelOverrides, stored?.modelOverrides);
   }
@@ -468,6 +511,7 @@ export function mergeModelsConfigSecrets(next: unknown, previous: unknown): Json
     ? previous.providers as JsonObject
     : {};
   const aliases = isPlainObject(next.apiKeyFrom) ? next.apiKeyFrom as JsonObject : {};
+  const modelAliases = parseModelIdAliases(next.modelIdFrom);
 
   const merged: JsonObject = {};
   for (const [name, provider] of Object.entries(nextProviders)) {
@@ -475,11 +519,18 @@ export function mergeModelsConfigSecrets(next: unknown, previous: unknown): Json
       merged[name] = provider;
       continue;
     }
-    merged[name] = mergeProviderSecrets(provider, storedProvider(name, previousProviders, aliases));
+    merged[name] = mergeProviderSecrets(
+      provider,
+      storedProvider(name, previousProviders, aliases),
+      modelAliases.get(name),
+    );
   }
   // 墓碑必须在合并之后应用：合并负责「空值/省略 → 磁盘原值」，墓碑负责「显式删除」。
   const withRemovals = applyHeaderRemovals(merged, parseHeaderRemovals(next.headersRemoved));
-  return stripUiOnlyKeys({ ...next, providers: withRemovals });
+  // apiKey 的墓碑同理，且**排在别名迁移之后**：先按 `apiKeyFrom` 取回旧名下的值，再按
+  // `apiKeyRemoved` 删掉（改名 + 删除同时出现时，「删」是用户的最后意图）。
+  const withKeyRemovals = applyApiKeyRemovals(withRemovals, parseApiKeyRemovals(next.apiKeyRemoved));
+  return stripUiOnlyKeys({ ...next, providers: withKeyRemovals });
 }
 
 /**

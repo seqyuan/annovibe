@@ -40,6 +40,10 @@ import {
 import { THINKING_LEVELS, type ThinkingLevel } from "@/lib/thinking-levels";
 import { normalizeBaseUrl } from "@/lib/base-url";
 import {
+  modelIdAliasPayload,
+  type ModelIdAliases,
+} from "@/lib/models-config-credential-draft";
+import {
   addHeaderRemoval,
   blankSecretsForBaseline,
   headerRemovalPayload,
@@ -1805,6 +1809,18 @@ export function ModelsConfig({
    * 同时重命名多个 provider 时会各占一条（UI 一次只重命名一个，所以正常只有一条）。
    */
   const [apiKeyFrom, setApiKeyFrom] = useState<Record<string, string> | null>(null);
+  /**
+   * 改了 model id 的行：`provider → (新 id → 磁盘旧 id)`。
+   *
+   * model 级 `headers` 在磁盘上按 id 存，值从不回传浏览器 —— 改 id 时不给别名，
+   * 服务端按新 id 查不到就把整个 `headers` 键丢掉，且**不可恢复**。
+   * 写入时机是 `updateModel()`（用户在详情里改 id 的那一刻），不是保存时：
+   * 那时还知道基线里的旧 id，之后 `models[]` 里只剩新值。
+   * 与 `apiKeyFrom` 同生命周期（保存成功清空、失败保留、重新载入清空）。
+   */
+  const [modelIdFrom, setModelIdFrom] = useState<ModelIdAliases>(new Map());
+  /** 内存里的「磁盘视图」：只在载入/保存成功时更新，供 `updateModel` 比较旧 id。 */
+  const baselineConfigRef = useRef<ModelsJson>({ providers: {} });
   // 本次编辑里新加（或删后重建）的 provider 名：用于「该名字下已有保存的凭据」提示。
   const [freshProviderNames, setFreshProviderNames] = useState<Record<string, true>>({});
   const [loading, setLoading] = useState(true);
@@ -1839,12 +1855,14 @@ export function ModelsConfig({
     fetchModelsConfig()
       .then(({ config: loaded, apiKeyConfigured: configured, headersConfiguredProvider: configuredHeaders, configError: loadError }) => {
         savedSnapshotRef.current = stableJson(loaded);
+        baselineConfigRef.current = loaded;
         setConfig(loaded);
         setApiKeyConfigured(configured);
         setHeadersConfiguredProvider(configuredHeaders);
         setConfigError(loadError);
         // 重新载入 = 新的磁盘基线，之前的重命名别名与删除墓碑都不再成立。
         setApiKeyFrom(null);
+        setModelIdFrom(new Map());
         setHeaderRemovals([]);
         setFreshProviderNames({});
         const keys = Object.keys(loaded.providers ?? {});
@@ -1852,6 +1870,7 @@ export function ModelsConfig({
       })
       .catch(() => {
         savedSnapshotRef.current = stableJson({ providers: {} });
+        baselineConfigRef.current = { providers: {} };
         setConfig({ providers: {} });
         setApiKeyConfigured({});
         setHeadersConfiguredProvider({});
@@ -1901,6 +1920,15 @@ export function ModelsConfig({
       if (!(oldName in prev)) return prev;
       const next = { ...prev, [newName]: prev[oldName] };
       delete next[oldName];
+      return next;
+    });
+    // model id 别名簿也要跟着换 provider 键，否则改名后保存时别名查不到、model 级 header 会丢。
+    setModelIdFrom((prev) => {
+      if (!prev.has(oldName)) return prev;
+      const next = new Map(prev);
+      const perProvider = next.get(oldName) as ModelIdAliases extends Map<string, infer V> ? V : never;
+      next.delete(oldName);
+      next.set(newName, perProvider);
       return next;
     });
     // 墓碑里的 provider 名也得跟着改：否则改名后保存时这条墓碑会被当成“已删除的 provider”丢掉。
@@ -1959,13 +1987,38 @@ export function ModelsConfig({
   }, [config.providers]);
 
   const updateModel = useCallback((providerName: string, index: number, m: ModelEntry) => {
+    // 旧 id 从基线取（按同一行的下标）：基线是上一次成功保存/载入时的磁盘内容。
+    const baselineId = baselineConfigRef.current.providers?.[providerName]?.models?.[index]?.id ?? "";
+    const nextId = typeof m.id === "string" ? m.id.trim() : "";
+    if (baselineId && nextId && baselineId !== nextId) {
+      const perProvider = new Map(modelIdFrom.get(providerName) ?? []);
+      // 压平成单跳：a→b→c 记成 c→a（服务端只跟随一跳，链会成环）。
+      const original = perProvider.get(baselineId) ?? baselineId;
+      if (original === nextId) perProvider.delete(nextId);
+      else perProvider.set(nextId, original);
+      setModelIdFrom((prev) => {
+        const next = new Map(prev);
+        if (perProvider.size > 0) next.set(providerName, perProvider);
+        else next.delete(providerName);
+        return next;
+      });
+      // 同一个 model 的 header 墓碑跟着改 id，否则保存后墓碑指向一个不存在的 id 被丢掉，
+      // 用户删掉的 header 会在新 id 上「复活」。
+      setHeaderRemovals((prev) => (
+        prev.some((removal) => removal.provider === providerName && removal.modelId === baselineId)
+          ? prev.map((removal) => (removal.provider === providerName && removal.modelId === baselineId
+            ? { ...removal, modelId: nextId }
+            : removal))
+          : prev
+      ));
+    }
     setConfig((prev) => {
       const provider = prev.providers?.[providerName] ?? {};
       const models = [...(provider.models ?? [])];
       models[index] = m;
       return { ...prev, providers: { ...(prev.providers ?? {}), [providerName]: { ...provider, models } } };
     });
-  }, []);
+  }, [modelIdFrom]);
 
   const removeModel = useCallback((providerName: string, index: number) => {
     const provider = config.providers?.[providerName] ?? {};
@@ -2056,9 +2109,12 @@ export function ModelsConfig({
     );
     // 删除墓碑：只提交仍然有意义的部分（provider/model 还在、名字还是“不在 headers 里”）。
     const pendingRemovals = headerRemovalPayload(config, headerRemovals);
+    // model id 别名：只提交「provider 还在、新 id 还在 models[] 里」的部分。
+    const pendingModelAliases = modelIdAliasPayload(modelIdFrom, config.providers);
     const extra: Record<string, unknown> = {};
     if (Object.keys(pendingAliases).length > 0) extra.apiKeyFrom = pendingAliases;
     if (pendingRemovals.length > 0) extra.headersRemoved = pendingRemovals;
+    if (Object.keys(pendingModelAliases).length > 0) extra.modelIdFrom = pendingModelAliases;
     const payload = stableJson(config);
     try {
       const res = await fetch("/api/models-config", {
@@ -2079,7 +2135,13 @@ export function ModelsConfig({
         } catch {
           baseline = { providers: {} };
         }
-        const blanked = blankSecretsForBaseline(config, baseline, pendingAliases, pendingRemovals);
+        const blanked = blankSecretsForBaseline(
+          config,
+          baseline,
+          pendingAliases,
+          pendingRemovals,
+          pendingModelAliases,
+        );
         // 保存后能确认的「已配置」= 原来就有 key + 本次刚输入的 key；
         // 从当前 provider 集合重建，删掉的 provider 不会留下陈旧的绿点。
         const configuredAfterSave: Record<string, boolean> = {};
@@ -2106,6 +2168,7 @@ export function ModelsConfig({
         // 别名已生效（key 已跟着改名落盘），清掉以免下次保存重复提交；
         // 墓碑同理：目标 header 已从磁盘删除，重复提交会在下次保存时无意义地再删一遍。
         setApiKeyFrom(null);
+        setModelIdFrom(new Map());
         setHeaderRemovals([]);
         setFreshProviderNames({});
         setSavedOk(true);
@@ -2128,7 +2191,7 @@ export function ModelsConfig({
     } finally {
       setSaving(false);
     }
-  }, [config, apiKeyConfigured, apiKeyFrom, headersConfiguredProvider, headerRemovals, embedded, onClose, onSaved, readBackSavedConfig]);
+  }, [config, apiKeyConfigured, apiKeyFrom, modelIdFrom, headersConfiguredProvider, headerRemovals, embedded, onClose, onSaved, readBackSavedConfig]);
 
   /** 有未保存改动时取消要先确认；embedded 模式只回滚编辑器，不把整个 SettingsDialog 关掉。 */
   const handleCancel = useCallback(() => {

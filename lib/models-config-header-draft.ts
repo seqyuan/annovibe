@@ -226,6 +226,8 @@ function isOverrideEntry(value: unknown): value is { headers?: HeaderMap } & Rec
  * 是不是「磁盘上本来就有」—— 只有这样的行才允许以空值留在编辑器里。
  * `aliases` 是重命名映射（`新名 → 磁盘旧名`），否则刚改名的 provider 拿不到基线里的 header。
  * `removed` 是本次提交的墓碑：这些名字保存后已不在磁盘上，不能再从基线补回编辑器。
+ * `modelAliases` 是「provider → (新 model id → 旧 model id)」：改了 id 的行，基线里只有旧 id
+ * 的条目，不按别名找回来，那一行的 header 行会在保存后整片消失（磁盘上其实还在）。
  *
  * 三处 `headers`（provider / `models[]` / `modelOverrides[id]`）各用**自己范围**的墓碑，
  * 同一个 `modelId` 在 `models[]` 与 `modelOverrides` 里各有一份时不会互相影响。
@@ -235,6 +237,7 @@ export function blankSecretsForBaseline<T extends HeaderDraftConfig>(
   baseline: HeaderDraftConfig,
   aliases: Record<string, string> = {},
   removed: readonly HeaderRemoval[] = [],
+  modelAliases: Record<string, Record<string, string>> = {},
 ): T {
   const entries = Object.entries(config.providers ?? {});
   if (entries.length === 0) return config;
@@ -252,10 +255,13 @@ export function blankSecretsForBaseline<T extends HeaderDraftConfig>(
     if (Array.isArray(provider.models)) {
       // 基线按 id 配对（服务端 sanitize 会滤掉空 id 的模型，下标不一定对齐）。
       const storedModels = modelsById(storedProvider);
+      const perProviderAliases = modelAliases[name] ?? {};
       next.models = provider.models.map((model) => {
         if (!model || typeof model !== "object" || Array.isArray(model)) return model;
         const id = typeof model.id === "string" ? model.id : "";
-        const storedModel = id ? storedModels.get(id) : undefined;
+        const storedModel = id
+          ? (storedModels.get(id) ?? storedModels.get(perProviderAliases[id] ?? ""))
+          : undefined;
         const modelHeaders = blankedHeaders(
           model.headers,
           storedModel?.headers,

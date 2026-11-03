@@ -1507,6 +1507,41 @@ try {
     `${emptyProvider.status} issue=${emptyProviderIssue?.path}/${emptyProviderIssue?.message ?? ""} untouched=${emptyProviderUntouched} oauth=${oauthWithoutBaseUrl.status} oauthPath=${oauthIssue?.path ?? "-"}`,
   );
 
+  // 24a: 改 model id 时 model 级 headers 必须跟着走（§11）。磁盘上按 id 存 header 值，
+  // 值从不回传浏览器 —— 没有 `modelIdFrom` 的话，改个 id 保存一次就把认证头永久删掉了。
+  // 三步走编辑器真实路径：① 写一个 model 级 header ② GET 拿回脱敏值（''）③ 只改 id + 带别名 PUT。
+  const seededConfig = await modelsConfigOf();
+  const seededModel = firstAlphaModelOf(seededConfig);
+  seededModel.headers = { "X-Tenant": "acme" };
+  const seedWrite = await withCookie("/api/models-config", { "content-type": "application/json" }, "PUT", seededConfig);
+  const redactedConfig = await modelsConfigOf();
+  const redactedModel = alphaModelsOf(redactedConfig)[0];
+  const redactedValue = redactedModel?.headers?.["X-Tenant"];
+  if (redactedModel) {
+    redactedModel.id = "alpha-fast-renamed";
+    alphaModelsOf(redactedConfig)[0] = redactedModel;
+  }
+  const renamed = await withCookie(
+    "/api/models-config",
+    { "content-type": "application/json" },
+    "PUT",
+    { ...redactedConfig, modelIdFrom: { alpha: { "alpha-fast-renamed": "alpha-fast" } } },
+  );
+  const renamedDisk = JSON.parse(modelsConfigBytes());
+  const renamedEntry = (renamedDisk.providers?.alpha?.models ?? [])
+    .find((model) => model?.id === "alpha-fast-renamed");
+  check(
+    "24a renaming a model id keeps its on-disk headers through modelIdFrom",
+    seedWrite.status === 200
+      // GET 只给空串（写-only），这是后续断言的前提
+      && redactedValue === ""
+      && renamed.status === 200
+      && renamedEntry?.headers?.["X-Tenant"] === "acme"
+      && !("modelIdFrom" in renamedDisk),
+    `seed=${seedWrite.status} redacted=${JSON.stringify(redactedValue)} rename=${renamed.status} `
+      + `entry=${JSON.stringify(renamedEntry ?? null).slice(0, 100)} uiKey=${"modelIdFrom" in renamedDisk}`,
+  );
+
   // --- 23a–23c: deferred media keeps the block index and the payload is fetchable ---
   const deferredMedia = await withCookie(`/api/sessions/${mediaSessionId}?includeState&limit=50&deferMedia=1`);
   const deferredBody = jsonOf(deferredMedia);

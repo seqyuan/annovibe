@@ -1,6 +1,6 @@
 # AnnoVibe 技术债务清单
 
-> **基线**：`0.8.169` 已发布（`main` 另有未发版的 0.8.170 批次），门禁 `npm test` **672** / `npm run test:api` **82** /
+> **基线**：`0.8.169` 已发布（`main` 另有未发版的 0.8.170 批次），门禁 `npm test` **687** / `npm run test:api` **83** /
 > `npm run smoke:ui` **47**（`--many 300` 时 **50**）。
 > **来源**：`docs/plans/2026-10-31-project-review-recommendations.md` §8 的审稿裁决（R0–R6）。
 >
