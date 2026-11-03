@@ -1507,6 +1507,57 @@ try {
     `${emptyProvider.status} issue=${emptyProviderIssue?.path}/${emptyProviderIssue?.message ?? ""} untouched=${emptyProviderUntouched} oauth=${oauthWithoutBaseUrl.status} oauthPath=${oauthIssue?.path ?? "-"}`,
   );
 
+  // 25a/25b: 并发栅栏（`X-Models-Config-Revision`）。GET 给版本号，PUT 带上它就必须与磁盘一致；
+  // 不带 = 无条件写（老客户端 / 脚本零影响）。冲突时磁盘字节一个都不动。
+  const revisionOf = (res) => res.headers["x-models-config-revision"] ?? "";
+  const freshGet = await withCookie("/api/models-config");
+  const currentRevision = revisionOf(freshGet);
+  const bytesBeforeConflict = modelsConfigBytes();
+  const staleRevisionPayload = await modelsConfigOf();
+  const conflict = await withCookie(
+    "/api/models-config",
+    { "content-type": "application/json", "x-models-config-revision": "deadbeef".repeat(4) },
+    "PUT",
+    staleRevisionPayload,
+  );
+  const conflictBody = jsonOf(conflict);
+  const conflictUntouched = modelsConfigBytes() === bytesBeforeConflict;
+  const matching = await withCookie(
+    "/api/models-config",
+    { "content-type": "application/json", "x-models-config-revision": currentRevision },
+    "PUT",
+    staleRevisionPayload,
+  );
+  // 内容没变的重存必须**仍是同一个 revision**（原子写会换 mtime，用 mtime 就会在这里造出假冲突）
+  const afterMatch = await withCookie("/api/models-config");
+  check(
+    "25a a stale revision is rejected with 409 and the file is untouched",
+    freshGet.status === 200
+      && /^[0-9a-f]{32}$/.test(currentRevision)
+      && conflict.status === 409
+      && conflictBody.code === "MODELS_CONFIG_CONFLICT"
+      && conflictUntouched,
+    `${freshGet.status} rev=${currentRevision.slice(0, 8)}… conflict=${conflict.status} code=${conflictBody.code} untouched=${conflictUntouched}`,
+  );
+  // 不带头的 PUT 必须照旧能写（老客户端 / 脚本 / curl 的兼容契约）。
+  const unconditional = await withCookie(
+    "/api/models-config",
+    { "content-type": "application/json" },
+    "PUT",
+    staleRevisionPayload,
+  );
+  const afterUnconditional = await withCookie("/api/models-config");
+  check(
+    "25b the current revision and a header-less PUT both still write, keeping the revision stable",
+    matching.status === 200
+      && unconditional.status === 200
+      && afterMatch.status === 200
+      && revisionOf(afterMatch) === currentRevision
+      && revisionOf(afterUnconditional) === currentRevision,
+    `match=${matching.status} unconditional=${unconditional.status} `
+      + `rev-after=${revisionOf(afterUnconditional).slice(0, 8)}… rev-before=${currentRevision.slice(0, 8)}…`,
+  );
+
   // 24a: 改 model id 时 model 级 headers 必须跟着走（§11）。磁盘上按 id 存 header 值，
   // 值从不回传浏览器 —— 没有 `modelIdFrom` 的话，改个 id 保存一次就把认证头永久删掉了。
   // 三步走编辑器真实路径：① 写一个 model 级 header ② GET 拿回脱敏值（''）③ 只改 id + 带别名 PUT。

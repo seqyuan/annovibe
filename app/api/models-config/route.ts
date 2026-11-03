@@ -8,8 +8,14 @@ import { apiErrorResponse } from "@/lib/api-error";
 import { sanitizeModelsConfig } from "@/lib/models-config-sanitize";
 import { mergeModelsConfigSecrets, redactModelsConfigSecrets } from "@/lib/models-config-secrets";
 import { validateModelsConfigFields, validateModelsConfigShape } from "@/lib/models-config-validate";
+import { modelsConfigRevision } from "@/lib/models-config-revision";
 
 export const dynamic = "force-dynamic";
+
+/** 并发版本号走的 HTTP 头（不是 body 字段 —— 见 `docs/tech-debt.md` §15 的理由）。 */
+const REVISION_HEADER = "X-Models-Config-Revision";
+/** 并发冲突的稳定 code：客户端据此决定「重新载入」而不是把错误文案直接甩给用户。 */
+const CONFLICT_CODE = "MODELS_CONFIG_CONFLICT";
 
 /**
  * `models.json` 存在但解析失败时**下发给 HTTP 层的固定文案**。
@@ -26,6 +32,8 @@ function getModelsPath(): string {
 
 interface ModelsJsonSnapshot {
   data: Record<string, unknown>;
+  /** 原始字节（`null` = 文件不存在）。revision 由它算出，避免再读一次盘。 */
+  raw: string | null;
   /** 文件存在但 JSON 解析失败。GET 宽容、PUT 必须拒绝（否则会覆盖掉一份可抢救的文件）。 */
   parseError: boolean;
 }
@@ -39,11 +47,17 @@ interface ModelsJsonSnapshot {
  */
 function readModelsJson(): ModelsJsonSnapshot {
   const path = getModelsPath();
-  if (!existsSync(path)) return { data: { providers: {} }, parseError: false };
+  if (!existsSync(path)) return { data: { providers: {} }, raw: null, parseError: false };
+  let raw: string;
   try {
-    return { data: JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>, parseError: false };
+    raw = readFileSync(path, "utf8");
   } catch {
-    return { data: { providers: {} }, parseError: true };
+    return { data: { providers: {} }, raw: null, parseError: true };
+  }
+  try {
+    return { data: JSON.parse(raw) as Record<string, unknown>, raw, parseError: false };
+  } catch {
+    return { data: { providers: {} }, raw, parseError: true };
   }
 }
 
@@ -67,17 +81,21 @@ function writeModelsJson(data: Record<string, unknown>): void {
  * 字面量 / `$ENV_VAR` / `!shell-command` 都按同一标准处理：命令内容同样不回显（可能内嵌 token）。
  */
 export async function GET() {
-  const { data, parseError } = readModelsJson();
+  const { data, raw, parseError } = readModelsJson();
   const { config, apiKeyConfigured, headersConfigured, headersConfiguredProvider } =
     redactModelsConfigSecrets(data);
-  return NextResponse.json({
-    ...config,
-    apiKeyConfigured,
-    headersConfigured,
-    headersConfiguredProvider,
-    // 解析失败时 GET 仍然宽容（编辑器能打开、用户能手工修），但要给 UI 一个提示位。
-    ...(parseError ? { configError: MODELS_JSON_PARSE_ERROR } : {}),
-  });
+  return NextResponse.json(
+    {
+      ...config,
+      apiKeyConfigured,
+      headersConfigured,
+      headersConfiguredProvider,
+      // 解析失败时 GET 仍然宽容（编辑器能打开、用户能手工修），但要给 UI 一个提示位。
+      ...(parseError ? { configError: MODELS_JSON_PARSE_ERROR } : {}),
+    },
+    // 并发版本号：放在快照**外面**（响应体形状保持不变，老客户端零影响）。
+    { headers: { [REVISION_HEADER]: modelsConfigRevision(raw) } },
+  );
 }
 
 export async function PUT(req: Request) {
@@ -111,6 +129,21 @@ export async function PUT(req: Request) {
         status: 500,
       });
     }
+    // ③b 并发栅栏：客户端带了 `X-Models-Config-Revision` 就必须和磁盘现值一致。
+    // 没带 = 无条件写（老客户端、脚本、curl 零影响）。比较发生在 merge/写盘之前，
+    // 冲突时磁盘字节一个都不动。
+    const expectedRevision = req.headers.get(REVISION_HEADER);
+    if (expectedRevision !== null) {
+      const currentRevision = modelsConfigRevision(disk.raw);
+      if (expectedRevision !== currentRevision) {
+        return apiErrorResponse(new Error("配置已在别处被修改，请重新加载后再保存"), {
+          context: "PUT /api/models-config",
+          status: 409,
+          code: CONFLICT_CODE,
+          expose: true,
+        });
+      }
+    }
     // ④ 字段闸门：数值范围与 model 身份。跑在 merge 之前：merge 只按名补回**非空**凭据，
     // 不会引入新的非法值，所以「先拦再合并」既拦住了非法写入，又让报错路径指向用户能改的字段。
     const fields = validateModelsConfigFields((body as { providers?: unknown }).providers);
@@ -129,7 +162,12 @@ export async function PUT(req: Request) {
     const merged = mergeModelsConfigSecrets(body, disk.data);
     writeModelsJson(merged);
     invalidateModelsCache();
-    return NextResponse.json({ success: true });
+    // 回写新的 revision：客户端可以直接把它当作下一轮的基线（省掉一次 GET）。
+    const nextRaw = readFileSync(getModelsPath(), "utf8");
+    return NextResponse.json(
+      { success: true },
+      { headers: { [REVISION_HEADER]: modelsConfigRevision(nextRaw) } },
+    );
   } catch (error) {
     return apiErrorResponse(error, { context: "PUT /api/models-config" });
   }
