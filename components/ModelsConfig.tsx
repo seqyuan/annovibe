@@ -126,6 +126,8 @@ async function fetchModelsConfig(): Promise<{
   apiKeyConfigured: Record<string, boolean>;
   headersConfiguredProvider: Record<string, boolean>;
   configError: string | null;
+  /** 并发版本号（`X-Models-Config-Revision`）；拿不到就是 `null`（下次保存不带 = 无条件写）。 */
+  revision: string | null;
 }> {
   const res = await fetch("/api/models-config", { cache: "no-store" });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -140,7 +142,13 @@ async function fetchModelsConfig(): Promise<{
   delete (config as ModelsConfigResponse).headersConfiguredProvider;
   delete (config as ModelsConfigResponse).configError;
   // configError 单独返回：解析失败时编辑器显示空配置，但必须让用户知道「保存会被拒绝」。
-  return { config, apiKeyConfigured, headersConfiguredProvider, configError };
+  return {
+    config,
+    apiKeyConfigured,
+    headersConfiguredProvider,
+    configError,
+    revision: res.headers.get("X-Models-Config-Revision"),
+  };
 }
 
 /**
@@ -1839,6 +1847,12 @@ export function ModelsConfig({
    * 与 `apiKeyFrom` / `modelIdFrom` 同生命周期。
    */
   const [apiKeyRemoved, setApiKeyRemoved] = useState<Record<string, true>>({});
+  /**
+   * 上次读到的 `models.json` 版本号（`X-Models-Config-Revision`）。保存时随 `PUT` 提交，
+   * 服务端比对不上就 409 —— 防止「另一个标签页 / 手改文件」的改动被整份覆盖。
+   * `null` = 还不知道（回读失败等），此时保存不带这个头 = 无条件写，绝不制造假冲突。
+   */
+  const [revision, setRevision] = useState<string | null>(null);
   /** 内存里的「磁盘视图」：只在载入/保存成功时更新，供 `updateModel` 比较旧 id。 */
   const baselineConfigRef = useRef<ModelsJson>({ providers: {} });
   // 本次编辑里新加（或删后重建）的 provider 名：用于「该名字下已有保存的凭据」提示。
@@ -1871,22 +1885,34 @@ export function ModelsConfig({
       .catch(() => {});
   }, []);
 
+  /** 把一次 `GET /api/models-config` 的结果整体应用为「当前 + 基线 + 新的 revision」。 */
+  const applyLoadedConfig = useCallback((loaded: {
+    config: ModelsJson;
+    apiKeyConfigured: Record<string, boolean>;
+    headersConfiguredProvider: Record<string, boolean>;
+    configError: string | null;
+    revision: string | null;
+  }) => {
+    savedSnapshotRef.current = stableJson(loaded.config);
+    baselineConfigRef.current = loaded.config;
+    setRevision(loaded.revision);
+    setConfig(loaded.config);
+    setApiKeyConfigured(loaded.apiKeyConfigured);
+    setHeadersConfiguredProvider(loaded.headersConfiguredProvider);
+    setConfigError(loaded.configError);
+    // 重新载入 = 新的磁盘基线：之前的别名与墓碑都不再成立。
+    setApiKeyFrom(null);
+    setModelIdFrom(new Map());
+    setApiKeyRemoved({});
+    setHeaderRemovals([]);
+    setFreshProviderNames({});
+  }, []);
+
   useEffect(() => {
     fetchModelsConfig()
-      .then(({ config: loaded, apiKeyConfigured: configured, headersConfiguredProvider: configuredHeaders, configError: loadError }) => {
-        savedSnapshotRef.current = stableJson(loaded);
-        baselineConfigRef.current = loaded;
-        setConfig(loaded);
-        setApiKeyConfigured(configured);
-        setHeadersConfiguredProvider(configuredHeaders);
-        setConfigError(loadError);
-        // 重新载入 = 新的磁盘基线，之前的重命名别名与删除墓碑都不再成立。
-        setApiKeyFrom(null);
-        setModelIdFrom(new Map());
-        setApiKeyRemoved({});
-        setHeaderRemovals([]);
-        setFreshProviderNames({});
-        const keys = Object.keys(loaded.providers ?? {});
+      .then((loaded) => {
+        applyLoadedConfig(loaded);
+        const keys = Object.keys(loaded.config.providers ?? {});
         if (keys.length > 0) setSelection({ type: "provider", name: keys[0] });
       })
       .catch(() => {
@@ -1901,7 +1927,7 @@ export function ModelsConfig({
       .finally(() => setLoading(false));
     loadOAuthProviders();
     loadApiKeyProviders();
-  }, [loadOAuthProviders, loadApiKeyProviders]);
+  }, [loadOAuthProviders, loadApiKeyProviders, applyLoadedConfig]);
 
   const addCustomProvider = useCallback(() => {
     let finalName = "new-provider";
@@ -2126,6 +2152,7 @@ export function ModelsConfig({
   type ReadBack = {
     snapshot: string;
     config: ModelsJson;
+    revision: string | null;
     configured: Record<string, boolean>;
     configuredHeaders: Record<string, boolean>;
   };
@@ -2136,6 +2163,7 @@ export function ModelsConfig({
       return {
         snapshot: stableJson(loaded.config),
         config: loaded.config,
+        revision: loaded.revision,
         configured: loaded.apiKeyConfigured,
         configuredHeaders: loaded.headersConfiguredProvider,
       };
@@ -2176,11 +2204,23 @@ export function ModelsConfig({
     try {
       const res = await fetch("/api/models-config", {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          // 并发栅栏：只有知道上次读到的版本时才带这个头（不知道就无条件写，绝不制造假冲突）。
+          ...(revision ? { "X-Models-Config-Revision": revision } : {}),
+        },
         body: Object.keys(extra).length > 0 ? stableJson({ ...config, ...extra }) : payload,
       });
-      const d = await res.json() as { success?: boolean; error?: string };
-      if (!res.ok || d.error) setSaveError(d.error ?? `HTTP ${res.status}`);
+      const d = await res.json() as { success?: boolean; error?: string; code?: string };
+      if (res.status === 409) {
+        // 磁盘在本次编辑期间被别处改过：不覆盖，直接重载一份最新的给用户看。
+        setSaveError(d.error ?? "配置已在别处被修改，请重新加载后再保存");
+        try {
+          applyLoadedConfig(await fetchModelsConfig());
+        } catch {
+          setRevision(null);
+        }
+      } else if (!res.ok || d.error) setSaveError(d.error ?? `HTTP ${res.status}`);
       else {
         // key 已落盘且不会再回传：把编辑器里的明文清掉，否则基线（脱敏后的 ""）
         // 与状态永远不一致，保存完立刻判成 dirty。
@@ -2216,11 +2256,13 @@ export function ModelsConfig({
         const readBack = await readBackSavedConfig({
           snapshot: stableJson(blanked),
           config: blanked,
+          revision: null,
           configured: configuredAfterSave,
           configuredHeaders: headersAfterSave,
         });
         savedSnapshotRef.current = readBack.snapshot;
         baselineConfigRef.current = readBack.config;
+        setRevision(res.headers.get("X-Models-Config-Revision") ?? readBack.revision);
         setConfigError(null);
         setApiKeyConfigured(readBack.configured);
         setHeadersConfiguredProvider(readBack.configuredHeaders);
@@ -2262,7 +2304,7 @@ export function ModelsConfig({
     } finally {
       setSaving(false);
     }
-  }, [config, keyConfiguredFor, apiKeyFrom, modelIdFrom, apiKeyRemoved, headersConfiguredProvider, headerRemovals, embedded, onClose, onSaved, readBackSavedConfig]);
+  }, [config, keyConfiguredFor, apiKeyFrom, modelIdFrom, apiKeyRemoved, revision, headersConfiguredProvider, headerRemovals, embedded, onClose, onSaved, readBackSavedConfig, applyLoadedConfig]);
 
   /** 有未保存改动时取消要先确认；embedded 模式只回滚编辑器，不把整个 SettingsDialog 关掉。 */
   const handleCancel = useCallback(() => {
