@@ -674,7 +674,7 @@ model 级**没有等价物**—— 同一套语义只做了一半。
 `classifyExtensionWidgets` / `collectLeafNodes`），`hooks/useExtensionUi.ts` 的两个入口都只暴露分类后结果，
 `components/ExtensionUi.tsx` 渲染 chip 并尊重 `placement`，`lib/subagent-run.ts` 的 `mergeSnapshotRuns()`
 把快照并进 subagent 面板。真实报文实测：1373 字符原始 JSON → `subagents: 2 running · 1 failed`（33 字符）。
-`lib/subagent-widget.test.mjs`（9 条）+ `lib/subagent-run.test.mjs`（6 条）。剩余：只解析 version 1，
+`lib/subagent-widget.test.mjs`（9 条）+ `lib/subagent-run.test.mjs`（8 条）。剩余：只解析 version 1，
 扩展升版本时要跟着改（未知版本按「丢弃」处理，不会回落到渲染原文）。
 
 ---

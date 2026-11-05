@@ -4,7 +4,7 @@
 >
 > - AnnoVibe `0.8.169`（`package.json`；`v0.8.169` 已打 tag 并发布，npm `latest` = 0.8.169）——`main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **722** / `node scripts/audit-prod.mjs`（通过，1 条
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **724** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不再是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）。
@@ -31,7 +31,7 @@
 >   `planEventReplay` 在**无游标且缓冲已裁剪**时改报 `replayGap: true`（走既有 `replay_gap → reload`，
 >   并 `reset` 流式气泡），九处 `message.content` 迭代点统一 `isContentBlock()` 守卫，
 >   `MessageErrorBoundary` 细到单条消息（一条坏消息不再白屏整个 shell）。背景见 `docs/tech-debt.md` §18。
-> - 2026-11-03 **0.8.174「协议不是文案」**（`npm test` 707 → **722**）：`setWidget` 里的机器载荷不再当文案渲染。
+> - 2026-11-03 **0.8.174「协议不是文案」**（`npm test` 707 → **724**）：`setWidget` 里的机器载荷不再当文案渲染。
 >   `lib/subagent-widget.ts` 解析 `subagent-async` 的 `PI_SUBAGENT_ASYNC_JSON:`（前缀/`kind`/`version` 白名单、
 >   `runs≤20`/`children≤8`/`depth≤3`、字段截断、256 KB 预拒），`classifyExtensionWidgets()` 让渲染层
 >   **永远拿不到原始 lines**，未知 `PI_*_JSON:` 一律丢弃；`ExtensionStatusBar` 改为一行

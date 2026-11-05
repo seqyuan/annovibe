@@ -21,15 +21,23 @@
   落盘）才出现。快照的 `state` 优先（文件那份滞后），快照没覆盖到的历史 run 保留；容器节点（workflow）
   不算一个 run，避免 `N running` 虚高。`SubagentRun.status` 增加 `queued`，面板 Active 区把
   queued/paused 一并算作未结束
+- **视觉走查发现并修掉的两处（单测看不出来的）**：
+  ① `placement` 只做对了一半 —— 两个槽都在 composer 上方那一条里，`belowEditor` 根本没落到输入框下面。
+  拆出 `ExtensionBelowEditorBar`，由 `ChatWindow` 挂在 `<ChatInput>` **之后**；
+  ② 快照独有 run 的 `label` 被丢弃，三条并发 lane 全显示成 `reviewer`，彼此无法区分 ——
+  现在 `label` 进 `task`（transcript 有 task 时以 task 为准），行的 meta 也不再显示无意义的原始 `kind`（`step`）
 - **实测**：把用户贴出的真实报文喂进分类器 —— `humanWidgets` 为空，chip 为
   `subagents: 2 running · 1 failed`；渲染字符数 **1373 → 33**
-- **`npm test` 707 → 722**：`lib/subagent-widget.test.mjs`（真实报文解析 / 固定顺序摘要 / 全零为静默 /
+- **`npm test` 707 → 724**：`lib/subagent-widget.test.mjs`（真实报文解析 / 固定顺序摘要 / 全零为静默 /
   畸形与截断 JSON / 错误 kind / `version:2` / caps 裁剪 / `runs:[null,42]` 与 `children:"x"` / 深度裁到 3 层 /
   **任何返回字符串都不含 `PI_`** / 后到的快照覆盖先到的）、`lib/subagent-run.test.mjs`（快照补出运行中 lane /
   快照 failed 覆盖文件 running / 已被快照遗忘的历史 run 保留 / 九种 state 的映射 / unknown 不臆造状态 /
   无快照时返回新数组以保持 memo 语义）
-- 门禁：`tsc`、lint（0 warning）、`npm test` **722/722**；`test:api` 85、`smoke:ui` 49（`--many 300` 52）
+- 门禁：`tsc`、lint（0 warning）、`npm test` **724/724**；`test:api` 85、`smoke:ui` 49（`--many 300` 52）
   断言未改，由 CI 的 `release-preflight` 跑
+- **视觉验证**：隔离 worktree 建生产构建（不碰主实例 30141、不污染主 `.next`），Playwright 双视口 + 暗色主题
+  截图，**25/25 断言通过**：AFTER 列无任何 `PI_` 字样、chip 实测 216×22、BEFORE 列确实是 1373 字符原始 JSON、
+  `belowEditor` widget 实测在 composer 之下（top 280 > 216）、三条 lane 的 label 可见、无 page error
 - 边界：只解析 snapshot `version: 1`；扩展升版本时按「丢弃」处理，**不会**回落到渲染原文
 
 ## v0.8.173 — 2026-11-03

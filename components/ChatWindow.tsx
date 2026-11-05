@@ -14,7 +14,7 @@ import { APP_NAME } from "@/lib/brand";
 import { derivePromptHistory } from "@/lib/composer-input-history";
 import { ProjectTrustBanner } from "./ProjectTrustBanner";
 import { SessionMediaProvider } from "./SessionMediaContext";
-import { ExtensionDialog, ExtensionNotices, ExtensionStatusBar } from "./ExtensionUi";
+import { ExtensionDialog, ExtensionNotices, ExtensionStatusBar, ExtensionBelowEditorBar } from "./ExtensionUi";
 import { TerminalOutput } from "@/components/TerminalOutput";
 import {
   requestNotificationPermission,
@@ -521,6 +521,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       activeFilePath={effectiveFilePath}
       onDismissFileContext={() => setFileContextDismissed(true)}
     />
+    <ExtensionBelowEditorBar widgets={extensionWidgets} />
     </div>
   );
 

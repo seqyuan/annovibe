@@ -64,14 +64,20 @@ export function mergeSnapshotRuns(
   for (const { node, parentId } of collectLeafNodes(snapshot)) {
     const existing = merged.get(node.id);
     const mapped = SNAPSHOT_STATUS[node.state];
+    const label = node.label.trim();
     merged.set(node.id, {
       ...(existing ?? {
         id: node.id,
-        agent: node.agent ?? (node.label || (node.kind === "unknown" ? "subagent" : node.kind)),
+        agent: node.agent ?? (label || (node.kind === "unknown" ? "subagent" : node.kind)),
       }),
       status: mapped ?? existing?.status ?? "queued",
+      // The lane label is the only thing that tells concurrent runs of the same
+      // agent apart ("reviewer" x3 is useless). It belongs under the row, so it
+      // fills `task` when the transcript has no task text for this run.
+      ...(label && !existing?.task ? { task: label } : {}),
       ...(node.model ? { model: node.model } : {}),
-      ...(node.kind !== "unknown" ? { mode: node.kind } : {}),
+      // `mode` is rendered in the row meta; the raw kind ("step") is noise there.
+      ...(node.kind === "workflow" || node.kind === "subagent" ? { mode: node.kind } : {}),
       ...(parentId ? { runId: parentId } : {}),
       ...(node.startedAt !== undefined ? { timestamp: node.startedAt } : {}),
     });

@@ -21,13 +21,13 @@ export function ExtensionStatusBar({
   subagent?: SubagentSnapshotSummary | null;
   onOpenSubagents?: () => void;
 }) {
-  // `placement` is part of the extension contract: `aboveEditor` widgets belong
-  // above the composer, `belowEditor` ones after it. Before this was ignored and
-  // everything piled into the same strip.
+  // `placement` is part of the extension contract: only `aboveEditor` widgets
+  // belong in this strip. `belowEditor` ones are rendered by
+  // `ExtensionBelowEditorBar` after the composer, so they really land below it
+  // instead of piling into the same block.
   const above = widgets.filter((widget) => (widget.placement ?? "aboveEditor") !== "belowEditor");
-  const below = widgets.filter((widget) => widget.placement === "belowEditor");
   const hasSubagentChip = !!subagent?.text;
-  if (statuses.length === 0 && above.length === 0 && below.length === 0 && !hasSubagentChip) return null;
+  if (statuses.length === 0 && above.length === 0 && !hasSubagentChip) return null;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 6 }}>
       {statuses.length > 0 && (
@@ -77,13 +77,19 @@ export function ExtensionStatusBar({
       {above.map((widget) => (
         <WidgetLines key={widget.key} widget={widget} />
       ))}
-      {below.length > 0 && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          {below.map((widget) => (
-            <WidgetLines key={widget.key} widget={widget} />
-          ))}
-        </div>
-      )}
+    </div>
+  );
+}
+
+/** `placement: "belowEditor"` widgets — mounted after the composer. */
+export function ExtensionBelowEditorBar({ widgets }: { widgets: ExtensionWidgetItem[] }) {
+  const below = widgets.filter((widget) => widget.placement === "belowEditor");
+  if (below.length === 0) return null;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 6 }}>
+      {below.map((widget) => (
+        <WidgetLines key={widget.key} widget={widget} />
+      ))}
     </div>
   );
 }
