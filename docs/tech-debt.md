@@ -712,7 +712,7 @@ model 级**没有等价物**—— 同一套语义只做了一半。
 
 ---
 
-## 19. DELETE 重挂的 busy 分支与「真的原子」没有黑盒断言
+## 19. ~~DELETE 重挂的 busy 分支与「真的原子」没有黑盒断言~~ ✅ 已修复（0.8.180）
 
 **现状**：0.8.175 把 `DELETE /api/sessions/[id]` 的子会话重挂改成三步——先读**有界首行**筛候选
 （`lib/session-reparent.ts`）、对 `getRpcSession(childId)?.isBusy()` 的子会话**直接跳过**、
@@ -732,3 +732,11 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
 `.*.tmp` 残留。
 
 **出处**：2026-11-03 两轨评审 track-A P1-5；0.8.175 实现时自查（本项为该项唯一未自动化的一半）。
+
+**已落地（0.8.180）**：`test:api` 26e 用 shell 模式的 `sleep 12` 把子会话真正跑起来
+（`busyOperations.add("bash")`），**轮询 `GET /api/agent/<id>` 的 `running`** 直到 wrapper 就绪
+（首个请求要加载扩展，等 900ms 是不够的 —— 第一版断言就是这么假绿的），再 DELETE 父会话，断言子文件
+**字节完全一致**且 `parentSession` 仍指向被删父会话；26f 断言同目录没有 `.tmp` 残留。
+**反向对照已做**：去掉 `isBusy()` 跳过（等价于旧实现）后恰好只有 26e 变红（`bytes=false`），其余 91 条全绿。
+注意 26e 的 `parentSession` 比较必须用**字符串**而不是 `sameFile()` —— 后者走 `realpathSync`，父文件已被删除，
+对"被跳过"的子会话也会返回 false（这是第二版断言假红的原因）。

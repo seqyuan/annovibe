@@ -11,7 +11,7 @@
  */
 import bcrypt from "bcryptjs";
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import http from "node:http";
 import { tmpdir } from "node:os";
@@ -1717,6 +1717,70 @@ try {
       rootDeleted.status === 200 && !("parentSession" in rootChildHeader),
       `${rootDeleted.status} keys=${Object.keys(rootChildHeader).join(",")}`,
     );
+  }
+
+  // --- 26e/26f: a deleted parent must not rewrite a child that is running ---
+  //
+  // The reparent rewrite is atomic now, but the riskier half is the busy child: a
+  // child mid-run is still appending, so rewriting its file would race the writer.
+  // §19 recorded this as the one thing no black-box test covered — it needs a
+  // session that is genuinely busy, which a `sleep` in shell mode provides.
+  {
+    const busyParentId = randomUUID();
+    const busyChildId = randomUUID();
+    const busyParentPath = sessionFilePathFor(busyParentId, reparentStamp);
+    const busyChildPath = sessionFilePathFor(busyChildId, reparentStamp);
+    writeFileSync(busyParentPath, `${JSON.stringify({ type: "session", version: 3, id: busyParentId, timestamp: reparentStamp, cwd })}\n`);
+    writeFileSync(
+      busyChildPath,
+      `${JSON.stringify({ type: "session", version: 3, id: busyChildId, timestamp: reparentStamp, cwd, parentSession: busyParentPath })}\n`
+        + `${JSON.stringify({ type: "message", id: "busy-child-1", parentId: null, timestamp: reparentStamp, message: { role: "user", content: "keep me running" } })}\n`,
+    );
+
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    // Shell mode marks the wrapper busy for the whole run (`busyOperations.add("bash")`).
+    const bashPromise = withCookie(
+      `/api/agent/${busyChildId}`,
+      { "content-type": "application/json" },
+      "POST",
+      { type: "bash", command: "sleep 12", excludeFromContext: true },
+      30000,
+    );
+
+    // The FIRST request also starts the wrapper (extensions, skills, prompt), which
+    // takes seconds — polling the observable is what makes this test honest.
+    let busy = false;
+    for (let attempt = 0; attempt < 60 && !busy; attempt += 1) {
+      await sleep(250);
+      const stateRes = await withCookie(`/api/agent/${busyChildId}`);
+      try {
+        busy = stateRes.status === 200 && JSON.parse(stateRes.text).running === true;
+      } catch {
+        busy = false;
+      }
+    }
+
+    // Snapshot AFTER the run started: only the DELETE's own write may change it.
+    const busyBytesBefore = readFileSync(busyChildPath, "utf8");
+    const busyDeleted = await withCookie(`/api/sessions/${busyParentId}`, { "content-type": "application/json" }, "DELETE");
+    const busyBytesAfter = readFileSync(busyChildPath, "utf8");
+    const busyChildHeader = JSON.parse(busyBytesAfter.split("\n")[0]);
+    // Compare the recorded path as a string: the parent no longer exists, so
+    // `sameFile()` (realpathSync) would report false for the *skipped* child too.
+    const stillParented = busyChildHeader.parentSession === busyParentPath;
+    check(
+      "26e deleting a parent leaves a running child byte-identical",
+      busy
+        && busyDeleted.status === 200
+        && busyBytesAfter === busyBytesBefore
+        && stillParented,
+      `busy=${busy} delete=${busyDeleted.status} bytes=${busyBytesAfter === busyBytesBefore} still-parented=${stillParented}`,
+    );
+
+    await bashPromise.catch(() => {});
+    // Same directory, same moment: the atomic write must not leave a temp file.
+    const strayTemps = readdirSync(sessionsDir).filter((name) => name.startsWith(".") && name.endsWith(".tmp"));
+    check("26f the atomic write leaves no temp files behind", strayTemps.length === 0, strayTemps.join(",") || "none");
   }
 
   // --- 27a: a destroyed wrapper ends its open SSE stream ---
