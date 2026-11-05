@@ -1,4 +1,23 @@
 # Changelog
+## v0.8.179 — 2026-11-03
+
+三处「账不对」的收尾：`get_state` 不再谎报消息数、每次 `message_end` 不再全量扫描会话、删掉一个零调用点的死 hook。
+
+- **`get_state.messageCount` 从常量 `0` 改成真实计数**（消息条目数，与会话列表同一口径）。写死 0 是**谎报**：
+  任何相信这个字段的客户端都会把满会话渲染成「0 messages」。代价是每次 `get_state` 过一遍条目数组
+  （`filter`，不复制消息体），只在 reconcile 时发生
+- **`withLatestEntryId()` 的回退不再全量扫描**：`message_end` 不带 entry id，wrapper 要拿它去匹配会话条目，
+  旧实现从尾部一直扫到文件头，并且对**每个**候选做 `JSON.stringify` —— 5000 条会话里带 base64 工具结果的
+  情况下，这是每次 `message_end` 一次长时间同步阻塞。现在抽成 `lib/entry-match.ts` 的
+  `findAppendedEntry()`：**先比对象身份**（SDK 通常直接给出条目里的那个对象），失败才序列化，
+  且只看尾部 20 条；超出窗口就退回 `syntheticEntryId()`（比扫 5000 条更划算，客户端照样能去重）
+- **删掉 `hooks/useStreamSnapshot.ts`**：零调用点。`lib/stream-session-manager.ts` 的 `connectionState`
+  仍在内部使用（重连期间暂停 watchdog），只是那个 hook 没人用
+- **`npm test` 763 → 768**：`lib/entry-match.test.mjs`（最新优先 / 只在尾部窗口内 / 窗口可调且 0 表示不搜 /
+  空洞与抛错的谓词不影响后续匹配 / 空输入与非数组安全）
+- 门禁：`tsc`、lint（0 warning）、`npm test` **768/768**；`test:api` 90、`smoke:ui` 53（`--many 300` 56）
+  断言未改，由 CI 跑
+
 ## v0.8.178 — 2026-11-03
 
 把「人工截图才发现的两个缺陷」变成门禁（`smoke:ui` 49 → 53）。

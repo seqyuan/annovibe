@@ -4,7 +4,7 @@
 >
 > - AnnoVibe `0.8.169`（`package.json`；`v0.8.169` 已打 tag 并发布，npm `latest` = 0.8.169）——`main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **763** / `node scripts/audit-prod.mjs`（通过，1 条
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **768** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不再是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）。
@@ -73,6 +73,10 @@
 >   恰好只有那条断言变红（52/53），证明不是空转。
 >   未覆盖：`ChatWindow` 是否真的把 `ExtensionBelowEditorBar` 挂在 `<ChatInput>` 之后，没有断言（需要真实会话 +
 >   扩展才写 widget）。
+> - 2026-11-03 **0.8.179「账要对」**（`npm test` 763 → **768**）：`get_state.messageCount` 不再写死 0（真实
+>   消息条目数）；`withLatestEntryId()` 改为身份优先 + 尾部 20 条窗口（`lib/entry-match.ts`），超出窗口退回
+>   `syntheticEntryId()` —— 以前每次 `message_end` 会全量扫描并对每个候选 `JSON.stringify`；删掉零调用点的
+>   `hooks/useStreamSnapshot.ts`。
 > 0.8.146–0.8.152 已发布，新会话必须知道的行为变化（细节见 `CHANGELOG.md`）：
 > 自动 fork 默认关闭 + `forkSettingsVersion: 1` 迁移（0.8.146）；`web-auth.json` 损坏 fail-closed、
 > SVG/HTML 沙箱、`reveal` 去 shell（0.8.148）；会话尾窗 `limit`/`offset` + 流式 markdown 前缀（0.8.149）；
