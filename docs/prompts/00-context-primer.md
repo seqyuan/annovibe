@@ -23,7 +23,7 @@
 ```bash
 node_modules/.bin/tsc --noEmit     # 3–5s
 npm run lint                       # 0 warning（不接受新增警告）
-npm test                           # 734 个用例，全部是 lib/**/*.test.mjs
+npm test                           # 750 个用例，全部是 lib/**/*.test.mjs
 node scripts/audit-prod.mjs        # 生产审计门禁：通过（1 条 minimatch allowlist：传递依赖无 fix）
 ```
 
@@ -44,7 +44,7 @@ npm run test:api                   # 89 项凭据/写边界/分页/fork/branch/a
 scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 52 项（含分页）
 ```
 
-断言数以脚本实际输出为准（上面的 734 / 89 / 49 / 52 是当前基线值）。脚本里增删断言时，
+断言数以脚本实际输出为准（上面的 750 / 89 / 49 / 52 是当前基线值）。脚本里增删断言时，
 同一 commit 更新本节与 `docs/NEXT-SESSION-HANDOFF.md` 的数字。
 
 ## 代码地图（2026-10-31 规模；行数只作量级参考，不要当断言）
@@ -60,7 +60,8 @@ hooks/          useAgentSession 2283 · useExtensionUi 207 · useAgentStream 128
                 useWorkspaceTabs 73
 lib/            rpc-manager 1921 · session-reader 623 · agent-event-model 394 ·
                 session-sidebar-model 118 · models-config-model 150 · workspace-tab-model 40 ·
-                content-blocks / subagent-widget / subagent-run / session-reparent（0.8.173–175 的闸门）·
+                content-blocks / subagent-widget / subagent-run / session-reparent /
+                provider-error / provider-error-message（0.8.173–176 的闸门）·
                 api-auth / api-error / path-security / file-access / request-security / atomic-file …
 bin/            pi-web.js（CLI/守护进程）· annovibe-im-gateway.js（IM sidecar）
 scripts/        check-npm-pack.mjs · ui-fixture.sh · ui-smoke.mjs · api-smoke.mjs · bench-sessions.mjs
@@ -80,7 +81,10 @@ docs/           adr/ plans/ prompts/ archive/ + roadmap-0.9 + handoff + componen
 7. **消息 `content` 数组必须恒为稠密**：流式装配给跳过的 index 填 `padding` 占位块
    （`lib/streaming-message.ts` + `lib/content-blocks.ts`），任何迭代都要先 `isContentBlock()`；
    稀疏数组会让 `block.type` 抛 `reading 'type'` 并打穿到路由级边界（债务 §18）。
-8. **扩展 widget 里的 `PI_*_JSON:` 是协议不是文案**：`hooks/useExtensionUi.ts` 只把
+8. **`writeFileSync({mode})` 会被 umask 掩掉**：要保住权限位必须 `chmod`（`lib/atomic-file.ts` 已如此做）。
+   本机 umask 是 `002`、CI 是 `022`，所以「本地绿了」不代表权限位对 —— 涉及 mode 的断言必须显式设 umask
+   （见 `lib/session-reparent.test.mjs` 的 umask 用例）。
+9. **扩展 widget 里的 `PI_*_JSON:` 是协议不是文案**：`hooks/useExtensionUi.ts` 只把
    `classifyExtensionWidgets()`（`lib/subagent-widget.ts`）筛出的人类可读部分交给渲染层（债务 §17）。
 
 ## 环境注意（本机）

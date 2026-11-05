@@ -4,7 +4,7 @@
 >
 > - AnnoVibe `0.8.169`（`package.json`；`v0.8.169` 已打 tag 并发布，npm `latest` = 0.8.169）——`main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **734** / `node scripts/audit-prod.mjs`（通过，1 条
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **750** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不再是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）。
@@ -43,6 +43,14 @@
 >   有界首行筛选（`lib/session-reparent.ts`）、跳过 `isBusy()` 的 child、`writeFileAtomicSync()` 原子写
 >   并保留原 mode。旧实现「读全文 + `writeFileSync`」在 `open("w")` 阶段先截断，崩在中间即留下截断的
 >   会话文件，并与正在追加的 child 抢写。`test:api` 26a–26d 钉行为语义（**但不能探测旧缺陷**，见 §19）。
+> - 2026-11-03 **0.8.176「错误说人话」+ umask 修正**（`npm test` 734 → **750**）：Wave 3 收尾。
+>   ① `lib/provider-error.ts` + `lib/provider-error-message.ts`：provider 失败分类（503/429/529/5xx/超时/
+>   断网/额度/凭据/上下文溢出/中断），所有可见文案都是封闭模板，原始字节只进 `detail`（折叠展示）；
+>   **显式 HTTP 状态优先于正文措辞**（503 正文写着 "too busy" 也仍按 503 归类），而「额度耗尽」与
+>   「上下文溢出」优先于状态（额度耗尽同样回 429，按状态归成"限流重试"会永远循环）。
+>   **SDK 拥有重试策略**，`retryable` 只是渲染提示。
+>   ② **0.8.175 的 umask 缺陷修复**：`writeFileSync({mode})` 会被 umask 掩掉，`022` 主机上 0664 静默变 0644
+>   （本机 umask 是 `002`，所以本地全绿、CI 全红）。改为 `chmodSync` 后再 rename，并用显式 umask 的用例钉住。
 > 0.8.146–0.8.152 已发布，新会话必须知道的行为变化（细节见 `CHANGELOG.md`）：
 > 自动 fork 默认关闭 + `forkSettingsVersion: 1` 迁移（0.8.146）；`web-auth.json` 损坏 fail-closed、
 > SVG/HTML 沙箱、`reveal` 去 shell（0.8.148）；会话尾窗 `limit`/`offset` + 流式 markdown 前缀（0.8.149）；

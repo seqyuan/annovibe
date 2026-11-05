@@ -1,4 +1,47 @@
 # Changelog
+## v0.8.176 — 2026-11-03
+
+模型故障不再糊用户一脸 JSON；顺手修掉 0.8.175 在 `022` umask 主机上的权限位缺陷（Wave 3 收尾）。
+
+### provider 错误分类（`lib/provider-error.ts`）
+
+- **病灶**：pi 把 HTTP 失败格式化成诊断串 `${status}: ${body}`（`pi-ai/utils/error-body.js`），SDK 原样通过
+  `auto_retry_start.errorMessage` / `auto_retry_end.finalError` 传下来，Annovibe 直接贴进输入框：
+  `Retrying (3/3)… — 503: {"message":"Service is too busy…","type":"service_unavailable_error"}`
+- **分类而不是截断**：截断会丢掉唯一有用的信号（`503`、"too busy"）。12 类有序规则 → `{kind, retryable,
+  message, actionHint, detail}`，**所有可见文案都是封闭模板**，原始字节只走 `humanizeProviderError()`
+  （剥掉 `status:` 前缀、JSON 正文只取 `message` 字段、折叠成单行、500 字符上限）进 `detail`
+- **排序规则（两条，都很容易写错）**：
+  ①**显式 HTTP 状态优先于正文措辞** —— 503 的正文里写着 "service is too busy"，按措辞会归成 `overloaded`；
+  ②但**额度耗尽 / 上下文溢出优先于状态** —— 额度耗尽同样回 429，按状态归成"限流，正在重试"会**永远循环**。
+  所以这两类走 `PRE_STATUS_RULES`，其余信状态
+- **策略边界写进文件头**：重试策略属于 SDK（`retry.js` 的 `isRetryableAssistantError()` 决定
+  `agent-session.js` 是否重试），这里的 `retryable` **只是渲染提示** —— 任何人加客户端重试循环都会让两张表漂移
+- **接入**：`auto_retry_start`（顺带把 `attempt`/`maxAttempts` 从未校验的 `as number` 改成有限数校验，
+  不再出现 `Retrying (undefined/undefined)`）、`auto_retry_end`、`prompt_error`、以及
+  `acceptCompletedMessage` 的 `stopReason === "error"` 分支
+- **UI**：输入框上方的重试条改成「模板文案 + `· actionHint`」，原始报文收进 `详情` 折叠；
+  消息流的错误块同样多出 hint 与折叠详情（`agentErrorHint` / `agentErrorDetail`）
+
+### 0.8.175 的权限位缺陷（CI 抓到，本机看不到）
+
+- `writeFileAtomicSync()` 原来用 `writeFileSync({ mode })` 设置权限 —— **这个参数会被 umask 掩掉**：
+  `0664 & ~022 = 0644`。本机 umask 是 `002` 所以本地全绿，CI（umask `022`）单元测试与 `test:api` 26b 同时红
+- 改为**先 `chmodSync(tempPath)` 再 rename**（`chmod` 不受 umask 影响），并加了显式设定 umask 的用例
+  （`022` / `002` / `077` 三档），`test:api` 26b 也从"硬编码 664"改成"与删除前一致"
+- **诚实记录**：0.8.175 已发布到 npm，其 CHANGELOG 里「保留原 mode」的说法在 `022` 主机上不成立
+
+### 门禁
+
+- `npm test` 734 → **750**：`lib/provider-error.test.mjs`（12 条：真实 503 / 状态优先 / 额度与上下文优先于状态 /
+  传输类可重试与中断不可重试 / 未识别文案保持可读 / 任何可见文案都不含 `{`、`"type":`、`503:` / 详情折叠单行且
+  500 字符上限）、`lib/agent-event-model.test.mjs`（真实 503 经 reducer 后 `error` 与 `retry.errorMessage`
+  都不含负载；计数器非数字被强制）、`lib/session-reparent.test.mjs`（三档 umask + 私有写恒 0600）
+- `test:api` 89 未变（26b 改为 umask 无关；在隔离副本里以 `umask 022` 真跑 89/89）
+- **视觉验证**：隔离 worktree 生产构建 + Playwright 渲染**真实 `ChatInput`**，双视口 20/20 通过 ——
+  折叠态整页无 `{`/`}`、无 `"type":`、无 `"message":`；展开后负载在 140px 内滚动框里；输入框仍可点；无 page error
+- `smoke:ui` 49（`--many 300` 52）断言未改
+
 ## v0.8.175 — 2026-11-03
 
 删会话不再撕裂兄弟会话文件：重挂子会话改成「有界扫描 + 跳过运行中 + 原子写」（债务 §19，Wave 3/4）。

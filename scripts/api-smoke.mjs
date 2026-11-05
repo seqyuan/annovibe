@@ -1686,6 +1686,9 @@ try {
   // `lib/session-reparent.test.mjs` 的单测 + 代码形状保证。
   {
     const childBodyBefore = readFileSync(reparentChildPath, "utf8").split("\n").slice(1);
+    // Capture the mode instead of hardcoding 0664: the assertion is "unchanged",
+    // and a hardcoded literal made this check depend on the runner's umask.
+    const childModeBefore = statSync(reparentChildPath).mode & 0o777;
     const siblingBefore = readFileSync(reparentSiblingPath, "utf8");
     const deleted = await withCookie(`/api/sessions/${reparentParentId}`, { "content-type": "application/json" }, "DELETE");
     const childAfter = readFileSync(reparentChildPath, "utf8").split("\n");
@@ -1698,8 +1701,8 @@ try {
     check(
       "26b the reparent rewrite touches only the header line",
       childAfter.slice(1).join("\n") === childBodyBefore.join("\n")
-        && (statSync(reparentChildPath).mode & 0o777) === 0o664,
-      `body=${childAfter.slice(1).join("\n") === childBodyBefore.join("\n")} mode=${(statSync(reparentChildPath).mode & 0o777).toString(8)}`,
+        && (statSync(reparentChildPath).mode & 0o777) === childModeBefore,
+      `body=${childAfter.slice(1).join("\n") === childBodyBefore.join("\n")} mode=${(statSync(reparentChildPath).mode & 0o777).toString(8)}->${childModeBefore.toString(8)}`,
     );
     check(
       "26c a sibling that is not a child stays byte-identical",
