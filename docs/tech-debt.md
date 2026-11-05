@@ -679,7 +679,7 @@ model 级**没有等价物**—— 同一套语义只做了一半。
 
 ---
 
-## 18. 流式装配的空洞与「裁剪过的重放不报 gap」
+## 18. ~~流式装配的空洞与「裁剪过的重放不报 gap」~~ ✅ 已修复（0.8.173 / 验收补于 0.8.181）
 
 **现状**：两件事叠加才出事 ——
 
@@ -695,11 +695,16 @@ model 级**没有等价物**—— 同一套语义只做了一半。
 `replay_gap` 同时 `reset` 流式气泡；九处迭代点统一 `isContentBlock()` 守卫；
 `MessageErrorBoundary` 细到单条消息。
 
-**仍留的口子（下一批）**：
+**0.8.181 复核结论**：
 
-- 没有显式的 `stream_reset` 事件（`agent_start` 清空缓冲时客户端无从得知，只能靠 `replay_gap` 兜）；
-- 服务端 `context-deferral` / `normalize` 之外的入口（`rpc-manager` 的 `message_end` 注入路径）仍未统一
-  过一遍 `normalizeMessageContent`（畸形 JSONL 仍可能让 `GET /api/sessions/[id]` 500）。
+- 「没有显式 `stream_reset`」**不是缺口**：`agent_start` 在客户端已经走 `streamAction: {type:"start"}` →
+  `streamReducer` 直接把气泡清成 `{isStreaming:true, streamingMessage:null}`，不需要额外事件。
+- 「畸形 JSONL 仍可能 500」**在 0.8.173 就已被 `applyContextDeferral` 的守卫堵住**，但当时只有代码没有断言。
+  `test:api` 28a 现在钉住它：会话文件里塞入 string content、缺 `thinking` 的 thinking 块、`content: null`
+  的 toolResult，再按 UI 的默认参数（`deferThinking=1&deferMedia=1`）读，必须 **200 且 4 条消息**。
+  **反向对照已做**：把 `lib/context-deferral.ts` 换回 0.8.172 的版本（`git show 710330c:…`）后重跑，
+  28a 返回 **500**，其余 92 条全绿 —— 证明这条断言探的是真缺陷。
+- 因此 §18 关账：**没有剩余代码改动**，只有断言补齐（这正是「有风险但无自动化」清单的最后一项）。
 
 **触发条件**：会话里出现长回合（>200 个 delta）并在其中刷新页面 / 切标签页回来 / 点错误边界的重试。
 

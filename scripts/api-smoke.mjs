@@ -332,6 +332,28 @@ writeFileSync(reparentRootChildPath, `${JSON.stringify({ type: "session", versio
 let child = null;
 let serverLog = "";
 
+/**
+ * Fail fast when the port is already taken.
+ *
+ * This is not paranoia: `next start` on a busy port exits, and the script then
+ * talked to whatever was already listening — once against a live managed
+ * instance whose agent dir it then wrote fixtures into (including deleting
+ * `web-auth.json`, which briefly left that instance answering `/api/sessions`
+ * without a credential). Refusing to run is the only safe behaviour.
+ */
+async function assertPortFree(port) {
+  await new Promise((resolve, reject) => {
+    const probe = http.createServer();
+    probe.once("error", (error) => {
+      reject(new Error(
+        `port ${port} is already in use (${error.code}) — refusing to run the API smoke against a foreign server. `
+        + "Pick another with API_SMOKE_PORT=<port>.",
+      ));
+    });
+    probe.listen(port, "127.0.0.1", () => probe.close(() => resolve()));
+  });
+}
+
 function startServer(extraEnv = {}) {
   return new Promise((resolve, reject) => {
     serverLog = "";
@@ -374,6 +396,11 @@ function startServer(extraEnv = {}) {
   });
 }
 
+async function restartServer(extraEnv = {}) {
+  await assertPortFree(PORT);
+  await startServer(extraEnv);
+}
+
 async function stopServer() {
   if (!child) return;
   const proc = child;
@@ -394,6 +421,7 @@ function cookieFrom(setCookie) {
 }
 
 try {
+  await assertPortFree(PORT);
   await startServer();
 
   const login = await rawRequest({
@@ -1676,6 +1704,41 @@ try {
     `${inlineMedia.status} data=${String(inlineImage?.data ?? "").slice(0, 16)}...`,
   );
 
+  // --- 28a: a malformed legacy message must not 500 the session read ---
+  //
+  // Session files are parsed without validation (SDK: "old versions, forks, or
+  // hand-edited files can contain messages with null/missing content"). The UI
+  // always asks for `deferThinking=1&deferMedia=1`, and that map used to throw on
+  // shapes the SDK passes through untouched (string content, a `thinking` block
+  // with no text). §18 listed this as the remaining hole after 0.8.173 hardened
+  // `applyContextDeferral`; this pins the behaviour instead of trusting the read.
+  {
+    const legacyId = randomUUID();
+    const legacyPath = sessionFilePathFor(legacyId, reparentStamp);
+    writeFileSync(
+      legacyPath,
+      [
+        { type: "session", version: 3, id: legacyId, timestamp: reparentStamp, cwd },
+        { type: "message", id: "legacy-1", parentId: null, timestamp: reparentStamp, message: { role: "user", content: "legacy turn" } },
+        // string content (pre-array format)
+        { type: "message", id: "legacy-2", parentId: "legacy-1", timestamp: reparentStamp, message: { role: "assistant", content: "legacy text", provider: "alpha", model: "alpha-fast" } },
+        // a thinking block with no `thinking` string
+        { type: "message", id: "legacy-3", parentId: "legacy-2", timestamp: reparentStamp, message: { role: "assistant", content: [{ type: "thinking" }, { type: "text", text: "answer" }], provider: "alpha", model: "alpha-fast" } },
+        // tool-result content that is not an array
+        { type: "message", id: "legacy-4", parentId: "legacy-3", timestamp: reparentStamp, message: { role: "toolResult", toolCallId: "call-legacy", content: null } },
+      ].map((entry) => JSON.stringify(entry)).join("\n") + "\n",
+    );
+    const legacyRead = await withCookie(`/api/sessions/${legacyId}?includeState&limit=50&deferThinking=1&deferMedia=1`);
+    let legacyBody = {};
+    try { legacyBody = JSON.parse(legacyRead.text); } catch { legacyBody = {}; }
+    const legacyMessages = legacyBody.context?.messages ?? [];
+    check(
+      "28a a malformed legacy message does not 500 the deferred session read",
+      legacyRead.status === 200 && legacyMessages.length === 4,
+      `status=${legacyRead.status} messages=${legacyMessages.length}`,
+    );
+  }
+
   // --- 26a–26d: DELETE reparents children without touching anything else ---
   //
   // 诚实说明：这四条是**回归护栏**，不是旧缺陷的探测器 —— 旧实现（读全文 +
@@ -1846,7 +1909,7 @@ try {
     JSON.stringify({ enabled: true, passwordHash: bcrypt.hashSync(PASSWORD, 10) }, null, 2),
     { mode: 0o600 },
   );
-  await startServer({ ANNOVIBE_ALLOWED_HOSTS: "app.example.com" });
+  await restartServer({ ANNOVIBE_ALLOWED_HOSTS: "app.example.com" });
   check(
     "16c an explicit ANNOVIBE_ALLOWED_HOSTS restores the Host gate -> 403",
     (await rawRequest({ path: "/api/sessions", headers: { host: "evil.example" } })).status === 403,
@@ -1863,7 +1926,7 @@ try {
     JSON.stringify({ enabled: true, passwordHash: bcrypt.hashSync(PASSWORD, 10) }, null, 2),
     { mode: 0o600 },
   );
-  await startServer({ ANNOVIBE_HTTPS: "1" });
+  await restartServer({ ANNOVIBE_HTTPS: "1" });
   const secureLogin = await rawRequest({
     method: "POST",
     path: "/api/auth/login",
