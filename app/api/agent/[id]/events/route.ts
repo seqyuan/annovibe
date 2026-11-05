@@ -83,6 +83,10 @@ export async function GET(
         unsubscribe = session.onEvent((event) => {
           const eventId = typeof event.__eventId === "string" ? event.__eventId : undefined;
           encode(event, eventId);
+          // The wrapper was destroyed under us (idle timeout / project trust change /
+          // delete). Its listener list is gone, so this stream can never receive
+          // another event: end it so the client reconnects and gets a fresh wrapper.
+          if (event.type === "session_detached") cleanup();
         }, { replay, afterEventId });
 
         // Send connected after listener registration

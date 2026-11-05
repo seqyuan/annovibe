@@ -403,6 +403,21 @@ Never use `__dirname`, `__filename`, or `process.cwd()` in that file; locate
 and rejects those globals outside comments; CI also boots the app once with
 `NEXT_TEST_WASM=1`.
 
+### Wrapper lifetime ≠ transport lifetime
+The idle timer (10 min), a project-trust change and `DELETE` destroy the `AgentSessionWrapper` while a browser SSE
+stream stays open — the route's heartbeat belongs to the stream, not the wrapper. `destroy()` therefore fans
+`session_detached` out to `this.listeners` **directly** (never into `replayEvents`: a future listener must not
+replay a death that already happened) and clears both arrays; `app/api/agent/[id]/events/route.ts` treats it as
+terminal and closes the stream, so the client reconnects and gets a fresh wrapper. Without this the next prompt
+builds a *new* wrapper while the browser sits on a listener list nobody publishes to: the reply never streams and
+only a reconcile surfaces it, with no error anywhere (`test:api` 27a).
+
+### SSE frames: parsing vs handling are different failures
+`lib/sse-reader.ts` reports a throwing `onEvent` through `onHandlerError` (throttled per session in
+`hooks/useAgentStream.ts`); only `JSON.parse` may be swallowed as transport noise. One empty `catch` around both
+used to hide handler bugs, and a dropped `message_end` / `bash_done` looks exactly like "the UI forgot the last
+message".
+
 ### Agent event reducer
 `handleAgentEvent` must stay a dispatcher. Pure event → state decisions live in
 `lib/agent-event-model.ts` (`reduceAgentEvent` returns `{ patch, streamAction, effects }`);

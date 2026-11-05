@@ -18,6 +18,13 @@ export interface SSEReaderOptions {
   onEvent: (data: string, eventId?: string) => void;
   onStateChange?: (state: SSEReaderConnectionState) => void;
   onFatalError?: (error: Error) => void;
+  /**
+   * A *handler* threw while applying a well-formed frame. Kept separate from
+   * transport noise: the parser used to swallow both, so a bug in the event
+   * handler silently dropped events (a lost `message_end` or `bash_done` looked
+   * like "the UI randomly forgot the last message").
+   */
+  onHandlerError?: (error: unknown, data: string) => void;
   maxReconnectAttempts?: number;
   reconnectBaseMs?: number;
   reconnectMaxMs?: number;
@@ -39,6 +46,7 @@ export async function consumeSSEStream(
   reader: ReadableStreamDefaultReader<Uint8Array>,
   onEvent: (data: string, eventId?: string) => void,
   signal?: AbortSignal,
+  onHandlerError?: (error: unknown, data: string) => void,
 ): Promise<void> {
   const decoder = new TextDecoder();
   let buffer = "";
@@ -54,8 +62,11 @@ export async function consumeSSEStream(
     if (dataStr === "[DONE]") return;
     try {
       onEvent(dataStr, currentEventId);
-    } catch {
-      // Callback threw — continue reading
+    } catch (error) {
+      // Report, then keep reading: one bad frame must not kill the stream. The
+      // reporter is what turns a silent handler bug into something visible.
+      if (onHandlerError) onHandlerError(error, dataStr);
+      else console.error("[annovibe] SSE handler threw", error);
     } finally {
       currentEventId = undefined;
     }
@@ -101,6 +112,7 @@ export function createSSEReader(options: SSEReaderOptions): SSEReaderHandle {
     onEvent,
     onStateChange,
     onFatalError,
+    onHandlerError,
     maxReconnectAttempts = Infinity,
     reconnectBaseMs = 1000,
     reconnectMaxMs = 30_000,
@@ -185,7 +197,7 @@ export function createSSEReader(options: SSEReaderOptions): SSEReaderHandle {
       setState("connected");
       reconnectAttempt = 0; // Reset on successful connection
 
-      await consumeSSEStream(reader, handleEvent, abortController.signal);
+      await consumeSSEStream(reader, handleEvent, abortController.signal, onHandlerError);
 
       // Explicitly cancel on close so mocked streams and non-standard fetch
       // implementations release their underlying connection immediately.

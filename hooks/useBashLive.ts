@@ -8,6 +8,7 @@
  * The parent keeps agent-running/phase bookkeeping through `onRunningChange`.
  */
 
+import { appendCapped } from "@/lib/bash-live-buffer";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export interface BashLiveState {
@@ -96,14 +97,15 @@ export function useBashLive({ onRunningChange, onDone, flushMs = DEFAULT_FLUSH_M
     if (event.type === "bash_execution_update") {
       const chunk = typeof event.chunk === "string" ? event.chunk : "";
       if (!chunk) return true;
-      bufferRef.current += chunk;
+      // Cap the pending buffer too: `!yes` can deliver gigabytes between flushes.
+      bufferRef.current = appendCapped(bufferRef.current, chunk).text;
       if (!timerRef.current) {
         timerRef.current = setTimeout(() => {
           timerRef.current = null;
           const buffered = bufferRef.current;
           bufferRef.current = "";
           if (!buffered) return;
-          setLive((prev) => (prev ? { ...prev, output: prev.output + buffered } : prev));
+          setLive((prev) => (prev ? { ...prev, output: appendCapped(prev.output, buffered).text } : prev));
         }, flushMs);
       }
       return true;

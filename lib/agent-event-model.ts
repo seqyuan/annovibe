@@ -269,6 +269,18 @@ export function reduceAgentEvent(
       return { patch: {}, effects };
     }
 
+    case "session_detached": {
+      // The server-side wrapper died (idle timeout, project trust change, delete)
+      // while this tab's stream was open. Nothing will publish to us any more, so
+      // re-read the session instead of waiting for a reply that cannot arrive.
+      const patch: Partial<AgentEventState> = { retry: null };
+      return {
+        patch,
+        streamAction: { type: "reset" },
+        effects: sid ? [{ type: "reconcile", sessionId: sid, reason: "session_detached" }] : [],
+      };
+    }
+
     case "replay_gap":
       // The replayed tail is head-truncated, so the assembled bubble is not a
       // faithful message: drop it and let the reload restore the dense file
@@ -324,7 +336,11 @@ export function reduceAgentEvent(
       const id = typeof event.toolCallId === "string" ? event.toolCallId : "";
       if (!id) return { patch: {}, effects: [] };
       const name = typeof event.toolName === "string" ? event.toolName : "";
-      const progress = context.toolProgress?.(event.partialResult);
+      // Delta-only wire format: `progress` is projected server-side. The
+      // `partialResult` fallback keeps raw/legacy events rendering.
+      const progress = typeof event.progress === "string"
+        ? event.progress
+        : context.toolProgress?.(event.partialResult);
       const tools = state.phase?.kind === "running_tools" ? [...state.phase.tools] : [];
       const existing = tools.find((tool) => tool.id === id);
       const updated = {

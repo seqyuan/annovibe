@@ -1201,8 +1201,37 @@ export class AgentSessionWrapper {
     this.unsubscribe?.();
     for (const pending of this.pendingUiResponses.values()) pending.cancel();
     this.pendingUiResponses.clear();
+    this.notifyDetached();
     this.onDestroyCallback?.();
     notifyRunningChange();
+  }
+
+  /**
+   * Announce this wrapper's death to its SSE listeners.
+   *
+   * Transport lifetime is independent of wrapper lifetime: the idle timer can
+   * destroy the wrapper while a browser stream stays open (the route's heartbeat
+   * belongs to the stream, not to us). The next prompt then builds a NEW wrapper,
+   * so the browser sits on a listener list nobody publishes to — the reply never
+   * streams and only appears after a reconcile, with no error shown anywhere.
+   *
+   * The event is delivered directly (never buffered for replay: a future listener
+   * must not replay a death that already happened) and the route treats it as
+   * terminal, so the client reconnects and gets a fresh wrapper.
+   */
+  private notifyDetached(): void {
+    const listeners = this.listeners;
+    this.listeners = [];
+    this.replayEvents = [];
+    if (listeners.length === 0) return;
+    const detached: AgentEvent = { type: "session_detached", sessionId: this.sessionId } as AgentEvent;
+    for (const listener of listeners) {
+      try {
+        listener(detached);
+      } catch {
+        // A broken listener must not keep the others from learning about this.
+      }
+    }
   }
 
   private bumpSessionCwd(): void {

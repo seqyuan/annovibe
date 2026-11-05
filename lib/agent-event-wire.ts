@@ -1,3 +1,5 @@
+import { getToolExecutionProgress } from "./tool-execution-progress.ts";
+
 export interface AgentEventLike {
   type: string;
   [key: string]: unknown;
@@ -53,11 +55,16 @@ export function projectClientEvent(event: AgentEventLike): AgentEventLike {
   }
 
   if (event.type === "tool_execution_update") {
+    // `partialResult` is a CUMULATIVE snapshot (pi throttles bash at 100 ms and
+    // caps at 50 KB / 2000 lines), so forwarding it makes the wire O(n²) and keeps
+    // ~10 MB of snapshots in the 200-event replay buffer. The client only ever
+    // renders one progress line (`lib/tool-execution-progress.ts`), so project it
+    // here the way message deltas are projected below.
     return {
       type: "tool_execution_update",
       toolCallId: event.toolCallId,
       toolName: event.toolName,
-      partialResult: event.partialResult,
+      progress: getToolExecutionProgress(event.partialResult),
     };
   }
 
