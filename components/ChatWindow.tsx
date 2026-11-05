@@ -5,8 +5,7 @@ import type { AgentMessage, SessionInfo, SessionTreeNode, ToolResultMessage } fr
 import { ChatInput, type ChatInputHandle, type AttachedImage, type AttachedDocument } from "./ChatInput";
 import { useMessageRefs } from "./ChatMinimap";
 import { MessageList } from "./MessageList";
-import { extractSubagentRuns } from "./SubagentPanel";
-import { mergeSnapshotRuns } from "@/lib/subagent-run";
+import { extractSubagentRuns, mergeSnapshotRuns } from "@/lib/subagent-run";
 import { summarizeSubagentSnapshot } from "@/lib/subagent-widget";
 import { useAgentSession } from "@/hooks/useAgentSession";
 import { useDragDrop } from "@/hooks/useDragDrop";

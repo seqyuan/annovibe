@@ -410,12 +410,19 @@ function childSessionCandidates(
   // 1. the exact child index this meta was named after
   add(join(runDir, `${RUN_DIR_PREFIX}${childIndex}`, CHILD_SESSION_FILE_NAME), runDir);
 
-  // 2. any `run-*` sibling: the index in the file name and the directory are
-  //    written by different code paths, so they can disagree. Bounded, because
-  //    `readdirSync` here is the one enumeration the member set does not cap.
-  for (const name of listSubdirectoryNames(runDir).slice(0, MAX_CHILDREN)) {
-    if (!name.startsWith(RUN_DIR_PREFIX)) continue;
-    add(join(runDir, name, CHILD_SESSION_FILE_NAME), runDir);
+  // 2. an unambiguous sibling. The index in a meta file name and the index in a
+  //    directory name are written by different code paths and can disagree, so a
+  //    single `run-*` directory may still be the child that was asked for.
+  //    With several siblings the requested index IS meaningful: falling back to
+  //    "any run-*" there would serve another child's transcript under this
+  //    child's summary — a wrong answer is worse than no answer.
+  //    Bounded, because `readdirSync` here is the one enumeration the member set
+  //    does not cap.
+  const siblingRunDirs = listSubdirectoryNames(runDir)
+    .filter((name) => name.startsWith(RUN_DIR_PREFIX))
+    .slice(0, MAX_CHILDREN);
+  if (siblingRunDirs.length === 1) {
+    add(join(runDir, siblingRunDirs[0], CHILD_SESSION_FILE_NAME), runDir);
   }
 
   // 3. fork-context children (layout unverified on this machine, no samples).

@@ -1938,6 +1938,78 @@ try {
     secureLogin.status === 200 && /;\s*Secure/i.test(String(secureLogin.headers["set-cookie"])),
     String(secureLogin.headers["set-cookie"]).slice(0, 80),
   );
+
+  // --- 30a–30d: subagent drill-down (GET /api/sessions/<id>/subagents/<runId>) ---
+  //
+  // The drill-down serves a child session and a `*_output.md` that this fixture
+  // does not have, so these four assertions pin the boundary instead of the happy
+  // path: unauthenticated → 401, an id that no run directory and no meta ever
+  // named → 404 with no absolute path in the body, and two closed parameter
+  // enums → 400 with a stable `code`. The payload itself is pinned by
+  // `lib/subagent-timeline.test.mjs` / `lib/subagent-output.test.mjs` /
+  // `lib/subagent-runs.test.mjs`; a true end-to-end drill-down needs a real
+  // pi-subagents run (see docs/manual-verify-checklist.md), which is why 30b is
+  // the not-found branch rather than a timeline page.
+  {
+    // This block runs after `web-auth.json` was rewritten with a fresh bcrypt
+    // salt, which changes the token signing secret — the `cookie` captured at the
+    // top of the file no longer verifies, so log in again instead of reusing it.
+    const relogin = await rawRequest({
+      method: "POST",
+      path: "/api/auth/login",
+      headers: { "content-type": "application/json" },
+      body: { password: PASSWORD },
+    });
+    const drillCookie = cookieFrom(relogin.headers["set-cookie"]);
+    const drill = (path) => rawRequest({ path, headers: { cookie: drillCookie } });
+    const codeOf = (text) => {
+      try {
+        return JSON.parse(String(text ?? "")).code ?? "";
+      } catch {
+        return "";
+      }
+    };
+
+    const drillSessionId = randomUUID();
+    const drillStamp = new Date(Date.now() - 50_000).toISOString();
+    writeSessionFixture(drillSessionId, drillStamp, [
+      { type: "session", version: 3, id: drillSessionId, timestamp: drillStamp, cwd },
+      { type: "message", id: randomUUID().slice(0, 8), parentId: null, timestamp: drillStamp, message: { role: "user", content: "drill-down fixture" } },
+    ]);
+    const drillBase = `/api/sessions/${drillSessionId}/subagents/${randomUUID()}`;
+
+    const unauthDrill = await rawRequest({ path: drillBase });
+    check(
+      "30a subagent drill-down without a cookie -> 401",
+      relogin.status === 200 && unauthDrill.status === 401,
+      `login=${relogin.status} drill=${unauthDrill.status}`,
+    );
+
+    const missingRun = await drill(drillBase);
+    const missingRunBody = String(missingRun.text ?? "");
+    check(
+      "30b drill-down of an unobserved runId -> 404 with no absolute path",
+      missingRun.status === 404
+        && codeOf(missingRunBody) === "RUN_NOT_FOUND"
+        && !missingRunBody.includes("/tmp/")
+        && !missingRunBody.includes("sessions/"),
+      `${missingRun.status} ${missingRunBody.slice(0, 80)}`,
+    );
+
+    const badView = await drill(`${drillBase}?view=nope`);
+    check(
+      "30c drill-down view=nope -> 400 INVALID_VIEW",
+      badView.status === 400 && codeOf(badView.text) === "INVALID_VIEW",
+      `${badView.status} code=${codeOf(badView.text)}`,
+    );
+
+    const badLimit = await drill(`${drillBase}?limit=0`);
+    check(
+      "30d drill-down limit=0 -> 400 INVALID_LIMIT",
+      badLimit.status === 400 && codeOf(badLimit.text) === "INVALID_LIMIT",
+      `${badLimit.status} code=${codeOf(badLimit.text)}`,
+    );
+  }
 } catch (error) {
   check("api smoke completed", false, error instanceof Error ? error.message : String(error));
 } finally {

@@ -9,6 +9,9 @@ import type { SessionOrigin } from "./session-origin.ts";
 // implementation modules below with a plain `import { ... }`.
 import type { SubagentDiskStatus, SubagentUsage } from "./subagent-artifacts.ts";
 import type { SubagentChildSummary, SubagentDiskRun } from "./subagent-runs.ts";
+// `lib/subagent-timeline.ts` reads the child session with `node:fs` as well, so the
+// timeline item is forwarded as a type for the same reason (see the note above).
+import type { SubagentTimelineItem } from "./subagent-timeline.ts";
 
 export interface SessionHeader {
   type: "session";
@@ -351,6 +354,38 @@ export interface SubagentRunsResponse {
   artifactsAvailable: boolean;
   /** 父会话目录下没有任何子 agent 痕迹 */
   empty: boolean;
+}
+
+// Subagent drill-down (GET /api/sessions/[id]/subagents/[runId])
+// Forwarded as a type only — see the import note at the top of this file.
+export type { SubagentTimelineItem };
+
+export interface SubagentRunDetailResponse {
+  /** URL 里的会话 id，不是 header uuid */
+  sessionId: string;
+  runId: string;
+  /** 该 run 里被钻取的子节点下标 */
+  child: number;
+  /** 列表路由的同一份 summary；该 run/child 在磁盘上没有 meta 时为 null */
+  summary: SubagentChildSummary | null;
+  /** `view === "output"` 时为 null */
+  timeline: {
+    /** 最老在前，UI 可直接 map */
+    items: SubagentTimelineItem[];
+    hasEarlier: boolean;
+    bytesRead: number;
+    fileBytes: number;
+  } | null;
+  /** `view === "timeline"` 时为 null */
+  output: {
+    text: string;
+    /** 只取了尾部 maxOutputBytes */
+    truncated: boolean;
+    /** 整个文件的字节数，不是窗口大小 */
+    bytes: number;
+  } | null;
+  /** 非致命降级：字段存在即“这部分拿不到”，整个响应仍是 200 */
+  degraded?: { timeline?: "no-session" | "unreadable"; output?: "no-artifact" | "unreadable" };
 }
 
 // RPC types

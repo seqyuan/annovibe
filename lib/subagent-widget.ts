@@ -67,8 +67,22 @@ export interface SubagentSnapshotNode {
 
 export interface SubagentSnapshot {
   runs: SubagentSnapshotNode[];
-  /** Nodes the extension itself dropped for its own bounds (informational). */
+  /**
+   * Nodes the extension itself dropped for its own bounds (`runs + children`).
+   *
+   * Kept as one number because every existing caller and assertion reads it that
+   * way; the split lives in `omittedDetail`.
+   */
   omitted: number;
+  /** The same drop, un-collapsed — what the summary's `+N not shown` reports. */
+  omittedDetail?: SubagentOmittedDetail;
+}
+
+export interface SubagentOmittedDetail {
+  runs: number;
+  children: number;
+  /** The extension also hit its serialized-byte cap; those drops are not counted. */
+  byteLimitExceeded: boolean;
 }
 
 export interface SubagentSnapshotSummary {
@@ -179,10 +193,22 @@ export function parseSubagentAsyncWidget(lines: readonly string[]): SubagentSnap
     const normalized = normalizeNode(run, 0, `run-${index}`, { maxChildren, maxDepth });
     if (normalized) runs.push(normalized);
   }
-  const omitted = isRecord(payload.omitted)
-    ? (boundedNumber(payload.omitted.runs) ?? 0) + (boundedNumber(payload.omitted.children) ?? 0)
-    : 0;
-  return { runs, omitted };
+  const omittedRecord = isRecord(payload.omitted) ? payload.omitted : null;
+  const omittedRuns = boundedNumber(omittedRecord?.runs) ?? 0;
+  const omittedChildren = boundedNumber(omittedRecord?.children) ?? 0;
+  return {
+    runs,
+    omitted: omittedRuns + omittedChildren,
+    ...(omittedRecord
+      ? {
+          omittedDetail: {
+            runs: omittedRuns,
+            children: omittedChildren,
+            byteLimitExceeded: omittedRecord.byteLimitExceeded === true,
+          },
+        }
+      : {}),
+  };
 }
 
 /** Depth-first list of nodes that have no (retained) children — the real agents. */
@@ -207,6 +233,11 @@ export function collectLeafNodes(
  * One-line human summary. Buckets are ordered running → failed → queued →
  * complete so the most urgent state is always left-most, and only non-zero
  * buckets are printed.
+ *
+ * `+N not shown` comes last but is appended to `parts` **before** the single
+ * `slice()` below: the bounded snapshot drops lanes past its caps, and a summary
+ * that silently rounds 20 lanes down to "20 running" was the whole defect. Any
+ * truncation has to eat the tail, never the honesty suffix.
  */
 export function summarizeSubagentSnapshot(snapshot: SubagentSnapshot | null): SubagentSnapshotSummary {
   const counts = { running: 0, failed: 0, queued: 0, complete: 0 };
@@ -230,6 +261,10 @@ export function summarizeSubagentSnapshot(snapshot: SubagentSnapshot | null): Su
   if (counts.failed > 0) parts.push(`${counts.failed} failed`);
   if (counts.queued > 0) parts.push(`${counts.queued} queued`);
   if (counts.complete > 0) parts.push(`${counts.complete} complete`);
+  const hidden = snapshot?.omittedDetail
+    ? snapshot.omittedDetail.runs + snapshot.omittedDetail.children
+    : (snapshot?.omitted ?? 0);
+  if (hidden > 0) parts.push(`+${hidden} not shown`);
   if (parts.length === 0) return { text: "", tone: "idle", counts };
   const text = `subagents: ${parts.join(" · ")}`.slice(0, MAX_SUMMARY_CHARS);
   const tone = counts.running > 0 ? "active" : counts.failed > 0 ? "error" : "idle";
