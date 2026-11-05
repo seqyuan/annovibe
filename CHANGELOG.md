@@ -1,4 +1,29 @@
 # Changelog
+## v0.8.178 — 2026-11-03
+
+把「人工截图才发现的两个缺陷」变成门禁（`smoke:ui` 49 → 53）。
+
+0.8.173–0.176 之间有两个缺陷**任何单测与 DOM 文本断言都看不见**，只有真渲染出来的截图能抓到：
+`belowEditor` widget 一直卡在输入框上方（0.8.174 的 `placement` 只做了一半）、以及 `writeFileSync` 的
+`mode` 被 umask 掩掉（0.8.175 在 `022` 主机上把 0664 变 0644）。这一版把它们搬进断言。
+
+- **`/smoke` 新增两块 fixture**：Extension Strip（真实的 `PI_SUBAGENT_ASYNC_JSON:` 报文 + 一个
+  `belowEditor` widget + composer 占位）与 Retry Banner（真实的 503 报文经 `classifyProviderError()`）。
+  渲染的是**真实组件**，不是复制一份 markup
+- **四条浏览器断言**（`scripts/ui-smoke.mjs`）：
+  ①快照渲染成一行 `subagents: 2 running · 1 failed`，且该区块**不出现** `PI_` / `async-status-snapshot`
+  （反向断言：泄漏即失败）；②`belowEditor` widget 的 y 坐标 ≥ composer 底边（实测 383 ≥ 377）；
+  ③重试条折叠态**整块不含 `{` 或 `}`** 且显示模板文案；④点开 `详情` 后才出现 `Service is too busy…`
+- **`RetryBanner` 从 `ChatInput` 抽出**（`components/RetryBanner.tsx`）：文案归 `lib/provider-error.ts`，
+  渲染层不再拥有措辞；同时让它可被 `/smoke` 渲染，否则那条断言无处落地
+- **`lib/extension-widget-placement.ts`**：把「above / below 分槽」抽成纯函数 `splitByPlacement()`，
+  带 4 条单测（缺省算 above / 顺序保持 / 未知 placement 不丢弃 / 空输入）
+- **反向对照已做**：故意让 `ExtensionBelowEditorBar` 返回 `null`（等价于 0.8.173 的"全塞一条"）后重跑，
+  恰好只有那条断言变红（**52/53**），其余 52 条照常绿 —— 证明断言不是空转，也证明它**能**探测旧缺陷
+- **`npm test` 759 → 763**；`smoke:ui` **53/53**（`--many 300` 时 **56/56**），均在隔离副本的生产构建上真跑
+- **未覆盖（如实记录）**：`ChatWindow` 是否真的把 `ExtensionBelowEditorBar` 挂在 `<ChatInput>` 之后没有断言 ——
+  那需要一个真实会话加上会写 widget 的扩展；`/smoke` 只能证明组件本身的语义
+
 ## v0.8.177 — 2026-11-03
 
 四处静默失败收口：流断了会说、处理不了会说、重放缓冲不再吞内存、`!yes` 不再撑爆标签页（Wave 4/4）。

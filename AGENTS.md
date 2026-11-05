@@ -11,8 +11,8 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
-Current baseline (`0.8.172`, `main` == `origin/main`): `npm test` **691**, `npm run test:api` **85**,
-`npm run smoke:ui` **49** (**52** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+Current baseline (`0.8.178`, `main` == `origin/main`): `npm test` **763**, `npm run test:api` **90**,
+`npm run smoke:ui` **53** (**56** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
 `docs/NEXT-SESSION-HANDOFF.md` in the same commit.
 
@@ -467,8 +467,12 @@ Four boundaries keep a 50 MB / 5000-entry session usable; they are easy to break
 
 ### Browser smoke test
 `npm run smoke:ui` (`scripts/ui-smoke.mjs`, Playwright + a production build) covers the composer
-menu, the session tree, the models config, shell mode, and two regression guards (request loop,
-`!cmd`). Run it before/after touching `ChatInput`, `SessionSidebar`, `ModelsConfig` or the
+menu, the session tree, the models config, shell mode, the `/smoke` extension strip (a `PI_*_JSON:`
+payload must render as a chip; a `belowEditor` widget must land below the composer) and the retry
+banner (collapsed: no `{`; expanded: the payload), plus two regression guards (request loop, `!cmd`).
+Those `/smoke` checks exist because 0.8.173–0.176 shipped two defects — a `belowEditor` widget stuck
+above the composer and a umask-masked file mode — that no unit test or DOM-text assertion could see;
+only a rendered page did. Run it before/after touching `ChatInput`, `SessionSidebar`, `ModelsConfig` or the
 streaming hooks; dev-server hydration is unreliable in headless Chromium, so always test the
 production build. `/smoke` and `/api/smoke/*` are gated behind `ANNOVIBE_ENABLE_SMOKE=1`
 (404 otherwise), so start the smoke server with it set — locally and in CI. CI runs it on every

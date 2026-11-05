@@ -4,13 +4,13 @@
 >
 > - AnnoVibe `0.8.169`（`package.json`；`v0.8.169` 已打 tag 并发布，npm `latest` = 0.8.169）——`main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **759** / `node scripts/audit-prod.mjs`（通过，1 条
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **763** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不再是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）。
 > - `npm run test:api` **90/90**（含 fork / in-session branch / `POST /api/agent/new` 的 `parentSessionId`
 >   header 物化、file-tree symlink 逃生、ADR-0005 的 Host 闸门）与浏览器冒烟
->   **49/49**（`--many 300` 时 52/52）为当前基线值；断言数以脚本实际输出为准，增删断言时
+>   **53/53**（`--many 300` 时 56/56）为当前基线值；断言数以脚本实际输出为准，增删断言时
 >   同一 commit 改本文与 `docs/prompts/00-context-primer.md`。
 > - 2026-11-02 的 models.json 写盘闸门两批（`npm test` 633 → 664，`test:api` 70 → 78）：**0.8.168**（债务 §13
 >   的形状护栏）—— `PUT` 的 `providers` 必须存在且是对象，否则 `400 MODELS_CONFIG_SHAPE`，`test:api` 22a/22b；
@@ -63,6 +63,16 @@
 >   （bash 每 100ms 一份、最多 50KB，200 条重放缓冲里能占 ~10MB）。
 >   ④ `!cmd` 的实时输出有 200 KB 上限（`lib/bash-live-buffer.ts`，保留尾部 + 截断标记），
 >   `!yes` 不再把整段输出堆进 React state。
+> - 2026-11-03 **0.8.178「视觉验证进门禁」**（`npm test` 759 → **763**，`smoke:ui` 49 → **53**，
+>   `--many 300` 52 → **56**）：把两轮人工截图才发现的缺陷变成断言。`/smoke` 新增两块 fixture
+>   （Extension Strip / Retry Banner），渲染**真实组件**（`ExtensionStatusBar` / `ExtensionBelowEditorBar` /
+>   `RetryBanner`），四条断言：快照渲染成 chip 且区块内不出现 `PI_`/`async-status-snapshot`；
+>   `belowEditor` widget 的 y 坐标在 composer 底边之下；重试条折叠态**整块不含 `{`**；点开 `详情` 才出现负载。
+>   `RetryBanner` 从 `ChatInput` 抽出（渲染层不再拥有文案），`lib/extension-widget-placement.ts` 提供
+>   `splitByPlacement()` 纯函数 + 4 条单测。**反向对照已做**：故意让 `ExtensionBelowEditorBar` 返回 null 后
+>   恰好只有那条断言变红（52/53），证明不是空转。
+>   未覆盖：`ChatWindow` 是否真的把 `ExtensionBelowEditorBar` 挂在 `<ChatInput>` 之后，没有断言（需要真实会话 +
+>   扩展才写 widget）。
 > 0.8.146–0.8.152 已发布，新会话必须知道的行为变化（细节见 `CHANGELOG.md`）：
 > 自动 fork 默认关闭 + `forkSettingsVersion: 1` 迁移（0.8.146）；`web-auth.json` 损坏 fail-closed、
 > SVG/HTML 沙箱、`reveal` 去 shell（0.8.148）；会话尾窗 `limit`/`offset` + 流式 markdown 前缀（0.8.149）；
