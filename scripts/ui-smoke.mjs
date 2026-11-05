@@ -600,6 +600,43 @@ try {
     chipError || chipText,
   );
 
+  // --- session titles: the API placeholder must never be shown as a name ---
+  // 103 of 614 real sessions were unnamed for one of three reasons: the prompt sat
+  // past the 5 KB head window (15), the prompt line was cut by that window (33), or
+  // there was no prompt at all (55). The first two are fixed by a bounded retry in
+  // lib/session-reader.ts, the third is labelled by lib/session-display.ts.
+  //
+  // Both assertions read the **title element**, never `body.innerText`: the session
+  // transcript contains the same prompt text, so a body-wide substring match passes
+  // even when the title is still the placeholder (that mistake made the first version
+  // of this check useless — verified by the reverse control below).
+  {
+    const topBarTitle = page.locator(".topbar-session-title").first();
+    const titleOf = async () => ((await topBarTitle.count()) > 0 ? (await topBarTitle.innerText()).trim() : "");
+
+    const UNTITLED_SESSION_ID = "5eed0000-0000-4000-8000-00000000b1a3";
+    await page.goto(`${BASE}/?session=${UNTITLED_SESSION_ID}`, { waitUntil: "load" });
+    await page.waitForTimeout(3000);
+    const untitled = await titleOf();
+    check(
+      "an unnamed session is labelled, not shown as \"(no messages)\"",
+      untitled === "未命名会话",
+      `title=${JSON.stringify(untitled)}`,
+    );
+    await page.screenshot({ path: `${SHOTS}/36-untitled-session.png`, fullPage: true });
+
+    // The other half: a prompt beyond the 5 KB head window must still name the session.
+    const BEYOND_SESSION_ID = "5eed0000-0000-4000-8000-00000000b1a4";
+    await page.goto(`${BASE}/?session=${BEYOND_SESSION_ID}`, { waitUntil: "load" });
+    await page.waitForTimeout(3000);
+    const beyond = await titleOf();
+    check(
+      "a prompt beyond the 5 KB head window still names the session",
+      beyond === "recovered prompt title",
+      `title=${JSON.stringify(beyond)}`,
+    );
+  }
+
   // --- deferred media: the browser must fetch the stripped payload back and render it ---
   // The server blanks inline base64 (`deferMedia=1`) and keeps the block index; the
   // client re-fetches by (toolCallId, blockIndex) and only then has an <img>. The API
@@ -1266,9 +1303,9 @@ try {
 }
 
 // 35 base + 12 model-menu/headers/baseline/Save-state checks + 2 fork/branch checks
-// + 2 prompt checks + 2 deferred-media checks + 1 composer-textarea check (57);
-// `--many` adds 3 paging checks (60).
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 60 : 57;
+// + 2 prompt checks + 2 deferred-media checks + 2 session-title checks
+// + 1 composer-textarea check (59); `--many` adds 3 paging checks (62).
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 62 : 59;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);

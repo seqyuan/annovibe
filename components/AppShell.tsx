@@ -1,5 +1,6 @@
 "use client";
 
+import { sessionDisplayTitle, sessionEditableTitle } from "@/lib/session-display";
 import { useState, useCallback, useRef, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { SessionSidebar } from "./SessionSidebar";
@@ -172,18 +173,17 @@ export function AppShell() {
     setEditingTitle(false);
   }, [selectedSession?.id]);
 
-  const getSessionTitle = useCallback((session: SessionInfo | null) => {
-    if (!session) return "";
-    return session.name || session.firstMessage.slice(0, 80) || session.id.slice(0, 12);
-  }, []);
+  // Never the API's "(no messages)" placeholder: that is what made the top bar
+  // show a message count where a session name belongs (lib/session-display.ts).
+  const getSessionTitle = useCallback((session: SessionInfo | null) => sessionDisplayTitle(session), []);
 
   const handleStartTitleEdit = useCallback(() => {
     if (!selectedSession) return;
     titleEditCanceledRef.current = false;
-    setTitleDraft(selectedSession.name || getSessionTitle(selectedSession));
+    setTitleDraft(sessionEditableTitle(selectedSession));
     setEditingTitle(true);
     setTimeout(() => titleInputRef.current?.select(), 0);
-  }, [getSessionTitle, selectedSession]);
+  }, [selectedSession]);
 
   const handleSaveTitle = useCallback(async () => {
     if (titleEditCanceledRef.current) {
@@ -196,7 +196,7 @@ export function AppShell() {
       return;
     }
     const name = titleDraft.trim();
-    const fallbackTitle = getSessionTitle(selectedSession);
+    const fallbackTitle = sessionEditableTitle(selectedSession);
     setEditingTitle(false);
     if (name === (selectedSession.name ?? "") || (!selectedSession.name && name === fallbackTitle)) return;
     try {
@@ -212,7 +212,7 @@ export function AppShell() {
     } catch {
       // keep the local title unchanged if saving fails
     }
-  }, [getSessionTitle, selectedSession, titleDraft]);
+  }, [selectedSession, titleDraft]);
 
   const handleTitleKeyDown = useCallback((event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Enter") {

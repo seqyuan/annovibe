@@ -1,5 +1,6 @@
 "use client";
 
+import { sessionDisplayTitle } from "@/lib/session-display";
 import { useEffect, useRef, useState } from "react";
 import type { SessionInfo } from "@/lib/types";
 
@@ -299,7 +300,7 @@ export function ConversationSearch({ open, cwd, homeDir, onClose, onSelectSessio
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
                     <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 13, fontWeight: 600 }}>
-                      {group.session.name || group.session.firstMessage || "(no messages)"}
+                      {sessionDisplayTitle(group.session)}
                     </span>
                     <span style={{ flexShrink: 0, color: "var(--text-dim)", fontSize: 11 }}>
                       {formatDate(group.session.modified)}

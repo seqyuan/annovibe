@@ -3,6 +3,7 @@ import {
   getAgentDir,
 } from "@earendil-works/pi-coding-agent";
 import { contextProducingIds, projectProducingMessages } from "./session-tail.ts";
+import { FIRST_MESSAGE_SCAN_BYTES, firstUserMessageFromText } from "./first-user-message.ts";
 import type { SessionEntry, SessionInfo, SessionContext, SessionTreeNode, AssistantMessage, CompactionShadowMeta } from "./types";
 import type { SessionEntry as PiSessionEntry } from "@earendil-works/pi-coding-agent";
 import { normalizeToolCalls } from "./normalize.ts";
@@ -74,31 +75,6 @@ function countMessageMarkers(text: string): number {
 }
 
 /** Extract the first user-message text from parsed JSONL head lines. */
-function extractFirstUserMessage(headText: string): string {
-  const lines = headText.split("\n");
-  for (let i = 1; i < lines.length; i++) {
-    const line = lines[i].trim();
-    if (!line) continue;
-    try {
-      const entry = JSON.parse(line) as Record<string, unknown>;
-      if (entry.type !== "message") continue;
-      const message = entry.message as Record<string, unknown> | undefined;
-      if (message?.role !== "user") continue;
-      const content = message.content;
-      if (typeof content === "string") return content;
-      if (Array.isArray(content)) {
-        const textBlock = content.find(
-          (b: unknown): b is { text: string } =>
-            typeof b === "object" && b !== null && (b as { type: string }).type === "text",
-        );
-        if (textBlock?.text) return textBlock.text;
-      }
-    } catch {
-      // skip malformed lines
-    }
-  }
-  return "";
-}
 
 /** Read the last `maxBytes` of a file without loading the entire file into memory. */
 function readFileTail(filePath: string, maxBytes: number): string {
@@ -211,6 +187,19 @@ function listSessionsFast(dirs: string[], opts: ListSessionsOptions = {}): Sessi
         messageCountApproximate = cached.messageCountApproximate
           ?? fileSize > SESSION_LIST_HEAD_BYTES;
         firstMessage = cached.firstMessage;
+        // A cached `"(no messages)"` can predate the wider first-message scan, so
+        // it is treated as "not cached yet" — otherwise every existing projection
+        // keeps the placeholder until the file itself changes.
+        if (firstMessage === "(no messages)" && fileSize > SESSION_LIST_HEAD_BYTES) {
+          const rescan = firstUserMessageFromText(
+            readFileHead(filePath, FIRST_MESSAGE_SCAN_BYTES),
+            fileSize <= FIRST_MESSAGE_SCAN_BYTES,
+          );
+          if (rescan) {
+            firstMessage = rescan;
+            setCachedProjection(filePath, { ...cached, identity, firstMessage });
+          }
+        }
         // Projections seeded before the tail-read existed (or for never-renamed
         // sessions) carry `title: undefined` while the file may have gained a
         // session_info entry since. Check the tail once and remember the result
@@ -248,7 +237,19 @@ function listSessionsFast(dirs: string[], opts: ListSessionsOptions = {}): Sessi
         }
         messageCount = countMessageMarkers(headText);
         messageCountApproximate = fileSize > SESSION_LIST_HEAD_BYTES;
-        firstMessage = extractFirstUserMessage(headText) || "(no messages)";
+        // The 5 KB head is enough for the header but not always for the first
+        // prompt: it can start past the window or be cut mid-line by it. Retry
+        // once with a bigger bounded read before giving up — the result is cached
+        // with the rest of the projection, so this costs one extra read per file.
+        firstMessage = firstUserMessageFromText(headText)
+          ?? (fileSize > SESSION_LIST_HEAD_BYTES
+            // The tail is only a fragment when the read stopped at the cap.
+            ? firstUserMessageFromText(
+              readFileHead(filePath, FIRST_MESSAGE_SCAN_BYTES),
+              fileSize <= FIRST_MESSAGE_SCAN_BYTES,
+            )
+            : null)
+          ?? "(no messages)";
         setCachedProjection(filePath, {
           identity,
           id: header.id,

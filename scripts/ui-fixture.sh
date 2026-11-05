@@ -257,6 +257,85 @@ with open(path, "w", encoding="utf-8") as handle:
 print(f"wrote deferred-media fixture {path}")
 PYMEDIA
 
+# A session that never got a prompt: metadata + `custom_message` only. It is what
+# produced the literal "(no messages)" label in the sidebar and the top bar
+# (103 of 614 real sessions were unnamed for one of three reasons). The UI must
+# show a neutral label instead.
+python3 - "$ROOT" <<'PYUNTITLED'
+import datetime as dt
+import json
+import os
+import sys
+
+root = sys.argv[1]
+cwd = os.path.join(root, "cwd-a")
+encoded = "--" + cwd.lstrip("/").replace("/", "-").replace(":", "-") + "--"
+session_dir = os.path.join(root, "sessions", encoded)
+os.makedirs(session_dir, exist_ok=True)
+
+session_id = "5eed0000-0000-4000-8000-00000000b1a3"
+stamp = dt.datetime(2026, 1, 1, 0, 0, 9, tzinfo=dt.timezone.utc)
+iso = stamp.isoformat().replace("+00:00", "Z")
+
+entries = [
+    {"type": "session", "version": 3, "id": session_id, "timestamp": iso, "cwd": cwd},
+    {"type": "model_change", "id": "b1a30001", "parentId": None, "timestamp": iso, "provider": "alpha", "modelId": "alpha-fast"},
+    {"type": "custom_message", "id": "b1a30002", "parentId": "b1a30001", "timestamp": iso,
+     "customType": "model-selection", "content": "switched model", "display": True},
+]
+
+filename = "2026-01-01T00-00-09-000Z_" + session_id + ".jsonl"
+path = os.path.join(session_dir, filename)
+for name in os.listdir(session_dir):
+    if name.endswith("_" + session_id + ".jsonl") and name != filename:
+        os.remove(os.path.join(session_dir, name))
+with open(path, "w", encoding="utf-8") as handle:
+    for entry in entries:
+        handle.write(json.dumps(entry, separators=(",", ":")) + "\n")
+print(f"wrote untitled-session fixture {path}")
+PYUNTITLED
+
+# A session whose first prompt sits PAST the 5 KB head window, because a large
+# custom_message comes first. This is the case that silently produced
+# "(no messages)" for 15 real sessions (33 more had the prompt line truncated by
+# the same window). The bounded retry in lib/session-reader.ts must recover it.
+python3 - "$ROOT" <<'PYBEYOND'
+import datetime as dt
+import json
+import os
+import sys
+
+root = sys.argv[1]
+cwd = os.path.join(root, "cwd-a")
+encoded = "--" + cwd.lstrip("/").replace("/", "-").replace(":", "-") + "--"
+session_dir = os.path.join(root, "sessions", encoded)
+os.makedirs(session_dir, exist_ok=True)
+
+session_id = "5eed0000-0000-4000-8000-00000000b1a4"
+stamp = dt.datetime(2026, 1, 1, 0, 0, 12, tzinfo=dt.timezone.utc)
+iso = stamp.isoformat().replace("+00:00", "Z")
+
+entries = [
+    {"type": "session", "version": 3, "id": session_id, "timestamp": iso, "cwd": cwd},
+    {"type": "model_change", "id": "b1a40001", "parentId": None, "timestamp": iso, "provider": "alpha", "modelId": "alpha-fast"},
+    # ~8 KB of filler: pushes the user message past SESSION_LIST_HEAD_BYTES (5 KB).
+    {"type": "custom_message", "id": "b1a40002", "parentId": "b1a40001", "timestamp": iso,
+     "customType": "subagent-notify", "content": "padding " + ("x" * 8000), "display": True},
+    {"type": "message", "id": "b1a40003", "parentId": "b1a40002", "timestamp": iso,
+     "message": {"role": "user", "content": "recovered prompt title"}},
+]
+
+filename = "2026-01-01T00-00-12-000Z_" + session_id + ".jsonl"
+path = os.path.join(session_dir, filename)
+for name in os.listdir(session_dir):
+    if name.endswith("_" + session_id + ".jsonl") and name != filename:
+        os.remove(os.path.join(session_dir, name))
+with open(path, "w", encoding="utf-8") as handle:
+    for entry in entries:
+        handle.write(json.dumps(entry, separators=(",", ":")) + "\n")
+print(f"wrote beyond-head-window fixture {path}")
+PYBEYOND
+
 if [ "$MANY" -gt 0 ]; then
   # Minimal legal sessions for the scale benchmark and the "Load more" smoke:
   # header + model_change + one user message, spread over cwd-a and many-1..4

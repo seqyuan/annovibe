@@ -6,6 +6,7 @@
  * delete confirmation) are unchanged, only the file moved.
  */
 
+import { sessionDisplayTitle } from "@/lib/session-display";
 import { useCallback, useRef, useState } from "react";
 import type { SessionInfo } from "@/lib/types";
 import { formatRelativeTime, type SessionTreeNode } from "@/lib/session-sidebar-model";
@@ -113,7 +114,7 @@ function SessionItem({
   const [deleting, setDeleting] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const title = session.name || session.firstMessage.slice(0, 50) || session.id.slice(0, 12);
+  const title = sessionDisplayTitle(session);
 
   const startRename = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
