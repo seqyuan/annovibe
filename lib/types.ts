@@ -1,5 +1,15 @@
 // Types mirrored from pi-mono coding-agent session-manager
 
+import type { SessionOrigin } from "./session-origin.ts";
+// Subagent run types. **`import type` on purpose**: `lib/subagent-artifacts.ts`
+// reads the filesystem (`node:fs`), and `lib/types.ts` is imported by client
+// components. A value import here would drag `node:fs` into the browser bundle;
+// a type-only import/re-export is erased at compile time, so client code can
+// name these shapes without pulling in the server module. Never import the
+// implementation modules below with a plain `import { ... }`.
+import type { SubagentDiskStatus, SubagentUsage } from "./subagent-artifacts.ts";
+import type { SubagentChildSummary, SubagentDiskRun } from "./subagent-runs.ts";
+
 export interface SessionHeader {
   type: "session";
   version?: number;
@@ -266,6 +276,13 @@ export interface SessionInfo {
   messageCountApproximate?: boolean;
   firstMessage: string;
   parentSessionId?: string; // set if this session was forked from another
+  /**
+   * Where this file sits in the sessions directory, derived from the path shape
+   * (`classifySessionOrigin()`) with the header's `parentSession` only breaking
+   * the 2-segment tie. Required on purpose: every construction point states it,
+   * and "cannot tell" is `"unknown"`, never a silent absence.
+   */
+  origin: SessionOrigin;
   sessionKind?: "workbench" | "chat";
   createdBy?: "launcher" | "fork" | "manual";
   sessionMeta?: {
@@ -321,6 +338,19 @@ export interface ShadowedMessageGroup {
   firstKeptEntryId: string;
   messages: AgentMessage[];
   entryIds: string[];
+}
+
+// Subagent runs (GET /api/sessions/[id]/subagents)
+// Re-exported as types only — see the import note at the top of this file.
+export type { SubagentChildSummary, SubagentDiskRun, SubagentDiskStatus, SubagentUsage };
+
+export interface SubagentRunsResponse {
+  sessionId: string;
+  runs: SubagentDiskRun[];
+  omitted: { runs: number; children: number };
+  artifactsAvailable: boolean;
+  /** 父会话目录下没有任何子 agent 痕迹 */
+  empty: boolean;
 }
 
 // RPC types

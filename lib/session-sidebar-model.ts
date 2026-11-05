@@ -74,7 +74,14 @@ export function buildSessionTree(sessions: SessionInfo[]): SessionTreeNode[] {
 
   const parentOf = new Map<string, string>();
   for (const session of sessions) {
-    if (session.parentSessionId) parentOf.set(session.id, session.parentSessionId);
+    // A parent link alone is not a fork: subagent child sessions live inside the
+    // parent's directory and may carry `parentSession` too. Only `origin ===
+    // "fork"` is a real sidebar edge — otherwise the day a nested scan starts
+    // returning `subagent` rows they would silently appear as root nodes,
+    // classified as ordinary sessions nobody can open.
+    if (session.parentSessionId && session.origin === "fork") {
+      parentOf.set(session.id, session.parentSessionId);
+    }
   }
 
   /**

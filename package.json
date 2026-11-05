@@ -34,6 +34,7 @@
     "test:api": "node scripts/api-smoke.mjs",
     "bench:sessions": "node scripts/bench-sessions.mjs",
     "bench:session-open": "node scripts/bench-session-open.mjs",
+    "bench:subagent-open": "node scripts/bench-subagent-open.mjs",
     "prepublishOnly": "node scripts/check-npm-pack.mjs",
     "test": "node --experimental-strip-types --test \"lib/**/*.test.mjs\""
   },

@@ -21,6 +21,7 @@ export { clearSessionEntriesCacheForTests } from "./session-entries-cache.ts";
 import { join } from "path";
 import { readFileIdentity, mtimeMillis } from "./file-identity.ts";
 import { getSessionsDir, getSessionDirForCwd, canonicalizeCwd } from "./session-paths.ts";
+import { classifySessionOrigin } from "./session-origin.ts";
 
 const SESSION_LIST_HEAD_BYTES = 5120; // 5 KB — enough for header + ~10 messages
 const SESSION_LIST_TAIL_BYTES = 8192; // 8 KB — enough to cover the latest session_info rename entry
@@ -270,6 +271,17 @@ function listSessionsFast(dirs: string[], opts: ListSessionsOptions = {}): Sessi
 
       pathCache.set(header.id, filePath);
 
+      // Classified on every scan instead of being cached with the projection:
+      // it is a pure function of `filePath`, while a new field in
+      // `SessionProjectionV2` would invalidate every cached projection
+      // (lib/session-projection-cache.ts version rules). Only top-level files
+      // reach this point, so the expected answers are `root` and `fork`.
+      const { origin } = classifySessionOrigin({
+        filePath,
+        sessionsRoot,
+        parentSession: header.parentSession,
+      });
+
       result.push({
         path: filePath,
         id: header.id,
@@ -281,6 +293,7 @@ function listSessionsFast(dirs: string[], opts: ListSessionsOptions = {}): Sessi
         messageCountApproximate,
         firstMessage,
         parentSessionId: header.parentSession ? sessionIdFromPath(header.parentSession) : undefined,
+        origin,
         sessionKind: sessionMeta?.sessionKind as SessionInfo["sessionKind"],
         createdBy: sessionMeta?.createdBy as SessionInfo["createdBy"],
         sessionMeta,

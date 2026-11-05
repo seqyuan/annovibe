@@ -419,7 +419,7 @@ export function AppShell() {
       const cwd = prev?.cwd ?? activeCwd ?? "";
       if (cwd) rememberSessionForCwd(cwd, newSessionId);
       return {
-        ...(prev ?? { path: "", cwd: "", created: "", modified: "", messageCount: 0, firstMessage: "" }),
+        ...(prev ?? { path: "", cwd: "", created: "", modified: "", messageCount: 0, firstMessage: "", origin: "root" as const }),
         id: newSessionId,
       };
     });

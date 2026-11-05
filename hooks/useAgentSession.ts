@@ -1422,6 +1422,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           modified: new Date().toISOString(),
           messageCount: 1,
           firstMessage: message,
+          // A session the user started here is top-level by construction.
+          origin: "root",
         });
       } else if (session) {
         const toolNames = overrideToolNames ?? getPromptToolNames();
@@ -1622,6 +1624,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         messageCount: 1,
         firstMessage: handoffText.slice(0, 120),
         parentSessionId: sid,
+        // Forked from `sid`, so this is the tree-forming kind: a fork.
+        origin: "fork",
       });
       return { ok: true };
     } catch (e) {

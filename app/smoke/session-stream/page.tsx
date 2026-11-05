@@ -39,6 +39,7 @@ const SESSION_INFO: SessionInfo = {
   modified: new Date(0).toISOString(),
   messageCount: 1,
   firstMessage: "baseline",
+  origin: "root",
 };
 
 interface SmokeControls {
