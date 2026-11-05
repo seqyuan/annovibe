@@ -11,7 +11,7 @@
  */
 import bcrypt from "bcryptjs";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import http from "node:http";
 import { tmpdir } from "node:os";
@@ -289,6 +289,45 @@ writeSessionFixture(mediaSessionId, mediaStamp, [
     },
   },
 ]);
+
+// 26a–26c: DELETE 的重挂契约（债务 § 的 P1-5）。
+// 删除一个会话会把直接子会话的 `parentSession` 指向被删会话的父级；旧实现用
+// `writeFileSync(childPath, 整份内容)` 重写 —— `open("w")` 先截断，崩在中间就留下
+// 截断的会话文件（侧栏显示 orphaned），且与正在跑的 child 抢写。三件事一起钉：
+// 只改首行（正文逐字节不变）、孤儿兄弟文件一个字节都不动、删根会话时子会话的
+// `parentSession` 键消失（而不是留下悬空路径）。
+const reparentStamp = new Date(Date.now() - 40_000).toISOString();
+const sessionFilePathFor = (id, stamp) => join(sessionsDir, `${stamp.replace(/[:.]/g, "-")}_${id}.jsonl`);
+const reparentGrandId = randomUUID();
+const reparentParentId = randomUUID();
+const reparentChildId = randomUUID();
+const reparentSiblingId = randomUUID();
+const reparentGrandPath = sessionFilePathFor(reparentGrandId, reparentStamp);
+const reparentParentPath = sessionFilePathFor(reparentParentId, reparentStamp);
+const reparentChildPath = sessionFilePathFor(reparentChildId, reparentStamp);
+const reparentSiblingPath = sessionFilePathFor(reparentSiblingId, reparentStamp);
+const REPARENT_CHILD_BODY = [
+  { type: "message", id: "rep-child-1", parentId: null, timestamp: reparentStamp, message: { role: "user", content: "child message" } },
+  { type: "message", id: "rep-child-2", parentId: "rep-child-1", timestamp: reparentStamp, message: { role: "assistant", content: [{ type: "text", text: "child answer" }], provider: "alpha", model: "alpha-fast" } },
+];
+writeFileSync(reparentGrandPath, `${JSON.stringify({ type: "session", version: 3, id: reparentGrandId, timestamp: reparentStamp, cwd })}\n`);
+writeFileSync(reparentParentPath, `${JSON.stringify({ type: "session", version: 3, id: reparentParentId, timestamp: reparentStamp, cwd, parentSession: reparentGrandPath })}\n`);
+writeFileSync(
+  reparentChildPath,
+  `${JSON.stringify({ type: "session", version: 3, id: reparentChildId, timestamp: reparentStamp, cwd, parentSession: reparentParentPath })}\n`
+    + REPARENT_CHILD_BODY.map((entry) => JSON.stringify(entry)).join("\n") + "\n",
+);
+writeFileSync(reparentSiblingPath, `${JSON.stringify({ type: "session", version: 3, id: reparentSiblingId, timestamp: reparentStamp, cwd, parentSession: reparentGrandPath })}\n`);
+// 会话文件默认是 0o666 & ~umask；重写必须保住它，不能悄悄变成 0o600。
+chmodSync(reparentChildPath, 0o664);
+
+// A root session whose only child points at it: deleting it must DROP the key.
+const reparentRootId = randomUUID();
+const reparentRootChildId = randomUUID();
+const reparentRootPath = sessionFilePathFor(reparentRootId, reparentStamp);
+const reparentRootChildPath = sessionFilePathFor(reparentRootChildId, reparentStamp);
+writeFileSync(reparentRootPath, `${JSON.stringify({ type: "session", version: 3, id: reparentRootId, timestamp: reparentStamp, cwd })}\n`);
+writeFileSync(reparentRootChildPath, `${JSON.stringify({ type: "session", version: 3, id: reparentRootChildId, timestamp: reparentStamp, cwd, parentSession: reparentRootPath })}\n`);
 
 let child = null;
 let serverLog = "";
@@ -1636,6 +1675,46 @@ try {
       && inlineImage?.deferred === undefined,
     `${inlineMedia.status} data=${String(inlineImage?.data ?? "").slice(0, 16)}...`,
   );
+
+  // --- 26a–26d: DELETE reparents children without touching anything else ---
+  //
+  // 诚实说明：这四条是**回归护栏**，不是旧缺陷的探测器 —— 旧实现（读全文 +
+  // `writeFileSync` 原地重写）同样能让它们变绿。旧实现真正的风险是**崩溃窗口**与
+  // **与正在运行的 child 抢写**，黑盒 HTTP 断言观测不到（要让一个会话真正 busy
+  // 需要一个会挂住的 provider，见 docs/tech-debt.md §19）。所以这里钉的是行为语义
+  // （只改首行 / 根会话删键 / 兄弟零改动 / mode 不变），原子性与 busy 跳过由
+  // `lib/session-reparent.test.mjs` 的单测 + 代码形状保证。
+  {
+    const childBodyBefore = readFileSync(reparentChildPath, "utf8").split("\n").slice(1);
+    const siblingBefore = readFileSync(reparentSiblingPath, "utf8");
+    const deleted = await withCookie(`/api/sessions/${reparentParentId}`, { "content-type": "application/json" }, "DELETE");
+    const childAfter = readFileSync(reparentChildPath, "utf8").split("\n");
+    const childHeaderAfter = JSON.parse(childAfter[0]);
+    check(
+      "26a DELETE reparents the child to the deleted session's parent",
+      deleted.status === 200 && sameFile(childHeaderAfter.parentSession, reparentGrandPath),
+      `${deleted.status} parent=${baseName(childHeaderAfter.parentSession)}`,
+    );
+    check(
+      "26b the reparent rewrite touches only the header line",
+      childAfter.slice(1).join("\n") === childBodyBefore.join("\n")
+        && (statSync(reparentChildPath).mode & 0o777) === 0o664,
+      `body=${childAfter.slice(1).join("\n") === childBodyBefore.join("\n")} mode=${(statSync(reparentChildPath).mode & 0o777).toString(8)}`,
+    );
+    check(
+      "26c a sibling that is not a child stays byte-identical",
+      readFileSync(reparentSiblingPath, "utf8") === siblingBefore,
+      `changed=${readFileSync(reparentSiblingPath, "utf8") !== siblingBefore}`,
+    );
+
+    const rootDeleted = await withCookie(`/api/sessions/${reparentRootId}`, { "content-type": "application/json" }, "DELETE");
+    const rootChildHeader = JSON.parse(readFileSync(reparentRootChildPath, "utf8").split("\n")[0]);
+    check(
+      "26d deleting a root session drops the child's parentSession key",
+      rootDeleted.status === 200 && !("parentSession" in rootChildHeader),
+      `${rootDeleted.status} keys=${Object.keys(rootChildHeader).join(",")}`,
+    );
+  }
 
   // --- password-disabled workflow: Host/Origin still apply ---
   await stopServer();

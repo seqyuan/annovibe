@@ -1,25 +1,33 @@
 import { randomUUID } from "crypto";
-import { renameSync, unlinkSync, writeFileSync } from "fs";
+import { renameSync, statSync, unlinkSync, writeFileSync } from "fs";
 import { basename, dirname, join } from "path";
 
 /**
- * Replace a file atomically without exposing credentials through default
- * process permissions. The caller must create the parent directory first.
+ * Replace a file atomically. `rename` is atomic on the same filesystem, so a
+ * crash mid-write leaves the original intact.
  *
- * A crash mid-write leaves the original file intact, and `rename` is atomic on
- * the same filesystem. `mode: 0o600` keeps `models.json` / `auth.json` private
- * regardless of the process umask.
+ * Pass `mode` when the target must keep a specific permission (session files use
+ * the process default); omit it to inherit the replaced file's mode when it
+already exists, or the umask default otherwise.
  */
-export function writePrivateFileAtomicSync(path: string, contents: string): void {
+export function writeFileAtomicSync(path: string, contents: string, mode?: number): void {
   const dir = dirname(path);
   const tempPath = join(dir, `.${basename(path)}-${randomUUID()}.tmp`);
+  let resolvedMode = mode;
+  if (resolvedMode === undefined) {
+    try {
+      resolvedMode = statSync(path).mode & 0o777;
+    } catch {
+      resolvedMode = undefined; // new file: let the umask decide
+    }
+  }
   let operationFailed = false;
 
   try {
     writeFileSync(tempPath, contents, {
       encoding: "utf8",
       flag: "wx",
-      mode: 0o600,
+      ...(resolvedMode !== undefined ? { mode: resolvedMode } : {}),
       flush: true,
     });
     renameSync(tempPath, path);
@@ -35,4 +43,15 @@ export function writePrivateFileAtomicSync(path: string, contents: string): void
       }
     }
   }
+}
+
+/**
+ * Replace a file atomically without exposing credentials through default
+ * process permissions. The caller must create the parent directory first.
+ *
+ * `mode: 0o600` keeps `models.json` / `auth.json` private regardless of the
+ * process umask.
+ */
+export function writePrivateFileAtomicSync(path: string, contents: string): void {
+  writeFileAtomicSync(path, contents, 0o600);
 }

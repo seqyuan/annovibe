@@ -709,3 +709,26 @@ model 级**没有等价物**—— 同一套语义只做了一半。
 `lib/agent-event-model.test.mjs`（`replay_gap` → `reset` + `reload`）。
 
 **出处**：2026-11-03 用户报告（两个会话白屏 + `reading 'type'`）；两轨评审 track-A P1-1/P1-2 与 track-B §2。
+
+---
+
+## 19. DELETE 重挂的 busy 分支与「真的原子」没有黑盒断言
+
+**现状**：0.8.175 把 `DELETE /api/sessions/[id]` 的子会话重挂改成三步——先读**有界首行**筛候选
+（`lib/session-reparent.ts`）、对 `getRpcSession(childId)?.isBusy()` 的子会话**直接跳过**、
+对剩下的用 `writeFileAtomicSync()`（临时文件 + rename，保留原 mode）写。旧实现是「读全文 +
+`writeFileSync` 原地重写」：`open("w")` 先截断，崩在中间留下截断的会话文件（侧栏显示 orphaned），
+且会与正在追加的 child 抢写。
+
+留的口子：`test:api` 26a–26d 只钉**行为语义**（只改首行 / 根会话删键 / 兄弟文件零改动 / mode 不变），
+**旧实现同样能让它们全绿** —— 真正的风险是崩溃窗口与并发抢写，黑盒 HTTP 观测不到。要让一个会话
+真正 `busy`，需要一个「会挂住」的 fixture provider（现在的 `alpha`/`beta` 都是快返回/快失败）。
+
+**触发条件**：①第一次出现「删会话后某个 fork 的会话文件损坏/变短」的反馈；②给
+`test:api` 加 fixture provider 时（顺带补 26e：busy child 的字节在 DELETE 前后完全一致）。
+
+**验收**：`test:api` 新增 26e —— 让 child 会话进入运行态（fixture provider 挂住 ≥5s），
+DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；再加 26f —— DELETE 期间没有留下
+`.*.tmp` 残留。
+
+**出处**：2026-11-03 两轨评审 track-A P1-5；0.8.175 实现时自查（本项为该项唯一未自动化的一半）。

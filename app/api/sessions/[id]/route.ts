@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { tryStringify } from "@/lib/safe-json";
-import { readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "fs";
+import { readdirSync, readFileSync, statSync, unlinkSync } from "fs";
 import { join } from "path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import {
@@ -22,6 +22,14 @@ import { getRpcSession } from "@/lib/rpc-manager";
 import { getSessionMeta, removeSessionMeta } from "@/lib/session-meta-store";
 import { bumpSessionIndex, bumpProjectIndex } from "@/lib/session-index-watch";
 import { invalidateProjection } from "@/lib/session-projection-cache";
+import {
+  parseSessionHeaderLine,
+  readSessionHeaderLine,
+  reparentSessionContent,
+  sameSessionPath,
+  sessionIdFromFilePath,
+} from "@/lib/session-reparent";
+import { writeFileAtomicSync } from "@/lib/atomic-file";
 import { getSessionNameFromEntries } from "@/lib/session-name";
 import { projectTreeForResponse } from "@/lib/project-tree";
 import { apiErrorResponse } from "@/lib/api-error";
@@ -455,22 +463,33 @@ export async function DELETE(
       }
     } catch { /* ignore */ }
 
-    // Re-attach all direct children to this session's parent
+    // Re-attach all direct children to this session's parent.
+    //
+    // Three rules, in order of how much they cost to get wrong:
+    //  1. inspect cheaply — read a bounded head (first line) per sibling and load
+    //     the full file only for the few that really need a rewrite;
+    //  2. never write under a live run — a busy child is still appending, and a
+    //     rewrite would either lose those bytes or fight the writer;
+    //  3. write atomically — `writeFileSync` truncated first, so a crash mid-write
+    //     left a truncated session file (sidebar shows it as orphaned).
     const dir = filePath.replace(/\\/g, "/").split("/").slice(0, -1).join("/");
     try {
       const files = readdirSync(dir).filter((f) => f.endsWith(".jsonl") && join(dir, f) !== filePath);
       for (const file of files) {
         const childPath = join(dir, file);
-        try {
-          const content = readFileSync(childPath, "utf8");
-          const lines = content.split("\n");
-          const header = JSON.parse(lines[0]) as { type?: string; parentSession?: string };
-          if (header.type === "session" && header.parentSession === filePath) {
-            header.parentSession = parentSessionPath;
-            lines[0] = JSON.stringify(header);
-            writeFileSync(childPath, lines.join("\n"));
-          }
-        } catch { /* skip malformed */ }
+        const headerLine = readSessionHeaderLine(childPath);
+        if (!headerLine) continue; // unreadable / half-written: never guess
+        const childHeader = parseSessionHeaderLine(headerLine);
+        if (!childHeader || childHeader.type !== "session") continue;
+        if (!sameSessionPath(childHeader.parentSession, filePath)) continue;
+
+        const childId = sessionIdFromFilePath(childPath);
+        if (childId && getRpcSession(childId)?.isBusy()) continue;
+
+        const content = readFileSync(childPath, "utf8");
+        const next = reparentSessionContent(content, filePath, parentSessionPath);
+        if (next === null) continue;
+        writeFileAtomicSync(childPath, next);
       }
     } catch { /* skip if dir unreadable */ }
 

@@ -220,6 +220,15 @@ auto-fork flag. Settings → Sessions writes `forkSettingsVersion: 1`; a setting
 (pre-0.8.146) is read as auto-fork **off** even if it contains `forkEnabled: true`, so upgrading stops the
 old invisible auto-fork. Manual “Fork from here” and the suggestion both call `window.confirm`.
 
+### Reparenting children on delete
+`DELETE /api/sessions/[id]` re-attaches direct children by rewriting **only their first JSONL line**, and that
+write path is not free-form: `lib/session-reparent.ts` reads a bounded head to pick candidates (the full file is
+read only for the few that change), `reparentSessionContent()` returns `null` when nothing must change, children
+with a live `isBusy()` wrapper are skipped (a rewrite would race their appends), and the write goes through
+`writeFileAtomicSync()` — never `writeFileSync`, which truncates before writing and leaves a half-written session
+file if the process dies. Deleting a *root* drops the child's `parentSession` key instead of leaving a dangling
+path. `docs/tech-debt.md` §19 records the one thing no black-box test covers here.
+
 ### Session files can be fully rewritten
 `parentSession` in the header is **display metadata only** — has zero effect on chat content. Safe to `writeFileSync` the entire file (pi does this itself during migrations). Used when cascade-reparenting children on delete.
 
