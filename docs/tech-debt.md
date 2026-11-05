@@ -74,7 +74,7 @@ busy 门闩表 → `lib/agent-command-gate.ts`，三者各带 `*.test.mjs`（`np
 
 ---
 
-## 3. ui-smoke 第二步：fork / branch / trust / deferred media
+## 3. ui-smoke 第二步：fork / branch / trust / deferred media（deferred media 已补，trust 仍待）
 
 **现状（2026-11-01 更新）**：fork 与 in-session branch 的**浏览器版**已落地（2026-11-01，脚本改动、不发版；`smoke:ui` 43 → 47）：
 `ui-fixture.sh` 播种一个带分支的 JSONL（`branch root` → `answer A` → 两个共享 parent 的叶子 → `fork me`），
@@ -84,8 +84,16 @@ smoke 断言「Fork from here 后 `/api/sessions` 多一条且 `parentSessionId`
 0.8.170 钉住（`test:api` 23a–23c：`deferMedia=1` 保留块索引 1、只剥 `data`、`/media?kind=image&toolCallId=…&blockIndex=1`
 取回原 base64，以及「不带 `deferMedia` 时 `data` 仍在」的反向对照）。
 
-**触发条件**：下次动 `ProjectTrustBanner` / `SessionMediaContext` 时补对应断言（一次一条）；
-fork / branch 两条已不再需要。
+**触发条件**：下次动 `ProjectTrustBanner` 时补对应断言；fork / branch 与 deferred media 三条已不再需要。
+
+**已补（0.8.183）**：deferred media 的**浏览器**那一条。`ui-fixture.sh` 播一个 tool result 内联 1x1 PNG 的会话
+（`…b1a2`），`smoke:ui` 走真实的两次展开（先 `[title="Expand process"]`，再
+`button[aria-expanded]:has-text("screenshot")`），断言 ①`img[src^="data:image/png"]` 真的画出来（`naturalWidth > 0`）
+且请求参数是 `kind=image&blockIndex=1&toolCallId=call-media-smoke`（块索引必须穿过 deferral）；
+②同一 tool result 的文本仍在。**反向对照**：把 `applyContextDeferral` 的 toolResult 分支改成不剥 payload 后，
+图片仍显示但 **`requests=0`** → 恰好只有这一条变红（56/57），证明断言测的是延迟往返而不是「页面上有张图」。
+
+**仍未补**：project-trust 横幅（需要第三个未信任 cwd，会牵动 `GET /api/models` 的 `projectTrusted` 断言）。
 
 - **fork / in-session branch（浏览器版）**：`scripts/ui-fixture.sh` 播种一个**带对话**的 JSONL
   （user + assistant + 两个共享 parent 的 assistant 叶子，格式见 AGENTS「Pi Session File Format」），

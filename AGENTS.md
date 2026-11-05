@@ -12,7 +12,7 @@ Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
 Current baseline (`0.8.178`, `main` == `origin/main`): `npm test` **768**, `npm run test:api` **93**,
-`npm run smoke:ui` **55** (**58** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+`npm run smoke:ui` **57** (**60** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
 `docs/NEXT-SESSION-HANDOFF.md` in the same commit.
 
@@ -469,7 +469,8 @@ Four boundaries keep a 50 MB / 5000-entry session usable; they are easy to break
 `npm run smoke:ui` (`scripts/ui-smoke.mjs`, Playwright + a production build) covers the composer
 menu, the session tree, the models config, shell mode, the `/smoke` extension strip (a `PI_*_JSON:`
 payload must render as a chip; a `belowEditor` widget must land below the composer) and the retry
-banner (collapsed: no `{`; expanded: the payload), plus two regression guards (request loop, `!cmd`).
+banner (collapsed: no `{`; expanded: the payload), a deferred tool-result image (the media request must
+carry `blockIndex` and the `<img>` must actually paint), plus two regression guards (request loop, `!cmd`).
 Those `/smoke` checks exist because 0.8.173–0.176 shipped two defects — a `belowEditor` widget stuck
 above the composer and a umask-masked file mode — that no unit test or DOM-text assertion could see;
 only a rendered page did. Run it before/after touching `ChatInput`, `SessionSidebar`, `ModelsConfig` or the

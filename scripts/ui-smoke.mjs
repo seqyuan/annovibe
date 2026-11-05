@@ -600,6 +600,64 @@ try {
     chipError || chipText,
   );
 
+  // --- deferred media: the browser must fetch the stripped payload back and render it ---
+  // The server blanks inline base64 (`deferMedia=1`) and keeps the block index; the
+  // client re-fetches by (toolCallId, blockIndex) and only then has an <img>. The API
+  // contract is pinned by test:api 23a-23c — this is the other half: does the picture
+  // actually appear? (tech-debt §3: "浏览器版只做「展开后图片真的出现」这一条".)
+  //
+  // Two expansions are required before the tile even mounts — the process panel, then
+  // the tool row. Skipping the second one makes this check fail for the wrong reason
+  // (the tool result simply is not rendered), which is why the assertion walks the
+  // real click path instead of reading the page for an image.
+  {
+    const MEDIA_SESSION_ID = "5eed0000-0000-4000-8000-00000000b1a2";
+    const mediaRequests = [];
+    const recordMedia = (request) => {
+      if (request.url().includes("/media?kind=image")) mediaRequests.push(request.url());
+    };
+    page.on("request", recordMedia);
+    await page.goto(`${BASE}/?session=${MEDIA_SESSION_ID}`, { waitUntil: "load" });
+    await page.waitForTimeout(3000);
+
+    const expandProcess = page.locator('[title="Expand process"]').first();
+    if ((await expandProcess.count()) > 0) {
+      await expandProcess.click();
+      await page.waitForTimeout(900);
+      const toolRow = page.locator('button[aria-expanded]:has-text("screenshot")').first();
+      if ((await toolRow.count()) > 0) {
+        await toolRow.click();
+        await page.waitForTimeout(2000);
+      }
+    }
+
+    const mediaImage = page.locator('img[src^="data:image/png"]').first();
+    let rendered = false;
+    try {
+      await mediaImage.waitFor({ state: "visible", timeout: 15000 });
+      rendered = await mediaImage.evaluate((node) => node.complete && node.naturalWidth > 0);
+    } catch {
+      rendered = false;
+    }
+    // The request parameters are the contract: the block index must survive deferral.
+    const requestUrl = mediaRequests[0] ?? "";
+    check(
+      "a deferred tool-result image is fetched back and renders",
+      rendered
+        && requestUrl.includes(`/api/sessions/${MEDIA_SESSION_ID}/media`)
+        && requestUrl.includes("blockIndex=1")
+        && requestUrl.includes("toolCallId=call-media-smoke"),
+      `rendered=${rendered} requests=${mediaRequests.length} url=${requestUrl.slice(-60)}`,
+    );
+    check(
+      "the tool-result text next to a deferred image is still shown",
+      (await page.locator("body").innerText()).includes("captured one frame"),
+      "",
+    );
+    await page.screenshot({ path: `${SHOTS}/35-deferred-media.png`, fullPage: true });
+    page.off("request", recordMedia);
+  }
+
   // --- widget rendering: CSP-lite must not break the srcdoc iframe ---
   // The receiver is an inline script inside a srcdoc iframe, which inherits the
   // parent CSP. If a future header adds a restrictive script-src this fails.
@@ -1208,8 +1266,9 @@ try {
 }
 
 // 35 base + 12 model-menu/headers/baseline/Save-state checks + 2 fork/branch checks
-// + 2 prompt checks + 1 composer-textarea check (55); `--many` adds 3 paging checks (58).
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 58 : 55;
+// + 2 prompt checks + 2 deferred-media checks + 1 composer-textarea check (57);
+// `--many` adds 3 paging checks (60).
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 60 : 57;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);

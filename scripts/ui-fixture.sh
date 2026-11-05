@@ -194,6 +194,69 @@ with open(path, "w", encoding="utf-8") as handle:
 print(f"wrote branch fixture {path}")
 PYBRANCH
 
+# A session whose tool result carries an INLINE base64 image. The server defers
+# it (`deferMedia=1` blanks the payload, keeps the block index), so the browser
+# must fetch it back from `/api/sessions/<id>/media?kind=image&...` and really
+# render it. That end-to-end path had no browser assertion (tech-debt §3).
+python3 - "$ROOT" <<'PYMEDIA'
+import datetime as dt
+import json
+import os
+import sys
+
+root = sys.argv[1]
+cwd = os.path.join(root, "cwd-a")
+encoded = "--" + cwd.lstrip("/").replace("/", "-").replace(":", "-") + "--"
+session_dir = os.path.join(root, "sessions", encoded)
+os.makedirs(session_dir, exist_ok=True)
+
+session_id = "5eed0000-0000-4000-8000-00000000b1a2"
+stamp = dt.datetime(2026, 1, 1, 0, 0, 5, tzinfo=dt.timezone.utc)
+iso = stamp.isoformat().replace("+00:00", "Z")
+ms = int(stamp.timestamp() * 1000)
+
+# 1x1 transparent PNG: small, decodable, and nothing rewrites it.
+PNG = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"
+       "+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+TOOL_CALL_ID = "call-media-smoke"
+
+entries = [
+    {"type": "session", "version": 3, "id": session_id, "timestamp": iso, "cwd": cwd},
+    {"type": "model_change", "id": "b1a20001", "parentId": None, "timestamp": iso, "provider": "alpha", "modelId": "alpha-fast"},
+    {"type": "message", "id": "b1a20002", "parentId": "b1a20001", "timestamp": iso,
+     "message": {"role": "user", "content": "show me the screenshot"}},
+    {"type": "message", "id": "b1a20003", "parentId": "b1a20002", "timestamp": iso,
+     "message": {
+         "role": "assistant",
+         "content": [{"type": "toolCall", "id": TOOL_CALL_ID, "name": "screenshot", "arguments": {}}],
+         "api": "openai-completions", "provider": "alpha", "model": "alpha-fast",
+         "usage": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0},
+         "stopReason": "toolUse", "timestamp": ms,
+     }},
+    {"type": "message", "id": "b1a20004", "parentId": "b1a20003", "timestamp": iso,
+     "message": {
+         "role": "toolResult",
+         "toolCallId": TOOL_CALL_ID,
+         "toolName": "screenshot",
+         "content": [
+             {"type": "text", "text": "captured one frame"},
+             {"type": "image", "mimeType": "image/png", "data": PNG},
+         ],
+         "timestamp": ms + 100,
+     }},
+]
+
+filename = "2026-01-01T00-00-05-000Z_" + session_id + ".jsonl"
+path = os.path.join(session_dir, filename)
+for name in os.listdir(session_dir):
+    if name.endswith("_" + session_id + ".jsonl") and name != filename:
+        os.remove(os.path.join(session_dir, name))
+with open(path, "w", encoding="utf-8") as handle:
+    for entry in entries:
+        handle.write(json.dumps(entry, separators=(",", ":")) + "\n")
+print(f"wrote deferred-media fixture {path}")
+PYMEDIA
+
 if [ "$MANY" -gt 0 ]; then
   # Minimal legal sessions for the scale benchmark and the "Load more" smoke:
   # header + model_change + one user message, spread over cwd-a and many-1..4
