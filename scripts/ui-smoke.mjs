@@ -1125,15 +1125,91 @@ try {
     `attempts=${firstAttempt}/${secondAttempt} confirms=${confirmFired}`,
   );
 
+  // 6) §16: the Save button's *state* was never asserted. `saveBlocked` could be
+  //    pinned to true (nobody can save) or the footer issue line deleted, and every
+  //    other check stayed green — the server-side gate is covered by test:api
+  //    22c-22h, the client side was not covered at all.
+  //    Assert button state and copy only: a PUT here would pollute the fixture.
+  await menuPage.unroute(MODELS_CONFIG_API);
+  await menuPage.route(MODELS_CONFIG_API, async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    const json = await response.json();
+    const alpha = { ...(json.providers?.alpha ?? {}) };
+    // A valid config on purpose: exactly one model with a non-empty, unique id.
+    alpha.models = [{ id: "alpha-fast", name: "Alpha Fast" }];
+    await route.fulfill({ response, json: { ...json, providers: { ...(json.providers ?? {}), alpha } } });
+  });
+  await menuPage.reload({ waitUntil: "load" });
+  await menuPage.waitForSelector(MODEL_SEAT, { timeout: 30000 });
+  await menuPage.waitForTimeout(1200);
+  await menuPage.locator('button[title="Settings"]').first().click();
+  await menuPage.waitForTimeout(1000);
+  const saveTab = menuPage.getByText("Models", { exact: true });
+  let saveState = "Models tab not found";
+  let saveEnabled = false;
+  if ((await saveTab.count()) > 0) {
+    await saveTab.first().click();
+    await menuPage.waitForTimeout(1200);
+    const alphaTile = menuPage.getByText("alpha", { exact: true });
+    if ((await alphaTile.count()) > 0) {
+      await alphaTile.first().click();
+      await menuPage.waitForTimeout(700);
+      const saveButton = menuPage.getByRole("button", { name: /^(Save|Saved|Saving…)$/ }).last();
+      if ((await saveButton.count()) > 0) {
+        saveEnabled = await saveButton.isEnabled();
+        saveState = saveEnabled ? "enabled" : "disabled";
+      } else {
+        saveState = "Save button not found";
+      }
+    } else {
+      saveState = "alpha tile not found";
+    }
+  }
+  check("a valid config leaves Save clickable", saveEnabled, saveState);
+
+  // Now invalidate it the way a user does: add a model row and leave its id empty.
+  let blockedState = "previous step failed";
+  let blockedEnabled = true;
+  let footerIssue = "";
+  if (saveEnabled) {
+    const addModel = menuPage.getByText("+ model", { exact: true }).first();
+    if ((await addModel.count()) > 0) {
+      await addModel.click();
+      await menuPage.waitForTimeout(800);
+      const saveButton = menuPage.getByRole("button", { name: /^(Save|Saved|Saving…)$/ }).last();
+      blockedEnabled = (await saveButton.count()) > 0 ? await saveButton.isEnabled() : true;
+      footerIssue = await menuPage.evaluate(() => {
+        const footer = document.querySelector(".models-config-footer");
+        return footer ? footer.textContent ?? "" : "";
+      });
+      blockedState = `enabled=${blockedEnabled} footer=${footerIssue.slice(0, 80)}`;
+      await menuPage.screenshot({ path: `${SHOTS}/50-save-blocked.png` });
+    } else {
+      blockedState = "+ model button not found";
+    }
+  }
+  check(
+    "an empty model id disables Save and names the field",
+    blockedEnabled === false && /models\.1\.id/.test(footerIssue) && /非空/.test(footerIssue),
+    blockedState,
+  );
+  const cancelBlocked = menuPage.getByRole("button", { name: "Cancel" }).last();
+  if ((await cancelBlocked.count()) > 0) {
+    menuPage.once("dialog", (dialog) => { void dialog.accept(); });
+    await cancelBlocked.click();
+    await menuPage.waitForTimeout(500);
+  }
+
   check("no page errors in the mocked model-menu checks", menuErrors.length === 0, menuErrors.slice(0, 2).join("; "));
   await menuPage.close();
 } finally {
   await browser.close();
 }
 
-// 35 base + 10 model-menu/headers/baseline checks + 2 fork/branch checks + 2 prompt checks
-// + 1 composer-textarea check (49); `--many` adds 3 paging checks (52).
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 56 : 53;
+// 35 base + 12 model-menu/headers/baseline/Save-state checks + 2 fork/branch checks
+// + 2 prompt checks + 1 composer-textarea check (55); `--many` adds 3 paging checks (58).
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 58 : 55;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);

@@ -624,7 +624,7 @@ model 级**没有等价物**—— 同一套语义只做了一半。
 
 ---
 
-## 16. `smoke:ui` 对 ModelsConfig 的 Save 按钮零覆盖
+## 16. ~~`smoke:ui` 对 ModelsConfig 的 Save 按钮零覆盖~~ ✅ 已修复（0.8.182）
 
 **现状**：0.8.169 给 footer 加了两条新状态 —— `saveBlocked`（首条 issue + Save 置灰）与
 `+ model` 后空 `id` 的行。`scripts/ui-smoke.mjs` 现有的 ModelsConfig 检查只**打开**编辑器
@@ -645,6 +645,17 @@ model 级**没有等价物**—— 同一套语义只做了一半。
 不 PUT（会污染 fixture），只断言按钮状态与文案，写路径继续由 `test:api` 覆盖。
 
 **出处**：0.8.169 发版前审核（客户端 footer 的 `fieldIssues` / `saveBlocked` 只被单测间接覆盖）。
+
+**已落地（0.8.182）**：`smoke:ui` 53 → **55**（`--many 300` 56 → **58**）。用现有 `MODELS_CONFIG_API`
+mock 造合法配置（一个 model、id 非空且唯一），断言 Save **可点**；再点 `+ model` 让新行 id 为空，
+断言 Save **被禁用**且 footer 出现 `providers.alpha.models.1.id` + 「非空」文案。**不 PUT**（会污染 fixture），
+写路径继续由 `test:api` 22c–22h 覆盖。
+
+**反向对照已做（两次，第一次方法错了）**：
+- 第一次把 `saveBlocked` 钉成 `true` —— **这不是 §16 描述的退化**，它会让空数组上的 `fieldIssues[0].path`
+  直接抛错，整页崩掉（8 条既有断言连带变红）。说明「钉死 saveBlocked」不是一个合法的对照。
+- 第二次改成「Save 永远可点」（`disabled={saving || savedOk}`，去掉 `saveBlocked`），这才是「该灰没灰」：
+  **恰好只有新加的那条变红（54/55）**，其余 54 条全绿。
 
 ---
 
