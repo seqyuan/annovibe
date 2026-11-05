@@ -1,82 +1,31 @@
 # AnnoVibe 工作交接
 
-> 当前基线（2026-11-02）
+> 当前基线（2026-11-03）
 >
-> - AnnoVibe `0.8.169`（`package.json`；`v0.8.169` 已打 tag 并发布，npm `latest` = 0.8.169）——`main` == `origin/main`
-> - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`
+> - AnnoVibe `0.8.180`（`package.json`；`v0.8.180` 已打 tag）——`main` == `origin/main`
+> - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`；React 19
 > - 门禁：`tsc` / lint（0 warning）/ `npm test` **768** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
->   `GHSA-G3HV-75WG-M249`，上游无 fix，**不再是 0**）；全量 `npm audit --include=dev` 为 **29 项**
+>   `GHSA-G3HV-75WG-M249`，上游无 fix，**不是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）。
-> - `npm run test:api` **90/90**（含 fork / in-session branch / `POST /api/agent/new` 的 `parentSessionId`
->   header 物化、file-tree symlink 逃生、ADR-0005 的 Host 闸门）与浏览器冒烟
->   **53/53**（`--many 300` 时 56/56）为当前基线值；断言数以脚本实际输出为准，增删断言时
->   同一 commit 改本文与 `docs/prompts/00-context-primer.md`。
-> - 2026-11-02 的 models.json 写盘闸门两批（`npm test` 633 → 664，`test:api` 70 → 78）：**0.8.168**（债务 §13
->   的形状护栏）—— `PUT` 的 `providers` 必须存在且是对象，否则 `400 MODELS_CONFIG_SHAPE`，`test:api` 22a/22b；
->   **0.8.169**（债务 §10 关账）—— 写盘管线 `① body → ② 形状 → ③ 读盘 → ④ 字段 → merge → sanitize → 写盘`，
->   字段闸门 `validateModelsConfigFields()` 拦住 `contextWindow`/`maxTokens` 非正整数、`models[].id` 空/重复、
->   cost 负价、`tiers[]`/`promptCache`/`inputLimits` 越界与 `modelOverrides` 的 `tiers[]`/`input[]` 缺口
->   （`400 MODELS_CONFIG_INVALID` + `fields[]`，`test:api` 22c–22h）；`sanitize` 补齐 cost 四个 rate、逐条清洗
->   `tiers[]`、`input` 收敛到 `["text","image"]`；客户端 `parseNumericField()` + footer 首条 issue + Save 禁用。
->   细节见 `CHANGELOG.md`；下一步的 revision/409 进阶项见 `docs/tech-debt.md` §15。
-> - 2026-11-02 随 0.8.167 发布的三个提交（`npm test` 630 → 633，`test:api` 68 → 70）：N3 `bc9c037`
->   （会话 header 物化统一）、Host 白名单细化 `eae4432`、`test:api` 18n/18o `35028ec` —— 18n/18o 钉住
->   `POST /api/agent/new` 带 `parentSessionId` 时先物化子会话 header（首行且只一条、`parentSession` 指回父文件、
->   随后可读可列）；`hasExplicitHostAllowList()` 不再把绑定地址 / IP 字面量 / loopback 名算作显式白名单
->   （ADR-0005 Amendment）。
+> - `npm run test:api` **92/92**、浏览器冒烟 **53/53**（`--many 300` 时 **56/56**）。
+>   断言数以脚本实际输出为准，增删断言时同一 commit 改本文与 `docs/prompts/00-context-primer.md`。
+> - 0.8.173–0.8.179 七版的净收益（细节见 `CHANGELOG.md`，每条都有对应测试）：
+>   **一条坏消息不再白屏整个应用**（流式 content 恒为稠密 + 每条消息独立错误边界，§18）、
+>   **扩展的机器 payload 不再当文案渲染**（`PI_*_JSON:` 分类器，§17）、
+>   **删会话不再撕裂兄弟会话文件**（有界扫描 + 跳过运行中 + 原子写，§19）、
+>   **provider 故障说人话**（封闭模板 + 折叠详情）、
+>   **静默失败收口**（`session_detached` / SSE 处理器异常上报 / 进度只发一行 / `!cmd` 输出上限）、
+>   **视觉验证进门禁**（`/smoke` 渲染真实组件，4 条断言带反向对照）、
+>   **账要对**（`messageCount` 真实计数、entry 匹配限定尾部窗口）。
+> - **本机 umask 是 `002`、CI 是 `022`**：涉及权限位的断言必须显式设 umask，否则本地永远绿、CI 永远红
+>   （0.8.175 → 0.8.176 的真实教训）。
 >
-> - 2026-11-03 **0.8.173「流不崩」**（`npm test` 691 → **707**；`test:api` / `smoke:ui` 断言未变，仍 85 / 49 / 52）：
->   流式装配不再留空洞 —— `updateContentBlock` 用 `padding` 占位块填空（`lib/content-blocks.ts`），
->   `planEventReplay` 在**无游标且缓冲已裁剪**时改报 `replayGap: true`（走既有 `replay_gap → reload`，
->   并 `reset` 流式气泡），九处 `message.content` 迭代点统一 `isContentBlock()` 守卫，
->   `MessageErrorBoundary` 细到单条消息（一条坏消息不再白屏整个 shell）。背景见 `docs/tech-debt.md` §18。
-> - 2026-11-03 **0.8.174「协议不是文案」**（`npm test` 707 → **724**）：`setWidget` 里的机器载荷不再当文案渲染。
->   `lib/subagent-widget.ts` 解析 `subagent-async` 的 `PI_SUBAGENT_ASYNC_JSON:`（前缀/`kind`/`version` 白名单、
->   `runs≤20`/`children≤8`/`depth≤3`、字段截断、256 KB 预拒），`classifyExtensionWidgets()` 让渲染层
->   **永远拿不到原始 lines**，未知 `PI_*_JSON:` 一律丢弃；`ExtensionStatusBar` 改为一行
->   `subagents: 2 running · 1 failed` chip 并尊重 `placement`；`lib/subagent-run.ts` 的
->   `mergeSnapshotRuns()` 让 subagent 面板在 lane **运行中**就能看到（快照 state 覆盖文件派生 status）。
->   真实报文实测：1373 字符原始 JSON → 33 字符 chip。债务 §17 关账。
-> - 2026-11-03 **0.8.175「删会话不再撕裂兄弟会话文件」**（`npm test` 724 → **734**，`test:api` 85 → **89**）：
->   债务 §19（Wave 3 的第一项，风险最高的一项）。`DELETE /api/sessions/[id]` 重挂子会话改成三步 ——
->   有界首行筛选（`lib/session-reparent.ts`）、跳过 `isBusy()` 的 child、`writeFileAtomicSync()` 原子写
->   并保留原 mode。旧实现「读全文 + `writeFileSync`」在 `open("w")` 阶段先截断，崩在中间即留下截断的
->   会话文件，并与正在追加的 child 抢写。`test:api` 26a–26d 钉行为语义（**但不能探测旧缺陷**，见 §19）。
-> - 2026-11-03 **0.8.176「错误说人话」+ umask 修正**（`npm test` 734 → **750**）：Wave 3 收尾。
->   ① `lib/provider-error.ts` + `lib/provider-error-message.ts`：provider 失败分类（503/429/529/5xx/超时/
->   断网/额度/凭据/上下文溢出/中断），所有可见文案都是封闭模板，原始字节只进 `detail`（折叠展示）；
->   **显式 HTTP 状态优先于正文措辞**（503 正文写着 "too busy" 也仍按 503 归类），而「额度耗尽」与
->   「上下文溢出」优先于状态（额度耗尽同样回 429，按状态归成"限流重试"会永远循环）。
->   **SDK 拥有重试策略**，`retryable` 只是渲染提示。
->   ② **0.8.175 的 umask 缺陷修复**：`writeFileSync({mode})` 会被 umask 掩掉，`022` 主机上 0664 静默变 0644
->   （本机 umask 是 `002`，所以本地全绿、CI 全红）。改为 `chmodSync` 后再 rename，并用显式 umask 的用例钉住。
-> - 2026-11-03 **0.8.177「静默失败收口」**（`npm test` 750 → **759**，`test:api` 89 → **90**）：Wave 4。
->   ① `destroy()` 现在给 SSE listeners 广播 `session_detached`（直接投递、**不进重放缓冲**），events 路由收到即
->   终结流 —— 修掉「标签页静置 10 分钟 → wrapper 被销毁 → 下一次 prompt 建了新 wrapper 但浏览器挂在旧的
->   listener 列表上 → 回复根本不流、只在 reconcile 后才出现、全程零报错」；客户端 `session_detached` → `reset` +
->   `reconcile`，`test:api` 27a 真开一条 SSE 再 DELETE，断言流**真的关闭**且事件到达。
->   ② SSE 帧的「解析失败」与「处理器抛错」分开：`lib/sse-reader.ts` 新增 `onHandlerError`，
->   `useAgentStream` 只把 `JSON.parse` 包在 try 里，处理器异常走节流上报（30s/会话）——
->   以前两者同一个空 `catch`，丢一个 `message_end`/`bash_done` 看起来就像「UI 随机忘了最后一条消息」。
->   ③ `tool_execution_update` 在 wire 层只发一行 `progress`（`getToolExecutionProgress()`），不再转发累积快照
->   （bash 每 100ms 一份、最多 50KB，200 条重放缓冲里能占 ~10MB）。
->   ④ `!cmd` 的实时输出有 200 KB 上限（`lib/bash-live-buffer.ts`，保留尾部 + 截断标记），
->   `!yes` 不再把整段输出堆进 React state。
-> - 2026-11-03 **0.8.178「视觉验证进门禁」**（`npm test` 759 → **763**，`smoke:ui` 49 → **53**，
->   `--many 300` 52 → **56**）：把两轮人工截图才发现的缺陷变成断言。`/smoke` 新增两块 fixture
->   （Extension Strip / Retry Banner），渲染**真实组件**（`ExtensionStatusBar` / `ExtensionBelowEditorBar` /
->   `RetryBanner`），四条断言：快照渲染成 chip 且区块内不出现 `PI_`/`async-status-snapshot`；
->   `belowEditor` widget 的 y 坐标在 composer 底边之下；重试条折叠态**整块不含 `{`**；点开 `详情` 才出现负载。
->   `RetryBanner` 从 `ChatInput` 抽出（渲染层不再拥有文案），`lib/extension-widget-placement.ts` 提供
->   `splitByPlacement()` 纯函数 + 4 条单测。**反向对照已做**：故意让 `ExtensionBelowEditorBar` 返回 null 后
->   恰好只有那条断言变红（52/53），证明不是空转。
->   未覆盖：`ChatWindow` 是否真的把 `ExtensionBelowEditorBar` 挂在 `<ChatInput>` 之后，没有断言（需要真实会话 +
->   扩展才写 widget）。
-> - 2026-11-03 **0.8.179「账要对」**（`npm test` 763 → **768**）：`get_state.messageCount` 不再写死 0（真实
->   消息条目数）；`withLatestEntryId()` 改为身份优先 + 尾部 20 条窗口（`lib/entry-match.ts`），超出窗口退回
->   `syntheticEntryId()` —— 以前每次 `message_end` 会全量扫描并对每个候选 `JSON.stringify`；删掉零调用点的
->   `hooks/useStreamSnapshot.ts`。
+> - 2026-11-03 **0.8.180「§19 关账」**（`test:api` 90 → **92**）：删父会话时**运行中**的子会话必须一个字节都不动。
+>   26e 用 shell 模式的 `sleep 12` 造出真的 busy（`busyOperations.add("bash")`），轮询 `GET /api/agent/<id>`
+>   的 `running` 等 wrapper 就绪后再 DELETE，断言子文件字节完全一致且 `parentSession` 仍指向被删父会话；
+>   26f 断言没有 `.tmp` 残留。反向对照：去掉 `isBusy()` 跳过 → 恰好只有 26e 变红（其余 91 条全绿）。
+>   抬头同时从 `0.8.169` 对齐到 `0.8.180`。
 > 0.8.146–0.8.152 已发布，新会话必须知道的行为变化（细节见 `CHANGELOG.md`）：
 > 自动 fork 默认关闭 + `forkSettingsVersion: 1` 迁移（0.8.146）；`web-auth.json` 损坏 fail-closed、
 > SVG/HTML 沙箱、`reveal` 去 shell（0.8.148）；会话尾窗 `limit`/`offset` + 流式 markdown 前缀（0.8.149）；

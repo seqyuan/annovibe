@@ -1,4 +1,25 @@
 # Changelog
+## v0.8.180 — 2026-11-03
+
+关掉最后一处「有风险但无自动化」的缺口：删父会话时，正在运行中的子会话必须一个字节都不动（债务 §19 关账）。
+
+- **为什么这条一直没测**：重挂的原子写已经有 26a–26d，但真正的风险是**并发**——子会话正在追加时重写它的文件。
+  这需要一个**真的 busy** 的会话，而 `test:api` 的两个 fixture provider 都指向 `example.invalid`，prompt 会立刻失败
+- **拿 shell 模式造 busy**：`POST {type:"bash", command:"sleep 12"}` 会让 wrapper 进入
+  `busyOperations.add("bash")` 状态（`isBusy()` 为真）持续 12 秒
+- **26e**：等 wrapper 真的 busy 之后（**轮询 `GET /api/agent/<id>` 的 `running`**，不能只 sleep——
+  首个请求要加载扩展/技能，等 900ms 得到的「不 busy」是假的，第一版断言就这么假绿了），DELETE 父会话，
+  断言子文件**字节完全一致**且 `parentSession` 仍指向被删父会话
+- **26f**：同目录不出现 `.tmp` 残留（原子写的另一半）
+- **反向对照已做**：去掉 `isBusy()` 跳过（等价于旧实现）后重跑，恰好只有 26e 变红
+  （`bytes=false still-parented=false`），其余 91 条全绿
+- **两个实现细节值得记住**：①`parentSession` 的比较必须用**字符串**而不是 `sameFile()` —— 后者走
+  `realpathSync`，父文件已删，对"被跳过"的子会话也会返回 false（这是第二版断言假红的原因）；
+  ②断言前必须在**运行开始之后**再取字节快照，否则运行本身的写入会被算到 DELETE 头上
+- 门禁：`tsc`、lint（0 warning）、`npm test` **768/768**、`test:api` 90 → **92/92**（隔离副本 + `umask 022` 真跑）
+- 顺带：`docs/NEXT-SESSION-HANDOFF.md` 的抬头从 `0.8.169` 对齐到 `0.8.180`（此前脱节 11 个版本），
+  并把本机 umask 与 CI 不同这个教训写了进去
+
 ## v0.8.179 — 2026-11-03
 
 三处「账不对」的收尾：`get_state` 不再谎报消息数、每次 `message_end` 不再全量扫描会话、删掉一个零调用点的死 hook。
