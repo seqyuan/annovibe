@@ -2,414 +2,123 @@
 
 > 当前基线（2026-11-03）
 >
-> - AnnoVibe `0.8.185`（`package.json`；`v0.8.185` 已打 tag）——`main` == `origin/main`
+> - AnnoVibe `0.8.185`（`package.json`；`v0.8.185` 已打 tag 并发布，npm `latest` = 0.8.185）
+>   ——`main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`；React 19
 > - 门禁：`tsc` / lint（0 warning）/ `npm test` **782** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不是 0**）；全量 `npm audit --include=dev` 为 **29 项**
->   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）。
+>   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）
 > - `npm run test:api` **93/93**、浏览器冒烟 **62/62**（`--many 300` 时 **65/65**）。
->   断言数以脚本实际输出为准，增删断言时同一 commit 改本文与 `docs/prompts/00-context-primer.md`。
-> - 0.8.173–0.8.179 七版的净收益（细节见 `CHANGELOG.md`，每条都有对应测试）：
->   **一条坏消息不再白屏整个应用**（流式 content 恒为稠密 + 每条消息独立错误边界，§18）、
->   **扩展的机器 payload 不再当文案渲染**（`PI_*_JSON:` 分类器，§17）、
->   **删会话不再撕裂兄弟会话文件**（有界扫描 + 跳过运行中 + 原子写，§19）、
->   **provider 故障说人话**（封闭模板 + 折叠详情）、
->   **静默失败收口**（`session_detached` / SSE 处理器异常上报 / 进度只发一行 / `!cmd` 输出上限）、
->   **视觉验证进门禁**（`/smoke` 渲染真实组件，4 条断言带反向对照）、
->   **账要对**（`messageCount` 真实计数、entry 匹配限定尾部窗口）。
-> - **本机 umask 是 `002`、CI 是 `022`**：涉及权限位的断言必须显式设 umask，否则本地永远绿、CI 永远红
->   （0.8.175 → 0.8.176 的真实教训）。
->
-> - 2026-11-03 **0.8.180「§19 关账」**（`test:api` 90 → **92**）：删父会话时**运行中**的子会话必须一个字节都不动。
->   26e 用 shell 模式的 `sleep 12` 造出真的 busy（`busyOperations.add("bash")`），轮询 `GET /api/agent/<id>`
->   的 `running` 等 wrapper 就绪后再 DELETE，断言子文件字节完全一致且 `parentSession` 仍指向被删父会话；
->   26f 断言没有 `.tmp` 残留。反向对照：去掉 `isBusy()` 跳过 → 恰好只有 26e 变红（其余 91 条全绿）。
->   抬头同时从 `0.8.169` 对齐到 `0.8.180`。
-> - 2026-11-03 **0.8.181「§18 关账 + 测试事故修复」**（`test:api` 92 → **93**）：28a 用畸形会话钉住
->   「string content / 缺 `thinking` 的 thinking 块 / `content: null` 的 toolResult 不会让延迟读 500」，
->   反向对照换回 0.8.172 的 `context-deferral.ts` 后恰好它变红（500）。**同时修复一个测试事故**：
->   `test:api` 从不检查端口，`next start` 因端口被占退出后会**默默连上别人的实例**并把 fixture 写进它的
->   agent dir（曾把一个托管实例的 `web-auth.json` 删掉，使其 `/api/sessions` 一度无凭据 200）。
->   现在 `assertPortFree()` 在每次启动前拒绝运行。**教训：测试脚本的目标必须是自己起的进程。**
-> - 2026-11-03 **0.8.182「§16 关账」**（`smoke:ui` 53 → **55**，`--many 300` 56 → **58**）：断言 Save 的**状态** ——
->   合法配置上可点、新 model 行 id 为空时被禁用且 footer 指明 `providers.alpha.models.1.id`。不 PUT。
->   反向对照两次：把 `saveBlocked` 钉成 `true` 会因 `fieldIssues[0]` 崩页（**不是合法对照**）；
->   改成「Save 永远可点」后恰好只有新加那条变红（54/55）。
-> - 2026-11-03 **0.8.183「deferred media 的浏览器断言」**（`smoke:ui` 55 → **57**，`--many 300` 58 → **60**）：
->   `ui-fixture.sh` 播一个 tool result 带内联 PNG 的会话，smoke 走真实两次展开后断言 `<img>` 真的画出来
->   且请求带 `blockIndex=1&toolCallId=…`。反向对照：不剥 payload 时图片仍显示但 `requests=0` → 恰好一条红（56/57）。
->   §3 只剩 project-trust 横幅。
-> - 2026-11-03 **0.8.184「会话名字不再丢」**（`npm test` 768 → **782**，`smoke:ui` 57 → **59**）：真机上 614 个
->   会话有 **103 个无名**（15 个 prompt 在 5 KB 表头窗口之外 / 33 个 prompt 行被窗口截断 / 55 个真的没有
->   user 消息）。`lib/first-user-message.ts` 只接受完整行 + `lib/session-reader.ts` 有界重读一次，
->   缓存命中占位符时**自愈重算**；`lib/session-display.ts` 让侧栏/顶栏/搜索把占位符显示成「未命名会话」，
->   重命名框预填为空。实测 557 个会话恢复名字，剩余 57 与「真的没 prompt」数量一致。
->   反向对照换回旧 reader：顶栏标题变回「未命名会话」，恰好一条红（58/59）。
-> - 2026-11-03 **0.8.185「§3 关账」**（`smoke:ui` 59 → **62**）：第三个 fixture 项目 `cwd-c` 带
->   `.agents/skills` 且未信任，三条断言（显示横幅 / 点击后消失 / 无资源项目不显示）。
->   原文担心的 `projectTrusted` 副作用实测不存在。反向对照：横幅恒显示时 ②③ 同时变红（60/62）。
->   **tech-debt 现已没有「有风险但无自动化」的条目。**
-> 0.8.146–0.8.152 已发布，新会话必须知道的行为变化（细节见 `CHANGELOG.md`）：
-> 自动 fork 默认关闭 + `forkSettingsVersion: 1` 迁移（0.8.146）；`web-auth.json` 损坏 fail-closed、
-> SVG/HTML 沙箱、`reveal` 去 shell（0.8.148）；会话尾窗 `limit`/`offset` + 流式 markdown 前缀（0.8.149）；
-> 分支叶子 pin 与符号链接写入拒绝（0.8.150）；`X-Forwarded-*` 仅在 `ANNOVIBE_TRUST_PROXY_HEADERS` 为真时参与同源判断（0.8.151）。
-> 0.8.152 改文件树 entry 语义（delete/reveal/rename 不解析最后一段）、授权改用 `realpathSync.native` 语义、
-> 符号链接项目根不再 `ELOOP`、`/smoke` 加生产门禁。0.8.153–0.8.155 见 `CHANGELOG.md`；0.8.156–0.8.160 是模型配置/凭据写-only 往返的连续加固。
->
-> **下一步看债务清单，不要从 roadmap 开工**：`docs/tech-debt.md`（每条带现状 / 触发条件 / 验收 /
-> 出处）。0.9 工作包 **A–G 全部已关闭**，`docs/roadmap-0.9.md` 已标 CLOSED，仅作历史施工图。
-> 已完成：**A（CI 守卫）**、**B（文档归档）**、**C（API 集成测试）**、**D（真实模型验证）**、
-> **E（模块拆分）**、**F（安全响应头）**、**G（会话规模）**。D 验证了 plot run / memory / subagent；
-> goal 验证后按用户决定移除，`kernel_plot_render`/save 因缺少 render API 一并移除。
-> 每个工作包都有可直接粘贴的提示词：`docs/prompts/05`–`11`。
->
-> 先读：`AGENTS.md`、`docs/prompts/00-context-primer.md`、`docs/tech-debt.md`、`docs/adr/0001`–`0005`。
-> `docs/roadmap-0.9.md` 已 CLOSED，仅作历史。本文余下内容是 **pi-web 对齐 v2 阶段的历史记录**，仅作背景参考；
-> 已完成/已废弃的设计稿已移至 `docs/archive/`（见 `docs/archive/README.md`）。
+>   断言数以脚本实际输出为准；增删断言时同一 commit 改本文与 `docs/prompts/00-context-primer.md`
 
----
+## 最近的净收益（0.8.173–0.8.185，细节见 `CHANGELOG.md`，每条都有对应测试）
 
-## 零、本轮改动（2026-06-19）
+- **一条坏消息不再白屏整个应用**：流式 content 恒为稠密（`padding` 占位块）+ 每条消息独立错误边界
+- **扩展的机器 payload 不再当文案渲染**：`PI_*_JSON:` 分类器（`lib/subagent-widget.ts`）
+- **删会话不再撕裂兄弟会话文件**：有界扫描 + 跳过运行中 + 原子写并保留 mode
+- **provider 故障说人话**：封闭模板 + 折叠详情，原始载荷只进 `detail`
+- **静默失败收口**：`session_detached` 关流、SSE 处理器异常上报、工具进度只发一行、`!cmd` 输出上限
+- **会话名字不再丢**：614 个真实会话里 103 个无名 → 有界重读 + 占位符不再当标题（剩 57 个真无 prompt）
+- **视觉验证进门禁**：`/smoke` 渲染真实组件（扩展条 / 重试条 / deferred media / trust 横幅）
 
-### ADR-0005：自定义域名访问不再需要任何参数
+## 三条必须记住的教训（都是真实事故，不是假设）
 
-**现场**：`https://<自定义域名>`（Cloudflare 隧道 + 密码已设）→ `403 {"error":"Untrusted request"}`，
-即使把域名加进 `ANNOVIBE_ALLOWED_HOSTS`，浏览器请求仍 403（TLS 终止在隧道，`Origin: https://…` 永远比不上
-推导出的 `http://…`）。两项都要环境变量，漏一个就是同一个无法诊断的 403。
+1. **测试脚本的目标必须是自己起的进程**。`test:api` 曾不检查端口，`next start` 因端口被占退出后会
+   **默默连上别人的实例**并把 fixture 写进它的 agent dir（曾删掉一个托管实例的 `web-auth.json`，
+   使其 `/api/sessions` 一度无凭据 200）。现在 `assertPortFree()` 在每次启动前拒绝运行。
+2. **`writeFileSync({ mode })` 会被 umask 掩掉**。保住权限位必须 `chmod`；本机 umask `002`、CI `022`，
+   所以「本地绿了」不代表权限位对。涉及 mode 的断言必须显式设 umask。
+3. **反向对照本身也会错**。把被测变量钉死（例如 `saveBlocked = true`）制造的崩溃与目标无关，那不叫验证；
+   断言读整页文本而不是目标元素，也会让旧代码通过。每次改断言都要跑一次反向对照确认它真的会红。
 
-**为什么不是「删掉白名单」**：Origin 检查挡不住 DNS rebinding（rebind 后请求在浏览器眼里就是同源，
-`Origin` 与 `Host` 推导值必然相等），Host 白名单是唯一的 anti-rebinding 门。但它只在「没人别的门时」才有价值：
-设了密码后，cookie 是 `HttpOnly; SameSite=Lax` 且按 host 分发（rebind 页面拿不到），剩下可碰的只有
-`public` 类（登录页 / `/api/auth/login` / `/api/auth/status`），唯一的写路径是**全局 10 次/小时 + 30 分钟锁定**的
-密码猜测（`lib/auth-rate-limit.ts`，而且锁的是你自己的 IP）。
+## 下一步从哪开工
 
-**改动**（三个文件 + 一个 ADR）：
+**只看 `docs/tech-debt.md`**（每条带现状 / 触发条件 / 验收 / 出处）。
 
-- `lib/auth-config.ts` 新增 `hostAllowListRequired(state, explicitHostList)`：配置不可读 / 无密码 / 显式配置 → 强制；
-  有密码且无显式配置 → 不强制。
-- `proxy.ts` 把 Host 与 Origin 两道门拆开评估（Origin 永不放宽），放行未列出的 Host 时**每进程每个 Host 只**
-  打一行 warn（上限 20 条，字段先 sanitize + 截断）。
-- `lib/request-security.ts`：`X-Forwarded-Host` / `-Proto` 始终参与同源推导（不再受 flag 控制；
-  `ANNOVIBE_TRUST_PROXY_HEADERS` 现在只管 `X-Forwarded-For`），新增 `hasExplicitHostAllowList()`
-  （并把 `--hostname 0.0.0.0` / `::` 这种**绑定地址**从「显式配置」里排除）。
+**它现在是空的** —— 没有「有风险但无自动化」的条目了：
 
-**安全边界没变的地方**：无密码模式（`web-auth.json` 缺失 / `enabled: false`）仍强制白名单；
-配置不可读仍强制（fail closed）；显式 `ANNOVIBE_ALLOWED_HOSTS` / `ANNOVIBE_HOSTNAME` / `-H host`
-永远优先——这个改动只能**放宽默认值**，不会解开有人刻意收紧的设置。残留风险写进了 ADR 的
-「Accepted risks」（无密码 + Host 改写的反代仍按 loopback 放行，这是旧有局限）。
+| 项 | 状态 |
+|---|---|
+| §1 拆 `ModelsConfig` / `ChatInput` / `useAgentSession` | 裁决：**禁止**为行数拆分，只在功能性改动时顺手搬 |
+| §3 ui-smoke 第二步（fork / branch / trust / deferred media） | ✅ 全部完成 |
+| §4 bundled devDependencies 审计盲点 | 季度人工复核（上次 2026-10-31，未到期） |
+| §5 models.dev 价格目录 | 明确不做（产品决定） |
+| §7 / §14 / §16 / §17 / §18 / §19 | ✅ 已关账 |
 
-**验证**：`tsc` / `lint` 干净；`npm test` **628 → 630**；`npm run test:api` **62 → 68**（在仓库副本内
-`next build` 后实测两次：`68/68`，含 11a–11c / 12b / 12c / 16b–16d）。本工作区正被 `next dev` 占用，
-所以没在本目录 build（AGENTS 的规矩）。
+`docs/roadmap-0.9.md` 已 **CLOSED**（A–G 全部完成），仅作历史施工图；不要从它开工。
 
-**本机那台还是 0.8.164，没有这个行为**：已在 0.8.166 发布（`latest` 现为 0.8.167）；远端机器 `annovibe update` 后即生效。0.8.165 及更早仍需临时顶：
-`ANNOVIBE_ALLOWED_HOSTS=<域名> ANNOVIBE_TRUST_PROXY_HEADERS=1 annovibe restart`。
+### 当前唯一待产品决定的事
 
-### N3：会话 header 物化统一（0.8.167，`bc9c037`）
+侧栏里有 **57 个完全没有 user 消息的会话**（只切过模型 / subagent 通知 / fork 出来的空壳）。
+它们现在显示「未命名会话」。隐藏它们会改变侧栏语义、也可能让 fork 链少节点，所以**没有动**。
+要动的话，先在 `docs/tech-debt.md` 立一条（含触发条件与验收），并想清楚 fork 子节点怎么显示。
 
-债务 §8 落地：新增 `lib/session-header-file.ts` 的 `materializeSessionHeader(path, header)`
-（递归建父目录 + 单行 JSONL + `flag: "wx"`，与 SDK `_persist()` 的 `openSync(path, "wx")` 一致），
-**三处**调用点全部改用它 —— `lib/rpc-manager.ts` 的 fork 空会话分支与 `openOrCreateSessionManager()`，
-以及 `app/api/agent/new/route.ts` 的 `parentSessionId` 分支（审稿时发现的第三处，原本也是 `w`）。
-失败语义因此统一：文件已存在一律 `EEXIST`，不再有「截断别人的会话」的写法。
-新单测 `lib/session-header-file.test.mjs`（3 条）钉住单行 JSONL、`EEXIST` + 第一次内容一字不变、
-`parentSession`/`id`/`version` 原样落盘；`npm test` **630 → 633**。
-`test:api` 当时 **68/68**（18k–18m 与新建会话路径在 `/tmp` 生产构建副本内实测，含 `parentSessionId` 分支的一次性探针）；
-随后 `35028ec` 把那份一次性探针固化成 18n/18o，基线因此变成 **70/70**。
-**已随 0.8.167 发布**。
+## 先读（按顺序）
 
-### models / provider 增删审稿 → `docs/tech-debt.md` §10–§14
+1. `AGENTS.md` —— 架构、陷阱、发版规则
+2. `docs/prompts/00-context-primer.md` —— 每个新 session 开场读一次
+3. `docs/tech-debt.md` —— 当前债务（现在是空的）
+4. `docs/adr/0001`–`0005` —— 文件/请求边界、项目信任、SSE 与上下文载荷、API 凭据、Host 白名单
 
-结论：凭据写-only 的往返（墓碑 / `apiKeyFrom` / header 名大小写不敏感）是扎实的，缺的是
-**落盘前的第二道闸门**。§10 已由上一轮并入；本轮补上 §11–§14（model id 改名丢 model 级 header、
-provider 内联 apiKey 无删除通道、整份 PUT 无并发 / 形状护栏、`ModelsConfig` 增删路径的局部杂质）。
-两条「立刻」仍然有效：数值域会让整份 `models.json` 变非法；`models[]` 无身份校验。
-对照实现：`/Volumes/process/tmp/agents/deepseek-harness` 的 `packages/client/ui-settings-models`
-（**抄结构，不要抄代码**）。
-
----
-
-## 一、已经完成的内容
+## 已完成的大块内容（作为地图，不要再重做）
 
 ### Phase 0 — 安全边界
 
-- 文件系统统一白名单：`lib/file-access.ts` + `lib/path-security.ts`
-  - allowed roots = session cwd + 项目 registry + `~/pi-cwd-*` + 显式选择目录
-  - 已存在路径走 `realpath`；新路径检查最近存在祖先
-  - 覆盖 `/api/files`、`/api/file-tree/*`、`/api/file-watch`、`/api/images/upload`
-- Host / Origin 校验：`lib/request-security.ts` + `proxy.ts`
-  - `ANNOVIBE_HOSTNAME` / `ANNOVIBE_ALLOWED_HOSTS`
-- 项目信任：`lib/project-trust.ts`、`/api/project-trust`、`ProjectTrustBanner`
-  - `bindExtensions()` 在自定义 prompt 之前执行
-- `models.json` 原子写（`lib/atomic-file.ts`）
-- API-key 删除时校验 credential type
+- 文件系统统一白名单：`lib/file-access.ts` + `lib/path-security.ts`（已存在路径走 realpath，新路径查最近存在祖先），
+  覆盖 `/api/files`、`/api/file-tree/*`、`/api/file-watch`、`/api/images/upload`
+- Host / Origin 两道门：`lib/request-security.ts` + `proxy.ts`（ADR-0005：Origin 永不放宽，Host 白名单
+  只在「没有别的门」时强制）
+- 项目信任：`lib/project-trust.ts` + `/api/project-trust` + `ProjectTrustBanner`（`bindExtensions()` 在自定义
+  prompt 之前执行）
+- `models.json` 原子写（`lib/atomic-file.ts`）、API-key 删除时校验 credential type
 
 ### Phase 1 — 正确性与性能
 
-- `entryIds` 与 `custom_message` / `branch_summary` 对齐
-- SSE delta-only：`lib/agent-event-wire.ts` + `lib/streaming-message.ts`
-- 工具执行进度：`tool_execution_update`
+- `entryIds` 与 `custom_message` / `branch_summary` / `bashExecution` 对齐（`lib/session-reader.ts`）
+- SSE delta-only：`lib/agent-event-wire.ts` + `lib/streaming-message.ts`（+ `padding` 稠密约束）
+- 工具执行进度：`tool_execution_update` 只发一行 `progress`
 - 模型缓存 / `enabledModels` / capability-driven provider 列表
-- thinking / toolResult 图片延迟加载：
-  - `lib/context-deferral.ts`
-  - `/api/sessions/[id]/media`
+- thinking / toolResult 图片延迟加载：`lib/context-deferral.ts` + `/api/sessions/[id]/media`
 - prompt recovery、per-session draft、queued messages、`clear_queue`、preflight admission
 
 ### Phase 2 — 扩展生态
 
-- Extension UI 桥接：
-  - dialogs / notify / status / widget / setEditorText / `extension_ui_response`
-  - `components/ExtensionUi.tsx`
+- Extension UI 桥接（dialogs / notify / status / widget / setEditorText / `extension_ui_response`），
+  `components/ExtensionUi.tsx`；**机器可读 widget（`PI_*_JSON:`）必须先分类，绝不直接渲染**
 - 动态斜杠命令（extension / prompt / skill，dormant 标记）
 - 插件管理：`/api/plugins` + `PluginsConfig`
 
 ### Phase 3 — UX
 
-- `@` 文件补全：`lib/file-fuzzy.ts` + `/api/file-index`
-- 本轮写入文件：`lib/turn-written-files.ts` + `TurnWrittenFiles`
-- 工作区记忆：`lib/workspace-memory.ts`
-- 会话导出 HTML：`/api/sessions/[id]/export`
-- `!` / `!!` shell：`executeBash` + `bashExecution` 渲染 + abort
-- 浏览器通知：`lib/browser-notifications.ts`
-- 文件 tab 滚动/模式保持：`lib/file-viewer-state.ts`
+- `@` 文件补全（`lib/file-fuzzy.ts` + `/api/file-index`）、本轮写入文件（`lib/turn-written-files.ts`）
+- 工作区记忆（`lib/workspace-memory.ts`）、会话导出 HTML、`!` / `!!` shell、浏览器通知
+- 文件 tab 滚动/模式保持（`lib/file-viewer-state.ts`）
 
-### 验证基线
+### 会话规模（0.9 G）
 
-```bash
-node_modules/.bin/tsc --noEmit
-npm run lint
-npm test   # 102 tests
-```
+窗口分页（`limit`/`offset` + replace / keep-append）、树投影、流式 markdown 前缀、尾部冷读骨架缓存。
+细节见 `AGENTS.md` 的「Large sessions」与 `docs/session-scale.md`。
 
----
+## 通用约束
 
-## 二、剩余工作
-
-> **本节已被 `docs/roadmap-0.9.md` 取代**（0.8.138–0.8.144 期间完成了：
-> API 凭据加固、错误脱敏、pi 1.4 升级、lockfile 治理、7+ 个模块拆分、事件 reducer、
-> 浏览器冒烟与夹具脚本）。以下保留为当时的分阶段清单，仅供回溯。
-
-### （历史）按推荐顺序
-
-### A. Skills 更新检查（已完成）
-
-实现位置：
-
-- `lib/skill-lock.ts` — global / project lock 解析与 `install` 注解
-- `lib/skill-updates.ts` — GitHub tree（global）/ skills.sh snapshot（project）比较，可注入 fetcher
-- `lib/skills-service.ts` — 加载 skills 并附带安装信息（项目资源仍走 project trust）
-- `app/api/skills/check/route.ts`、`app/api/skills/update/route.ts`
-- `components/SkillsConfig.tsx` — 显式 Check updates / 单 skill Update
-
-验证：`tsc` / `lint` / `npm test`（118 tests）。
-
-以下为原始需求记录（已实现，保留便于回溯）：
-
-**目标**：在 Skills 设置页显示已安装 skill 是否有上游更新，并支持一键更新。
-
-**现状**
-
-- `app/api/skills/route.ts` 只返回 `DefaultResourceLoader` 加载的 skills，没有安装来源/版本信息。
-- `app/api/skills/install/route.ts` 通过 `npx skills add` 安装。
-- 没有 `.skill-lock.json` 读取和上游版本对比。
-
-**可参考的 pi-web 实现**
-
-- `lib/skill-lock.ts`
-- `lib/skill-updates.ts`
-- `lib/skills-service.ts`
-- `app/api/skills/check/route.ts`
-- `app/api/skills/update/route.ts`
-- `components/SkillsConfig.tsx` 的 update 区域
-
-**关键点**
-
-- lock 文件：`~/.agents/.skill-lock.json` 或 `$XDG_STATE_HOME/skills/.skill-lock.json`
-- 更新检查要可注入 fetcher / git resolver，避免测试触网
-- 检查是显式动作，不要放到 GET `/api/skills`
-- 更新走 `npx skills add ... --skill <name> -y --agent pi`，项目级加 `-g` 的反向逻辑需按 scope 处理
-- 网络操作设置 timeout / abort，失败只影响该 skill
-
-**验收**
-
-- 无网络时页面仍能显示 skills
-- 点击 “Check updates” 才发起网络请求
-- 单测覆盖 lock 路径解析、git/npm 版本比较、update 参数构造
-
----
-
-### B. pi SDK 0.84.2 完整升级（已完成，分支 `feat/pi-084-upgrade`）
-
-已完成：依赖升级、`ModelRuntime` 迁移（models / provider listing / API key / OAuth / logout）、
-`buildContextEntries()`、`resolveModelScopeWithDiagnostics()` + `scopedModels`、`agent_settled` 贯通、
-`PlainTextTheme` 修复。冒烟：模型列表/默认模型/thinking、真实对话、tool call 流、entryIds、fork、live SSE + replay。
-剩余：OAuth/API key 写入路径、compact、extension UI、延迟 payload、项目信任的手动回归。
-
-以下为原始需求记录（保留便于回溯）：
-
-**为什么必须单独做**
-
-0.80.8 是 breaking change：`AuthStorage` 不再导出，`ModelRuntime` 取代 `ModelRegistry`/`authStorage`。
-0.84.0 又移除了 `message_update` 的累积 `message`/`partial`。delta reducer 已经提前落地
-（`lib/streaming-message.ts`），但模型/认证层仍需迁移。
-
-**分支**
-
-```bash
-git switch -c feat/pi-084-upgrade
-```
-
-**必须改的文件**
-
-| 文件 | 变化 |
-|---|---|
-| `package.json` / `package-lock.json` | 三个 pi 包统一升到 `0.84.2`，新增 `@earendil-works/pi-tui`（custom UI 需要） |
-| `lib/rpc-manager.ts` | `createAgentSessionServices({ modelRuntime })`；`services.modelRuntime`；`getModel` 代替 `ModelRegistry.find`；`agent_settled`；`buildContextEntries`；启动时 `resolveModelScopeWithDiagnostics` |
-| `lib/pi-types.ts` | `ModelRuntime` / Provider / Auth 类型 |
-| `app/api/models/route.ts` | `ModelRuntime.create()` + `resolveModelScopeWithDiagnostics` |
-| `app/api/auth/all-providers/route.ts` | `ModelRuntime.getProviders()` + capability |
-| `app/api/auth/providers/route.ts` | 同上 |
-| `app/api/auth/api-key/[provider]/route.ts` | `provider.auth.apiKey.login(interaction)` + credential store |
-| `app/api/auth/login/[provider]/route.ts` | `ModelRuntime.login(provider, "oauth", interaction)`；把 `AuthPrompt`/`AuthEvent` 映射到现有 SSE 协议 |
-| `app/api/auth/logout/[provider]/route.ts` | `ModelRuntime.logout` |
-| `lib/provider-listing-runtime.ts` | 直接用 `ModelRuntime.getProviders()` / `getProviderAuthStatus` / `listCredentials` |
-| `lib/models-cache.ts` | `ModelsData` 结构可能变化 |
-| `lib/session-reader.ts` | 用 `buildContextEntries()` 替换手写 entryIds 映射 |
-
-**API 映射（0.80.2 → 0.84.2）**
-
-```ts
-// before
-const authStorage = AuthStorage.create();
-const registry = ModelRegistry.create(authStorage);
-const all = registry.getAvailable();
-
-// after
-const modelRuntime = await ModelRuntime.create();
-const all = modelRuntime.getModels();          // sync
-const available = await modelRuntime.getAvailable(); // async
-const model = modelRuntime.getModel(provider, modelId);
-const status = modelRuntime.getProviderAuthStatus(provider);
-const display = modelRuntime.getProvider(provider)?.name;
-```
-
-```ts
-// services
-const services = await createAgentSessionServices({
-  cwd,
-  agentDir,
-  settingsManager,
-  modelRuntime,
-  resourceLoaderOptions: { ... },
-  resourceLoaderReloadOptions: trustReloadOptions,
-});
-// services.modelRuntime / services.settingsManager / services.resourceLoader
-```
-
-```ts
-// OAuth login
-await modelRuntime.login(provider, "oauth", {
-  signal,
-  prompt: async (prompt) => { /* text/secret/select/manual_code -> SSE */ },
-  notify: (event) => { /* auth_url/device_code/progress -> SSE */ },
-});
-```
-
-```ts
-// API key
-const credential = await modelRuntime.getProvider(provider)?.auth.apiKey?.login({
-  signal,
-  notify() {},
-  prompt: async (prompt) => { /* secret -> apiKey */ },
-});
-await storeProviderCredential(provider, credential); // 或由 CredentialStore 持久化
-```
-
-**必须保留的 AnnoVibe 逻辑**
-
-- soul / harness / memory 自定义 system prompt
-- plot-kernel (run/inspect/stop/artifacts) / memory inline extensions
-- workbench kernel state / GenUI prompt
-- IM channel prompt
-- session index / projection cache / live refresh
-- context deferral + media endpoint
-- extension UI bridge（`bindExtensions` 顺序）
-- `models.json` thinking-level 回填（v0.8.128）：0.84 的合并语义变了，需重新验证
-
-**容易踩的坑**
-
-- `ModelRuntime.create()` 默认不联网；不要在每个请求里 `refresh({ allowNetwork: true })`
-- `getAvailable()` 是异步的；不要沿用同步 `getAvailable()` 调用
-- `ModelRegistry` 仍然存在，但构造参数变成 `new ModelRegistry(modelRuntime)`；优先直接用 `ModelRuntime`
-- `auth.json` 一个 provider 只有一条 credential；删除 API key 时必须校验 type
-- OAuth 登录的 `prompt()` 返回 option id（select）或文本；`notify()` 事件协议与旧 `onAuth/onDeviceCode` 不同
-- 0.84 `message_update` 只有 `assistantMessageEvent`；现有 delta reducer 已兼容，但要在升级后确认 `message_start` / `message_end` 仍带 `message`
-- `agent_settled` 要在 SSE/前端补上：`agent_end` 后仍可能 retry/compaction/follow-up，不能立即结束 UI
-- 0.83 TypeBox 1.3.7 移除了旧 API；检查 `lib/plot-kernel-extension.ts` 等自定义 extension（当前未使用 TypeBox，升级后复核）
-- 升级后重新跑 `npm test`、typecheck、lint、以及至少一次真实对话（模型切换 / thinking / fork / extension / shell）
-
-**验收**
-
-```bash
-node_modules/.bin/tsc --noEmit
-npm run lint
-npm test
-```
-
-外加手动回归：
-
-- 模型列表、默认模型、thinking 档位
-- API key 保存/删除、OAuth 登录/登出
-- 新建会话、prompt、fork、navigate_tree
-- extension status/widget/dialog
-- `@` 文件、shell、延迟 thinking/图片
-- 项目信任、文件访问边界
-
----
-
-### C. 可选后续
-
-- 文件 tab 状态持久化到 localStorage（目前只在内存中跨 tab 保持）
-- 大输出 `fullOutputPath` 下载路由（需参考 pi-web 的 path/toolCallId 校验）
-- PWA / 移动端细节
-- i18n（除非产品明确需要英文界面）
-
----
-
-## 三、通用约束
-
-- **不要运行 `next build`**（日常开发）；发布前才构建。
-- 日常验证只用：
-
-```bash
-node_modules/.bin/tsc --noEmit
-npm run lint
-npm test
-```
-
+- **不要在日常开发时运行 `next build`**（会污染 `.next/`，破坏正在跑的 dev）；发版前才构建。
+  验证浏览器门禁时用**隔离副本**（`git worktree` 或 `rsync` 副本 + 独立端口），先确认端口空闲。
+- 日常验证只用：`tsc --noEmit`、`npm run lint`、`npm test`。
 - 不要自行 bump 版本或发版，除非用户明确要求；发版流程见 `AGENTS.md` 的 Release Rules。
 - 新增文件系统 API 必须走 `lib/file-access.ts`，不要写 route-local `startsWith`。
 - 新增 SSE 事件必须先经过 `lib/agent-event-wire.ts` 的投影思路，避免把完整快照塞进每个 delta。
-- 新会话上下文入口的语义（`custom_message` / `branch_summary` / `bashExecution`）必须与 `entryIds` 对齐。
+- 上下文入口的语义（`custom_message` / `branch_summary` / `bashExecution`）必须与 `entryIds` 对齐。
 - 项目级资源（extensions / skills）必须经过 project trust。
 - 修改 extension 绑定顺序时，记得重新应用自定义 system prompt。
 
----
-
-## 四、提示词文件
+## 提示词文件
 
 | 文件 | 用途 |
 |---|---|
-| `docs/prompts/00-context-primer.md` | 新 session 开场，贴一次，建立上下文 |
-| `docs/prompts/01-skills-update-check.md` | 实现 skills 更新检查 |
-| `docs/prompts/02-pi-084-upgrade.md` | pi 0.84 完整升级（独立分支） |
-| `docs/prompts/03-regression-verification.md` | 升级后/大改后的回归验证 |
-| `docs/prompts/04-release.md` | 发版流程（按 AGENTS.md） |
+| `docs/prompts/00-context-primer.md` | 新 session 开场读一次（**唯一每次都要读的**） |
+| `docs/prompts/03-regression-verification.md` | 大改后的回归验证 |
+| `docs/prompts/04-release.md` | 发版流程（按 `AGENTS.md`） |
+| `docs/prompts/01`·`02`·`05`–`11` | **已完成/已关闭**，仅作历史，不要照着开工 |
 
-建议顺序：
-
-1. `00-context-primer` + `01-skills-update-check`
-2. `00-context-primer` + `02-pi-084-upgrade`（分支）
-3. `03-regression-verification`
-4. 用户确认后再 `04-release`
+`docs/archive/` 是已完成或已废弃的设计稿，**只作历史参考，不要从中实现**（见 `docs/archive/README.md`）。
