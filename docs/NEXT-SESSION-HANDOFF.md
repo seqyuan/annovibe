@@ -4,7 +4,7 @@
 >
 > - AnnoVibe `0.8.169`（`package.json`；`v0.8.169` 已打 tag 并发布，npm `latest` = 0.8.169）——`main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **691** / `node scripts/audit-prod.mjs`（通过，1 条
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **707** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不再是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）。
@@ -26,6 +26,11 @@
 >   随后可读可列）；`hasExplicitHostAllowList()` 不再把绑定地址 / IP 字面量 / loopback 名算作显式白名单
 >   （ADR-0005 Amendment）。
 >
+> - 2026-11-03 **0.8.173「流不崩」**（`npm test` 691 → **707**；`test:api` / `smoke:ui` 断言未变，仍 85 / 49 / 52）：
+>   流式装配不再留空洞 —— `updateContentBlock` 用 `padding` 占位块填空（`lib/content-blocks.ts`），
+>   `planEventReplay` 在**无游标且缓冲已裁剪**时改报 `replayGap: true`（走既有 `replay_gap → reload`，
+>   并 `reset` 流式气泡），九处 `message.content` 迭代点统一 `isContentBlock()` 守卫，
+>   `MessageErrorBoundary` 细到单条消息（一条坏消息不再白屏整个 shell）。背景见 `docs/tech-debt.md` §18。
 > 0.8.146–0.8.152 已发布，新会话必须知道的行为变化（细节见 `CHANGELOG.md`）：
 > 自动 fork 默认关闭 + `forkSettingsVersion: 1` 迁移（0.8.146）；`web-auth.json` 损坏 fail-closed、
 > SVG/HTML 沙箱、`reveal` 去 shell（0.8.148）；会话尾窗 `limit`/`offset` + 流式 markdown 前缀（0.8.149）；

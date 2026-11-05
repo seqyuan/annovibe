@@ -1,4 +1,37 @@
 # Changelog
+## v0.8.173 — 2026-11-03
+
+一条坏消息不再白屏整个应用：流式装配不再留空洞，裁剪过的重放不再谎称「完整」（债务 §18，Wave 1/4）。
+
+- **根因是稀疏数组**：`lib/streaming-message.ts` 的 `updateContentBlock` 用 `content[contentIndex] = next`
+  赋值，index 跳号就留下空洞；`blocks.entries()` / `for (const block of content)` 对空洞产出 `undefined`，
+  于是 `block.type` 抛 `Cannot read properties of undefined (reading 'type')`，最近的一层边界是
+  `app/error.tsx` → 整页「页面出错了」，`reset()` 立刻二次抛出，只能刷新
+- **跳号是协议允许发生的**：wire 是 delta-only（`projectClientEvent` 剥掉 `partial`，客户端没有快照可自愈），
+  而 `planEventReplay()` 只在**带游标**的重连上判断 gap —— 首次挂载（刷新 / 切页面回来 / 点重试）没有游标，
+  于是把已经从头裁剪过的 200 条环形缓冲整段重放且**不报 gap**。长回合（subagent 类）delta 数远超 200，
+  重连必踩；刷新还可能用同一份被截断的缓冲**重建同一个空洞**，所以「重试没用、刷新也没用」
+- **修法三层**：① reducer 用 `{type:"text", text:"", padding:true}` 占位块填满跳过的槽位
+  （`lib/content-blocks.ts` 的 `isPaddingBlock()` 供渲染层与文本提取丢弃；`contentIndex > 128` 直接丢，
+  不让伪造索引分配大数组）；② `planEventReplay` 在无游标且缓冲已裁剪时改报 `replayGap: true`，走既有
+  `replay_gap → reload` 通路，并同时 `reset` 流式气泡（半截气泡不再被当成消息渲染）；
+  ③ 九处 `message.content` 迭代点统一 `isContentBlock()` 守卫（`message-view-model` / `MessageView` /
+  `ChatMinimap` / `SubagentPanel` / `turn-written-files`），服务端 `context-deferral` 一并加固，
+  畸形 JSONL 也不再让 `GET /api/sessions/[id]` 抛出 `content.map is not a function`
+- **`MessageErrorBoundary`（新）细到单条消息**：`MessageList` 的每一行与流式气泡各自成界，
+  失败只降级成一行「此消息渲染失败 · 重试」，重试走 key 重挂（换新 hook state），不再牵动 shell
+- **`AssistantBlockView` 补兜底**：未知 block 类型以前会 fallthrough 成一张 `toolCallId` 为 `undefined`
+  的假工具卡片，现在渲染为空
+- **`npm test` 691 → 707**：`lib/streaming-message.test.mjs`（跳号不产生空洞 / padding 被真实 delta 取代 /
+  padding 不被文本 delta 追加 / 10⁶ 索引被拒 / 负数与小数索引被拒）、`lib/sse-replay.test.mjs`（无游标 +
+  已裁剪 → gap；无游标 + 完整 → 不报）、`lib/message-view-model.test.mjs`（新：稀疏 / null / padding 不抛，
+  thinking 时长不被占位块挤位）、`lib/content-blocks.test.mjs`（新）、`lib/agent-event-model.test.mjs`
+  （`replay_gap` → `reset` + `reload`）
+- 门禁：`tsc`、lint（0 warning）、`npm test` **707/707**；`test:api` 85、`smoke:ui` 49（`--many 300` 52）
+  的断言未改，按脚本实际输出为准（浏览器门禁需生产构建，由 CI 的 `release-preflight` 跑）
+- 未做（留在 §18 / 后续 Wave）：显式 `stream_reset` 事件、`rpc-manager` 的 `message_end` 注入路径统一过
+  `normalizeMessageContent`
+
 ## v0.8.172 — 2026-11-02
 
 `models.json` 有了并发栅栏：另一个标签页改过之后，你的保存不会再把它整份回滚（债务 §15，方案预留的最后一版）。
