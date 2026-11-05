@@ -648,7 +648,7 @@ model 级**没有等价物**—— 同一套语义只做了一半。
 
 ---
 
-## 17. 扩展的机器可读 widget 没有闸门（`PI_*_JSON:` 一律被当文案渲染）
+## 17. ~~扩展的机器可读 widget 没有闸门（`PI_*_JSON:` 一律被当文案渲染）~~ ✅ 已修复（0.8.174）
 
 **现状**：`setWidget` 被当成不透明显示文本 —— `hooks/useExtensionUi.ts` 原样存 `lines`，
 `components/ExtensionUi.tsx` 用 `<pre>{lines.join("\n")}</pre>` 直接渲染（`placement` 也不看）。
@@ -669,6 +669,13 @@ model 级**没有等价物**—— 同一套语义只做了一半。
 **返回的任何字符串都不含 `PI_`**；`runs:[null,42]`、`children:"x"`、`version:2` 一律安全降级。
 
 **出处**：2026-11-03 用户报告（composer 上方吐 `PI_SUBAGENT_ASYNC_JSON` 原文）；两轨评审 track-B §1。
+
+**已落地（0.8.174）**：`lib/subagent-widget.ts`（`parseSubagentAsyncWidget` / `summarizeSubagentSnapshot` /
+`classifyExtensionWidgets` / `collectLeafNodes`），`hooks/useExtensionUi.ts` 的两个入口都只暴露分类后结果，
+`components/ExtensionUi.tsx` 渲染 chip 并尊重 `placement`，`lib/subagent-run.ts` 的 `mergeSnapshotRuns()`
+把快照并进 subagent 面板。真实报文实测：1373 字符原始 JSON → `subagents: 2 running · 1 failed`（33 字符）。
+`lib/subagent-widget.test.mjs`（9 条）+ `lib/subagent-run.test.mjs`（6 条）。剩余：只解析 version 1，
+扩展升版本时要跟着改（未知版本按「丢弃」处理，不会回落到渲染原文）。
 
 ---
 

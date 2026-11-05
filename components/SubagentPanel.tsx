@@ -9,24 +9,8 @@ interface Props {
   runs?: SubagentRun[];
 }
 
-export interface SubagentRun {
-  id: string;
-  agent: string;
-  status: "running" | "completed" | "failed" | "paused";
-  task?: string;
-  summary?: string;
-  timestamp?: number;
-  mode?: string;
-  runId?: string;
-  model?: string;
-  durationMs?: number;
-  toolCount?: number;
-  tokens?: number;
-  outputPath?: string;
-  sessionFile?: string;
-  artifacts?: string[];
-  resultCount?: number;
-}
+export type { SubagentRun } from "@/lib/subagent-run";
+import type { SubagentRun } from "@/lib/subagent-run";
 
 interface SubagentResult {
   agent?: unknown;
@@ -188,8 +172,8 @@ export function extractSubagentRuns(messages: AgentMessage[]): SubagentRun[] {
 export function SubagentPanel({ messages, runs: providedRuns }: Props) {
   const computedRuns = useMemo(() => extractSubagentRuns(messages ?? []), [messages]);
   const runs = providedRuns ?? computedRuns;
-  const active = runs.filter((run) => run.status === "running");
-  const done = runs.filter((run) => run.status !== "running");
+  const active = runs.filter((run) => run.status === "running" || run.status === "queued" || run.status === "paused");
+  const done = runs.filter((run) => run.status === "completed" || run.status === "failed");
 
   if (runs.length === 0) return null;
 

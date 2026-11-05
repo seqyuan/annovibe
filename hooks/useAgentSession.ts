@@ -396,6 +396,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const {
     statuses: extensionStatuses,
     widgets: extensionWidgets,
+    subagentSnapshot: extensionSubagentSnapshot,
     dialog: extensionDialog,
     notices: extensionNotices,
     applyFromState: applyExtensionState,
@@ -2257,7 +2258,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     modelError, modelScopeWarnings, modelActionError,
     // 对外仍是字符串（调用方只负责渲染）；内部存 `{ text, id }` 以支持重复文案重新计时。
     modelActionNotice: modelActionNoticeState?.text ?? null,
-    extensionStatuses, extensionWidgets, extensionDialog, extensionNotices,
+    extensionStatuses, extensionWidgets, extensionSubagentSnapshot, extensionDialog, extensionNotices,
     bashLive, bashRunning,
     contextUsage: contextUsageForTopBar, systemPrompt, forkingEntryId,
     isCompacting, compactError, compactInfo, currentModel, displayModel, sessionStats,

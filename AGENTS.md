@@ -348,7 +348,10 @@ host-inspection payload; its documented sibling `subagent-inspect` says hosts **
 render `widget.lines` verbatim and never add a "just show the raw payload" fallback: parse the prefix into a
 typed snapshot (caps + closed enums), render a one-line human summary, and drop any unknown `PI_*_JSON:`
 widget. The same channel is display text for ordinary extensions, so the classifier — not the key alone —
-decides. See `docs/tech-debt.md` §17.
+decides: `lib/subagent-widget.ts` (`classifyExtensionWidgets()`) is the only path from
+`useExtensionUi` to the renderer, and `ExtensionStatusBar` never receives raw `lines` for a machine key.
+`lib/subagent-run.ts` merges the parsed snapshot into the subagent panel so running lanes are visible
+before their `subResult` is written.
 
 ### Model runtime (pi 1.4, introduced in 0.84)
 `ModelRuntime` replaces `AuthStorage` / `ModelRegistry.create(authStorage)`:

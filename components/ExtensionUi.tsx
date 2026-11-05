@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type { SubagentSnapshotSummary } from "@/lib/subagent-widget";
 import type {
   ExtensionDialogRequest,
   ExtensionNotice,
@@ -11,11 +12,22 @@ import type {
 export function ExtensionStatusBar({
   statuses,
   widgets,
+  subagent,
+  onOpenSubagents,
 }: {
   statuses: ExtensionStatusItem[];
   widgets: ExtensionWidgetItem[];
+  /** Parsed `subagent-async` snapshot; rendered as one compact chip. */
+  subagent?: SubagentSnapshotSummary | null;
+  onOpenSubagents?: () => void;
 }) {
-  if (statuses.length === 0 && widgets.length === 0) return null;
+  // `placement` is part of the extension contract: `aboveEditor` widgets belong
+  // above the composer, `belowEditor` ones after it. Before this was ignored and
+  // everything piled into the same strip.
+  const above = widgets.filter((widget) => (widget.placement ?? "aboveEditor") !== "belowEditor");
+  const below = widgets.filter((widget) => widget.placement === "belowEditor");
+  const hasSubagentChip = !!subagent?.text;
+  if (statuses.length === 0 && above.length === 0 && below.length === 0 && !hasSubagentChip) return null;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 6 }}>
       {statuses.length > 0 && (
@@ -39,28 +51,63 @@ export function ExtensionStatusBar({
           ))}
         </div>
       )}
-      {widgets.map((widget) => (
-        <pre
-          key={widget.key}
-          style={{
-            margin: 0,
-            padding: "7px 9px",
-            fontSize: 11,
-            lineHeight: 1.45,
-            color: "var(--text-muted)",
-            background: "var(--bg-panel)",
-            border: "1px solid var(--border)",
-            borderRadius: 6,
-            overflow: "auto",
-            maxHeight: 160,
-            whiteSpace: "pre-wrap",
-            fontFamily: "var(--font-mono)",
-          }}
-        >
-          {widget.lines.join("\n")}
-        </pre>
+      {hasSubagentChip && subagent && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+          <button
+            type="button"
+            onClick={onOpenSubagents}
+            disabled={!onOpenSubagents}
+            title="Show subagent runs"
+            style={{
+              padding: "2px 8px",
+              fontSize: 10.5,
+              fontFamily: "var(--font-mono)",
+              color: subagent.tone === "error" ? "#ef4444" : subagent.tone === "active" ? "var(--accent)" : "var(--text-muted)",
+              background: "var(--bg-panel)",
+              border: `1px solid ${subagent.tone === "error" ? "rgba(248,113,113,0.35)" : "var(--border)"}`,
+              borderRadius: 999,
+              whiteSpace: "nowrap",
+              cursor: onOpenSubagents ? "pointer" : "default",
+            }}
+          >
+            {subagent.text}
+          </button>
+        </div>
+      )}
+      {above.map((widget) => (
+        <WidgetLines key={widget.key} widget={widget} />
       ))}
+      {below.length > 0 && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          {below.map((widget) => (
+            <WidgetLines key={widget.key} widget={widget} />
+          ))}
+        </div>
+      )}
     </div>
+  );
+}
+
+function WidgetLines({ widget }: { widget: ExtensionWidgetItem }) {
+  return (
+    <pre
+      style={{
+        margin: 0,
+        padding: "7px 9px",
+        fontSize: 11,
+        lineHeight: 1.45,
+        color: "var(--text-muted)",
+        background: "var(--bg-panel)",
+        border: "1px solid var(--border)",
+        borderRadius: 6,
+        overflow: "auto",
+        maxHeight: 160,
+        whiteSpace: "pre-wrap",
+        fontFamily: "var(--font-mono)",
+      }}
+    >
+      {widget.lines.join("\n")}
+    </pre>
   );
 }
 

@@ -6,6 +6,8 @@ import { ChatInput, type ChatInputHandle, type AttachedImage, type AttachedDocum
 import { useMessageRefs } from "./ChatMinimap";
 import { MessageList } from "./MessageList";
 import { extractSubagentRuns } from "./SubagentPanel";
+import { mergeSnapshotRuns } from "@/lib/subagent-run";
+import { summarizeSubagentSnapshot } from "@/lib/subagent-widget";
 import { useAgentSession } from "@/hooks/useAgentSession";
 import { useDragDrop } from "@/hooks/useDragDrop";
 import { APP_NAME } from "@/lib/brand";
@@ -202,7 +204,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     agentPhase, agentError,
     modelError, modelScopeWarnings, modelActionError, modelActionNotice,
     reloadModels, dismissModelActionError, setModelAsDefault, rememberThinkingLevel,
-    extensionStatuses, extensionWidgets, extensionDialog, extensionNotices,
+    extensionStatuses, extensionWidgets, extensionSubagentSnapshot, extensionDialog, extensionNotices,
     bashLive, bashRunning,
     respondToExtensionUi, dismissExtensionNotice,
     isNew,
@@ -401,7 +403,16 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
 
   const isMobile = useIsMobile();
   const [subagentPanelOpen, setSubagentPanelOpen] = useState(false);
-  const subagentRuns = useMemo(() => extractSubagentRuns(messages), [messages]);
+  // The async-status snapshot knows about a workflow's lanes while they run; the
+  // transcript copy only learns about them when the tool returns.
+  const subagentRuns = useMemo(
+    () => mergeSnapshotRuns(extractSubagentRuns(messages), extensionSubagentSnapshot),
+    [messages, extensionSubagentSnapshot],
+  );
+  const subagentSummary = useMemo(
+    () => summarizeSubagentSnapshot(extensionSubagentSnapshot),
+    [extensionSubagentSnapshot],
+  );
   const activeSubagentCount = useMemo(
     () => subagentRuns.filter((run) => run.status === "running").length,
     [subagentRuns],
@@ -452,7 +463,12 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
   const chatInputElement = (
     <div>
       <ExtensionNotices notices={extensionNotices} onDismiss={dismissExtensionNotice} />
-      <ExtensionStatusBar statuses={extensionStatuses} widgets={extensionWidgets} />
+      <ExtensionStatusBar
+        statuses={extensionStatuses}
+        widgets={extensionWidgets}
+        subagent={subagentSummary}
+        onOpenSubagents={subagentRuns.length > 0 ? () => setSubagentPanelOpen(true) : undefined}
+      />
     <ChatInput
       ref={chatInputRef}
       onSend={handleSendWithFileContext}

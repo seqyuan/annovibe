@@ -9,7 +9,7 @@
  * responses sent back through `extension_ui_response`.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 import type {
   ExtensionDialogRequest,
@@ -19,6 +19,7 @@ import type {
   ExtensionWidgetItem,
 } from "@/lib/types";
 import { sendAgentCommand } from "@/lib/agent-client";
+import { classifyExtensionWidgets } from "@/lib/subagent-widget";
 
 export interface ExtensionUiEvent {
   type: string;
@@ -57,9 +58,19 @@ export function useExtensionUi({
   noticeTtlMs = NOTICE_TTL_MS,
 }: UseExtensionUiOptions) {
   const [statuses, setStatuses] = useState<ExtensionStatusItem[]>([]);
-  const [widgets, setWidgets] = useState<ExtensionWidgetItem[]>([]);
+  const [rawWidgets, setRawWidgets] = useState<ExtensionWidgetItem[]>([]);
   const [dialog, setDialog] = useState<ExtensionDialogRequest | null>(null);
   const [notices, setNotices] = useState<ExtensionNotice[]>([]);
+
+  // `setWidget` is a display channel, but RPC hosts also receive protocol
+  // payloads through it (`PI_SUBAGENT_ASYNC_JSON:` from pi-subagents). Classify
+  // once here so neither entry point (streamed `setWidget` / `applyFromState`)
+  // can leak a machine payload into the renderer, and so the parsed snapshot is
+  // available to the subagent panel.
+  const { humanWidgets, snapshot: subagentSnapshot } = useMemo(
+    () => classifyExtensionWidgets(rawWidgets),
+    [rawWidgets],
+  );
 
   const timersRef = useRef(new Set<ReturnType<typeof setTimeout>>());
 
@@ -84,7 +95,7 @@ export function useExtensionUi({
   const applyFromState = useCallback((state: ExtensionUiStateSnapshot | null | undefined) => {
     if (!state) return;
     if (Array.isArray(state.extensionStatuses)) setStatuses(state.extensionStatuses);
-    if (Array.isArray(state.extensionWidgets)) setWidgets(state.extensionWidgets);
+    if (Array.isArray(state.extensionWidgets)) setRawWidgets(state.extensionWidgets);
   }, []);
 
   /**
@@ -141,7 +152,7 @@ export function useExtensionUi({
       const lines = Array.isArray(event.widgetLines)
         ? (event.widgetLines as unknown[]).filter((line): line is string => typeof line === "string")
         : null;
-      setWidgets((prev) => {
+      setRawWidgets((prev) => {
         const rest = prev.filter((item) => item.key !== key);
         return lines && lines.length > 0
           ? [...rest, { key, lines, placement: typeof event.widgetPlacement === "string" ? event.widgetPlacement : "aboveEditor" }]
@@ -188,14 +199,16 @@ export function useExtensionUi({
   const reset = useCallback(() => {
     clearTimers();
     setStatuses([]);
-    setWidgets([]);
+    setRawWidgets([]);
     setDialog(null);
     setNotices([]);
   }, [clearTimers]);
 
   return {
     statuses,
-    widgets,
+    /** Display-safe widgets only — a protocol payload never reaches the renderer. */
+    widgets: humanWidgets,
+    subagentSnapshot,
     dialog,
     notices,
     applyFromState,
