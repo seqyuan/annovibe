@@ -1,4 +1,24 @@
 # Changelog
+## v0.8.183 — 2026-11-03
+
+deferred media 的浏览器那一半终于有断言了（`smoke:ui` 55 → 57，债务 §3 只剩 trust 横幅）。
+
+服务端把内联 base64 剥掉（`deferMedia=1`）只保留块索引，客户端再按 `(toolCallId, blockIndex)` 取回来 ——
+API 契约早由 `test:api` 23a–23c 钉住，**但"图到底画出来没有"从来没人测过**。
+
+- `scripts/ui-fixture.sh` 播一个 tool result 里带内联 1×1 PNG 的会话（`…b1a2`）；
+- `scripts/ui-smoke.mjs` 走**真实的两次展开**（先 `[title="Expand process"]`，再
+  `button[aria-expanded]:has-text("screenshot")`），断言 ①`img[src^="data:image/png"]` 真的画出来
+  （`complete && naturalWidth > 0`），且请求参数是 `kind=image&blockIndex=1&toolCallId=call-media-smoke`
+  —— **块索引必须穿过 deferral**；②同一 tool result 的文本仍在（证明剥离没有挪动块）。
+- **反向对照**：把 `applyContextDeferral` 的 toolResult 分支改成不剥 payload，图片仍会显示（来自内联数据），
+  但 **`requests=0`** → 恰好只有这一条变红（**56/57**）。这证明断言测的是"延迟往返"，而不是"页面上有张图"。
+- **过程中两次断言错误，都是断言错、不是代码错**，值得记下来：
+  ①第一版直接读页面找 `img`，但 tool result 在**折叠**的工具卡里，必须先展开流程面板**再**展开工具行；
+  ②第二版把媒体检查插在了 `/smoke` 导航之后，后面的扩展条检查以为还在 gallery 页 —— 块顺序也是有语义的。
+- 门禁：`tsc`、lint（0 warning）、`npm test` **768/768**、`smoke:ui` 55 → **57/57**（隔离副本生产构建 + 端口先验空闲）
+- 仍未补：project-trust 横幅的浏览器断言（需要第三个未信任 cwd，会牵动 `GET /api/models` 的 `projectTrusted`）
+
 ## v0.8.182 — 2026-11-03
 
 `smoke:ui` 终于断言 Save 按钮的**状态**（债务 §16 关账，`smoke:ui` 53 → 55）。
