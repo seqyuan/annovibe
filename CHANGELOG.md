@@ -1,4 +1,33 @@
 # Changelog
+## v0.8.181 — 2026-11-03
+
+关掉 §18 的尾巴；顺带修掉一个**会把测试打到别人实例上**的测试事故（`test:api` 92 → 93）。
+
+### 先说事故
+
+跑反向对照时我给 `test:api` 了一个端口，那端口上恰好还有一个**托管实例**在听（`ANNOVIBE_MANAGED=1`，
+`PI_CODING_AGENT_DIR=/tmp/ui-b3d`）。`next start` 因端口被占而退出，脚本**默默连上了那个实例**，
+把 fixture 写进了它的 agent dir —— 包括在「password-disabled」那一步删掉 `web-auth.json`，
+导致该实例的 `/api/sessions` 一度**无凭据返回 200**。
+
+- **已恢复**：`web-auth.json` 从 `~/.pi/agent/web-auth.json` 拷回并 `chmod 600`，复验两个端口都回到 401；
+  写进去的 fixture `models.json` / `models-store.json` / `trust.json` 与临时 sessions 目录已删除；
+  该目录的 `auth.json` 被清空过（2 字节 `{}`），凭据需要重新登录一次
+- **根因不是运气**：脚本从不检查端口是否空闲。现在 `assertPortFree()` 在首次启动与每次重启前都会探一次，
+  被占用就**拒绝运行**并提示 `API_SMOKE_PORT`，绝不连别人的服务
+- 教训写进这里而不是只留在脑子里：**测试脚本的目标必须是自己起的进程**，任何「连上再说」的路径都算事故
+
+### §18 关账
+
+- `test:api` 28a：会话文件里塞 string content、缺 `thinking` 的 thinking 块、`content: null` 的 toolResult，
+  再按 UI 默认参数（`deferThinking=1&deferMedia=1`）读，必须 **200 且 4 条消息**
+- **反向对照已做**：把 `lib/context-deferral.ts` 换回 0.8.172 的版本后重跑，28a 返回 **500**，其余 92 条全绿
+- 确认「没有显式 `stream_reset`」**不是缺口**：`agent_start` 在客户端已走 `streamAction: {type:"start"}`，
+  `streamReducer` 直接把气泡清空，不需要额外事件
+- 所以 §18 的剩余部分**没有代码改动**，只有断言补齐 —— 这也是「有风险但无自动化」清单的最后一项
+
+门禁：`tsc`、lint（0 warning）、`npm test` **768/768**、`test:api` 92 → **93/93**（隔离副本 + `umask 022` 真跑）。
+
 ## v0.8.180 — 2026-11-03
 
 关掉最后一处「有风险但无自动化」的缺口：删父会话时，正在运行中的子会话必须一个字节都不动（债务 §19 关账）。

@@ -2,13 +2,13 @@
 
 > 当前基线（2026-11-03）
 >
-> - AnnoVibe `0.8.180`（`package.json`；`v0.8.180` 已打 tag）——`main` == `origin/main`
+> - AnnoVibe `0.8.181`（`package.json`；`v0.8.181` 已打 tag）——`main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`；React 19
 > - 门禁：`tsc` / lint（0 warning）/ `npm test` **768** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）。
-> - `npm run test:api` **92/92**、浏览器冒烟 **53/53**（`--many 300` 时 **56/56**）。
+> - `npm run test:api` **93/93**、浏览器冒烟 **53/53**（`--many 300` 时 **56/56**）。
 >   断言数以脚本实际输出为准，增删断言时同一 commit 改本文与 `docs/prompts/00-context-primer.md`。
 > - 0.8.173–0.8.179 七版的净收益（细节见 `CHANGELOG.md`，每条都有对应测试）：
 >   **一条坏消息不再白屏整个应用**（流式 content 恒为稠密 + 每条消息独立错误边界，§18）、
@@ -26,6 +26,12 @@
 >   的 `running` 等 wrapper 就绪后再 DELETE，断言子文件字节完全一致且 `parentSession` 仍指向被删父会话；
 >   26f 断言没有 `.tmp` 残留。反向对照：去掉 `isBusy()` 跳过 → 恰好只有 26e 变红（其余 91 条全绿）。
 >   抬头同时从 `0.8.169` 对齐到 `0.8.180`。
+> - 2026-11-03 **0.8.181「§18 关账 + 测试事故修复」**（`test:api` 92 → **93**）：28a 用畸形会话钉住
+>   「string content / 缺 `thinking` 的 thinking 块 / `content: null` 的 toolResult 不会让延迟读 500」，
+>   反向对照换回 0.8.172 的 `context-deferral.ts` 后恰好它变红（500）。**同时修复一个测试事故**：
+>   `test:api` 从不检查端口，`next start` 因端口被占退出后会**默默连上别人的实例**并把 fixture 写进它的
+>   agent dir（曾把一个托管实例的 `web-auth.json` 删掉，使其 `/api/sessions` 一度无凭据 200）。
+>   现在 `assertPortFree()` 在每次启动前拒绝运行。**教训：测试脚本的目标必须是自己起的进程。**
 > 0.8.146–0.8.152 已发布，新会话必须知道的行为变化（细节见 `CHANGELOG.md`）：
 > 自动 fork 默认关闭 + `forkSettingsVersion: 1` 迁移（0.8.146）；`web-auth.json` 损坏 fail-closed、
 > SVG/HTML 沙箱、`reveal` 去 shell（0.8.148）；会话尾窗 `limit`/`offset` + 流式 markdown 前缀（0.8.149）；
