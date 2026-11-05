@@ -2,13 +2,13 @@
 
 > 当前基线（2026-11-03）
 >
-> - AnnoVibe `0.8.184`（`package.json`；`v0.8.184` 已打 tag）——`main` == `origin/main`
+> - AnnoVibe `0.8.185`（`package.json`；`v0.8.185` 已打 tag）——`main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`；React 19
 > - 门禁：`tsc` / lint（0 warning）/ `npm test` **782** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）。
-> - `npm run test:api` **93/93**、浏览器冒烟 **59/59**（`--many 300` 时 **62/62**）。
+> - `npm run test:api` **93/93**、浏览器冒烟 **62/62**（`--many 300` 时 **65/65**）。
 >   断言数以脚本实际输出为准，增删断言时同一 commit 改本文与 `docs/prompts/00-context-primer.md`。
 > - 0.8.173–0.8.179 七版的净收益（细节见 `CHANGELOG.md`，每条都有对应测试）：
 >   **一条坏消息不再白屏整个应用**（流式 content 恒为稠密 + 每条消息独立错误边界，§18）、
@@ -46,6 +46,10 @@
 >   缓存命中占位符时**自愈重算**；`lib/session-display.ts` 让侧栏/顶栏/搜索把占位符显示成「未命名会话」，
 >   重命名框预填为空。实测 557 个会话恢复名字，剩余 57 与「真的没 prompt」数量一致。
 >   反向对照换回旧 reader：顶栏标题变回「未命名会话」，恰好一条红（58/59）。
+> - 2026-11-03 **0.8.185「§3 关账」**（`smoke:ui` 59 → **62**）：第三个 fixture 项目 `cwd-c` 带
+>   `.agents/skills` 且未信任，三条断言（显示横幅 / 点击后消失 / 无资源项目不显示）。
+>   原文担心的 `projectTrusted` 副作用实测不存在。反向对照：横幅恒显示时 ②③ 同时变红（60/62）。
+>   **tech-debt 现已没有「有风险但无自动化」的条目。**
 > 0.8.146–0.8.152 已发布，新会话必须知道的行为变化（细节见 `CHANGELOG.md`）：
 > 自动 fork 默认关闭 + `forkSettingsVersion: 1` 迁移（0.8.146）；`web-auth.json` 损坏 fail-closed、
 > SVG/HTML 沙箱、`reveal` 去 shell（0.8.148）；会话尾窗 `limit`/`offset` + 流式 markdown 前缀（0.8.149）；

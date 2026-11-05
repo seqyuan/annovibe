@@ -1,4 +1,28 @@
 # Changelog
+## v0.8.185 — 2026-11-03
+
+project-trust 横幅有了浏览器断言，`§3` 全部关账（`smoke:ui` 59 → 62）。
+
+tech-debt §3 剩下这最后一条，原文还警告它「需要第三个未信任 cwd，会牵动 `GET /api/models` 的
+`projectTrusted` 断言」。
+
+- `ui-fixture.sh` 新增第三个项目 `cwd-c`，带 `.agents/skills/trust-demo`
+  （`hasTrustRequiringProjectResources()` 的触发条件之一）且**不写 trust 条目**；
+  `trust.json` 只给 `cwd-b`（文件非空，但 cwd-c 仍未信任）
+- 三条断言：
+  ①未信任项目显示「This project contains untrusted pi resources」+ `Trust project` 按钮；
+  ②点击后横幅消失；
+  ③**无此类资源的项目（cwd-a）不显示横幅** —— 这条负向对照防的是"横幅恒显示"
+- **原文担心的副作用没有发生**：cwd-a/cwd-b 本身不含 trust-requiring 资源，`requiresTrust` 仍是 false，
+  现有 models 检查全绿。这次是实测确认，不是推断
+- **反向对照**：把 `ProjectTrustBanner` 的早退改成只有 `!cwd` 才返回（横幅恒显示）后，②③**同时**变红
+  （60/62），①仍绿 —— 三条断言各自覆盖不同的东西，不是同一件事的重复
+- 门禁：`tsc`、lint（0 warning）、`npm test` **782/782**、`smoke:ui` 59 → **62/62**
+  （隔离副本生产构建 + 端口先验空闲）
+
+至此 `docs/tech-debt.md` 里**没有"有风险但无自动化"的条目**了：§1 被裁决禁止为行数拆分、
+§4 是季度人工复核（未到期）、§5 明确不做、§14 剩余项触发式（未触发）、§3 已全部完成。
+
 ## v0.8.184 — 2026-11-03
 
 侧栏与顶栏不再把会话叫「(no messages)」：首批消息扫描有界放大 + 占位符不再当标题（`smoke:ui` 57 → 59）。
