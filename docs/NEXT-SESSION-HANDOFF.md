@@ -4,11 +4,11 @@
 >
 > - AnnoVibe `0.8.169`（`package.json`；`v0.8.169` 已打 tag 并发布，npm `latest` = 0.8.169）——`main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **750** / `node scripts/audit-prod.mjs`（通过，1 条
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **759** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不再是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）。
-> - `npm run test:api` **89/89**（含 fork / in-session branch / `POST /api/agent/new` 的 `parentSessionId`
+> - `npm run test:api` **90/90**（含 fork / in-session branch / `POST /api/agent/new` 的 `parentSessionId`
 >   header 物化、file-tree symlink 逃生、ADR-0005 的 Host 闸门）与浏览器冒烟
 >   **49/49**（`--many 300` 时 52/52）为当前基线值；断言数以脚本实际输出为准，增删断言时
 >   同一 commit 改本文与 `docs/prompts/00-context-primer.md`。
@@ -51,6 +51,18 @@
 >   **SDK 拥有重试策略**，`retryable` 只是渲染提示。
 >   ② **0.8.175 的 umask 缺陷修复**：`writeFileSync({mode})` 会被 umask 掩掉，`022` 主机上 0664 静默变 0644
 >   （本机 umask 是 `002`，所以本地全绿、CI 全红）。改为 `chmodSync` 后再 rename，并用显式 umask 的用例钉住。
+> - 2026-11-03 **0.8.177「静默失败收口」**（`npm test` 750 → **759**，`test:api` 89 → **90**）：Wave 4。
+>   ① `destroy()` 现在给 SSE listeners 广播 `session_detached`（直接投递、**不进重放缓冲**），events 路由收到即
+>   终结流 —— 修掉「标签页静置 10 分钟 → wrapper 被销毁 → 下一次 prompt 建了新 wrapper 但浏览器挂在旧的
+>   listener 列表上 → 回复根本不流、只在 reconcile 后才出现、全程零报错」；客户端 `session_detached` → `reset` +
+>   `reconcile`，`test:api` 27a 真开一条 SSE 再 DELETE，断言流**真的关闭**且事件到达。
+>   ② SSE 帧的「解析失败」与「处理器抛错」分开：`lib/sse-reader.ts` 新增 `onHandlerError`，
+>   `useAgentStream` 只把 `JSON.parse` 包在 try 里，处理器异常走节流上报（30s/会话）——
+>   以前两者同一个空 `catch`，丢一个 `message_end`/`bash_done` 看起来就像「UI 随机忘了最后一条消息」。
+>   ③ `tool_execution_update` 在 wire 层只发一行 `progress`（`getToolExecutionProgress()`），不再转发累积快照
+>   （bash 每 100ms 一份、最多 50KB，200 条重放缓冲里能占 ~10MB）。
+>   ④ `!cmd` 的实时输出有 200 KB 上限（`lib/bash-live-buffer.ts`，保留尾部 + 截断标记），
+>   `!yes` 不再把整段输出堆进 React state。
 > 0.8.146–0.8.152 已发布，新会话必须知道的行为变化（细节见 `CHANGELOG.md`）：
 > 自动 fork 默认关闭 + `forkSettingsVersion: 1` 迁移（0.8.146）；`web-auth.json` 损坏 fail-closed、
 > SVG/HTML 沙箱、`reveal` 去 shell（0.8.148）；会话尾窗 `limit`/`offset` + 流式 markdown 前缀（0.8.149）；

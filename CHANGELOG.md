@@ -1,4 +1,32 @@
 # Changelog
+## v0.8.177 — 2026-11-03
+
+四处静默失败收口：流断了会说、处理不了会说、重放缓冲不再吞内存、`!yes` 不再撑爆标签页（Wave 4/4）。
+
+- **`destroy()` 会通知流了**：wrapper 的死亡（10 分钟闲置、项目信任变更、删除会话）与 SSE 传输的生命周期是
+  独立的两件事 —— 路由的 heartbeat 属于流、不属于 wrapper。以前 wrapper 被销毁后，浏览器那条流继续对着一个
+  **没人往里投递的 listener 列表**心跳：下一条 prompt 会新建 wrapper，于是回复**根本不流**，只在 reconcile 之后
+  才出现，且**全程没有任何报错**。现在 `destroy()` 直接给 listeners 投递 `session_detached`（**不进重放缓冲**：
+  后来的监听者不该重放一次已经发生的死亡）并清空 listeners/replay；events 路由收到即终结流，客户端重连
+  拿到新 wrapper
+- **解析失败 ≠ 处理失败**：`lib/sse-reader.ts` 的 `processLine` 用同一个空 `catch` 把两者一起吞了。现在只有
+  `JSON.parse` 可以被当成传输噪声忽略，处理器抛错走 `onHandlerError` 节流上报（30 秒/会话）。
+  丢一个 `message_end` 或 `bash_done` 的样子，就是「UI 随机忘了最后一条消息」
+- **`tool_execution_update` 只发一行**：`partialResult` 是**累积快照**（bash 每 100ms 一份、最多 50KB/2000 行），
+  原样转发让 wire 变成 O(n²)，还把这些快照留在 200 条重放缓冲里（≈10MB/wrapper）。客户端只用一行进度，
+  于是投影成 `progress`（`getToolExecutionProgress()`）；`partialResult` 兜底保留给 raw/legacy 事件
+- **`!cmd` 实时输出封顶 200 KB**：SDK 会截断持久化的 `bashExecution`（50KB），但实时路径原来没有上限 ——
+  `!cat huge.log` 会把整段输出堆进 React state 并每 60ms 重渲染。新增 `lib/bash-live-buffer.ts`：
+  保留**尾部** + 截断标记，单块超限就地裁切
+- **`npm test` 750 → 759**：`lib/bash-live-buffer.test.mjs`（6 条：上限内不动 / 保留尾部并标记 /
+  单块就地裁切 / 反复追加有界 / 空块 no-op / 零上限只留标记）、`lib/agent-event-wire.test.mjs`
+  （一行 progress、1MB 快照投影后 ≤600 字节、无文本 → `null`）、`lib/agent-event-model.test.mjs`
+  （`session_detached` → `reset` + `reconcile`，无 sid 时无副作用）
+- **`test:api` 89 → 90**：27a 真开一条 SSE、再 DELETE 该会话，断言流**确实关闭**且 `session_detached` 到达。
+  这条**能探测旧缺陷**（旧实现的流会一直心跳，读超时 → 失败），与 26a–26d 的"回归护栏"性质不同
+- 门禁：`tsc`、lint（0 warning）、`npm test` **759/759**、`test:api` **90/90**（隔离副本 + `umask 022` 真跑）、
+  `smoke:ui` 49（`--many 300` 52）断言未改
+
 ## v0.8.176 — 2026-11-03
 
 模型故障不再糊用户一脸 JSON；顺手修掉 0.8.175 在 `022` umask 主机上的权限位缺陷（Wave 3 收尾）。

@@ -1719,6 +1719,52 @@ try {
     );
   }
 
+  // --- 27a: a destroyed wrapper ends its open SSE stream ---
+  //
+  // The idle timer (10 min), a project-trust change and DELETE all destroy the
+  // wrapper while a browser stream stays open; the old code left that stream
+  // heartbeating forever against a listener list nobody publishes to, so the next
+  // prompt's reply never streamed and only a reconcile could recover it silently.
+  {
+    const detachedId = randomUUID();
+    const detachedPath = sessionFilePathFor(detachedId, reparentStamp);
+    writeFileSync(detachedPath, `${JSON.stringify({ type: "session", version: 3, id: detachedId, timestamp: reparentStamp, cwd })}\n`);
+
+    const abort = new AbortController();
+    const streamRes = await fetch(`http://127.0.0.1:${PORT}/api/agent/${detachedId}/events?replay=1`, {
+      headers: { cookie },
+      signal: abort.signal,
+    });
+    const reader = streamRes.body.getReader();
+    const decoder = new TextDecoder();
+    let seen = "";
+    const readUntil = async (predicate, deadlineMs) => {
+      const deadline = Date.now() + deadlineMs;
+      while (Date.now() < deadline) {
+        const { value, done } = await reader.read();
+        if (done) return { done: true, seen };
+        seen += decoder.decode(value, { stream: true });
+        if (predicate(seen)) return { done: false, seen };
+      }
+      return { done: false, seen };
+    };
+
+    const connected = await readUntil((text) => text.includes('"connected"'), 5000);
+    const deleted = await withCookie(`/api/sessions/${detachedId}`, { "content-type": "application/json" }, "DELETE");
+    const afterDelete = await readUntil(() => false, 3000);
+    abort.abort();
+
+    check(
+      "27a destroying the wrapper tells the open stream and ends it",
+      streamRes.status === 200
+        && connected.seen.includes('"connected"')
+        && deleted.status === 200
+        && afterDelete.done === true
+        && afterDelete.seen.includes("session_detached"),
+      `status=${streamRes.status} connected=${connected.seen.includes('"connected"')} delete=${deleted.status} closed=${afterDelete.done} detached=${afterDelete.seen.includes("session_detached")}`,
+    );
+  }
+
   // --- password-disabled workflow: Host/Origin still apply ---
   await stopServer();
   rmSync(authFile, { force: true });
