@@ -8,6 +8,7 @@ import type { QueuedMessages } from "@/lib/agent-event-model";
 import type { SubagentRun } from "./SubagentPanel";
 import { SubagentFloatingPanel } from "./SubagentFloatingPanel";
 import { MessageView } from "./MessageView";
+import { MessageErrorBoundary } from "./MessageErrorBoundary";
 import { ChatMinimap } from "./ChatMinimap";
 import { StreamingStatusBar } from "./StreamingStatusBar";
 import { ProjectTrustBanner } from "./ProjectTrustBanner";
@@ -212,6 +213,12 @@ export function MessageList({
                   }
                 }
                 const view = (
+                  <MessageErrorBoundary
+                    key={rowKey}
+                    resetKey={rowKey}
+                    role={msg.role}
+                    sessionId={data?.sessionId ?? session?.id ?? null}
+                  >
                   <MessageView
                     key={rowKey}
                     message={msg}
@@ -244,6 +251,7 @@ export function MessageList({
                         : undefined
                     }
                   />
+                  </MessageErrorBoundary>
                 );
                 if (!isVisible) return view;
                 return (
@@ -269,7 +277,9 @@ export function MessageList({
             )}
 
             {streamState.isStreaming && streamState.streamingMessage && (
+              <MessageErrorBoundary resetKey="streaming" role="assistant" sessionId={data?.sessionId ?? session?.id ?? null}>
               <MessageView sessionId={data?.sessionId ?? session?.id ?? null} message={streamState.streamingMessage as AgentMessage} isStreaming toolResults={toolResultsMap} modelNames={modelNames} onSendMessage={onSendMessage} renderVisualCodeBlocks={!!generativeUI} cwd={data?.info?.cwd ?? session?.cwd ?? newSessionCwd ?? undefined} activeFilePath={effectiveFilePath} agentRunning={agentRunning} onApplyToFile={onApplyToFile} onRunCode={onRunCode} onOpenFileAtLine={onOpenFileAtLine} onAcceptDiff={onAcceptDiff} />
+              </MessageErrorBoundary>
             )}
 
             {agentRunning && !streamState.streamingMessage && (

@@ -6,6 +6,7 @@ import type {
   ToolCallContent,
   ToolResultMessage,
 } from "@/lib/types";
+import { isContentBlock, isPaddingBlock } from "../lib/content-blocks.ts";
 
 export interface AssistantProcessData {
   tools: ToolCallContent[];
@@ -40,9 +41,12 @@ export function buildAssistantProcessData(
   const visibleBlocks: AssistantContentBlock[] = [];
 
   for (const [index, block] of blocks.entries()) {
+    // Holes (head-truncated stream) and padding slots carry no block: skip them
+    // without shifting `index`, so `streamingDurations` stays aligned.
+    if (!isContentBlock(block) || isPaddingBlock(block)) continue;
     if (block.type === "thinking") {
       thinkingBlocks.push({
-        content: block.thinking,
+        content: typeof block.thinking === "string" ? block.thinking : "",
         duration: streamingDurations.get(index) ?? thinkingDurationFromFile,
         ...(block.deferred
           ? {
@@ -69,7 +73,9 @@ export function buildAssistantProcessData(
 
 export function getAssistantTextContent(blocks: AssistantContentBlock[]): string {
   return blocks
-    .filter((block): block is TextContent => block.type === "text")
+    .filter((block): block is TextContent => (
+      isContentBlock(block) && block.type === "text" && !isPaddingBlock(block) && typeof block.text === "string"
+    ))
     .map((block) => block.text)
     .join("\n");
 }
@@ -78,13 +84,14 @@ export function estimateAssistantCharCount(blocks: AssistantContentBlock[]): num
   let chars = 0;
 
   for (const block of blocks) {
+    if (!isContentBlock(block) || isPaddingBlock(block)) continue;
     if (block.type === "text") {
-      chars += block.text.length;
+      chars += typeof block.text === "string" ? block.text.length : 0;
       continue;
     }
 
     if (block.type === "thinking") {
-      chars += block.thinking.length;
+      chars += typeof block.thinking === "string" ? block.thinking.length : 0;
       continue;
     }
 

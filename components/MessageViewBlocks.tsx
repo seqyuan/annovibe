@@ -56,6 +56,8 @@ export function AssistantBlockView({
   onOpenFileAtLine,
   onAcceptDiff,
 }: AssistantBlockViewProps) {
+  // Padding slots (head-truncated stream) render as nothing.
+  if ((block as { padding?: unknown }).padding === true) return null;
   if (block.type === "text") {
     return (
       <TextBlock
@@ -81,6 +83,11 @@ export function AssistantBlockView({
   if (block.type === "thinking") {
     return <ThinkingBlock block={block} duration={streamingDuration} isStreaming={isStreaming} />;
   }
+
+  // Unknown block types must not fall through to the tool-call card: a future pi
+  // block (or a client-side off-by-one) would render as a bogus tool call with an
+  // undefined `toolCallId`. Degrade to nothing instead.
+  if (block.type !== "toolCall") return null;
 
   const result = toolResults?.get(block.toolCallId);
   const duration = toolCallDurations?.get(block.toolCallId);

@@ -331,6 +331,25 @@ assembled message. `lib/stream-session-manager.ts` separately accumulates text/t
 **Upgrade status**: pi SDK `1.4.0` is in place (see the 0.84 note kept for history). `message_update` still carries `assistantMessageEvent.partial`;
 `projectClientEvent()` keeps stripping it so the wire format stays delta-only. `agent_settled` is now forwarded.
 
+### Streaming content must stay dense — no holes, ever
+Delta-only means a delta can arrive for a `contentIndex` the client never saw a `*_start` for: the SSE replay
+ring is trimmed from the head, and `planEventReplay()` reports the gap for a *cursor* reconnect but a first
+mount (refresh / tab return / boundary retry) has no cursor at all. `updateContentBlock()` in
+`lib/streaming-message.ts` therefore pads skipped slots with `{type:"text", text:"", padding:true}` instead
+of assigning `content[contentIndex]` on a short array — a sparse array makes `blocks.entries()` and
+`for (const block of content)` yield `undefined`, and every consumer reading `block.type` threw
+`Cannot read properties of undefined (reading 'type')` into the **route** boundary, blanking the whole app.
+Consumers must pair that with `isContentBlock()` / `isPaddingBlock()` (`lib/content-blocks.ts`) and never
+assume `content[i]` is a block. `MessageErrorBoundary` wraps each row so one bad message costs one row.
+
+### `PI_*_JSON:` extension widgets are protocols, not display text
+`pi-subagents` uses `setWidget("subagent-async", ["PI_SUBAGENT_ASYNC_JSON:{…}"])` in RPC mode as a bounded
+host-inspection payload; its documented sibling `subagent-inspect` says hosts **must not render** it. Never
+render `widget.lines` verbatim and never add a "just show the raw payload" fallback: parse the prefix into a
+typed snapshot (caps + closed enums), render a one-line human summary, and drop any unknown `PI_*_JSON:`
+widget. The same channel is display text for ordinary extensions, so the classifier — not the key alone —
+decides. See `docs/tech-debt.md` §17.
+
 ### Model runtime (pi 1.4, introduced in 0.84)
 `ModelRuntime` replaces `AuthStorage` / `ModelRegistry.create(authStorage)`:
 

@@ -2,6 +2,7 @@
 
 import { memo, useEffect, useRef, useState, useCallback, useMemo, RefObject } from "react";
 import type { AgentMessage, AssistantMessage, TextContent } from "@/lib/types";
+import { isContentBlock, isPaddingBlock } from "@/lib/content-blocks";
 
 interface Props {
   messages: AgentMessage[];
@@ -17,9 +18,10 @@ function getMessagePreview(msg: AgentMessage | Partial<AgentMessage>): string {
     const content = msg.content;
     if (typeof content === "string") return content.slice(0, 200);
     if (Array.isArray(content)) {
-      return (content as { type: string; text?: string }[])
-        .filter((b) => b.type === "text" && b.text)
-        .map((b) => b.text!)
+      return (content as unknown[])
+        .filter((b) => isContentBlock(b) && b.type === "text" && !isPaddingBlock(b))
+        .map((b) => (b as { text?: unknown }).text)
+        .filter((text): text is string => typeof text === "string" && text.length > 0)
         .join("\n")
         .slice(0, 200);
     }
@@ -28,12 +30,12 @@ function getMessagePreview(msg: AgentMessage | Partial<AgentMessage>): string {
   if (msg.role === "assistant") {
     const blocks = (msg as Partial<AssistantMessage>).content ?? [];
     const text = blocks
-      .filter((b): b is TextContent => b.type === "text")
+      .filter((b): b is TextContent => isContentBlock(b) && b.type === "text" && !isPaddingBlock(b))
       .map((b) => b.text)
       .join(" ");
     if (text) return text.slice(0, 200);
     const toolNames = blocks
-      .filter((b) => b.type === "toolCall")
+      .filter((b) => isContentBlock(b) && b.type === "toolCall")
       .map((b) => (b as { type: string; toolName: string }).toolName);
     if (toolNames.length) return toolNames.join(", ");
     return "";
@@ -52,7 +54,7 @@ function hasTextContent(msg: AgentMessage | Partial<AgentMessage>): boolean {
   if (msg.role === "user") return true;
   if (msg.role === "assistant") {
     const blocks = (msg as Partial<AssistantMessage>).content ?? [];
-    return blocks.some((b) => b.type === "text");
+    return blocks.some((b) => isContentBlock(b) && b.type === "text" && !isPaddingBlock(b));
   }
   return false;
 }

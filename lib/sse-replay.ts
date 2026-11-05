@@ -14,7 +14,19 @@ export function planEventReplay(input: {
   events: ReplayEventCursor[];
   afterEventId?: string;
 }): ReplayPlan {
-  if (!input.afterEventId) return { afterSequence: undefined, replayGap: false };
+  if (!input.afterEventId) {
+    // No cursor: the client is mounting mid-run (page refresh, tab return, or an
+    // error-boundary retry). The wire format is delta-only, so replaying a ring
+    // buffer that has already been trimmed from the head is NOT a faithful stream
+    // — the first delta can arrive for a `contentIndex` the client never saw a
+    // start for. Report the gap so the client reloads the dense file baseline
+    // instead of trusting a headless tail (`replay_gap` → `reload`).
+    const oldestSequence = input.events.length > 0
+      ? Number(input.events[0].__eventSequence)
+      : undefined;
+    const trimmed = Number.isSafeInteger(oldestSequence) && (oldestSequence as number) > 1;
+    return { afterSequence: undefined, replayGap: trimmed };
+  }
 
   const separator = input.afterEventId.lastIndexOf(":");
   const requestedEpoch = separator > 0 ? input.afterEventId.slice(0, separator) : "";

@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import type { AgentMessage, CustomMessage, ToolResultMessage } from "@/lib/types";
+import { isContentBlock } from "@/lib/content-blocks";
 
 interface Props {
   messages?: AgentMessage[];
@@ -50,7 +51,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function textFromToolResult(msg: ToolResultMessage): string {
   return msg.content
-    .filter((block): block is { type: "text"; text: string } => block.type === "text")
+    .filter((block): block is { type: "text"; text: string } => (
+      isContentBlock(block) && block.type === "text" && typeof block.text === "string"
+    ))
     .map((block) => block.text)
     .join("\n");
 }
@@ -153,19 +156,20 @@ export function extractSubagentRuns(messages: AgentMessage[]): SubagentRun[] {
       const content = (msg as { content?: Array<{ type: string; toolName?: string; toolCallId?: string; input?: Record<string, unknown> }> }).content;
       if (!content) continue;
       for (const block of content) {
-        if (block.type === "toolCall" && block.toolName === "subagent" && block.input) {
-          const input = block.input as {
-            agent?: string;
-            task?: string;
-            chain?: unknown[];
-            tasks?: unknown[];
-            action?: string;
-          };
-          const agent = input.agent ?? (input.chain ? "chain" : input.tasks ? "parallel" : input.action ?? "subagent");
-          const task = typeof input.task === "string" ? input.task : undefined;
-          const id = block.toolCallId ?? `sub-${agent}-${msg.timestamp ?? Date.now()}`;
-          runs.set(id, { id, agent, status: "running", task, timestamp: (msg as { timestamp?: number }).timestamp });
+        if (!isContentBlock(block) || block.type !== "toolCall" || block.toolName !== "subagent" || !block.input) {
+          continue;
         }
+        const input = block.input as {
+          agent?: string;
+          task?: string;
+          chain?: unknown[];
+          tasks?: unknown[];
+          action?: string;
+        };
+        const agent = input.agent ?? (input.chain ? "chain" : input.tasks ? "parallel" : input.action ?? "subagent");
+        const task = typeof input.task === "string" ? input.task : undefined;
+        const id = block.toolCallId ?? `sub-${agent}-${msg.timestamp ?? Date.now()}`;
+        runs.set(id, { id, agent, status: "running", task, timestamp: (msg as { timestamp?: number }).timestamp });
       }
     }
 

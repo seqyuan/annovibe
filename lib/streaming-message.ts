@@ -4,6 +4,7 @@ import type {
   AssistantMessage,
   ToolCallContent,
 } from "./types";
+import { isPaddingBlock } from "./content-blocks.ts";
 
 /**
  * Client-side assistant message assembly.
@@ -62,17 +63,45 @@ function emptyAssistantMessage(): AssistantMessage {
   };
 }
 
+/**
+ * Upper bound for a single `contentIndex`. A bogus index must not allocate a
+ * multi-million-entry array; real assistant turns stay far below this.
+ */
+export const MAX_STREAM_CONTENT_INDEX = 128;
+
+/**
+ * Dense placeholder for a skipped index.
+ *
+ * Assigning `content[contentIndex]` on a short array creates a sparse array, and
+ * `for (const block of content)` / `blocks.entries()` then yield `undefined` for
+ * the holes — every consumer reading `block.type` threw
+ * `Cannot read properties of undefined (reading 'type')`, which the route error
+ * boundary turned into a blank page. Padding keeps the array dense and the index
+ * aligned with the server's `contentIndex`; renderers drop it via
+ * `isPaddingBlock()` (`lib/content-blocks.ts`).
+ */
+function paddingBlock(): AssistantContentBlock {
+  return { type: "text", text: "", padding: true };
+}
+
 function updateContentBlock(
   state: StreamingState,
   contentIndex: number | undefined,
   update: (current: AssistantContentBlock | undefined) => AssistantContentBlock | null,
 ): StreamingState {
-  if (!Number.isInteger(contentIndex) || contentIndex === undefined || contentIndex < 0) {
+  if (contentIndex === undefined || !Number.isInteger(contentIndex) || contentIndex < 0) {
     return state;
   }
+  if (contentIndex > MAX_STREAM_CONTENT_INDEX) return state;
   const message = state.streamingMessage ?? emptyAssistantMessage();
   const content = [...message.content];
-  const next = update(content[contentIndex]);
+  // A delta can arrive for an index whose `*_start` was never delivered: the SSE
+  // replay ring is trimmed from the head and a first connection is reported as
+  // gapless. Fill the gap so the array stays dense, then treat the slot as empty
+  // so the update builds a fresh block instead of mutating a placeholder.
+  while (content.length < contentIndex) content.push(paddingBlock());
+  const current = content[contentIndex];
+  const next = update(isPaddingBlock(current) ? undefined : current);
   if (!next) return state;
   content[contentIndex] = next;
   return {

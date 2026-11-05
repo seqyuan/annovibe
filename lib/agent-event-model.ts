@@ -258,8 +258,12 @@ export function reduceAgentEvent(
     }
 
     case "replay_gap":
+      // The replayed tail is head-truncated, so the assembled bubble is not a
+      // faithful message: drop it and let the reload restore the dense file
+      // baseline. Padding keeps later deltas from creating holes in the meantime.
       return {
         patch: {},
+        streamAction: { type: "reset" },
         effects: sid ? [{ type: "reload", sessionId: sid, reason: "replay_gap" }] : [],
       };
 

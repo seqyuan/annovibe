@@ -645,3 +645,60 @@ model 级**没有等价物**—— 同一套语义只做了一半。
 不 PUT（会污染 fixture），只断言按钮状态与文案，写路径继续由 `test:api` 覆盖。
 
 **出处**：0.8.169 发版前审核（客户端 footer 的 `fieldIssues` / `saveBlocked` 只被单测间接覆盖）。
+
+---
+
+## 17. 扩展的机器可读 widget 没有闸门（`PI_*_JSON:` 一律被当文案渲染）
+
+**现状**：`setWidget` 被当成不透明显示文本 —— `hooks/useExtensionUi.ts` 原样存 `lines`，
+`components/ExtensionUi.tsx` 用 `<pre>{lines.join("\n")}</pre>` 直接渲染（`placement` 也不看）。
+但 `pi-subagents` 在 `ctx.mode === "rpc"` 时把 `subagent-async` 这个 key 当成**宿主协议**用：
+一行 `PI_SUBAGENT_ASYNC_JSON:{…}`（`src/shared/types.js` 的 `WIDGET_KEY`，
+`src/runs/background/async-status-snapshot.js` 的编码器），同族的 `subagent-inspect`
+（`PI_SUBAGENT_INSPECT_JSON:`）在文档里明确写着 hosts **must not render**。
+结果：跑 subagent 时 composer 上方出现一整段原始 JSON。
+
+**触发条件**：装了 `pi-subagents` 并在会话里跑 `subagent`（workflow / 并行 lane 都会写这个 widget）。
+`pi-subagents` 升级到新版本号前缀时同样会复发。
+
+**验收**：新增 `lib/subagent-widget.ts`（前缀识别、`JSON.parse` 前拒收 >256 KB、`kind`/`version` 白名单、
+`runs≤20`/`children≤8`/`depth≤3`、字段截断、`summarizeSubagentSnapshot()`）；
+`hooks/useExtensionUi.ts` 的两个入口（`setWidget` 与 `applyFromState`）都过分类器，
+渲染层永远拿不到原始 `lines`；任何未知 `PI_*_JSON:` widget 直接丢弃。
+`lib/subagent-widget.test.mjs` 断言：真实报文 → `subagents: 2 running · 1 failed`；
+**返回的任何字符串都不含 `PI_`**；`runs:[null,42]`、`children:"x"`、`version:2` 一律安全降级。
+
+**出处**：2026-11-03 用户报告（composer 上方吐 `PI_SUBAGENT_ASYNC_JSON` 原文）；两轨评审 track-B §1。
+
+---
+
+## 18. 流式装配的空洞与「裁剪过的重放不报 gap」
+
+**现状**：两件事叠加才出事 ——
+
+1. `lib/streaming-message.ts` 的 `updateContentBlock` 用 `content[contentIndex] = next` 赋值，
+   index 跳号就留下**稀疏数组**；`blocks.entries()` / `for (const block of content)` 对空洞产出
+   `undefined`，于是 `block.type` 抛 `Cannot read properties of undefined (reading 'type')`；
+2. 协议侧允许这种跳号合法发生：`lib/agent-event-wire.ts` 把 `partial` 剥掉（delta-only，无快照可自愈），
+   而 `lib/sse-replay.ts` 在**没有游标**时返回 `replayGap: false`，`rpc-manager` 于是把已经从头裁剪过的
+   200 条环形缓冲整段重放，且不告诉客户端「你拿到的是半截」。
+
+0.8.173 已修：reducer 用 `padding` 占位块填空（`lib/content-blocks.ts` 的 `isPaddingBlock()`，
+渲染层与文本提取都丢弃），首次挂载且缓冲已裁剪时 `replayGap: true`（走既有 `replay_gap → reload`），
+`replay_gap` 同时 `reset` 流式气泡；九处迭代点统一 `isContentBlock()` 守卫；
+`MessageErrorBoundary` 细到单条消息。
+
+**仍留的口子（下一批）**：
+
+- 没有显式的 `stream_reset` 事件（`agent_start` 清空缓冲时客户端无从得知，只能靠 `replay_gap` 兜）；
+- 服务端 `context-deferral` / `normalize` 之外的入口（`rpc-manager` 的 `message_end` 注入路径）仍未统一
+  过一遍 `normalizeMessageContent`（畸形 JSONL 仍可能让 `GET /api/sessions/[id]` 500）。
+
+**触发条件**：会话里出现长回合（>200 个 delta）并在其中刷新页面 / 切标签页回来 / 点错误边界的重试。
+
+**验收**：`lib/streaming-message.test.mjs`（跳号不产生空洞、10⁶ 索引被拒、padding 不被文本 delta 追加）、
+`lib/sse-replay.test.mjs`（无游标 + 已裁剪 → `replayGap: true`；无游标 + 完整 → `false`）、
+`lib/message-view-model.test.mjs`（稀疏/null/padding 不抛）、
+`lib/agent-event-model.test.mjs`（`replay_gap` → `reset` + `reload`）。
+
+**出处**：2026-11-03 用户报告（两个会话白屏 + `reading 'type'`）；两轨评审 track-A P1-1/P1-2 与 track-B §2。

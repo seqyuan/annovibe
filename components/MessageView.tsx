@@ -33,6 +33,7 @@ import {
   getAssistantTextContent,
 } from "@/components/message-view-model";
 import { imageContentSrc } from "@/components/ToolResultPreview";
+import { isContentBlock, isPaddingBlock } from "@/lib/content-blocks";
 import type {
   AgentMessage,
   AssistantContentBlock,
@@ -252,13 +253,15 @@ function UserMessageView({
   const content = typeof message.content === "string"
     ? message.content
     : message.content
-        .filter((block): block is TextContent => block.type === "text")
+        .filter((block): block is TextContent => (
+          isContentBlock(block) && block.type === "text" && !isPaddingBlock(block) && typeof block.text === "string"
+        ))
         .map((block) => block.text)
         .join("\n");
 
   const imageBlocks: ImageContent[] = typeof message.content === "string"
     ? []
-    : message.content.filter((block): block is ImageContent => block.type === "image");
+    : message.content.filter((block): block is ImageContent => isContentBlock(block) && block.type === "image");
 
   const imageGallery = imageBlocks.flatMap((img) => {
     const src = imageContentSrc(img);
@@ -770,7 +773,9 @@ function CustomMessageView({
   const content = typeof message.content === "string"
     ? message.content
     : message.content
-        .filter((block): block is TextContent => block.type === "text")
+        .filter((block): block is TextContent => (
+          isContentBlock(block) && block.type === "text" && typeof block.text === "string"
+        ))
         .map((block) => block.text)
         .join("\n");
 
@@ -813,7 +818,7 @@ function sameToolResults(a: MessageViewProps, b: MessageViewProps, message: Agen
   if (!a.toolResults || !b.toolResults) return false;
   if (message.role !== "assistant") return true;
   for (const block of ((message as AssistantMessage).content ?? [])) {
-    if (block.type !== "toolCall") continue;
+    if (!isContentBlock(block) || block.type !== "toolCall") continue;
     if (a.toolResults.get(block.toolCallId) !== b.toolResults.get(block.toolCallId)) return false;
   }
   return true;

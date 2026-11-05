@@ -1,4 +1,5 @@
 import type { AgentMessage, ImageContent } from "./types";
+import { isContentBlock } from "./content-blocks.ts";
 
 export interface ContextDeferralOptions {
   /** Omit thinking text; the UI fetches it when the block is expanded. */
@@ -35,9 +36,11 @@ export function applyContextDeferral(
   options: ContextDeferralOptions,
 ): AgentMessage {
   if (message.role === "assistant" && options.deferThinking) {
+    if (!Array.isArray(message.content)) return message;
     let changed = false;
     const content = message.content.map((block) => {
-      if (block.type !== "thinking" || block.thinking.trim() === "") return block;
+      if (!isContentBlock(block) || block.type !== "thinking") return block;
+      if (typeof block.thinking !== "string" || block.thinking.trim() === "") return block;
       changed = true;
       return { ...block, thinking: "", deferred: true };
     });
@@ -45,9 +48,10 @@ export function applyContextDeferral(
   }
 
   if (message.role === "toolResult" && options.deferToolResultImages) {
+    if (!Array.isArray(message.content)) return message;
     let changed = false;
     const content = message.content.map((block) => {
-      if (block.type !== "image") return block;
+      if (!isContentBlock(block) || block.type !== "image") return block;
       const stripped = stripInlineImageData(block);
       if (!stripped) return block;
       changed = true;
@@ -63,9 +67,11 @@ export function applyContextDeferral(
 export function hasDeferredBlocks(messages: readonly AgentMessage[]): boolean {
   for (const message of messages) {
     if (message.role === "assistant") {
-      if (message.content.some((block) => block.type === "thinking" && block.deferred)) return true;
+      if (!Array.isArray(message.content)) continue;
+      if (message.content.some((block) => isContentBlock(block) && block.type === "thinking" && block.deferred)) return true;
     } else if (message.role === "toolResult") {
-      if (message.content.some((block) => block.type === "image" && block.deferred)) return true;
+      if (!Array.isArray(message.content)) continue;
+      if (message.content.some((block) => isContentBlock(block) && block.type === "image" && block.deferred)) return true;
     }
   }
   return false;
@@ -83,16 +89,18 @@ export function deferralCompatible(
 ): boolean {
   for (const message of messages) {
     if (message.role === "assistant") {
+      if (!Array.isArray(message.content)) continue;
       if (
         !options.deferThinking
-        && message.content.some((block) => block.type === "thinking" && block.deferred)
+        && message.content.some((block) => isContentBlock(block) && block.type === "thinking" && block.deferred)
       ) {
         return false;
       }
     } else if (message.role === "toolResult") {
+      if (!Array.isArray(message.content)) continue;
       if (
         !options.deferToolResultImages
-        && message.content.some((block) => block.type === "image" && block.deferred)
+        && message.content.some((block) => isContentBlock(block) && block.type === "image" && block.deferred)
       ) {
         return false;
       }

@@ -1,4 +1,5 @@
 import type { AssistantContentBlock, ToolResultMessage } from "./types";
+import { isContentBlock } from "./content-blocks.ts";
 
 export interface WrittenFile {
   /** Resolved absolute path. */
@@ -46,7 +47,7 @@ export function extractTurnWrittenFiles(
   const files: WrittenFile[] = [];
 
   for (const block of content) {
-    if (block.type !== "toolCall") continue;
+    if (!isContentBlock(block) || block.type !== "toolCall") continue;
     if (!FILE_WRITING_TOOLS.has(block.toolName)) continue;
 
     const result = toolResults?.get(block.toolCallId);

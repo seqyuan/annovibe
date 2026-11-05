@@ -19,6 +19,13 @@ export interface SessionEntryBase {
 export interface TextContent {
   type: "text";
   text: string;
+  /**
+   * Placeholder slot inserted by `lib/streaming-message.ts` when a delta arrives
+   * for an index the client never saw a start event for (head-truncated SSE
+   * replay). It keeps the array dense so index alignment holds; renderers and
+   * text extraction drop it. Never persisted.
+   */
+  padding?: boolean;
 }
 
 export interface ImageContent {
