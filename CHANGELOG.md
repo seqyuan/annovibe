@@ -1,4 +1,37 @@
 # Changelog
+## v0.8.174 — 2026-11-03
+
+`setWidget` 里的机器载荷不再当文案渲染：跑 subagent 时 composer 上方不再吐一整段 JSON（债务 §17，Wave 2/4）。
+
+- **病灶**：`setWidget` 是普通扩展的显示通道，但 RPC 宿主会被同一个调用喂**协议**。`pi-subagents` 在
+  `ctx.mode === "rpc"` 时写 `setWidget("subagent-async", ["PI_SUBAGENT_ASYNC_JSON:{…}"])`，其同族的
+  `subagent-inspect`（`PI_SUBAGENT_INSPECT_JSON:`）在文档里明确写着 hosts **must not render**。
+  Annovibe 原来 `lines.join("\n")` 原样渲染，`placement` 也不看 —— 于是 1373 字符的 JSON 直接铺在
+  `ChatInput` 之上
+- **分类闸门**：新增 `lib/subagent-widget.ts`（零依赖、可 `npm test`）—— 前缀识别 `PI_*_JSON:`、
+  `JSON.parse` **之前**拒收 >256 KB、`kind`/`version` 白名单、`runs≤20` / `children≤8` / `depth≤3`
+  （取扩展自报 caps 与本地硬上限的**较小值**，伪造 caps 抬不高）、label/id/model/thinking 逐字段截断、
+  state/kind 走封闭集合（未知 → `unknown`，永不猜）
+- **渲染层拿不到原文**：`hooks/useExtensionUi.ts` 的**两个**入口（流式 `setWidget` 与 `applyFromState`）
+  都只暴露 `classifyExtensionWidgets()` 的结果；`ExtensionStatusBar` 改成一行
+  `subagents: 2 running · 1 failed` 的 chip（tone 分 active/error），点击打开 subagent 面板，并首次
+  **尊重 `placement`**（`aboveEditor` / `belowEditor` 分两槽）；任何未知 `PI_*_JSON:` widget 直接丢弃
+- **顺手让 lane 在运行中可见**：`lib/subagent-run.ts` 的 `mergeSnapshotRuns()` 把快照并进
+  `extractSubagentRuns()` 的结果 —— 以前 workflows 的每条 lane 要等 `subagent` 工具返回（`toolResult`
+  落盘）才出现。快照的 `state` 优先（文件那份滞后），快照没覆盖到的历史 run 保留；容器节点（workflow）
+  不算一个 run，避免 `N running` 虚高。`SubagentRun.status` 增加 `queued`，面板 Active 区把
+  queued/paused 一并算作未结束
+- **实测**：把用户贴出的真实报文喂进分类器 —— `humanWidgets` 为空，chip 为
+  `subagents: 2 running · 1 failed`；渲染字符数 **1373 → 33**
+- **`npm test` 707 → 722**：`lib/subagent-widget.test.mjs`（真实报文解析 / 固定顺序摘要 / 全零为静默 /
+  畸形与截断 JSON / 错误 kind / `version:2` / caps 裁剪 / `runs:[null,42]` 与 `children:"x"` / 深度裁到 3 层 /
+  **任何返回字符串都不含 `PI_`** / 后到的快照覆盖先到的）、`lib/subagent-run.test.mjs`（快照补出运行中 lane /
+  快照 failed 覆盖文件 running / 已被快照遗忘的历史 run 保留 / 九种 state 的映射 / unknown 不臆造状态 /
+  无快照时返回新数组以保持 memo 语义）
+- 门禁：`tsc`、lint（0 warning）、`npm test` **722/722**；`test:api` 85、`smoke:ui` 49（`--many 300` 52）
+  断言未改，由 CI 的 `release-preflight` 跑
+- 边界：只解析 snapshot `version: 1`；扩展升版本时按「丢弃」处理，**不会**回落到渲染原文
+
 ## v0.8.173 — 2026-11-03
 
 一条坏消息不再白屏整个应用：流式装配不再留空洞，裁剪过的重放不再谎称「完整」（债务 §18，Wave 1/4）。

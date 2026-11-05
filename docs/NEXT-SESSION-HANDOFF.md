@@ -4,7 +4,7 @@
 >
 > - AnnoVibe `0.8.169`（`package.json`；`v0.8.169` 已打 tag 并发布，npm `latest` = 0.8.169）——`main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **707** / `node scripts/audit-prod.mjs`（通过，1 条
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **722** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不再是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）。
@@ -31,6 +31,13 @@
 >   `planEventReplay` 在**无游标且缓冲已裁剪**时改报 `replayGap: true`（走既有 `replay_gap → reload`，
 >   并 `reset` 流式气泡），九处 `message.content` 迭代点统一 `isContentBlock()` 守卫，
 >   `MessageErrorBoundary` 细到单条消息（一条坏消息不再白屏整个 shell）。背景见 `docs/tech-debt.md` §18。
+> - 2026-11-03 **0.8.174「协议不是文案」**（`npm test` 707 → **722**）：`setWidget` 里的机器载荷不再当文案渲染。
+>   `lib/subagent-widget.ts` 解析 `subagent-async` 的 `PI_SUBAGENT_ASYNC_JSON:`（前缀/`kind`/`version` 白名单、
+>   `runs≤20`/`children≤8`/`depth≤3`、字段截断、256 KB 预拒），`classifyExtensionWidgets()` 让渲染层
+>   **永远拿不到原始 lines**，未知 `PI_*_JSON:` 一律丢弃；`ExtensionStatusBar` 改为一行
+>   `subagents: 2 running · 1 failed` chip 并尊重 `placement`；`lib/subagent-run.ts` 的
+>   `mergeSnapshotRuns()` 让 subagent 面板在 lane **运行中**就能看到（快照 state 覆盖文件派生 status）。
+>   真实报文实测：1373 字符原始 JSON → 33 字符 chip。债务 §17 关账。
 > 0.8.146–0.8.152 已发布，新会话必须知道的行为变化（细节见 `CHANGELOG.md`）：
 > 自动 fork 默认关闭 + `forkSettingsVersion: 1` 迁移（0.8.146）；`web-auth.json` 损坏 fail-closed、
 > SVG/HTML 沙箱、`reveal` 去 shell（0.8.148）；会话尾窗 `limit`/`offset` + 流式 markdown 前缀（0.8.149）；
