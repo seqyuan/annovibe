@@ -619,6 +619,43 @@ try {
   check("widget iframe still renders under the response headers", widgetRendered);
   await page.screenshot({ path: `${SHOTS}/29-widget.png`, fullPage: true });
 
+  // --- extension strip: a protocol payload must render as a chip, never as text ---
+  // 0.8.174 shipped a `belowEditor` widget that never reached the space below the
+  // composer, and 0.8.173's strip printed the raw `PI_SUBAGENT_ASYNC_JSON:` line.
+  // Both were invisible to the unit tests and to DOM-text assertions; these three
+  // checks are here because only a rendered page caught them.
+  const aboveStrip = page.locator('[data-smoke="extension-above"]');
+  const belowStrip = page.locator('[data-smoke="extension-below"]');
+  const composerBox = await page.locator('[data-smoke="extension-composer"]').boundingBox();
+  const aboveText = await aboveStrip.innerText();
+  const belowText = await belowStrip.innerText();
+  check(
+    "subagent snapshot renders as one chip, not a payload",
+    /subagents: 2 running · 1 failed/.test(aboveText)
+      && !/PI_|async-status-snapshot|maxSerializedBytes/.test(aboveText),
+    aboveText.replace(/\n+/g, " | ").slice(0, 120),
+  );
+  const belowBox = await belowStrip.boundingBox();
+  check(
+    "a belowEditor widget lands below the composer",
+    !!belowBox && !!composerBox && belowBox.y >= composerBox.y + composerBox.height - 1 && /2 tasks left/.test(belowText),
+    `composer.bottom=${composerBox ? Math.round(composerBox.y + composerBox.height) : "?"} below.y=${belowBox ? Math.round(belowBox.y) : "?"}`,
+  );
+
+  // --- retry banner: the provider payload stays collapsed ---
+  const banner = page.locator('[data-testid="retry-banner"]').first();
+  const collapsedText = await banner.innerText();
+  check(
+    "the retry banner hides the provider payload until 详情 is opened",
+    /temporarily unavailable/.test(collapsedText) && !/[{}]/.test(collapsedText),
+    collapsedText.replace(/\n+/g, " | ").slice(0, 120),
+  );
+  await page.locator('[data-testid="retry-banner"] summary').first().click();
+  await page.waitForTimeout(150);
+  const detailText = await page.locator('[data-testid="retry-banner-detail"]').first().innerText();
+  check("opening 详情 reveals the payload", /Service is too busy/.test(detailText), detailText.slice(0, 80));
+  await page.screenshot({ path: `${SHOTS}/34-extension-retry.png`, fullPage: true });
+
   // --- mobile ---
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const mobileErrors = [];
@@ -1096,7 +1133,7 @@ try {
 
 // 35 base + 10 model-menu/headers/baseline checks + 2 fork/branch checks + 2 prompt checks
 // + 1 composer-textarea check (49); `--many` adds 3 paging checks (52).
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 52 : 49;
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 56 : 53;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);

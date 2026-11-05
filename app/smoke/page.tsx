@@ -13,6 +13,10 @@ import {
 } from "@/components/FileViewerParts";
 import { MarkdownRenderer } from "@/components/MarkdownRenderer";
 import { MessageView } from "@/components/MessageView";
+import { ExtensionStatusBar, ExtensionBelowEditorBar } from "@/components/ExtensionUi";
+import { RetryBanner } from "@/components/RetryBanner";
+import { classifyExtensionWidgets, summarizeSubagentSnapshot } from "@/lib/subagent-widget";
+import { classifyProviderError } from "@/lib/provider-error";
 import {
   ProcessPanel,
   ProcessPanelContent,
@@ -957,6 +961,43 @@ export default function SmokePage() {
     return map;
   }, []);
 
+  // Extension-strip fixture: the operator's real `subagent-async` payload plus a
+  // `belowEditor` widget, classified exactly the way `useExtensionUi` does it.
+  // smoke:ui asserts the chip (not the payload) and the placement split.
+  const extensionFixture = useMemo(() => {
+    const payload = JSON.stringify({
+      kind: "pi-subagents.async-status-snapshot",
+      version: 1,
+      generatedAt: 1793606376058,
+      caps: { maxRuns: 20, maxChildrenPerNode: 8, maxDepth: 3, maxStringLength: 160, maxSerializedBytes: 32768 },
+      omitted: { runs: 0, children: 0, byteLimitExceeded: false },
+      runs: [{
+        id: "smoke-workflow",
+        kind: "workflow",
+        label: "reviewer, reviewer, reviewer",
+        state: "running",
+        children: [
+          { id: "smoke-lane-a", kind: "step", label: "Review worker runtime", state: "running", agent: "reviewer" },
+          { id: "smoke-lane-b", kind: "step", label: "Review web client", state: "running", agent: "reviewer" },
+          { id: "smoke-lane-c", kind: "step", label: "Review contracts", state: "failed", agent: "reviewer" },
+        ],
+      }],
+    });
+    const classified = classifyExtensionWidgets([
+      { key: "subagent-async", lines: [`PI_SUBAGENT_ASYNC_JSON:${payload}`] },
+      { key: "smoke-todo", lines: ["2 tasks left"], placement: "belowEditor" },
+    ]);
+    return { ...classified, summary: summarizeSubagentSnapshot(classified.snapshot) };
+  }, []);
+
+  // Retry-banner fixture: the real 503 payload the operator saw.
+  const retryFixture = useMemo(() => {
+    const info = classifyProviderError(
+      '503: {"message":"Service is too busy. We advise users to temporarily switch to alternative LLM API service providers. (request_id: smoke)","type":"service_unavailable_error","param":null,"code":"service_unavailable_error"}',
+    );
+    return { attempt: 3, maxAttempts: 3, errorMessage: info.message, actionHint: info.actionHint, errorDetail: info.detail };
+  }, []);
+
   return (
     <main
       style={{
@@ -1042,6 +1083,35 @@ export default function SmokePage() {
             </div>
           </SmokeCard>
         </section>
+
+        <SmokePanel title="Extension Strip" dataSmoke="extension-strip">
+          <div data-smoke="extension-above">
+            <ExtensionStatusBar
+              statuses={[{ key: "smoke-status", text: "3 agents" }]}
+              widgets={extensionFixture.humanWidgets}
+              subagent={extensionFixture.summary}
+            />
+          </div>
+          <div
+            data-smoke="extension-composer"
+            style={{
+              border: "1px solid var(--border)",
+              borderRadius: 8,
+              padding: "10px 12px",
+              color: "var(--text-dim)",
+              fontSize: 13,
+            }}
+          >
+            composer placeholder
+          </div>
+          <div data-smoke="extension-below">
+            <ExtensionBelowEditorBar widgets={extensionFixture.humanWidgets} />
+          </div>
+        </SmokePanel>
+
+        <SmokePanel title="Retry Banner" dataSmoke="retry-banner">
+          <RetryBanner info={retryFixture} />
+        </SmokePanel>
 
         <SmokePanel title="Assistant Markdown" dataSmoke="assistant-markdown">
           <MarkdownRenderer

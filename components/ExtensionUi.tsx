@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { SubagentSnapshotSummary } from "@/lib/subagent-widget";
+import { splitByPlacement } from "@/lib/extension-widget-placement";
 import type {
   ExtensionDialogRequest,
   ExtensionNotice,
@@ -25,7 +26,7 @@ export function ExtensionStatusBar({
   // belong in this strip. `belowEditor` ones are rendered by
   // `ExtensionBelowEditorBar` after the composer, so they really land below it
   // instead of piling into the same block.
-  const above = widgets.filter((widget) => (widget.placement ?? "aboveEditor") !== "belowEditor");
+  const { above } = splitByPlacement(widgets);
   const hasSubagentChip = !!subagent?.text;
   if (statuses.length === 0 && above.length === 0 && !hasSubagentChip) return null;
   return (
@@ -83,7 +84,7 @@ export function ExtensionStatusBar({
 
 /** `placement: "belowEditor"` widgets — mounted after the composer. */
 export function ExtensionBelowEditorBar({ widgets }: { widgets: ExtensionWidgetItem[] }) {
-  const below = widgets.filter((widget) => widget.placement === "belowEditor");
+  const { below } = splitByPlacement(widgets);
   if (below.length === 0) return null;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 6 }}>
