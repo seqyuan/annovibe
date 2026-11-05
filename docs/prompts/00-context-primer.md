@@ -23,7 +23,7 @@
 ```bash
 node_modules/.bin/tsc --noEmit     # 3–5s
 npm run lint                       # 0 warning（不接受新增警告）
-npm test                           # 724 个用例，全部是 lib/**/*.test.mjs
+npm test                           # 734 个用例，全部是 lib/**/*.test.mjs
 node scripts/audit-prod.mjs        # 生产审计门禁：通过（1 条 minimatch allowlist：传递依赖无 fix）
 ```
 
@@ -40,11 +40,11 @@ npm run build
 PI_CODING_AGENT_DIR=/tmp/ui-test ANNOVIBE_ENABLE_SMOKE=1 node_modules/.bin/next start -p 31234 -H 0.0.0.0 &
 scripts/ui-fixture.sh              # 两个假 provider + 两个项目 + 一个空会话
 npm run smoke:ui                   # 49 项检查（含请求循环、shell 模式、文件标签、模型菜单搜索/空态、headers 占位符）
-npm run test:api                   # 85 项凭据/写边界/分页/fork/branch/agent-new/file-tree/Host 闸门/deferred media 断言（自己起 31299）
+npm run test:api                   # 89 项凭据/写边界/分页/fork/branch/agent-new/file-tree/Host 闸门/deferred media 断言（自己起 31299）
 scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 52 项（含分页）
 ```
 
-断言数以脚本实际输出为准（上面的 724 / 85 / 49 / 52 是当前基线值）。脚本里增删断言时，
+断言数以脚本实际输出为准（上面的 734 / 89 / 49 / 52 是当前基线值）。脚本里增删断言时，
 同一 commit 更新本节与 `docs/NEXT-SESSION-HANDOFF.md` 的数字。
 
 ## 代码地图（2026-10-31 规模；行数只作量级参考，不要当断言）
@@ -60,7 +60,7 @@ hooks/          useAgentSession 2283 · useExtensionUi 207 · useAgentStream 128
                 useWorkspaceTabs 73
 lib/            rpc-manager 1921 · session-reader 623 · agent-event-model 394 ·
                 session-sidebar-model 118 · models-config-model 150 · workspace-tab-model 40 ·
-                content-blocks / subagent-widget / subagent-run（0.8.173–174 的三层闸门）·
+                content-blocks / subagent-widget / subagent-run / session-reparent（0.8.173–175 的闸门）·
                 api-auth / api-error / path-security / file-access / request-security / atomic-file …
 bin/            pi-web.js（CLI/守护进程）· annovibe-im-gateway.js（IM sidecar）
 scripts/        check-npm-pack.mjs · ui-fixture.sh · ui-smoke.mjs · api-smoke.mjs · bench-sessions.mjs

@@ -4,11 +4,11 @@
 >
 > - AnnoVibe `0.8.169`（`package.json`；`v0.8.169` 已打 tag 并发布，npm `latest` = 0.8.169）——`main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **724** / `node scripts/audit-prod.mjs`（通过，1 条
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **734** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不再是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）。
-> - `npm run test:api` **85/85**（含 fork / in-session branch / `POST /api/agent/new` 的 `parentSessionId`
+> - `npm run test:api` **89/89**（含 fork / in-session branch / `POST /api/agent/new` 的 `parentSessionId`
 >   header 物化、file-tree symlink 逃生、ADR-0005 的 Host 闸门）与浏览器冒烟
 >   **49/49**（`--many 300` 时 52/52）为当前基线值；断言数以脚本实际输出为准，增删断言时
 >   同一 commit 改本文与 `docs/prompts/00-context-primer.md`。
@@ -38,6 +38,11 @@
 >   `subagents: 2 running · 1 failed` chip 并尊重 `placement`；`lib/subagent-run.ts` 的
 >   `mergeSnapshotRuns()` 让 subagent 面板在 lane **运行中**就能看到（快照 state 覆盖文件派生 status）。
 >   真实报文实测：1373 字符原始 JSON → 33 字符 chip。债务 §17 关账。
+> - 2026-11-03 **0.8.175「删会话不再撕裂兄弟会话文件」**（`npm test` 724 → **734**，`test:api` 85 → **89**）：
+>   债务 §19（Wave 3 的第一项，风险最高的一项）。`DELETE /api/sessions/[id]` 重挂子会话改成三步 ——
+>   有界首行筛选（`lib/session-reparent.ts`）、跳过 `isBusy()` 的 child、`writeFileAtomicSync()` 原子写
+>   并保留原 mode。旧实现「读全文 + `writeFileSync`」在 `open("w")` 阶段先截断，崩在中间即留下截断的
+>   会话文件，并与正在追加的 child 抢写。`test:api` 26a–26d 钉行为语义（**但不能探测旧缺陷**，见 §19）。
 > 0.8.146–0.8.152 已发布，新会话必须知道的行为变化（细节见 `CHANGELOG.md`）：
 > 自动 fork 默认关闭 + `forkSettingsVersion: 1` 迁移（0.8.146）；`web-auth.json` 损坏 fail-closed、
 > SVG/HTML 沙箱、`reveal` 去 shell（0.8.148）；会话尾窗 `limit`/`offset` + 流式 markdown 前缀（0.8.149）；

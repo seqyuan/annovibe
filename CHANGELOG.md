@@ -1,4 +1,33 @@
 # Changelog
+## v0.8.175 — 2026-11-03
+
+删会话不再撕裂兄弟会话文件：重挂子会话改成「有界扫描 + 跳过运行中 + 原子写」（债务 §19，Wave 3/4）。
+
+- **旧实现的三个问题**：删除父会话时，为了把直接子会话的 `parentSession` 指回祖父，会
+  `readFileSync` **整份**每个兄弟文件，再 `writeFileSync` **原地**重写 —— ①`open("w")` 先截断，
+  崩在中间就留下**截断的会话文件**（侧栏把它显示成 orphaned）；②读与写之间落进来的 append 直接丢失；
+  ③对**正在运行**的 child 也照写，等于和它抢同一个文件
+- **新实现三步**（`lib/session-reparent.ts` + `lib/atomic-file.ts`）：
+  ①**先廉价筛**——每个兄弟只读 64 KB 内的首行，只有 `parentSession` 真指向被删会话的才进候选；
+  ②**跳过运行中**——`getRpcSession(childId)?.isBusy()` 的 child 一个字节都不动（父级指向会是 dangling，
+  但那是显示元数据，远好过损坏数据）；
+  ③**原子写**——新增 `writeFileAtomicSync()`（临时文件 + rename，`wx` 不覆盖、`flush: true`），
+  并**保留被替换文件的 mode**；`writePrivateFileAtomicSync()` 改为它的 0600 特例，`models.json` /
+  `auth.json` 的行为不变
+- **只改首行，其余字节逐字保留**：`reparentSessionContent()` 把首行之后的全部内容原样接回去
+  （包括没有末尾换行的情况），且不需要改就返回 `null`，调用方**根本不会写盘**
+- **删根会话不再留悬空指针**：被删会话本身没有 `parentSession` 时，子会话的该键**消失**
+  （以前会写成 `undefined` 再被 `JSON.stringify` 丢掉 —— 行为一样，但现在有断言钉住）
+- **`npm test` 724 → 734**：`lib/session-reparent.test.mjs`（uuid 解析 / 路径归一化 / 只改首行 /
+  根删除删键 / 无关兄弟返回 null / 畸形内容不重写 / 无末尾换行不补 / 有界读且半写首行返回 null /
+  `writeFileAtomicSync` 保留 0664 且不留临时文件）
+- **`test:api` 85 → 89**：26a（重挂到祖父）、26b（只改首行 + mode 仍为 664）、26c（非子会话的兄弟
+  字节完全一致）、26d（删根会话后子会话没有 `parentSession` 键）。**诚实标注**：这四条是回归护栏，
+  旧实现也能全绿 —— 旧实现的真正风险是崩溃窗口与并发抢写，黑盒 HTTP 观测不到，已在 §19 记下缺口
+  （需要一个会挂住的 fixture provider 才能补 26e/26f）
+- 门禁：`tsc`、lint（0 warning）、`npm test` **734/734**、`test:api` **89/89**（在隔离副本里真跑过，
+  非「CI 应该会过」）、`smoke:ui` 49（`--many 300` 52）断言未改
+
 ## v0.8.174 — 2026-11-03
 
 `setWidget` 里的机器载荷不再当文案渲染：跑 subagent 时 composer 上方不再吐一整段 JSON（债务 §17，Wave 2/4）。
