@@ -3,6 +3,7 @@ import { cacheSessionPath, invalidateCachedSessionContext } from "./session-read
 import type { AgentSessionLike, ModelLike, ModelRuntimeLike, ToolInfo } from "./pi-types";
 import type { SlashCommandInfo } from "./types";
 import { readAnnoVibeSettings } from "./annovibe-settings";
+import { findAppendedEntry } from "./entry-match";
 import { registerAnnoVibePlotKernelExtension } from "./plot-kernel-extension";
 import { registerAnnoVibeMemoryExtension } from "./memory-extension";
 import {
@@ -420,18 +421,17 @@ export class AgentSessionWrapper {
         const entries = this.inner.sessionManager.getEntries() as Array<{
           type?: string; id?: string; customType?: unknown; content?: unknown;
         }>;
-        const serializedContent = JSON.stringify(message.content ?? []);
-        for (let index = entries.length - 1; index >= 0; index--) {
-          const entry = entries[index];
-          if (
-            entry.type === "custom_message"
-            && typeof entry.id === "string"
-            && entry.customType === message.customType
-            && JSON.stringify(entry.content ?? []) === serializedContent
-          ) {
-            return { ...event, __entryId: entry.id };
-          }
-        }
+        let serializedContent: string | undefined;
+        const match = findAppendedEntry(entries, (entry) => {
+          if (entry.type !== "custom_message" || typeof entry.id !== "string") return false;
+          if (entry.customType !== message.customType) return false;
+          // Identity first (the SDK usually hands back the entry's own object);
+          // only serialize when that fails, inside the bounded window.
+          if (entry.content === message.content) return true;
+          serializedContent ??= JSON.stringify(message.content ?? []);
+          return JSON.stringify(entry.content ?? []) === serializedContent;
+        });
+        if (match?.id) return { ...event, __entryId: match.id };
       } catch {
         // Fall through to the unchanged event below; a synthetic id is not an
         // acceptable substitute for a custom message.
@@ -443,13 +443,14 @@ export class AgentSessionWrapper {
     }
     try {
       const entries = this.inner.sessionManager.getEntries() as Array<{ type?: string; id?: string; message?: unknown }>;
-      const serializedMessage = JSON.stringify(message);
-      for (let index = entries.length - 1; index >= 0; index--) {
-        const entry = entries[index];
-        if (entry.type === "message" && typeof entry.id === "string" && JSON.stringify(entry.message) === serializedMessage) {
-          return { ...event, __entryId: entry.id };
-        }
-      }
+      let serializedMessage: string | undefined;
+      const match = findAppendedEntry(entries, (entry) => {
+        if (entry.type !== "message" || typeof entry.id !== "string") return false;
+        if (entry.message === message) return true;
+        serializedMessage ??= JSON.stringify(message);
+        return JSON.stringify(entry.message) === serializedMessage;
+      });
+      if (match?.id) return { ...event, __entryId: match.id };
     } catch {
       // Fall through to the synthetic-id fallback below.
     }
@@ -903,7 +904,11 @@ export class AgentSessionWrapper {
           autoCompactionEnabled: this.inner.autoCompactionEnabled,
           autoRetryEnabled: this.inner.autoRetryEnabled,
           model: model ? { id: model.id, provider: model.provider } : undefined,
-          messageCount: 0,
+          // Not a constant 0: any client that trusts this field would render
+          // "0 messages" for a full session. Message entries only, same unit the
+          // session list reports.
+          messageCount: this.inner.sessionManager.getEntries()
+            .filter((entry) => (entry as { type?: string }).type === "message").length,
           pendingMessageCount: this.inner.pendingMessageCount ?? 0,
           isBashRunning: this.inner.isBashRunning ?? false,
           queuedMessages: {
