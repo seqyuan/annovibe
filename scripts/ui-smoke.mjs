@@ -600,6 +600,50 @@ try {
     chipError || chipText,
   );
 
+  // --- project trust: the banner appears only for an untrusted project ---
+  // tech-debt §3's last missing browser assertion. cwd-c carries `.agents/skills`
+  // (one of the resources that require trust) and has no trust entry; cwd-a has no
+  // such resources, so the negative half of this check is what proves the banner is
+  // not simply always-on.
+  {
+    const UNTRUSTED_SESSION_ID = "5eed0000-0000-4000-8000-00000000b1a5";
+    const trustBannerText = "This project contains untrusted pi resources";
+    const trustButton = page.getByRole("button", { name: /^Trust project$/ });
+
+    await page.goto(`${BASE}/?session=${UNTRUSTED_SESSION_ID}`, { waitUntil: "load" });
+    await page.waitForTimeout(2500);
+    const shownBody = await page.locator("body").innerText();
+    check(
+      "an untrusted project shows the trust banner",
+      shownBody.includes(trustBannerText) && (await trustButton.count()) > 0,
+      shownBody.replace(/\n+/g, " | ").slice(0, 160),
+    );
+    await page.screenshot({ path: `${SHOTS}/37-project-trust.png`, fullPage: true });
+
+    // Trusting it must make the banner go away (and persist in the shared store).
+    if ((await trustButton.count()) > 0) {
+      await trustButton.first().click();
+      await page.waitForTimeout(1500);
+    }
+    const afterBody = await page.locator("body").innerText();
+    check(
+      "trusting the project dismisses the banner",
+      !afterBody.includes(trustBannerText) && (await trustButton.count()) === 0,
+      afterBody.replace(/\n+/g, " | ").slice(0, 160),
+    );
+
+    // Negative half: a project without trust-requiring resources shows nothing.
+    const PLAIN_SESSION_ID = "5eed0000-0000-4000-8000-00000000b1a4";
+    await page.goto(`${BASE}/?session=${PLAIN_SESSION_ID}`, { waitUntil: "load" });
+    await page.waitForTimeout(2500);
+    const plainBody = await page.locator("body").innerText();
+    check(
+      "a project without project-local resources shows no trust banner",
+      !plainBody.includes(trustBannerText),
+      plainBody.replace(/\n+/g, " | ").slice(0, 160),
+    );
+  }
+
   // --- session titles: the API placeholder must never be shown as a name ---
   // 103 of 614 real sessions were unnamed for one of three reasons: the prompt sat
   // past the 5 KB head window (15), the prompt line was cut by that window (33), or
@@ -1304,8 +1348,9 @@ try {
 
 // 35 base + 12 model-menu/headers/baseline/Save-state checks + 2 fork/branch checks
 // + 2 prompt checks + 2 deferred-media checks + 2 session-title checks
-// + 1 composer-textarea check (59); `--many` adds 3 paging checks (62).
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 62 : 59;
+// + 3 project-trust checks + 1 composer-textarea check (62);
+// `--many` adds 3 paging checks (65).
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 65 : 62;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);

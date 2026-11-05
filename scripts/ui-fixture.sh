@@ -96,7 +96,19 @@ if ! curl -sf -m 5 "$BASE/api/auth/status" >/dev/null; then
   exit 1
 fi
 
-for cwd in "$ROOT/cwd-a" "$ROOT/cwd-b"; do
+# Third project: it carries `.agents/skills`, one of the resources that make
+# `hasTrustRequiringProjectResources()` true. It is deliberately NOT trusted, so
+# the ProjectTrustBanner has something to show (tech-debt §3, the last browser
+# assertion that was still missing). cwd-a/cwd-b stay trust-free, so this must not
+# disturb their `GET /api/models` `projectTrusted` expectations.
+mkdir -p "$ROOT/cwd-c/.agents/skills/trust-demo"
+printf -- '---\nname: trust-demo\ndescription: fixture skill\n---\n\n# trust demo\n' \
+  > "$ROOT/cwd-c/.agents/skills/trust-demo/SKILL.md"
+# A trust entry for a *different* cwd keeps trust.json non-empty without trusting
+# cwd-c (the store is `{ "<cwd>": true }`).
+printf '{"%s":true}\n' "$ROOT/cwd-b" > "$ROOT/trust.json"
+
+for cwd in "$ROOT/cwd-a" "$ROOT/cwd-b" "$ROOT/cwd-c"; do
   curl -sf -m 15 -X POST "$BASE/api/projects" \
     -H 'content-type: application/json' -d "{\"cwd\":\"$cwd\"}" >/dev/null
 done
@@ -336,6 +348,41 @@ with open(path, "w", encoding="utf-8") as handle:
 print(f"wrote beyond-head-window fixture {path}")
 PYBEYOND
 
+# A session in the untrusted project (cwd-c), so the banner has a cwd to report.
+python3 - "$ROOT" <<'PYTRUST'
+import datetime as dt
+import json
+import os
+import sys
+
+root = sys.argv[1]
+cwd = os.path.join(root, "cwd-c")
+encoded = "--" + cwd.lstrip("/").replace("/", "-").replace(":", "-") + "--"
+session_dir = os.path.join(root, "sessions", encoded)
+os.makedirs(session_dir, exist_ok=True)
+
+session_id = "5eed0000-0000-4000-8000-00000000b1a5"
+stamp = dt.datetime(2026, 1, 1, 0, 0, 15, tzinfo=dt.timezone.utc)
+iso = stamp.isoformat().replace("+00:00", "Z")
+
+entries = [
+    {"type": "session", "version": 3, "id": session_id, "timestamp": iso, "cwd": cwd},
+    {"type": "model_change", "id": "b1a50001", "parentId": None, "timestamp": iso, "provider": "alpha", "modelId": "alpha-fast"},
+    {"type": "message", "id": "b1a50002", "parentId": "b1a50001", "timestamp": iso,
+     "message": {"role": "user", "content": "untrusted project question"}},
+]
+
+filename = "2026-01-01T00-00-15-000Z_" + session_id + ".jsonl"
+path = os.path.join(session_dir, filename)
+for name in os.listdir(session_dir):
+    if name.endswith("_" + session_id + ".jsonl") and name != filename:
+        os.remove(os.path.join(session_dir, name))
+with open(path, "w", encoding="utf-8") as handle:
+    for entry in entries:
+        handle.write(json.dumps(entry, separators=(",", ":")) + "\n")
+print(f"wrote untrusted-project fixture {path}")
+PYTRUST
+
 if [ "$MANY" -gt 0 ]; then
   # Minimal legal sessions for the scale benchmark and the "Load more" smoke:
   # header + model_change + one user message, spread over cwd-a and many-1..4
@@ -380,4 +427,4 @@ print(f"created {count} sessions in {cwd}")
 PYMANY
 fi
 
-echo "fixture ready at $ROOT (projects cwd-a, cwd-b)"
+echo "fixture ready at $ROOT (projects cwd-a, cwd-b, cwd-c[untrusted])"

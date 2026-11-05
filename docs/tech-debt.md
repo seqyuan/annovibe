@@ -74,7 +74,7 @@ busy 门闩表 → `lib/agent-command-gate.ts`，三者各带 `*.test.mjs`（`np
 
 ---
 
-## 3. ui-smoke 第二步：fork / branch / trust / deferred media（deferred media 已补，trust 仍待）
+## 3. ~~ui-smoke 第二步：fork / branch / trust / deferred media~~ ✅ 全部完成（trust 补于 0.8.185）
 
 **现状（2026-11-01 更新）**：fork 与 in-session branch 的**浏览器版**已落地（2026-11-01，脚本改动、不发版；`smoke:ui` 43 → 47）：
 `ui-fixture.sh` 播种一个带分支的 JSONL（`branch root` → `answer A` → 两个共享 parent 的叶子 → `fork me`），
@@ -93,7 +93,16 @@ smoke 断言「Fork from here 后 `/api/sessions` 多一条且 `parentSessionId`
 ②同一 tool result 的文本仍在。**反向对照**：把 `applyContextDeferral` 的 toolResult 分支改成不剥 payload 后，
 图片仍显示但 **`requests=0`** → 恰好只有这一条变红（56/57），证明断言测的是延迟往返而不是「页面上有张图」。
 
-**仍未补**：project-trust 横幅（需要第三个未信任 cwd，会牵动 `GET /api/models` 的 `projectTrusted` 断言）。
+**project-trust 横幅（0.8.185 已补）**：`ui-fixture.sh` 新增第三个项目 `cwd-c`，带
+`.agents/skills/trust-demo`（`hasTrustRequiringProjectResources()` 的触发条件之一）且**不写 trust 条目**；
+`trust.json` 只给 `cwd-b`（保持文件非空、又不信任 cwd-c）。三条断言：
+①未信任项目显示横幅 + `Trust project` 按钮；②点击后横幅消失；③**无此类资源的项目（cwd-a）不显示横幅**
+—— 第三条是负向对照，防止"横幅恒显示"这种回归。
+
+**踩到的坑**：`tech-debt` 原来担心它会让 `GET /api/models` 的 `projectTrusted` 断言受影响，实测**没有** ——
+cwd-a/cwd-b 本身不含 trust-requiring 资源，`requiresTrust` 仍为 false，models 检查全绿。
+**反向对照**：把 `ProjectTrustBanner` 的早退改成只有 `!cwd` 才返回时，②③同时变红（60/62），
+①仍绿 —— 三条断言各自覆盖不同的东西。
 
 - **fork / in-session branch（浏览器版）**：`scripts/ui-fixture.sh` 播种一个**带对话**的 JSONL
   （user + assistant + 两个共享 parent 的 assistant 叶子，格式见 AGENTS「Pi Session File Format」），
