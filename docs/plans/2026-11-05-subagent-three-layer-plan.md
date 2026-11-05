@@ -435,3 +435,48 @@ S3 起才会出现第一条新路由，`test:api` 的门禁数字从那时开始
 保留的已知限制（S5 要知道）：页内一条 >4 MB 的行会吃光字节预算（该页只剩 1 条，翻页要重读整行）；
 `entry` 类行没有 `text`（`compaction` / `session_info` / `model_change`），详情页必须给它们一个可读样式；
 同一 `childIndex` 可能有多条 meta；纯 fork-context 子会话在列表层仍不可达（fail-closed，等 §8.2 实测）。
+
+### S5 / S6（2026-11-05 深夜）
+
+| 步 | 提交内容 | 测试 | 审核结论 |
+|---|---|---|---|
+| **S5** | `app/api/sessions/[id]/subagents/[runId]/route.ts`（~300）、`lib/subagent-output.ts`（+测试 6 例）、`lib/types.ts` 响应类型、`scripts/api-smoke.mjs` 追加 30a–30d（**未运行**） | 853 → 872 | 通过 |
+| **S6** | `lib/subagent-run.ts`（搬家 `extractSubagentRuns` 三件套 + 扩字段 + 三处语义修复）、`lib/subagent-run-format.ts`（+8 例）、`lib/subagent-widget.ts`（`omitted` 进摘要）、`SubagentPanel.tsx` 接线 | 872 → 894 | 通过（改 2 处，见下） |
+
+当前门禁：`npm test` **894 / 894**、`tsc` 0、`lint` 干净、`node --check scripts/api-smoke.mjs` 通过、`bench:subagent-open` 退出 0。
+**`npm run test:api` 仍未跑**（需要 production build，会打断正在运行的 dev server）——30a–30d 已写但未验证。
+
+**真机端到端**：617,583 B 的真实子会话，`locateChildSession` → 40 条时间线 → `output.md` 尾部 =
+响应 **14.3 KB / 4.2 ms / 1 chunk**；用量行实测
+`worker · deepseek/deepseek-flash:high · 89 tools · 100k→34k tok · 15m46s · exit 0`。
+父会话 682 条消息里抽出 **22 行** run（其中 13 条完成、1 条 `running / detached`、9 条真实失败）。
+
+### S5/S6 审核发现并已修
+
+1. **`locateChildSession()` 会替补一个没被要求的兄弟子节点**（S5 在路由层挡了一次，但根因在我的模块）：
+   原来在 `run-<childIndex>` 缺失时会回退到**任意** `run-*`，于是"只有 `run-0` 的 run"被问 `child=3` 时会返回
+   `run-0` 的时间线——摘要为 null、内容却是别人的。改为**仅当该 run 只有一个子目录时**才回退（真正的索引不一致场景），
+   多个兄弟时索引就是有意义的，错答比不答更坏。测试是钉死的：把守卫去掉它必红。
+2. **`subagent({action:"status"})` 被当成 run 渲染**：这是一句"查询"，不是一次运行。真机会话里 31 行有 **18 行**
+   是幻影，其中 8 行是这类查询（回复 "Tool subagent not found" 就变成 `failed` 行，把真 run 埋掉）。
+   现在：带 `action` 且未点名任何工作（`agent`/`chain`/`tasks`/`workflow`）的调用**不进列表**；点名了工作的照常是 run。
+   修后 31 → 22 行，剩下的 9 条 failed 是真失败（当初扩展还没装）。
+
+### S5/S6 上报的偏离，裁决结果
+
+| 偏离 | 裁决 |
+|---|---|
+| S5：成员集取「run 目录名 ∪ meta 的 runId」，让"有 meta 但目录已清理"的 run 不 404 | **采纳**（`runId` 只作集合成员，取路径时 `locateChildSession` 会重做成员集 + 容器 + 亲缘校验） |
+| S5：`degraded:"empty"` 在响应闭集里没有对应值，用 `fileBytes === 0` 承载 | **采纳**（把空文件标成 `unreadable` 是假话） |
+| S5：`child` 未被该 run 枚举时不调 `locateChildSession`，直接 `no-session` | **采纳**，但根因已在上面第 1 条修掉，这层保留为双保险 |
+| S5：`view=full` 实测 36.5 KB，超过"≤32 KB" | **采纳并修正验收口径**：32 KB 是**时间线**预算；`full` = 时间线 + 最多 32 KB 输出，worst case ≈ 54 KB。S7 的两页 UI 必须按页取 `view=timeline` / `view=output` |
+| S5：`readParentSessionId()` 在两个路由里各有一份 | **暂留**，列入 tech-debt（应移进 `lib/subagent-artifacts.ts`，但那是本轮的定稿文件） |
+| S6：改了一条既有断言（`runId === "wf"` → `parentNodeId === "wf"`） | **采纳**——那条断言钉的正是要修的缺陷 |
+| S6：`formatRunUsageLine` 入参多三个字段（`mode`/`resultCount`/`tokens`） | **采纳**（否则面板今天显示的 `mode`、`N results` 会被静默丢掉） |
+| S6：没做 `mergeSubagentRuns(…, diskRuns)` 合成层 | **采纳**，归 S8 hook 接线 |
+
+### 下一步
+
+**S7**（前端钻取：`hooks/useSubagentRuns.ts` + `components/SubagentRunDetail.tsx` + 面板/抽屉接线 + `smoke:ui` 65→68），
+然后 **S8**（`diskRuns` 合成层 + 冲突/降级文案），之后才进 P1 控制层（S9–S11）。
+`test:api` 的 30a–30d 需要一次 production build 才能验证——**等你许可再跑**（会打断 dev server）。
