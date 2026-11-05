@@ -84,7 +84,7 @@ interface Props {
   /** 「去配置模型」：打开「设置 › 模型」。 */
   onOpenModelsSettings?: () => void;
   onDismissModelActionError?: () => void;
-  retryInfo?: { attempt: number; maxAttempts: number; errorMessage?: string } | null;
+  retryInfo?: { attempt: number; maxAttempts: number; errorMessage?: string; actionHint?: string; errorDetail?: string } | null;
   cornerBadge?: React.ReactNode;
   promptHistory?: string[];
   sessionHistoryKey?: string | null;
@@ -1187,19 +1187,48 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             {cornerBadge}
           </div>
         )}
-        {/* Retry banner */}
+        {/* Retry banner — the classifier (lib/provider-error.ts) owns the copy, so
+            this line never shows a provider payload; the raw bytes live in the
+            collapsed details row. */}
         {retryInfo && (
           <div style={{
             marginBottom: isMobile ? 6 : 8, padding: isMobile ? "4px 8px" : "5px 10px",
             background: "rgba(234,179,8,0.08)", border: "1px solid rgba(234,179,8,0.25)",
             borderRadius: 6, fontSize: isMobile ? 11 : 12, color: "rgba(180,130,0,0.9)",
-            display: "flex", alignItems: "center", gap: 6,
           }}>
-            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-              <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-              <path d="M3 3v5h5" />
-            </svg>
-            Retrying ({retryInfo.attempt}/{retryInfo.maxAttempts})…{retryInfo.errorMessage && <span style={{ opacity: 0.7, marginLeft: 4 }}>— {retryInfo.errorMessage}</span>}
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+                <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                <path d="M3 3v5h5" />
+              </svg>
+              <span style={{ flex: 1, minWidth: 0 }}>
+                Retrying ({retryInfo.attempt}/{retryInfo.maxAttempts})…{retryInfo.errorMessage && <span style={{ opacity: 0.7, marginLeft: 4 }}>— {retryInfo.errorMessage}</span>}
+                {retryInfo.actionHint && (
+                  <span style={{ opacity: 0.65, marginLeft: 6 }}>· {retryInfo.actionHint}</span>
+                )}
+              </span>
+            </div>
+            {retryInfo.errorDetail && (
+              <details style={{ marginTop: 3 }}>
+                <summary style={{ cursor: "pointer", fontSize: 11, opacity: 0.8 }}>详情</summary>
+                <pre style={{
+                  margin: "4px 0 0",
+                  padding: "6px 8px",
+                  maxHeight: 140,
+                  overflow: "auto",
+                  whiteSpace: "pre-wrap",
+                  wordBreak: "break-word",
+                  background: "var(--bg-panel)",
+                  border: "1px solid var(--border)",
+                  borderRadius: 6,
+                  fontFamily: "var(--font-mono)",
+                  fontSize: 11,
+                  color: "var(--text-dim)",
+                }}>
+                  {retryInfo.errorDetail}
+                </pre>
+              </details>
+            )}
           </div>
         )}
         {/* 模型目录加载失败：服务端固定文案 + 重试 */}

@@ -201,7 +201,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     agentRunning, modelNames, modelList, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, memoryTools, thinkingLevel, slashCommands,
     retryInfo, queuedMessages, contextUsage, forkingEntryId,
     isCompacting, compactError, compactInfo, displayModel: displayModelValue, sessionStats,
-    agentPhase, agentError,
+    agentPhase, agentError, agentErrorDetail, agentErrorHint,
     modelError, modelScopeWarnings, modelActionError, modelActionNotice,
     reloadModels, dismissModelActionError, setModelAsDefault, rememberThinkingLevel,
     extensionStatuses, extensionWidgets, extensionSubagentSnapshot, extensionDialog, extensionNotices,
@@ -701,6 +701,8 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
         agentRunning={agentRunning}
         agentPhase={agentPhase}
         agentError={agentError}
+        agentErrorHint={agentErrorHint}
+        agentErrorDetail={agentErrorDetail}
         isNew={isNew}
         isMobile={isMobile}
         generativeUI={!!generativeUI}

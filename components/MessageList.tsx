@@ -29,6 +29,10 @@ interface Props {
   agentRunning: boolean;
   agentPhase: AgentPhase;
   agentError: string | null;
+  /** Remedy for `agentError`, when the classifier knows one. */
+  agentErrorHint?: string | null;
+  /** Raw provider payload; only ever shown behind a collapsed details row. */
+  agentErrorDetail?: string | null;
   isNew: boolean;
   isMobile: boolean;
   generativeUI: boolean;
@@ -97,6 +101,8 @@ export function MessageList({
   agentRunning,
   agentPhase,
   agentError,
+  agentErrorHint,
+  agentErrorDetail,
   isNew,
   isMobile,
   generativeUI,
@@ -296,7 +302,18 @@ export function MessageList({
 
             {agentError && (
               <div className="my-3 rounded-[7px] border border-[rgba(248,113,113,0.35)] bg-[rgba(248,113,113,0.07)] px-3 py-2 text-[12px] leading-relaxed text-red-400">
-                {agentError}
+                <div>{agentError}</div>
+                {agentErrorHint && (
+                  <div className="mt-1 text-[11.5px] text-text-muted">{agentErrorHint}</div>
+                )}
+                {agentErrorDetail && (
+                  <details className="mt-1.5">
+                    <summary className="cursor-pointer text-[11px] text-text-dim">详情</summary>
+                    <pre className="mt-1 max-h-[120px] overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-text-dim">
+                      {agentErrorDetail}
+                    </pre>
+                  </details>
+                )}
               </div>
             )}
 

@@ -1,5 +1,5 @@
 import { randomUUID } from "crypto";
-import { renameSync, statSync, unlinkSync, writeFileSync } from "fs";
+import { chmodSync, renameSync, statSync, unlinkSync, writeFileSync } from "fs";
 import { basename, dirname, join } from "path";
 
 /**
@@ -30,6 +30,10 @@ export function writeFileAtomicSync(path: string, contents: string, mode?: numbe
       ...(resolvedMode !== undefined ? { mode: resolvedMode } : {}),
       flush: true,
     });
+    // `writeFileSync`'s `mode` is masked by the process umask (0664 & ~022 = 0644),
+    // so an atomic replace silently tightened session files on any host with the
+    // common 022 umask. chmod is not masked: it sets the bits we asked for.
+    if (resolvedMode !== undefined) chmodSync(tempPath, resolvedMode);
     renameSync(tempPath, path);
   } catch (error) {
     operationFailed = true;

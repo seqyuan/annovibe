@@ -16,6 +16,7 @@ import {
   type AgentRuntimeState,
 } from "@/lib/agent-runtime-phase";
 import { normalizeToolCalls } from "@/lib/normalize";
+import { classifyProviderError } from "@/lib/provider-error";
 import {
   INITIAL_STREAMING_STATE,
   streamReducer,
@@ -378,6 +379,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [agentPhase, setAgentPhase] = useState<AgentPhase>(null);
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessages>({ steering: [], followUp: [] });
   const [agentError, setAgentError] = useState<string | null>(null);
+  // The raw provider payload + remedy live beside the friendly message: the
+  // classifier (lib/provider-error.ts) decides the copy, the detail only ever
+  // reaches the UI behind a collapsed affordance.
+  const [agentErrorDetail, setAgentErrorDetail] = useState<string | null>(null);
+  const [agentErrorHint, setAgentErrorHint] = useState<string | null>(null);
 
   const sessionIdRef = useRef<string | null>(session?.id ?? null);
 
@@ -1085,6 +1091,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     isCompacting,
     compactError,
     error: agentError,
+    errorDetail: agentErrorDetail,
+    errorHint: agentErrorHint,
     queued: queuedMessages,
   };
 
@@ -1101,6 +1109,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (patch.isCompacting !== undefined) setIsCompacting(patch.isCompacting);
     if (patch.compactError !== undefined) setCompactError(patch.compactError);
     if (patch.error !== undefined) setAgentError(patch.error);
+    if (patch.errorDetail !== undefined) setAgentErrorDetail(patch.errorDetail);
+    if (patch.errorHint !== undefined) setAgentErrorHint(patch.errorHint);
     if (patch.queued !== undefined) setQueuedMessages(patch.queued);
   }, []);
 
@@ -1157,7 +1167,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // would shift `entryIds[]` away from `messages[]` and mis-target Fork/Continue.
     if (!entryId && completed.role !== "assistant") return;
     if (completed.role === "assistant" && completed.stopReason === "error" && completed.errorMessage?.trim()) {
-      setAgentError(`Model response failed: ${completed.errorMessage.trim()}`);
+      const info = classifyProviderError(completed.errorMessage);
+      setAgentError(info.message);
+      setAgentErrorDetail(info.detail ?? null);
+      setAgentErrorHint(info.actionHint ?? null);
     }
     const normalized = normalizeToolCalls(completed);
     const overlayKey = completionOverlayKey(normalized);
@@ -2262,7 +2275,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     bashLive, bashRunning,
     contextUsage: contextUsageForTopBar, systemPrompt, forkingEntryId,
     isCompacting, compactError, compactInfo, currentModel, displayModel, sessionStats,
-    agentPhase, agentError,
+    agentPhase, agentError, agentErrorDetail, agentErrorHint,
     isNew,
     // Refs
     sessionIdRef, sseReaderRef, messagesEndRef, scrollContainerRef,

@@ -220,6 +220,13 @@ auto-fork flag. Settings → Sessions writes `forkSettingsVersion: 1`; a setting
 (pre-0.8.146) is read as auto-fork **off** even if it contains `forkEnabled: true`, so upgrading stops the
 old invisible auto-fork. Manual “Fork from here” and the suggestion both call `window.confirm`.
 
+### `writeFileSync({ mode })` is masked by the umask
+`writeFileAtomicSync()` sets the mode with **`chmodSync` before the rename**, not through `writeFileSync`'s
+`mode` option: that option is masked by the process umask, so on any host with the common `022` a `0664`
+target silently became `0644` (this shipped in 0.8.175 and CI caught it — the dev machine's umask is `002`,
+so the local run was green). Any test that asserts a permission bit must set the umask explicitly
+(`lib/session-reparent.test.mjs`) instead of assuming the runner's default.
+
 ### Reparenting children on delete
 `DELETE /api/sessions/[id]` re-attaches direct children by rewriting **only their first JSONL line**, and that
 write path is not free-form: `lib/session-reparent.ts` reads a bounded head to pick candidates (the full file is

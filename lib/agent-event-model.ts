@@ -12,6 +12,7 @@
  */
 
 import type { AgentMessage } from "./types";
+import { classifyProviderError } from "./provider-error.ts";
 import type { AgentPhase } from "./agent-runtime-phase";
 
 export interface AgentEvent {
@@ -27,7 +28,12 @@ export interface QueuedMessages {
 export interface RetryInfo {
   attempt: number;
   maxAttempts: number;
+  /** Friendly one-line reason (a closed template — never the provider's payload). */
   errorMessage?: string;
+  /** What the operator can do about it. */
+  actionHint?: string;
+  /** Raw payload, shown only behind a collapsed details affordance. */
+  errorDetail?: string;
 }
 
 /** The delta shapes pi emits inside `message_update.assistantMessageEvent`. */
@@ -66,6 +72,10 @@ export interface AgentEventState {
   isCompacting: boolean;
   compactError: string | null;
   error: string | null;
+  /** Raw provider payload behind the error, if any (see `lib/provider-error.ts`). */
+  errorDetail: string | null;
+  /** Remedy for `error`, if the classifier knows one. */
+  errorHint: string | null;
   queued: QueuedMessages;
 }
 
@@ -83,6 +93,8 @@ export const INITIAL_AGENT_EVENT_STATE: AgentEventState = {
   isCompacting: false,
   compactError: null,
   error: null,
+  errorDetail: null,
+  errorHint: null,
   queued: { steering: [], followUp: [] },
 };
 
@@ -273,11 +285,19 @@ export function reduceAgentEvent(
       return { patch: {}, effects: [{ type: "reconcile", sessionId: sid, reason: "prompt_done" }] };
 
     case "prompt_error": {
-      const message = typeof event.error === "string" && event.error.trim()
-        ? event.error.trim()
-        : "The model request failed before producing a response.";
+      const info = classifyProviderError(
+        typeof event.error === "string" && event.error.trim()
+          ? event.error
+          : "The model request failed before producing a response.",
+      );
       return {
-        patch: { ...IDLE, retry: null, error: `Model request failed: ${message}` },
+        patch: {
+          ...IDLE,
+          retry: null,
+          error: info.message,
+          errorHint: info.actionHint ?? null,
+          errorDetail: info.detail ?? null,
+        },
         streamAction: { type: "end" },
         effects: sid
           ? [
@@ -357,25 +377,50 @@ export function reduceAgentEvent(
         effects: [],
       };
 
-    case "auto_retry_start":
+    case "auto_retry_start": {
+      // The SDK already decided to retry; `retryable` here is display-only.
+      const info = classifyProviderError(event.errorMessage);
+      const attempt = typeof event.attempt === "number" && Number.isFinite(event.attempt) ? event.attempt : 1;
+      const maxAttempts = typeof event.maxAttempts === "number" && Number.isFinite(event.maxAttempts)
+        ? event.maxAttempts
+        : 0;
       return {
         patch: {
           ...RUNNING,
           error: null,
+          errorDetail: null,
+          errorHint: null,
           retry: {
-            attempt: event.attempt as number,
-            maxAttempts: event.maxAttempts as number,
-            errorMessage: event.errorMessage as string | undefined,
+            attempt,
+            maxAttempts,
+            errorMessage: info.message,
+            ...(info.actionHint ? { actionHint: info.actionHint } : {}),
+            ...(info.detail ? { errorDetail: info.detail } : {}),
           },
         },
         effects: [],
       };
+    }
 
     case "auto_retry_end": {
       if (event.success === false && typeof event.finalError === "string" && event.finalError.trim()) {
-        return { patch: { retry: null, error: `Model response failed after retries: ${event.finalError.trim()}` }, effects: [] };
+        const info = classifyProviderError(event.finalError);
+        return {
+          patch: {
+            retry: null,
+            error: info.message,
+            errorHint: info.actionHint ?? null,
+            errorDetail: info.detail ?? null,
+          },
+          effects: [],
+        };
       }
-      return { patch: event.success === true ? { retry: null, error: null } : { retry: null }, effects: [] };
+      return {
+        patch: event.success === true
+          ? { retry: null, error: null, errorDetail: null, errorHint: null }
+          : { retry: null },
+        effects: [],
+      };
     }
 
     case "auto_compaction_start":
