@@ -383,6 +383,32 @@ with open(path, "w", encoding="utf-8") as handle:
 print(f"wrote untrusted-project fixture {path}")
 PYTRUST
 
+# A session whose `subagent` toolResult carries `details.runId`, plus the child
+# session and its artifact meta / output on disk. `scripts/ui-smoke.mjs` asserts
+# the run drill-down against it: the panel fetches nothing while closed, opens
+# with one list request, asks for `view=timeline` once (never `view=full`) and
+# re-reads nothing when switching back from `view=output`.
+#
+# `scripts/subagent-fixture.py` is the only place those files are written: it
+# `json.dumps()`es every line and re-parses the result, because a hand-written
+# JSONL with one missing bracket is *silently skipped* by pi (that is how the
+# first version of this seeder faked a product bug). It replaces only its own
+# files, so rerunning stays idempotent without touching the rest of the fixture.
+#
+# The encoded directory name is derived, not hard-coded: the paged smoke seeds the
+# same fixture into `$ROOT=/tmp/ui-test-many`, whose directory is
+# `--tmp-ui-test-many-cwd-a--` (see `.github/workflows/release-preflight.yml`).
+SUBAGENT_SESSION_ID="5eed0000-0000-4000-8000-00000000b1a6"
+SUBAGENT_CWD="$ROOT/cwd-a"
+SUBAGENT_ENCODED="${SUBAGENT_CWD#/}"
+SUBAGENT_ENCODED="${SUBAGENT_ENCODED//\//-}"
+SUBAGENT_ENCODED="${SUBAGENT_ENCODED//:/-}"
+python3 "$(dirname "$0")/subagent-fixture.py" \
+  --agent-dir "$ROOT" \
+  --cwd "$SUBAGENT_CWD" \
+  --cwd-dir-name "--${SUBAGENT_ENCODED}--" \
+  --session-id "$SUBAGENT_SESSION_ID"
+
 if [ "$MANY" -gt 0 ]; then
   # Minimal legal sessions for the scale benchmark and the "Load more" smoke:
   # header + model_change + one user message, spread over cwd-a and many-1..4

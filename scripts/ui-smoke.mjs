@@ -1342,15 +1342,186 @@ try {
 
   check("no page errors in the mocked model-menu checks", menuErrors.length === 0, menuErrors.slice(0, 2).join("; "));
   await menuPage.close();
+
+  // --- subagent run drill-down: lazy panel, two detail pages, never view=full ---
+  //
+  // Fixture: `scripts/ui-fixture.sh` -> `scripts/subagent-fixture.py` writes a
+  // parent session whose `subagent` toolResult carries `details.runId`, the child
+  // session under `<parentBase>/<runId>/run-0/`, and the artifacts meta + output.
+  // The id and the file stamp are fixed there, so the URL below always lands on
+  // that one session (b1a1-b1a5 are the branch / media / untitled / beyond-head /
+  // trust sessions used above).
+  //
+  // Five rules from `hooks/useSubagentRuns.ts` are invisible to `test:api` and
+  // only observable as requests, which is why they are pinned here: a closed
+  // panel must cost nothing, opening it must cost one list request (no 3 s poll
+  // for a finished run), `详情` must ask for one page at a time (`view=full`
+  // stacks both), and a cached page must not be re-fetched on a tab switch.
+  {
+    const SUBAGENT_SESSION_ID = "5eed0000-0000-4000-8000-00000000b1a6";
+    const SUBAGENT_LIST_PATH = `/sessions/${SUBAGENT_SESSION_ID}/subagents`;
+    const subagentRequests = [];
+    const recordSubagent = (request) => {
+      // Only this session's run list / drill-down pages. `/api/subagents/status`
+      // is the pre-existing extension probe with its own cadence, and a
+      // `<runId>` URL segment is one detail page, not the list.
+      if (request.url().includes(SUBAGENT_LIST_PATH)) subagentRequests.push(request.url());
+    };
+    page.on("request", recordSubagent);
+
+    const listCalls = () => subagentRequests.filter(
+      (url) => new RegExp(`${SUBAGENT_LIST_PATH}(\\?|$)`).test(url),
+    ).length;
+    const viewCalls = (view) => subagentRequests.filter((url) => url.includes(`view=${view}`)).length;
+    const requestTrace = () => subagentRequests.map((url) => url.replace(BASE, "")).join(" ; ") || "(no /subagents requests)";
+    const oneLine = (text) => String(text).replace(/\s+/g, " ").trim().slice(0, 160);
+    const usagePattern = /\d+(?:\.\d+)?k?→\d+(?:\.\d+)?k? tok/;
+
+    await page.goto(`${BASE}/?session=${SUBAGENT_SESSION_ID}`, { waitUntil: "load" });
+
+    // The toggle only mounts once the transcript itself produced a subagent row
+    // (`extractSubagentRuns`), so this also proves the parent session loaded.
+    const toggle = page.locator('button[title="Show subagent runs"], button[title="Hide subagent runs"]').first();
+    const togglePoll = await pollUntil(() => toggle.count(), (count) => count > 0, 30000, 300);
+    // Still closed here: `useSubagentRuns({ enabled: open })` must have asked for
+    // nothing at all, however many times the transcript re-rendered.
+    check(
+      "a closed subagent panel requests no run list",
+      togglePoll.value > 0 && listCalls() === 0,
+      `toggle=${togglePoll.value} list=${listCalls()} after ${togglePoll.elapsedMs}ms requests=${requestTrace()} pageErrors=${errors.length}`,
+    );
+
+    const drawer = page.locator('[data-testid="subagent-drawer"]');
+    let drawerOpen = false;
+    if (togglePoll.value > 0) {
+      // A failed click is reported by the polls below, never thrown: the other
+      // five assertions must still run (each one fails on its own observation).
+      await toggle.click({ timeout: 5000 }).catch(() => {});
+      const drawerPoll = await pollUntil(() => drawer.count(), (count) => count > 0, 15000, 250);
+      drawerOpen = drawerPoll.value > 0;
+    }
+    const listPoll = await pollUntil(listCalls, (count) => count >= 1, 15000, 250);
+    // "Exactly once" is a negative assertion, so let a duplicate request land
+    // before judging it instead of reading the count the instant the first one
+    // arrives and calling it a day.
+    await page.waitForTimeout(800);
+    check(
+      "opening the panel shows the drawer and asks for the run list exactly once",
+      drawerOpen && listPoll.value >= 1 && listCalls() === 1,
+      `drawer=${drawerOpen} first=${listPoll.value} settled=${listCalls()} after ${listPoll.elapsedMs}ms requests=${requestTrace()}`,
+    );
+
+    const drawerTextPoll = await pollUntil(
+      async () => ((await drawer.count()) > 0 ? await drawer.first().innerText().catch(() => "") : ""),
+      (text) => text.includes("worker") && usagePattern.test(text),
+      20000,
+      300,
+    );
+    const drawerText = drawerTextPoll.value;
+    check(
+      "the run row names the agent and prints its usage line",
+      drawerText.includes("worker") && usagePattern.test(drawerText),
+      `agent=${drawerText.includes("worker")} usage=${oneLine((usagePattern.exec(drawerText) ?? [""])[0])} after ${drawerTextPoll.elapsedMs}ms row=${oneLine(drawerText)}`,
+    );
+
+    // `aria-label`, not the text "详情": the retry banner and the process panel
+    // both own a control whose text starts with the same two characters.
+    const detailButton = page.locator('button[aria-label="查看 worker 的运行详情"]').first();
+    // The button exists as soon as the row does, but stays `disabled` until the
+    // run list marked the row `onDisk` (no run directory => nothing to read).
+    // Clicking a disabled button would burn its timeout and fail the next poll
+    // for the wrong reason, so wait for "enabled", not for "present".
+    const detailButtonPoll = await pollUntil(
+      async () => {
+        if ((await detailButton.count()) === 0) return false;
+        return await detailButton.isEnabled().catch(() => false);
+      },
+      (enabled) => enabled === true,
+      20000,
+      300,
+    );
+    if (detailButtonPoll.value) {
+      await detailButton.click({ timeout: 5000 }).catch(() => {});
+    }
+    // Poll the *request* (not the pane): the pane flips to `data-view="timeline"`
+    // the moment `loadDetail()` sets its state, which can be a tick before the
+    // fetch is issued — reading the pane would let "zero requests" pass as "one".
+    const timelinePoll = await pollUntil(() => viewCalls("timeline"), (count) => count >= 1, 20000, 250);
+    await page.waitForTimeout(800);
+    const timelinePane = await page.locator('[data-testid="subagent-run-detail"][data-view="timeline"]').count();
+    check(
+      "详情 asks for view=timeline exactly once and never for view=full",
+      detailButtonPoll.value === true && timelinePane > 0
+        && viewCalls("timeline") === 1 && viewCalls("full") === 0,
+      `button=${detailButtonPoll.value} pane=${timelinePane} timeline=${viewCalls("timeline")} full=${viewCalls("full")} after ${timelinePoll.elapsedMs}ms requests=${requestTrace()}`,
+    );
+
+    const detailPane = page.locator('[data-testid="subagent-run-detail"]');
+    const timelineTextPoll = await pollUntil(
+      async () => ((await detailPane.count()) > 0 ? await detailPane.first().innerText().catch(() => "") : ""),
+      (text) => text.includes("CHANGELOG.md") && text.includes("0.8.185"),
+      20000,
+      300,
+    );
+    const timelineText = timelineTextPoll.value;
+    check(
+      "the timeline shows the child's tool target and its answer",
+      timelineText.includes("CHANGELOG.md") && timelineText.includes("0.8.185"),
+      `toolTarget=${timelineText.includes("CHANGELOG.md")} answer=${timelineText.includes("0.8.185")} after ${timelineTextPoll.elapsedMs}ms detail=${oneLine(timelineText)}`,
+    );
+
+    const outputTab = page.locator('[data-testid="subagent-run-detail"] button[aria-pressed]:has-text("输出")').first();
+    const outputTabPoll = await pollUntil(() => outputTab.count(), (count) => count > 0, 10000, 250);
+    if (outputTabPoll.value > 0) {
+      await outputTab.click({ timeout: 5000 }).catch(() => {});
+    }
+    const outputPoll = await pollUntil(
+      async () => {
+        const pane = page.locator('[data-testid="subagent-run-detail"][data-view="output"]');
+        return (await pane.count()) > 0 ? await pane.first().innerText().catch(() => "") : "";
+      },
+      (text) => text.includes("CHANGELOG read"),
+      20000,
+      250,
+    );
+    const outputRendered = outputPoll.value.includes("CHANGELOG read");
+
+    // Switching back must not re-request: the page is cached per (runId, child)
+    // in the hook. The count is taken *after* the output page rendered, so the
+    // output request itself is already in it.
+    const requestsBeforeSwitchBack = subagentRequests.length;
+    const timelineTab = page.locator('[data-testid="subagent-run-detail"] button[aria-pressed]:has-text("时间线")').first();
+    let switchedBack = false;
+    if ((await timelineTab.count()) > 0) {
+      switchedBack = await timelineTab.click({ timeout: 5000 }).then(() => true).catch(() => false);
+    }
+    const backPoll = await pollUntil(
+      () => page.locator('[data-testid="subagent-run-detail"][data-view="timeline"]').count(),
+      (count) => count > 0,
+      10000,
+      200,
+    );
+    // Again a negative assertion: a stray request needs a window to show up.
+    await page.waitForTimeout(1200);
+    check(
+      "输出 asks for view=output once, renders, and switching back re-reads nothing",
+      outputRendered && viewCalls("output") === 1
+        && switchedBack && backPoll.value > 0
+        && subagentRequests.length === requestsBeforeSwitchBack,
+      `output=${viewCalls("output")} rendered=${outputRendered} back=${switchedBack}/${backPoll.value > 0} requests ${requestsBeforeSwitchBack}->${subagentRequests.length} requests=${requestTrace()}`,
+    );
+    await page.screenshot({ path: `${SHOTS}/51-subagent-drilldown.png` });
+    page.off("request", recordSubagent);
+  }
 } finally {
   await browser.close();
 }
 
 // 35 base + 12 model-menu/headers/baseline/Save-state checks + 2 fork/branch checks
 // + 2 prompt checks + 2 deferred-media checks + 2 session-title checks
-// + 3 project-trust checks + 1 composer-textarea check (62);
-// `--many` adds 3 paging checks (65).
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 65 : 62;
+// + 3 project-trust checks + 1 composer-textarea check + 6 subagent drill-down
+// checks (68); `--many` adds 3 paging checks (71).
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 71 : 68;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);
