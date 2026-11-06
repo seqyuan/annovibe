@@ -5,9 +5,10 @@ import type { AgentMessage, SessionInfo, SessionTreeNode, ToolResultMessage } fr
 import { ChatInput, type ChatInputHandle, type AttachedImage, type AttachedDocument } from "./ChatInput";
 import { useMessageRefs } from "./ChatMinimap";
 import { MessageList } from "./MessageList";
-import { extractSubagentRuns, mergeSnapshotRuns } from "@/lib/subagent-run";
+import { extractSubagentRuns, mergeSnapshotRuns, mergeSubagentRuns } from "@/lib/subagent-run";
 import { summarizeSubagentSnapshot } from "@/lib/subagent-widget";
 import { useAgentSession } from "@/hooks/useAgentSession";
+import { useSubagentRuns, type SubagentDetailBundle, type SubagentRunsStatus } from "@/hooks/useSubagentRuns";
 import { useDragDrop } from "@/hooks/useDragDrop";
 import { APP_NAME } from "@/lib/brand";
 import { derivePromptHistory } from "@/lib/composer-input-history";
@@ -404,7 +405,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
   const [subagentPanelOpen, setSubagentPanelOpen] = useState(false);
   // The async-status snapshot knows about a workflow's lanes while they run; the
   // transcript copy only learns about them when the tool returns.
-  const subagentRuns = useMemo(
+  const transcriptSubagentRuns = useMemo(
     () => mergeSnapshotRuns(extractSubagentRuns(messages), extensionSubagentSnapshot),
     [messages, extensionSubagentSnapshot],
   );
@@ -412,10 +413,59 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     () => summarizeSubagentSnapshot(extensionSubagentSnapshot),
     [extensionSubagentSnapshot],
   );
+  const runningSubagentCount = useMemo(
+    () => transcriptSubagentRuns.filter((run) => run.status === "running").length,
+    [transcriptSubagentRuns],
+  );
+
+  // Disk-side facts for the drawer. `enabled` is "the drawer is open", so a
+  // closed panel costs zero requests; `runningSubagentCount` drives the 3 s poll.
+  // Nothing here creates rows — `mergeSubagentRuns()` only fills empty fields
+  // (session size, usage, exit code) and never touches `status`.
+  const subagentDisk = useSubagentRuns({
+    sessionId: data?.sessionId ?? session?.id ?? null,
+    enabled: subagentPanelOpen,
+    runningCount: runningSubagentCount,
+  });
+  const subagentRuns = useMemo(
+    () => mergeSubagentRuns(transcriptSubagentRuns, subagentDisk.diskRuns),
+    [transcriptSubagentRuns, subagentDisk.diskRuns],
+  );
   const activeSubagentCount = useMemo(
     () => subagentRuns.filter((run) => run.status === "running").length,
     [subagentRuns],
   );
+
+  const {
+    loading: subagentDiskLoading,
+    error: subagentDiskError,
+    refresh: refreshSubagentRuns,
+    detail: subagentDetailRecords,
+    detailView: subagentDetailViews,
+    detailError: subagentDetailErrors,
+    loadDetail: loadSubagentDetail,
+    loadEarlier: loadSubagentEarlier,
+    loadOutput: loadSubagentOutput,
+    closeDetail: closeSubagentDetail,
+  } = subagentDisk;
+  const subagentStatus = useMemo<SubagentRunsStatus>(
+    () => ({ loading: subagentDiskLoading, error: subagentDiskError, onRetry: refreshSubagentRuns }),
+    [subagentDiskLoading, subagentDiskError, refreshSubagentRuns],
+  );
+  const subagentDetail = useMemo<SubagentDetailBundle>(
+    () => ({
+      detail: subagentDetailRecords,
+      detailView: subagentDetailViews,
+      detailError: subagentDetailErrors,
+      onLoadDetail: loadSubagentDetail,
+      onLoadEarlier: loadSubagentEarlier,
+      onLoadOutput: loadSubagentOutput,
+    }),
+    [subagentDetailRecords, subagentDetailViews, subagentDetailErrors, loadSubagentDetail, loadSubagentEarlier, loadSubagentOutput],
+  );
+  const openSubagentDetail = useCallback((runId: string, childIndex: number) => {
+    loadSubagentDetail(runId, childIndex);
+  }, [loadSubagentDetail]);
 
   useEffect(() => {
     if (subagentRuns.length === 0 && subagentPanelOpen) {
@@ -713,6 +763,10 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
         subagentRuns={subagentRuns}
         subagentPanelOpen={subagentPanelOpen}
         onToggleSubagentPanel={() => setSubagentPanelOpen((v) => !v)}
+        subagentStatus={subagentStatus}
+        subagentDetail={subagentDetail}
+        onOpenSubagentDetail={openSubagentDetail}
+        onCloseSubagentDetail={closeSubagentDetail}
         hasMoreMessages={hasMoreMessages}
         loadMoreMessages={loadMoreMessages}
         totalMessages={totalMessages}

@@ -119,6 +119,8 @@ interface ContentScan {
   text: string;
   thinking: string;
   toolNames: string[];
+  /** One readable target per tool call (`read src/a.ts`), from a field whitelist. */
+  toolHints: string[];
   hasMedia: boolean;
 }
 
@@ -163,13 +165,45 @@ function toPreview(text: string, previewChars: number): string | undefined {
  * block contributes the boolean `hasMedia` and nothing else: `data` and
  * `source.data` are never touched, which is what keeps base64 out of a response.
  */
+/**
+ * The fields worth naming for a tool call, in preference order.
+ *
+ * Same rule as `lib/subagent-widget.ts` and Halo's audit rows: a tool input can
+ * carry a whole file, so only the *target* is ever read — never the payload. A
+ * timeline of forty rows that all read `toolCall read` is not a timeline.
+ */
+const TOOL_HINT_FIELDS = [
+  "file_path",
+  "path",
+  "notebook_path",
+  "command",
+  "pattern",
+  "url",
+  "query",
+  "description",
+] as const;
+
+/** One collapsed line naming what a tool call was aimed at, or "" when unknown. */
+function toolCallHint(args: unknown): string {
+  const record = asRecord(args);
+  if (!record) return "";
+  for (const field of TOOL_HINT_FIELDS) {
+    const value = asString(record[field]);
+    if (!value) continue;
+    const collapsed = value.replace(/\s+/g, " ").trim();
+    if (collapsed) return collapsed;
+  }
+  return "";
+}
+
 function scanContent(content: unknown): ContentScan {
   if (typeof content === "string") {
-    return { text: content, thinking: "", toolNames: [], hasMedia: false };
+    return { text: content, thinking: "", toolNames: [], toolHints: [], hasMedia: false };
   }
   const text: string[] = [];
   const thinking: string[] = [];
   const toolNames: string[] = [];
+  const toolHints: string[] = [];
   let hasMedia = false;
   if (Array.isArray(content)) {
     for (const raw of content) {
@@ -186,12 +220,22 @@ function scanContent(content: unknown): ContentScan {
         // The file format uses `name`; in-memory `ToolCallContent` uses
         // `toolName` (see `lib/normalize.ts`). Accept both, never guess.
         toolNames.push(asString(block.name) ?? asString(block.toolName) ?? "");
+        // File format uses `arguments`; in-memory `ToolCallContent` uses `input`
+        // (same split as `name` / `toolName` above). Accept both, never guess.
+        const hint = toolCallHint(block.arguments ?? block.input);
+        if (hint) toolHints.push(hint);
       } else if (type === "image") {
         hasMedia = true;
       }
     }
   }
-  return { text: text.join("\n"), thinking: thinking.join("\n"), toolNames, hasMedia };
+  return {
+    text: text.join("\n"),
+    thinking: thinking.join("\n"),
+    toolNames,
+    toolHints,
+    hasMedia,
+  };
 }
 
 function entryTimestamp(entry: JsonRecord, message: JsonRecord | null): number | undefined {
@@ -250,10 +294,17 @@ function projectParsedEntry(
   if (role === "assistant") {
     const text = toPreview(scan.text, previewChars);
     if (text === undefined && scan.toolNames.length > 0) {
-      // Pure tool-use turn: the tool name is the only readable content.
+      // Pure tool-use turn: the tool name plus what it was aimed at.
       item.kind = "toolCall";
       const toolName = scan.toolNames[0];
       if (toolName) item.toolName = toolName;
+      const hint = toPreview(scan.toolHints[0] ?? "", previewChars);
+      // One entry is one row, but a message can carry several calls: say how many
+      // are not named rather than pretending there was only one.
+      const extra = scan.toolNames.length - 1;
+      const more = extra > 0 ? ` · +${extra} more` : "";
+      if (hint !== undefined) item.text = `${hint}${more}`;
+      else if (more) item.text = more.replace(/^ · /, "");
       return item;
     }
     if (text === undefined) {

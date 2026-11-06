@@ -5,46 +5,139 @@ import type { AgentMessage } from "@/lib/types";
 import { extractSubagentRuns } from "@/lib/subagent-run";
 import type { SubagentRun } from "@/lib/subagent-run";
 import { formatRunUsageLine, truncateText } from "@/lib/subagent-run-format";
+import { subagentRunKey, type SubagentDetailBundle, type SubagentRunsStatus } from "@/hooks/useSubagentRuns";
+import { SubagentRunDetail } from "./SubagentRunDetail";
+
+/** The one detail row that can be open at a time (`closeDetail()` takes no id). */
+interface OpenDetail {
+  runId: string;
+  child: number;
+}
 
 interface Props {
   messages?: AgentMessage[];
   runs?: SubagentRun[];
+  /**
+   * The session being browsed. The panel itself makes no request — the hook in
+   * `ChatWindow` owns that — but the id belongs in the shape: P1's stop / steer
+   * controls act on this session, and a drill-down row is meaningless without it.
+   */
+  sessionId?: string | null;
+  /** List-level loading / error (one line above the list, with a retry). */
+  status?: SubagentRunsStatus;
+  /** Drill-down records + loaders, straight from `useSubagentRuns()`. */
+  detail?: SubagentDetailBundle;
+  onOpenDetail?: (runId: string, childIndex: number) => void;
+  onCloseDetail?: () => void;
+  /** Told when the inline detail row opens / closes (the drawer grows to 560px). */
+  onDetailOpenChange?: (open: boolean) => void;
 }
 
 export type { SubagentRun } from "@/lib/subagent-run";
 
-export function SubagentPanel({ messages, runs: providedRuns }: Props) {
+export function SubagentPanel({
+  messages,
+  runs: providedRuns,
+  status,
+  detail,
+  onOpenDetail,
+  onCloseDetail,
+  onDetailOpenChange,
+}: Props) {
   const computedRuns = useMemo(() => extractSubagentRuns(messages ?? []), [messages]);
   const runs = providedRuns ?? computedRuns;
   const active = runs.filter((run) => run.status === "running" || run.status === "queued" || run.status === "paused");
   const done = runs.filter((run) => run.status === "completed" || run.status === "failed");
+  const [openDetail, setOpenDetail] = useState<OpenDetail | null>(null);
+
+  const handleOpenDetail = (runId: string, child: number) => {
+    setOpenDetail({ runId, child });
+    onDetailOpenChange?.(true);
+    onOpenDetail?.(runId, child);
+  };
+
+  const handleCloseDetail = () => {
+    setOpenDetail(null);
+    onDetailOpenChange?.(false);
+    onCloseDetail?.();
+  };
 
   if (runs.length === 0) return null;
 
+  const shared = { detail, openDetail, onOpenDetail: handleOpenDetail, onCloseDetail: handleCloseDetail };
+
   return (
     <div style={{ height: "100%", overflow: "auto", padding: 12 }}>
+      {status?.error && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            marginBottom: 8,
+            padding: "5px 8px",
+            borderRadius: 5,
+            border: "1px solid rgba(248,113,113,0.35)",
+            background: "rgba(248,113,113,0.06)",
+            fontSize: 11,
+            color: "var(--text-muted)",
+          }}
+        >
+          <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
+            {`读取磁盘运行记录失败：${status.error}`}
+          </span>
+          <button
+            onClick={status.onRetry}
+            style={{
+              marginLeft: "auto",
+              flexShrink: 0,
+              padding: "1px 7px",
+              fontSize: 10,
+              borderRadius: 4,
+              border: "1px solid var(--border)",
+              background: "transparent",
+              color: "var(--text-muted)",
+              cursor: "pointer",
+            }}
+          >
+            重试
+          </button>
+        </div>
+      )}
+      {status?.loading && <div style={{ marginBottom: 8, fontSize: 10, color: "var(--text-dim)" }}>读取磁盘运行记录…</div>}
       {active.length > 0 && (
-        <RunSection title={`Active (${active.length})`} runs={active} />
+        <RunSection title={`Active (${active.length})`} runs={active} {...shared} />
       )}
       {done.length > 0 && (
-        <RunSection title={`Completed (${done.length})`} runs={done} compact={active.length > 0} />
+        <RunSection title={`Completed (${done.length})`} runs={done} compact={active.length > 0} {...shared} />
       )}
     </div>
   );
 }
 
-function RunSection({ title, runs, compact }: { title: string; runs: SubagentRun[]; compact?: boolean }) {
+interface RunShared {
+  detail?: SubagentDetailBundle;
+  openDetail: OpenDetail | null;
+  onOpenDetail: (runId: string, child: number) => void;
+  onCloseDetail: () => void;
+}
+
+function RunSection({ title, runs, compact, ...shared }: {
+  title: string;
+  runs: SubagentRun[];
+  compact?: boolean;
+} & RunShared) {
   return (
     <div style={{ marginBottom: compact ? 10 : 16 }}>
       <div style={{ fontSize: 11, fontWeight: 600, color: "var(--text-dim)", marginBottom: 8, textTransform: "uppercase", letterSpacing: "0.05em" }}>
         {title}
       </div>
-      {runs.map((run) => <RunCard key={run.id} run={run} />)}
+      {runs.map((run) => <RunCard key={run.id} run={run} {...shared} />)}
     </div>
   );
 }
 
-function RunCard({ run }: { run: SubagentRun }) {
+function RunCard({ run, detail, openDetail, onOpenDetail, onCloseDetail }: { run: SubagentRun } & RunShared) {
   const [open, setOpen] = useState(false);
   const isRunning = run.status === "running";
   const statusColor = run.status === "completed" ? "#22c55e" : run.status === "failed" ? "#ef4444" : isRunning ? "var(--accent)" : "var(--text-dim)";
@@ -65,6 +158,23 @@ function RunCard({ run }: { run: SubagentRun }) {
     detached: run.detached,
   });
   const hasDetails = !!(run.summary || run.outputPath || run.sessionFile || run.artifacts?.length || run.model || run.runId);
+
+  // Only a run the server actually saw on disk has a child session to read. A
+  // snapshot-only lane has no run directory yet; a cleaned-up run has no files.
+  const drillRunId = run.runId;
+  const drillChild = run.childIndex ?? 0;
+  const canDrill = Boolean(drillRunId) && run.onDisk === true;
+  const detailKey = drillRunId ? subagentRunKey(drillRunId, drillChild) : "";
+  const detailOpen = Boolean(drillRunId) && openDetail?.runId === drillRunId && openDetail?.child === drillChild;
+
+  const handleDetailClick = () => {
+    if (!canDrill || !drillRunId) return;
+    if (detailOpen) {
+      onCloseDetail();
+      return;
+    }
+    onOpenDetail(drillRunId, drillChild);
+  };
 
   return (
     <div
@@ -109,6 +219,29 @@ function RunCard({ run }: { run: SubagentRun }) {
         </div>
       )}
 
+      {detail && (
+        <div style={{ padding: "0 10px 8px 25px" }}>
+          <button
+            onClick={handleDetailClick}
+            disabled={!canDrill}
+            aria-label={`查看 ${run.agent} 的运行详情`}
+            title={canDrill ? "查看这次运行的时间线与输出" : "还没有落盘产物（运行中或已过期）"}
+            style={{
+              padding: "2px 9px",
+              fontSize: 10,
+              borderRadius: 5,
+              border: `1px solid ${detailOpen ? "var(--accent)" : "var(--border)"}`,
+              background: "transparent",
+              color: !canDrill ? "var(--text-dim)" : detailOpen ? "var(--accent)" : "var(--text-muted)",
+              cursor: canDrill ? "pointer" : "not-allowed",
+              opacity: canDrill ? 1 : 0.6,
+            }}
+          >
+            {detailOpen ? "收起详情" : "详情"}
+          </button>
+        </div>
+      )}
+
       {open && hasDetails && (
         <div style={{ borderTop: `1px solid ${borderColor}`, background: "var(--bg)", padding: "8px 10px", display: "flex", flexDirection: "column", gap: 7 }}>
           {run.summary && (
@@ -117,6 +250,22 @@ function RunCard({ run }: { run: SubagentRun }) {
             </pre>
           )}
           <PathList run={run} />
+        </div>
+      )}
+
+      {detailOpen && drillRunId && detail && (
+        <div style={{ borderTop: `1px solid ${borderColor}`, background: "var(--bg)", padding: "8px 10px" }}>
+          <SubagentRunDetail
+            runId={drillRunId}
+            run={run}
+            child={drillChild}
+            detail={detail.detail[detailKey]}
+            view={detail.detailView[detailKey] ?? "timeline"}
+            error={detail.detailError[detailKey]}
+            onShowTimeline={() => detail.onLoadDetail(drillRunId, drillChild)}
+            onShowOutput={() => detail.onLoadOutput(drillRunId, drillChild)}
+            onLoadEarlier={(offset) => detail.onLoadEarlier(drillRunId, drillChild, offset)}
+          />
         </div>
       )}
     </div>

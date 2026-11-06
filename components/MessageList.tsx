@@ -7,6 +7,7 @@ import type { AgentPhase } from "@/lib/agent-runtime-phase";
 import type { QueuedMessages } from "@/lib/agent-event-model";
 import type { SubagentRun } from "./SubagentPanel";
 import { SubagentFloatingPanel } from "./SubagentFloatingPanel";
+import type { SubagentDetailBundle, SubagentRunsStatus } from "@/hooks/useSubagentRuns";
 import { MessageView } from "./MessageView";
 import { MessageErrorBoundary } from "./MessageErrorBoundary";
 import { ChatMinimap } from "./ChatMinimap";
@@ -44,6 +45,11 @@ interface Props {
   subagentRuns: SubagentRun[];
   subagentPanelOpen: boolean;
   onToggleSubagentPanel: () => void;
+  /** Drill-down plumbing for the subagent drawer (pass-through only). */
+  subagentStatus?: SubagentRunsStatus;
+  subagentDetail?: SubagentDetailBundle;
+  onOpenSubagentDetail?: (runId: string, childIndex: number) => void;
+  onCloseSubagentDetail?: () => void;
   hasMoreMessages: boolean;
   loadMoreMessages: () => void;
   totalMessages: number;
@@ -114,6 +120,10 @@ export function MessageList({
   subagentRuns,
   subagentPanelOpen,
   onToggleSubagentPanel,
+  subagentStatus,
+  subagentDetail,
+  onOpenSubagentDetail,
+  onCloseSubagentDetail,
   hasMoreMessages,
   loadMoreMessages,
   totalMessages,
@@ -338,6 +348,11 @@ export function MessageList({
           isMobile={isMobile}
           open={subagentPanelOpen}
           onToggle={onToggleSubagentPanel}
+          sessionId={data?.sessionId ?? null}
+          status={subagentStatus}
+          detail={subagentDetail}
+          onOpenDetail={onOpenSubagentDetail}
+          onCloseDetail={onCloseSubagentDetail}
         />
       </div>
   );

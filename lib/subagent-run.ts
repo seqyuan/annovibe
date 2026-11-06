@@ -29,6 +29,7 @@ import { isContentBlock } from "./content-blocks.ts";
 import { truncateText } from "./subagent-run-format.ts";
 import { collectLeafNodes, type SubagentNodeState, type SubagentSnapshot } from "./subagent-widget.ts";
 import type { SubagentUsage } from "./subagent-artifacts.ts";
+import type { SubagentChildSummary, SubagentDiskRun } from "./subagent-runs.ts";
 import type { AgentMessage, CustomMessage, ToolResultMessage } from "./types";
 
 export interface SubagentRun {
@@ -69,6 +70,15 @@ export interface SubagentRun {
   sessionFile?: string;
   artifacts?: string[];
   resultCount?: number;
+  /**
+   * The row matched a run the server saw on disk (`/api/sessions/[id]/subagents`).
+   * It is the *only* gate for "this row can be drilled into": a lane that exists
+   * solely in the live snapshot has no run directory yet, and a run whose
+   * artifacts were cleaned up has no child session to read.
+   */
+  onDisk?: boolean;
+  /** Child session size in bytes, from the disk summary of the matched child. */
+  sessionBytes?: number;
 }
 
 const SNAPSHOT_STATUS: Record<SubagentNodeState, SubagentRun["status"] | null> = {
@@ -121,6 +131,92 @@ export function mergeSnapshotRuns(
   }
 
   return Array.from(merged.values()).sort((a, b) => (b.timestamp ?? 0) - (a.timestamp ?? 0));
+}
+
+/* ------------------------------------------------------------------------- *
+ * Disk overlay (`GET /api/sessions/[id]/subagents`)
+ * ------------------------------------------------------------------------- */
+
+/**
+ * Overlay the disk summary onto the transcript rows.
+ *
+ * The transcript is the only source that knows a run *at all* (it is written when
+ * the `subagent` tool call lands), and its `task` / `summary` text is better than
+ * anything on disk — `meta.json` stores `[prompt redacted]` on purpose. What the
+ * transcript cannot know is a child's byte size, or a field the run reported at a
+ * moment this browser never observed. So this merge is **additive**:
+ *
+ * - **Status is never touched.** `running` / `failed` come from the snapshot and
+ *   the toolResult; a disk meta is written at an instant and would flicker a
+ *   finished run back to `failed` (or worse, resurrect a stopped one).
+ * - **Only empty slots are filled.** An existing value always wins, so a second
+ *   reload can never rewrite text the user is reading with an older disk copy.
+ * - **A row without a `runId` is returned untouched** (same object reference):
+ *   snapshot-only lanes have nothing to match against, and the identity lets the
+ *   panel keep its render memo.
+ */
+export function mergeSubagentRuns(
+  runs: readonly SubagentRun[],
+  diskRuns: readonly SubagentDiskRun[] | null | undefined,
+): SubagentRun[] {
+  if (!diskRuns || diskRuns.length === 0) return [...runs];
+
+  const byRunId = new Map<string, SubagentDiskRun>();
+  for (const disk of diskRuns) {
+    const runId = typeof disk?.runId === "string" ? disk.runId.trim() : "";
+    if (runId) byRunId.set(runId, disk);
+  }
+  if (byRunId.size === 0) return [...runs];
+
+  return runs.map((run) => {
+    const disk = run.runId ? byRunId.get(run.runId) : undefined;
+    return disk ? overlayDiskRun(run, disk) : run;
+  });
+}
+
+/**
+ * Which child of the disk run describes this row.
+ *
+ * The index is the join key: `SubagentRun.childIndex` comes from
+ * `details.results[i].index` and `SubagentChildSummary.childIndex` from the meta
+ * the extension wrote, so an equal index means the same child. Without an index
+ * on the row only a single-child run is unambiguous — guessing among siblings
+ * would attach one child's usage to another child's row.
+ */
+function pickDiskChild(run: SubagentRun, disk: SubagentDiskRun): SubagentChildSummary | undefined {
+  const children = disk.children ?? [];
+  if (run.childIndex !== undefined) {
+    const exact = children.find((child) => child.childIndex === run.childIndex);
+    if (exact) return exact;
+  }
+  return children.length === 1 ? children[0] : undefined;
+}
+
+function overlayDiskRun(run: SubagentRun, disk: SubagentDiskRun): SubagentRun {
+  const child = pickDiskChild(run, disk);
+  const next: SubagentRun = { ...run, onDisk: true };
+  if (!child) return next;
+
+  if (next.childIndex === undefined) next.childIndex = child.childIndex;
+  if (next.usage === undefined && child.usage) next.usage = child.usage;
+  if (next.exitCode === undefined && child.exitCode !== undefined) next.exitCode = child.exitCode;
+  // `exitCode: -2` is pi-subagents' detached receipt, not an exit status (the same
+  // rule `isDetachedResult()` applies to the transcript). Reading it as a failure
+  // is exactly the defect S7 fixed on the row, so the disk side honours it too.
+  if (next.detached !== true && (child.detached === true || child.exitCode === -2)) {
+    next.detached = true;
+  }
+  if (!next.model && child.model) next.model = child.model;
+  if (next.durationMs === undefined && child.durationMs !== undefined) {
+    next.durationMs = child.durationMs;
+  }
+  if (next.toolCount === undefined && child.toolCount !== undefined) {
+    next.toolCount = child.toolCount;
+  }
+  if (next.sessionBytes === undefined && child.sessionBytes !== undefined) {
+    next.sessionBytes = child.sessionBytes;
+  }
+  return next;
 }
 
 /* ------------------------------------------------------------------------- *

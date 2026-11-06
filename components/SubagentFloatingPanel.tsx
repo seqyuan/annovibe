@@ -1,6 +1,8 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import type { SubagentRun } from "./SubagentPanel";
+import type { SubagentDetailBundle, SubagentRunsStatus } from "@/hooks/useSubagentRuns";
 import { SubagentPanel } from "./SubagentPanel";
 
 interface Props {
@@ -9,11 +11,39 @@ interface Props {
   isMobile: boolean;
   open: boolean;
   onToggle: () => void;
+  /** Browsed session id (kept in the shape for the drill-down rows). */
+  sessionId?: string | null;
+  status?: SubagentRunsStatus;
+  detail?: SubagentDetailBundle;
+  onOpenDetail?: (runId: string, childIndex: number) => void;
+  onCloseDetail?: () => void;
 }
 
 /** Floating subagent status button + slide-over list. */
-export function SubagentFloatingPanel({ subagentRuns, activeSubagentCount, isMobile, open, onToggle }: Props) {
+export function SubagentFloatingPanel({
+  subagentRuns,
+  activeSubagentCount,
+  isMobile,
+  open,
+  onToggle,
+  sessionId,
+  status,
+  detail,
+  onOpenDetail,
+  onCloseDetail,
+}: Props) {
+  // The drawer is 250px for the run list, but a drilled-down timeline needs room
+  // for a preview plus two chips per row — 560px while a detail row is open.
+  const [detailOpen, setDetailOpen] = useState(false);
+
+  // A drawer that closes (or a session that goes away) must not leave the next
+  // open 560px wide with nothing in it.
+  useEffect(() => {
+    if (!open) setDetailOpen(false);
+  }, [open]);
+
   if (subagentRuns.length === 0) return null;
+
   return (
     <>
         {subagentRuns.length > 0 && (
@@ -59,18 +89,20 @@ export function SubagentFloatingPanel({ subagentRuns, activeSubagentCount, isMob
         )}
         {open && subagentRuns.length > 0 && (
           <div
+            data-testid="subagent-drawer"
             style={{
               position: "absolute",
               right: isMobile ? 8 : 48,
               top: 4,
               bottom: 4,
-              width: isMobile ? "calc(100vw - 16px)" : 250,
+              width: isMobile ? "calc(100vw - 16px)" : (detailOpen ? 560 : 250),
               background: "var(--bg)",
               border: "1px solid var(--border)",
               borderRadius: 8,
               boxShadow: "-2px 0 12px rgba(0,0,0,0.08)",
               zIndex: 25,
               overflow: "hidden",
+              transition: "width 0.15s ease",
             }}
           >
             <div style={{
@@ -85,7 +117,15 @@ export function SubagentFloatingPanel({ subagentRuns, activeSubagentCount, isMob
             }}>
               Subagents
             </div>
-            <SubagentPanel runs={subagentRuns} />
+            <SubagentPanel
+              runs={subagentRuns}
+              sessionId={sessionId}
+              status={status}
+              detail={detail}
+              onOpenDetail={onOpenDetail}
+              onCloseDetail={onCloseDetail}
+              onDetailOpenChange={setDetailOpen}
+            />
           </div>
         )}
     </>
