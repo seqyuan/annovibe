@@ -480,3 +480,40 @@ S3 起才会出现第一条新路由，`test:api` 的门禁数字从那时开始
 **S7**（前端钻取：`hooks/useSubagentRuns.ts` + `components/SubagentRunDetail.tsx` + 面板/抽屉接线 + `smoke:ui` 65→68），
 然后 **S8**（`diskRuns` 合成层 + 冲突/降级文案），之后才进 P1 控制层（S9–S11）。
 `test:api` 的 30a–30d 需要一次 production build 才能验证——**等你许可再跑**（会打断 dev server）。
+
+### S7（前端钻取）与浏览器验证
+
+| 内容 | 结果 |
+|---|---|
+| `hooks/useSubagentRuns.ts`（414）、`components/SubagentRunDetail.tsx`（398）、`lib/subagent-run.ts` +`mergeSubagentRuns()`、面板/抽屉/MessageList 接线 | 提交 `9e8fcac` |
+| `npm test` 902/902、`tsc` 0、`lint` 干净 | 绿 |
+
+**门禁全部在克隆里跑**（`/tmp/annovibe-verify`：`git clone --shared` + 软链 `node_modules`，端口 31299/31234）：
+**`test:api` 97/97**（含 30a–30d）、**`smoke:ui` 62/62**、新 drill-down 浏览器探针 **14/14**。
+本机 30141 的实例全程未被触碰；仓库 `.next` 未被重建（仍是 2026-10-30 的产物）。
+
+浏览器探针实测（真 Chromium + 真 HTTP）：关着的面板 **0 请求** → 打开 **1 次**列表 → 行显示
+`single · deepseek/deepseek-flash:high · 7 tools · 1k→300 tok · 1m15s · exit 0` → 点`详情`发出**一次**
+`view=timeline`（**全程无 `view=full`**）→ 时间线出现子 agent 的 `read CHANGELOG.md` 与它的回答 →
+切`输出`发出**一次** `view=output` 并渲染 → 切回时间线 **不发请求**（hook 缓存）→ 无页面错误。
+
+### S7 审核发现并已修
+
+**toolCall 行原本什么都不说**：真机时间线读出四十行 `toolCall read` / `toolCall read` / …，无法区分。
+`scanContent()` 现在从白名单字段（`file_path`/`path`/`command`/`pattern`/`url`/`query`/`description`/
+`notebook_path`）取**目标**作为行文本，空白折叠：`read /Volumes/…/AGENTS.md`。
+payload 字段永不进预览（测试断言 `SECRET` 不出现）；`arguments` 与 `input` 两种形状都接受（照 `name`/`toolName`
+的既有双读）；一条消息带多个调用时显示 `+N more` 而不是只报第一个。
+真机：`limit=40` 由 9,289 B → 10,598 B，仍 1 chunk / 6.6 ms。
+
+### 一条教训（写下来给下一个人）
+
+**手写 JSONL 夹具会静默丢条目**：第一版夹具的 `toolResult` 行少了一个闭合括号，`pi` 的解析器按"跳过坏行"
+处理，于是 UI 里 `details.runId` 为空、`详情`按钮永久 disabled。第一轮探针因此**看起来像产品缺陷**。
+现在 `scripts/subagent-fixture.py` 用 `json.dumps` 生成每一行，并在结尾**逐行 `json.loads` 自证**——
+夹具先证明自己合法，再让人去怀疑产品。
+
+### 下一步（S8）
+
+把 drill-down 的夹具与 14 条断言**收进** `scripts/ui-fixture.sh` + `scripts/ui-smoke.mjs`（现在它们在 `/tmp`），
+让 `smoke:ui` 从 62 → 约 68。之后是 P1 控制层 S9（自有 EventBus 装配 + RPC 客户端）。
