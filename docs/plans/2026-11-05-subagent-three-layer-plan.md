@@ -517,3 +517,31 @@ payload 字段永不进预览（测试断言 `SECRET` 不出现）；`arguments`
 
 把 drill-down 的夹具与 14 条断言**收进** `scripts/ui-fixture.sh` + `scripts/ui-smoke.mjs`（现在它们在 `/tmp`），
 让 `smoke:ui` 从 62 → 约 68。之后是 P1 控制层 S9（自有 EventBus 装配 + RPC 客户端）。
+
+### S8（把验证收进套件）
+
+| 内容 | 结果 |
+|---|---|
+| `scripts/subagent-fixture.py` 参数化（`--agent-dir` / `--cwd` / `--cwd-dir-name` / `--session-id` + argv 归一化，argparse 不吃 `-` 开头的值） | 提交 `846022c` |
+| `scripts/ui-fixture.sh` 调用它生成 fixture（新会话 id `…b1a6`，不撞 b1a1–b1a5） | 同上 |
+| `scripts/ui-smoke.mjs` +6 条断言（62 → 68；`--many` 65 → 71） | 同上 |
+| 门禁数字统一到 **902 / 97 / 68 / 71**（`AGENTS.md` / `00-context-primer.md` / `NEXT-SESSION-HANDOFF.md`） | 同上 |
+
+**克隆里两种模式都验过**：普通 `smoke:ui` **68/68**；`--many 300` + `UI_SMOKE_MANY=1` **71/71**。
+新断言的 detail 是真观测（`row=SUBAGENTS COMPLETED (1) worker completed single · deepseek/deepseek-flash:high ·
+7 tools · 1k→300 tok · 1m15s · exit 0`，`TOOLCALL read CHANGELOG.md`），不是"跑过了"。
+
+**S8 上报但未处理（留给下一次）**：`00-context-primer.md` / `NEXT-SESSION-HANDOFF.md` 原来还写着
+`npm test 782` / `test:api 93`，与实测差得远——已在本 commit 一并改成 902 / 97。
+`AGENTS.md` 里 smoke 那段"35+12+…=59≠62"的尾注算式本来就对不上，仍未动（属文档债）。
+
+### 现在的状态（P0 全部完成）
+
+| 层 | 状态 |
+|---|---|
+| 观察（P0 S1–S8） | **完成**：四类会话分类、artifacts 层、时间线投影、列表与钻取两条路由、用量行、诚实呈现、前端钻取、浏览器断言进套件 |
+| 控制（P1 S9–S11） | 未开始：自有 `EventBus` 装配 + RPC 客户端 + 六条命令 + transient SSE |
+| 治理（P2 S12–S15） | 未开始：容器/深度呈现、ceiling dry-run → enforce、审计、纪律落文档 |
+
+`git log`：`0e67f0d` 观察层三大件 → `8d66553` 钻取 + 三条静默缺陷 → `9e8fcac` 前端钻取 + toolCall 目标 →
+`846022c` 断言进套件。工作树干净。
