@@ -95,9 +95,11 @@ export function countOmittedSubagentRuns(input: {
   runs: readonly SubagentDiskRun[];
   /** `listRunDirNames().truncated` — run dirs never enumerated at all. */
   truncatedRunDirs?: number;
-  /** Meta files dropped by the scan cap (`meta-scan-truncated:<n>` in `readArtifactMetas().errors`). */
+  /** Meta files dropped by the accept cap (`readArtifactMetas().truncatedFiles`). */
   truncatedMetaFiles?: number;
-}): { runs: number; children: number } {
+  /** Files the walk never inspected (`readArtifactMetas().scanCapped`). */
+  scanCapped?: number;
+}): { runs: number; children: number; scanCapped?: number } {
   const totalRunIds = countDistinctRunIds(input.metas, input.runDirNames);
   const shownChildren = input.runs.reduce((total, run) => total + run.children.length, 0);
   const knownChildren = validMetas(input.metas).length;
@@ -106,6 +108,9 @@ export function countOmittedSubagentRuns(input: {
   return {
     runs: Math.max(0, totalRunIds - shownRuns) + Math.max(0, input.truncatedRunDirs ?? 0),
     children: Math.max(0, knownChildren - shownChildren) + Math.max(0, input.truncatedMetaFiles ?? 0),
+    // Separate from `children` on purpose: those files were never attributed to a
+    // session, so counting them as our omitted metas would invent a number.
+    ...(input.scanCapped ? { scanCapped: input.scanCapped } : {}),
   };
 }
 

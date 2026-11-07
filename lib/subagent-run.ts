@@ -228,8 +228,13 @@ function overlayDiskRun(run: SubagentRun, disk: SubagentDiskRun): SubagentRun {
   // Only a terminal disk status is adopted, and only for a detached row: for
   // every other row the transcript stays authoritative (its `status` reflects
   // the tool result, which the disk cannot see).
-  if (child.status === "completed" || child.status === "failed") {
-    if (next.detached === true) next.status = child.status;
+  // Guard on the transcript's own evidence (`run.detached` / `run.exitCode === -2`),
+  // not on `next.detached`: the block above may have just set that flag from the
+  // disk side, and adopting a status on the strength of our own assignment would
+  // widen the exception past what it is for.
+  const transcriptSaysDetached = run.detached === true || run.exitCode === -2;
+  if (transcriptSaysDetached && (child.status === "completed" || child.status === "failed")) {
+    next.status = child.status;
   }
   return next;
 }
@@ -251,6 +256,8 @@ export interface SubagentResult {
   output?: unknown;
   artifactPaths?: Record<string, unknown>;
   usage?: unknown;
+  /** Present on the *details* envelope, not on a child row — see `isDetachedResult`. */
+  results?: unknown;
   progressSummary?: {
     toolCount?: unknown;
     tokens?: unknown;
@@ -317,10 +324,21 @@ function readUsage(value: unknown): SubagentUsage | undefined {
  * rewrites the result as `exitCode: -2` + `detached: true` and never fills
  * `outputState`. It is not a failure — the run is still burning tokens.
  */
+/**
+ * Any child of the call carrying the detached receipt is enough: a parallel batch
+ * can detach one lane while the others finish, and `details.results[0]` is then a
+ * completed sibling. Reading only the first row left such a run with neither the
+ * detached handling nor a terminal status.
+ */
 function isDetachedResult(result: SubagentResult | undefined): boolean {
   if (!result) return false;
   if (result.detached === true) return true;
-  return firstNumber(result.exitCode) === -2;
+  if (firstNumber(result.exitCode) === -2) return true;
+  const rows = Array.isArray(result.results) ? result.results : [];
+  return rows.some((row) => {
+    if (!isRecord(row)) return false;
+    return row.detached === true || firstNumber(row.exitCode) === -2;
+  });
 }
 
 export function mergeSubagentDetails(run: SubagentRun, details: unknown, fallbackText: string): SubagentRun {
@@ -431,9 +449,10 @@ export function extractSubagentRuns(messages: AgentMessage[]): SubagentRun[] {
         // `subagent({ action: "status" })` asks *about* runs; it is not one. Such a
         // call has no agent/chain/tasks and, with nothing to report, answers
         // "Tool subagent not found" — which used to become a `failed` row and
-        // buried the real runs under a stack of phantom ones (measured: 8 of 18
-        // rows in a real session were these queries). A call that names work
-        // (agent / chain / tasks / workflow) is a run regardless of `action`.
+        // buried the real runs under a stack of phantom ones (measured in a real
+        // session: 31 rows, 18 phantom, 9 of them these queries — the other 9 were
+        // genuine failures). A call that names work (agent / chain / tasks /
+        // workflow) is a run regardless of `action`.
         const delegatesWork = Boolean(
           input.agent || input.chain || input.tasks
           || (input as { workflow?: unknown }).workflow,

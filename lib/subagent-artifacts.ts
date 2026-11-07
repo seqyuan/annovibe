@@ -211,7 +211,16 @@ export function readArtifactMetas(
   artifactsDir: string,
   parentSessionId: string,
   caps: { maxFiles?: number; maxBytes?: number; maxScan?: number } = {},
-): { metas: SubagentMeta[]; errors: string[]; truncatedFiles: number; scanned: number } {
+): {
+  metas: SubagentMeta[];
+  errors: string[];
+  /** Metas of this session the accept cap kept out. */
+  truncatedFiles: number;
+  /** Files inspected. */
+  scanned: number;
+  /** Files never inspected because `maxScan` was reached. */
+  scanCapped: number;
+} {
   if (!isAbsolute(artifactsDir)) {
     throw new Error(`readArtifactMetas: artifactsDir must be absolute (${artifactsDir})`);
   }
@@ -227,7 +236,7 @@ export function readArtifactMetas(
   try {
     entries = readdirSync(artifactsDir, { withFileTypes: true });
   } catch {
-    return { metas, errors, truncatedFiles: 0, scanned: 0 };
+    return { metas, errors, truncatedFiles: 0, scanned: 0, scanCapped: 0 };
   }
 
   // `Dirent` comes from the directory listing, so a symlink named `*_meta.json`
@@ -242,25 +251,45 @@ export function readArtifactMetas(
   // count behind a string format is a count that breaks when the string changes),
   // the message is what a human reads in a log.
   let truncatedFiles = 0;
+  let scanCapped = 0;
   let scanned = 0;
 
   for (const fileName of fileNames) {
     if (scanned >= maxScan) {
-      errors.push(`meta-scan-capped:${fileNames.length - scanned}`);
+      // Reported in the return value as well as in `errors`: a caller that only
+      // reads `metas` must be able to tell "there are no more" from "we stopped
+      // looking". `MAX_META_SCAN` is reachable — one cwd shares this directory.
+      scanCapped = fileNames.length - scanned;
+      errors.push(`meta-scan-capped:${scanCapped}`);
       break;
     }
     scanned += 1;
 
     const metaPath = join(artifactsDir, fileName);
-    // Cheap owner test first: a 4 KB prefix usually carries `parentSessionId`, so
-    // another session's file costs 4 KB instead of a full parse.
-    const owner = readMetaOwnerPrefix(metaPath);
-    if (owner !== null && owner !== parentSessionId) continue;
-
-    const read = readBoundedMetaFile(metaPath, maxBytes);
-    if (!read) {
+    // One bounded read decides as much as it can: a 4 KB prefix usually carries
+    // `parentSessionId`, so another session's file costs 4 KB instead of a full
+    // parse, and a file smaller than the prefix is already complete (measured:
+    // reviewer metas are 1.6 KB — they used to be opened twice).
+    //
+    // A *positive* verdict is required to skip: the regex has no notion of depth,
+    // so a nested object whose key happens to be `parentSessionId` can win the
+    // prefix. Keeping every occurrence means "our id is somewhere in the prefix"
+    // is enough to look at the file properly, instead of discarding one of our own
+    // metas without a word.
+    const firstRead = readBoundedMetaFile(metaPath, MAX_META_PREFIX_BYTES);
+    if (!firstRead) {
       errors.push(`meta-unreadable:${fileName}`);
       continue;
+    }
+    const prefixText = firstRead.kind === "text" ? firstRead.text : firstRead.prefixText;
+    const owners = parseMetaOwnerPrefixes(prefixText);
+    if (owners.length > 0 && !owners.includes(parentSessionId)) continue;
+
+    let read: BoundedMetaRead;
+    if (firstRead.kind === "text" && firstRead.size <= maxBytes) {
+      read = firstRead; // the whole file was in the prefix read
+    } else {
+      read = readBoundedMetaFile(metaPath, maxBytes) ?? { kind: "oversized", size: firstRead.size, prefixBytes: firstRead.size, prefixText: "" };
     }
     if (read.kind === "oversized") {
       errors.push(
@@ -335,7 +364,7 @@ export function readArtifactMetas(
   }
 
   if (truncatedFiles > 0) errors.push(`meta-scan-truncated:${truncatedFiles}`);
-  return { metas, errors, truncatedFiles, scanned };
+  return { metas, errors, truncatedFiles, scanned, scanCapped };
 }
 
 /**
@@ -469,12 +498,11 @@ function childSessionCandidates(
   const forkFiles = listFileNames(forkDir).filter((name) => name.endsWith(".jsonl")).slice(0, MAX_CHILDREN);
   // This layout has no per-child directory, so nothing in it says which child a
   // file belongs to. Serving the first one under whatever index was asked for is
-  // the same "wrong answer instead of no answer" this module refuses elsewhere:
-  // accept it only when there is exactly one candidate, or when child 0 was asked
-  // for and the layout is therefore unambiguous.
-  if (forkFiles.length === 1 || childIndex === 0) {
-    for (const name of forkFiles) add(join(forkDir, name), forkDir);
-  }
+  // the same "wrong answer instead of no answer" this module refuses elsewhere —
+  // and `childIndex === 0` is not an exception: the alphabetically first file is
+  // just as likely to be another child's session. Exactly one candidate, or
+  // nothing.
+  if (forkFiles.length === 1) add(join(forkDir, forkFiles[0]), forkDir);
 
   return candidates;
 }
@@ -512,23 +540,25 @@ function verifyChildSession(
 }
 
 /**
- * `meta.parentSessionId` from a bounded prefix, or `null` when the prefix does not
- * show it (then a full read decides).
+ * Every `parentSessionId` value a bounded prefix shows, in order.
  *
- * This exists only to make another session's meta cheap to reject: `parentSessionId`
- * is written near the front of the object, so 4 KB almost always carries it. A
- * miss is not an error — it falls through to the parsed value.
+ * This exists only to make another session's meta cheap to reject: the field is
+ * written near the front of the object, so 4 KB almost always carries it. An empty
+ * list means "the prefix did not decide" and the parsed value rules. Returning all
+ * occurrences (not the first) is what keeps a nested look-alike key from
+ * discarding a meta that is ours — see the caller.
  */
-function readMetaOwnerPrefix(filePath: string): string | null {
-  const prefix = readBoundedMetaFile(filePath, MAX_META_PREFIX_BYTES);
-  if (!prefix || prefix.kind !== "text") return null;
-  const match = /"parentSessionId"\s*:\s*"([^"]{1,128})"/.exec(prefix.text);
-  return match ? match[1] : null;
+function parseMetaOwnerPrefixes(text: string): string[] {
+  const owners: string[] = [];
+  const pattern = /"parentSessionId"\s*:\s*"([^"]{1,128})"/g;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text)) !== null) owners.push(match[1]);
+  return owners;
 }
 
 type BoundedMetaRead =
   | { kind: "text"; text: string; size: number }
-  | { kind: "oversized"; size: number; prefixBytes: number };
+  | { kind: "oversized"; size: number; prefixBytes: number; prefixText: string };
 
 /**
  * Read at most `maxBytes` of a file. A larger file yields a bounded prefix read
@@ -546,7 +576,12 @@ function readBoundedMetaFile(filePath: string, maxBytes: number): BoundedMetaRea
     if (size > maxBytes) {
       const prefix = Buffer.allocUnsafe(Math.min(size, MAX_META_PREFIX_BYTES));
       const prefixBytes = readSync(fd, prefix, 0, prefix.length, 0);
-      return { kind: "oversized", size, prefixBytes };
+      return {
+        kind: "oversized",
+        size,
+        prefixBytes,
+        prefixText: prefix.toString("utf-8", 0, prefixBytes),
+      };
     }
 
     const buffer = Buffer.allocUnsafe(size);

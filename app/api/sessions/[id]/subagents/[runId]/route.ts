@@ -55,8 +55,10 @@ type DetailView = (typeof VIEWS)[number];
  * unreadable file are reported in `degraded` with a 200 response. Only invalid
  * parameters and an unknown session / run are 4xx.
  *
- * The response never carries an absolute path: `locateChildSession()` returns
- * one internally and it stops there.
+ * The route's own fields never carry a path: `locateChildSession()` returns one
+ * internally and it stops there. Timeline **text** can contain absolute paths,
+ * because those are what the child itself read (`read /Volumes/…`); that is
+ * content, not a leak of server-side locations.
  */
 export async function GET(
   req: Request,

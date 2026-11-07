@@ -35,6 +35,9 @@ interface Props {
 
 export type { SubagentRun } from "@/lib/subagent-run";
 
+/** One shared empty list: a fresh literal per render defeats downstream memos. */
+const EMPTY_RUNS: SubagentRun[] = [];
+
 export function SubagentPanel({
   messages,
   runs: providedRuns,
@@ -44,8 +47,16 @@ export function SubagentPanel({
   onCloseDetail,
   onDetailOpenChange,
 }: Props) {
-  const computedRuns = useMemo(() => extractSubagentRuns(messages ?? []), [messages]);
-  const runs = providedRuns ?? computedRuns;
+  // The transcript fallback is memoised on `messages` itself: `messages ?? []`
+  // allocated a fresh array every render, so the dependency never matched and the
+  // list was rebuilt per frame. No live call site passes `messages` any more
+  // (`ChatWindow` extracts once and hands over `runs`), so this is a rarely used
+  // path — but it must not be a per-render one.
+  const transcriptRuns = useMemo(
+    () => (messages ? extractSubagentRuns(messages) : null),
+    [messages],
+  );
+  const runs = providedRuns ?? transcriptRuns ?? EMPTY_RUNS;
   const active = runs.filter((run) => run.status === "running" || run.status === "queued" || run.status === "paused");
   const done = runs.filter((run) => run.status === "completed" || run.status === "failed");
   const [openDetail, setOpenDetail] = useState<OpenDetail | null>(null);

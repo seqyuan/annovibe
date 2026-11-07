@@ -8,7 +8,7 @@
 
 1. `AGENTS.md` —— 架构、陷阱与发布规则（**必读，尤其是「Key Design Decisions & Traps」里的每一条**）
 2. `docs/tech-debt.md` —— **当前债务清单**（每条带 现状 / 触发条件 / 验收 / 出处；从这里开工）。
-   **截至 0.8.185 它里面没有可开工的条目**（剩下的都是"裁决禁止 / 明确不做 / 季度人工 / 触发式"），
+   **截至 0.8.187 只剩 §20 / §21 可开工**（子 agent 观察层的三条触发式限制与三处覆盖缺口；其余是"裁决禁止 / 明确不做 / 季度人工"），
    所以新工作应来自用户需求，而不是从债务清单里找
 3. `docs/roadmap-0.9.md` —— **已关闭（CLOSED）** 的 0.9 施工图（工作包 A–G 全部完成），只作历史
 4. `docs/NEXT-SESSION-HANDOFF.md` 顶部基线（余下是历史记录，按需查）
@@ -18,7 +18,7 @@
 
 ## 当前基线（2026-11-03）
 
-- AnnoVibe `0.8.187`（`package.json`；`v0.8.187` 已打 tag 并发布，npm `latest` = 0.8.187）
+- AnnoVibe `0.8.188`（`package.json`；`v0.8.188` 已打 tag 并发布）
   ——`main` == `origin/main`；最近 14 版（0.8.173–0.8.186）的净收益与三条事故教训见
   `docs/NEXT-SESSION-HANDOFF.md` 顶部
 - pi SDK `1.4.0`、next `16.4.3`、React 19
@@ -27,7 +27,7 @@
 ```bash
 node_modules/.bin/tsc --noEmit     # 3–5s
 npm run lint                       # 0 warning（不接受新增警告）
-npm test                           # 906 个用例，全部是 lib/**/*.test.mjs
+npm test                           # 909 个用例，全部是 lib/**/*.test.mjs
 node scripts/audit-prod.mjs        # 生产审计门禁：通过（1 条 minimatch allowlist：传递依赖无 fix）
 ```
 
@@ -48,7 +48,7 @@ npm run test:api                   # 97 项凭据/写边界/分页/fork/branch/a
 scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 71 项（含分页）
 ```
 
-断言数以脚本实际输出为准（上面的 906 / 97 / 68 / 71 是当前基线值）。脚本里增删断言时，
+断言数以脚本实际输出为准（上面的 909 / 97 / 68 / 71 是当前基线值）。脚本里增删断言时，
 同一 commit 更新本节与 `docs/NEXT-SESSION-HANDOFF.md` 的数字。
 
 ## 代码地图（2026-10-31 规模；行数只作量级参考，不要当断言）

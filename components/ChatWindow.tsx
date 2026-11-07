@@ -414,7 +414,13 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     [extensionSubagentSnapshot],
   );
   const runningSubagentCount = useMemo(
-    () => transcriptSubagentRuns.filter((run) => run.status === "running").length,
+    // `detached` is excluded on purpose: pi-subagents rewrites such a result as
+    // `exitCode: -2` and the transcript never learns the outcome, so this row is
+    // `running` only for lack of news. `mergeSubagentRuns()` adopts the artifact
+    // meta's terminal status for it, and counting it here would keep the 3 s poll
+    // alive for ever (measured: a row still polling five days after its meta
+    // recorded `exitCode: 0`).
+    () => transcriptSubagentRuns.filter((run) => run.status === "running" && run.detached !== true).length,
     [transcriptSubagentRuns],
   );
 

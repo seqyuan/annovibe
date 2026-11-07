@@ -32,8 +32,9 @@ const MEMO_MAX = 4;
  * directory names. Everything here is `readdir` + bounded meta reads through
  * `lib/subagent-artifacts.ts`.
  *
- * Response bodies never carry an absolute path: `locateChildSession()` returns
- * paths internally, but this route only forwards sizes / indices / ids.
+ * This route's own fields never carry a path: `locateChildSession()` returns one
+ * internally, and only sizes / indices / ids are forwarded. (Transcript *text*
+ * elsewhere in the API may contain paths — that is the child's own content.)
  */
 export async function GET(
   req: Request,
@@ -93,6 +94,7 @@ export async function GET(
         runs,
         truncatedRunDirs: runDirInfo.truncated,
         truncatedMetaFiles: metaRead.truncatedFiles,
+        scanCapped: metaRead.scanCapped,
       }),
       artifactsAvailable: isDirectory(layout.artifactsDir),
       empty: runs.length === 0,

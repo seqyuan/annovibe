@@ -350,7 +350,12 @@ export type { SubagentChildSummary, SubagentDiskRun, SubagentDiskStatus, Subagen
 export interface SubagentRunsResponse {
   sessionId: string;
   runs: SubagentDiskRun[];
-  omitted: { runs: number; children: number };
+  /**
+   * `scanCapped` counts artifact files never inspected because the metadata walk
+   * hit `MAX_META_SCAN`. Without it, "no more runs" and "we stopped looking" look
+   * identical to a caller.
+   */
+  omitted: { runs: number; children: number; scanCapped?: number };
   artifactsAvailable: boolean;
   /** 父会话目录下没有任何子 agent 痕迹 */
   empty: boolean;
