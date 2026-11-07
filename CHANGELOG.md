@@ -1,4 +1,44 @@
 # Changelog
+## v0.8.187 — 2026-11-07
+
+`v0.8.186` 的审计结果修复。审计子 agent 报了 12 条（4 高 4 中 4 低），其中**两条高通**都是真机上
+可复现的语义缺陷，另外发现这一版的文档比代码更容易骗人——已一并改正。
+
+- **detached 行永远显示 `running`（高）**：`pi-subagents` 在后台子 agent 活过父 turn 时把 toolResult 改写成
+  `exitCode: -2` + `detached: true`，transcript 从此不知道结局。上一版把"假失败"改成了"假运行"：
+  真机那个 run 的 meta 早就写了 `exitCode: 0`（5 天前跑完），面板仍挂在 `Active (1)`，并让
+  `useSubagentRuns` 的 3 秒轮询**永不收敛**。现在 **detached 行**在磁盘给出终态时采纳磁盘 status
+  （"disk 永不改 status"的唯一例外，理由写进注释与 `AGENTS.md`）；其余行仍以 transcript 为准。
+  真机复核：该行 `running → completed`，面板里 **0 行 running**，轮询随之停止
+- **共享 artifacts 目录的 200 文件上限会把本会话的 meta 全部挤掉（高）**：`subagent-artifacts/` 是同 cwd
+  所有会话共享的扁平目录，而 `MAX_META_FILES` 原先作用在**目录**上、owner 过滤在其后。实测 253 个文件
+  （250 个属于别会话，本会话 3 个名字排在后面）→ **返回 0 条**，且 `omitted` 报出了别人的 53 个文件。
+  按每 run 4 个文件算，约 50 个 run 之后这个 cwd 里的新会话就开始静默丢字段。现在：上限只数**本会话**的
+  meta，别会话的文件用 4 KB 前缀识别后跳过（`MAX_META_SCAN=1000` 兜住遍历），`truncatedFiles` 不再报别人的数字
+- **`AGENTS.md` 一个字都没记这一层（中）**：新增两节——「Subagent children are a third kind of session」
+  （目录名≠会话 id、四类 origin、artifacts 扁平共享、时间线只读文本、边界三件套）
+  与「A detached subagent receipt is not a status」；`File Map` 补 8 个新文件与 2 条新路由
+- **`tech-debt.md` 新增 §20/§21（中）**：三条已知限制（fork 布局无样本、>4 MB 行让"加载更早"消失、
+  memo 看不见同名覆盖）+ 三处测试覆盖缺口，都按「现状 / 触发条件 / 验收 / 出处」写
+- **文档比代码更会骗人（中）**：`NEXT-SESSION-HANDOFF` 同一个 bullet 列表里 **782 与 902 并列**；
+  primer 还写 782；`manual-verify-checklist` 把刚作废的 62/93 又写了一遍；版本行还停在 0.8.185
+  （registry 早就是 0.8.186）。现已统一到 **906 / 97 / 68 / 71** 与 `0.8.187`
+- **CHANGELOG 的数字是本版改造前的（中）**：`v0.8.186` 段写的时间线 `40 条 / 9,289 B`
+  是 **toolCall 目标行加入之前**的值，实测现在是 **11,248 B**。已改正，并把"8 行幻影查询"改成实测的 **9 行**
+- **「响应里不含任何绝对路径」是字面假话（低）**：timeline 文本里就有子 agent 自己读过的
+  `/Volumes/data/…/route.ts`——而那正是同一版在夸的 toolCall 目标功能。已把措辞改成
+  "**路由自身**不返回服务端路径；时间线文本可能包含子 agent 记录的路径"
+- **`forks` 家族不看 `childIndex`（低）**：那个布局没有 per-child 目录，原实现把第一个文件交给任何
+  `child=N`——「错答比不答更坏」。现在只在"恰好一个候选"或 `childIndex === 0` 时返回，其余 fail-closed
+- **detail 路由为了一个 summary 组装整个列表（低）**：每次点开一行都要走全部 run × 全部 child 的组装
+  （50 run × 16 child 实测 ~53 ms）。改成只喂该 run 的 meta 与目录
+- **`SubagentPanel` 的 `messages` 分支是死代码（低）**：`messages === undefined` 时每次渲染都新建 `[]`
+  字面量 → 依赖恒变、`useMemo` 每帧重算。改为共享空数组 + 仅在真有 transcript 时解析
+- **门禁**：`npm test` 902 → **906/906**（F1/F2/F9 各带一条**关掉修复必红**的回归测试，
+  其中 F2 那条按审计的构造成立：253 个别会话文件排在前面）；`tsc`、lint 干净；`test:api` / `smoke:ui` 未改断言
+- **审计纪律**：这一版的两条高通都是"把假话换了方向"造成的——F1 把假失败换成假运行，F2 把"读不到"
+  换成"报别人的数字"。同一个根因：**没有在真机上把话说到底**
+
 ## v0.8.186 — 2026-11-07
 
 子 agent 的**观察层**：能看见每个 run 在干什么，能钻进去读它的时间线与输出。全部只读，
@@ -16,17 +56,19 @@
   有界 meta 读、kernel 语义 realpath 容器检查、header 亲缘校验。**目录名不是会话 id**
   （目录 `9d14247a…`，其 header id 是 `01a19b36…`），所以子会话只能按目录枚举定位
 - **时间线投影**（`lib/subagent-timeline.ts`）：从文件尾反向读，一条 734,545 B 的真实子会话
-  `limit=40` → **40 条 / 9,289 B / 6.4 ms / 1 个 256 KB chunk**。不复用 `resolveSessionTailPage()`：
+  `limit=40` → **40 条 / 11,248 B / 7.7 ms / 1 个 256 KB chunk**（`limit=100` → 26,296 B / 2 chunk）。不复用 `resolveSessionTailPage()`：
   turn 对齐会让 `limit=50` 返回 90 条 / 348 KB，且会挤掉**主会话**的 skeleton 缓存
-- **两条只读路由**：`GET /api/sessions/[id]/subagents` 与 `…/subagents/[runId]`。响应里不含任何绝对路径；
+- **两条只读路由**：`GET /api/sessions/[id]/subagents` 与 `…/subagents/[runId]`。路由**自身**不返回任何服务端
+  路径（会话文件、artifacts 目录、子会话路径都只在服务端用）；时间线文本里可能出现绝对路径，那是子 agent
+  自己读过的路径（见下条 toolCall 目标），不是我们泄露的；
   子会话不存在 / 产物已过期 / 文件不可读都是 200 + `degraded`，只有参数非法与"运行不存在"才 4xx
 - **用量行**：`worker · deepseek/deepseek-flash:high · 89 tools · 100k→34k tok · 15m46s · exit 0`
   （数据来自父会话 `toolResult.details`，零额外读盘；`formatTokenCount` 是仓库唯一来源）
 - **三条静默缺陷修掉**：`omitted` 解析出来却从不进摘要（20+ lane 时静默少数，现在 `+N not shown` 且在
   120 字裁剪**之前**拼入）；`mergeSnapshotRuns()` 用容器 id **覆盖** `runId`（钻取键），改 `parentNodeId`；
   `exitCode: -2`（detached 回执）被渲染成 `failed`，现在是 `running / detached`
-- **两处只有真机才看得见的**：`subagent({action:"status"})` 是查询不是运行（真机会话里 31 行有 18 行幻影，
-  其中 8 行是这类查询的 `Tool subagent not found`）；`locateChildSession()` 曾回退到**任意**兄弟子目录，
+- **两处只有真机才看得见的**：`subagent({action:"status"})` 是查询不是运行（真机会话里 31 行有 18 行幻影：
+  9 行是这类查询、全部回 `Tool subagent not found`，另 9 行是真失败）；`locateChildSession()` 曾回退到**任意**兄弟子目录，
   让 `child=3` 拿到 `run-0` 的时间线 —— 现在只有"该 run 仅一个子目录"时才回退，回归测试关掉守卫必红
 - **toolCall 行会说出目标**：真机时间线原本是四十行 `toolCall read`，现在 `read /Volumes/…/AGENTS.md`
   （白名单字段：`file_path`/`path`/`command`/`pattern`/`url`/`query`/`description`/`notebook_path`，

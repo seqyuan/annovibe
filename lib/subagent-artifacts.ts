@@ -56,6 +56,14 @@ export const MAX_META_FILES = 200;
  * after a 4 KB prefix read.
  */
 export const MAX_META_BYTES = 32 * 1024;
+/**
+ * Hard bound on how many meta files one call may *inspect*, matching or not.
+ *
+ * A cwd shares one artifacts directory between all of its sessions, so the owner
+ * filter has to run per file; this keeps that walk finite even for a directory
+ * with thousands of entries. Foreign files are rejected on a 4 KB prefix.
+ */
+export const MAX_META_SCAN = 1000;
 /** Run ids are uuid-ish; this is also the path-injection guard (no `/`, no `.`). */
 export const RUN_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -182,10 +190,18 @@ export function listRunDirNames(runRoot: string): { names: string[]; truncated: 
  * path — that is what the extension writes into `meta.parentSessionId`. Callers
  * holding only a path must resolve the id from the header first.
  *
- * Bounds: at most `caps.maxFiles` files, and each file is read through
- * `readSync` into an exactly-sized buffer. A file larger than `caps.maxBytes` is
- * never read in full — a bounded 4 KB prefix is taken and the file is reported
- * as an error, so a 200 KB (or 200 MB) meta costs the same as a small one.
+ * Bounds: at most `caps.maxFiles` **matching** metas are returned, `caps.maxScan`
+ * files are inspected, and each accepted file is read through `readSync` into an
+ * exactly-sized buffer. A file larger than `caps.maxBytes` is never read in full —
+ * a bounded 4 KB prefix is taken and the file is reported as an error, so a
+ * 200 KB (or 200 MB) meta costs the same as a small one.
+ *
+ * `maxFiles` counts *this session's* metas, not the directory: `subagent-artifacts/`
+ * is shared by every session of a cwd, and capping the directory before filtering
+ * made a session lose all of its own metas once roughly fifty runs had accumulated
+ * in it (measured: 253 files, 3 ours, ours sorted last → 0 returned, and the
+ * `omitted` count named another session's files). Foreign files are recognised by
+ * a 4 KB prefix read and skipped without being parsed.
  *
  * Failures never throw: an unparseable / oversized / unreadable meta lands in
  * `errors` (basename only, never an absolute path) and the remaining metas are
@@ -194,14 +210,15 @@ export function listRunDirNames(runRoot: string): { names: string[]; truncated: 
 export function readArtifactMetas(
   artifactsDir: string,
   parentSessionId: string,
-  caps: { maxFiles?: number; maxBytes?: number } = {},
-): { metas: SubagentMeta[]; errors: string[]; truncatedFiles: number } {
+  caps: { maxFiles?: number; maxBytes?: number; maxScan?: number } = {},
+): { metas: SubagentMeta[]; errors: string[]; truncatedFiles: number; scanned: number } {
   if (!isAbsolute(artifactsDir)) {
     throw new Error(`readArtifactMetas: artifactsDir must be absolute (${artifactsDir})`);
   }
 
   const maxFiles = clampCap(caps.maxFiles, MAX_META_FILES, MAX_META_FILES);
   const maxBytes = clampCap(caps.maxBytes, MAX_META_BYTES, MAX_META_BYTES_CEILING);
+  const maxScan = clampCap(caps.maxScan, MAX_META_SCAN, MAX_META_SCAN);
 
   const metas: SubagentMeta[] = [];
   const errors: string[] = [];
@@ -210,7 +227,7 @@ export function readArtifactMetas(
   try {
     entries = readdirSync(artifactsDir, { withFileTypes: true });
   } catch {
-    return { metas, errors, truncatedFiles: 0 };
+    return { metas, errors, truncatedFiles: 0, scanned: 0 };
   }
 
   // `Dirent` comes from the directory listing, so a symlink named `*_meta.json`
@@ -220,16 +237,27 @@ export function readArtifactMetas(
     .map((entry) => entry.name)
     .sort();
 
-  // Reported twice on purpose: `truncatedFiles` is what callers compute counts
-  // from, and the message is what a human reads in a log. Parsing the message to
-  // recover the number would put a count behind a string format.
-  const truncatedFiles = Math.max(0, fileNames.length - maxFiles);
-  if (truncatedFiles > 0) {
-    errors.push(`meta-scan-truncated:${truncatedFiles}`);
-  }
+  // `truncatedFiles` counts metas **of this session** that the cap kept out, and
+  // is reported twice on purpose: the number is what callers compute from (a
+  // count behind a string format is a count that breaks when the string changes),
+  // the message is what a human reads in a log.
+  let truncatedFiles = 0;
+  let scanned = 0;
 
-  for (const fileName of fileNames.slice(0, maxFiles)) {
-    const read = readBoundedMetaFile(join(artifactsDir, fileName), maxBytes);
+  for (const fileName of fileNames) {
+    if (scanned >= maxScan) {
+      errors.push(`meta-scan-capped:${fileNames.length - scanned}`);
+      break;
+    }
+    scanned += 1;
+
+    const metaPath = join(artifactsDir, fileName);
+    // Cheap owner test first: a 4 KB prefix usually carries `parentSessionId`, so
+    // another session's file costs 4 KB instead of a full parse.
+    const owner = readMetaOwnerPrefix(metaPath);
+    if (owner !== null && owner !== parentSessionId) continue;
+
+    const read = readBoundedMetaFile(metaPath, maxBytes);
     if (!read) {
       errors.push(`meta-unreadable:${fileName}`);
       continue;
@@ -254,8 +282,14 @@ export function readArtifactMetas(
     }
     const record = parsed as Record<string, unknown>;
 
-    // Flat directory: metas of every session of this cwd live side by side.
+    // Flat directory: metas of every session of this cwd live side by side. The
+    // prefix read may have missed the field, so the parsed value still decides.
     if (record.parentSessionId !== parentSessionId) continue;
+
+    if (metas.length >= maxFiles) {
+      truncatedFiles += 1;
+      continue;
+    }
 
     const runId = boundedString(record.runId, MAX_AGENT_CHARS * 2);
     if (!runId || !RUN_ID_PATTERN.test(runId)) {
@@ -300,7 +334,8 @@ export function readArtifactMetas(
     metas.push(meta);
   }
 
-  return { metas, errors, truncatedFiles };
+  if (truncatedFiles > 0) errors.push(`meta-scan-truncated:${truncatedFiles}`);
+  return { metas, errors, truncatedFiles, scanned };
 }
 
 /**
@@ -431,9 +466,14 @@ function childSessionCandidates(
   //    fork-only run therefore has no drill-down — fail-closed on purpose until
   //    the layout is measured (plan §8.2).
   const forkDir = join(runRoot, FORKS_DIR_NAME, runId);
-  for (const name of listFileNames(forkDir).slice(0, MAX_CHILDREN)) {
-    if (!name.endsWith(".jsonl")) continue;
-    add(join(forkDir, name), forkDir);
+  const forkFiles = listFileNames(forkDir).filter((name) => name.endsWith(".jsonl")).slice(0, MAX_CHILDREN);
+  // This layout has no per-child directory, so nothing in it says which child a
+  // file belongs to. Serving the first one under whatever index was asked for is
+  // the same "wrong answer instead of no answer" this module refuses elsewhere:
+  // accept it only when there is exactly one candidate, or when child 0 was asked
+  // for and the layout is therefore unambiguous.
+  if (forkFiles.length === 1 || childIndex === 0) {
+    for (const name of forkFiles) add(join(forkDir, name), forkDir);
   }
 
   return candidates;
@@ -469,6 +509,21 @@ function verifyChildSession(
   if (!header || !sameSessionPath(header.parentSession, parentSessionFile)) return null;
 
   return { file: real, bytes: size };
+}
+
+/**
+ * `meta.parentSessionId` from a bounded prefix, or `null` when the prefix does not
+ * show it (then a full read decides).
+ *
+ * This exists only to make another session's meta cheap to reject: `parentSessionId`
+ * is written near the front of the object, so 4 KB almost always carries it. A
+ * miss is not an error — it falls through to the parsed value.
+ */
+function readMetaOwnerPrefix(filePath: string): string | null {
+  const prefix = readBoundedMetaFile(filePath, MAX_META_PREFIX_BYTES);
+  if (!prefix || prefix.kind !== "text") return null;
+  const match = /"parentSessionId"\s*:\s*"([^"]{1,128})"/.exec(prefix.text);
+  return match ? match[1] : null;
 }
 
 type BoundedMetaRead =

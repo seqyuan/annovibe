@@ -773,3 +773,43 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
 **反向对照已做**：去掉 `isBusy()` 跳过（等价于旧实现）后恰好只有 26e 变红（`bytes=false`），其余 91 条全绿。
 注意 26e 的 `parentSession` 比较必须用**字符串**而不是 `sameFile()` —— 后者走 `realpathSync`，父文件已被删除，
 对"被跳过"的子会话也会返回 false（这是第二版断言假红的原因）。
+
+## §20 子 agent 观察层：三条已知限制（v0.8.186 交付，逐条触发式）
+
+**现状**：`v0.8.186` 的观察层（`lib/subagent-artifacts.ts` / `subagent-timeline.ts` / 两条只读路由）
+按 `pi-subagents@0.84.0` 的**实现细节**读盘。三条限制已知、已测、未修：
+
+1. **fork-context 子会话（`<parentBase>/forks/<runId>/`）本机无样本**。布局只从源码推得，
+   路由对该布局只在"恰好一个候选文件"或 `childIndex === 0` 时返回，其余 `RUN_NOT_FOUND`（fail-closed）。
+2. **页内一条 > 4 MB 的行会吃光 `MAX_TIMELINE_BYTES_READ`**：该页只剩 1 条，且下一次 `offset>0` 的请求
+   会返回空页 + `hasEarlier: false`，"加载更早"按钮消失（实测：header + 200 条 + 尾部 6 MB 行 →
+   `offset=0` 得 1 条，`offset>=1` 永远是空页）。彻底解需要给 `readLinesBackward` 一个"跳过整行"的分支。
+3. **列表 memo 的键看不见"同名就地重写"**：`*_meta.json` / `*_output.md` 是覆盖写，不改任何目录 mtime，
+   所以"内容变了、键没变"的窗口存在（真机 meta 只写一次，窗口很小）。`refresh=1` 只有重试按钮会发。
+
+**触发条件**：① 用户配置了 fork 上下文的 subagent；② 子 agent 单条消息 > 4 MB（巨大 toolResult）；
+③ 同一个 run 的产物被重新生成（重试同一 run）。
+
+**验收**：① 用一次 `context: "fork"` 的真实运行确认布局与 header，再决定放开；② `projectTimeline()`
+在 `offset > 0` 且 `collected.length <= offset` 时仍报 `hasEarlier`，并新增 `degraded: "budget"` 供 UI 提示；
+③ memo 键纳入相关 meta/output 的 `mtimeMs`+`size`（`readdir` + 逐个 `stat`，≤200 个）。
+
+**出处**：2026-11-07 审计子 agent R 报告 F7 / F8 / F9（`report-R.md`），主 agent 复核后保留。
+
+## §21 子 agent 观察层：三处覆盖缺口
+
+**现状**：`v0.8.186` 新增测试强度整体高于仓库平均（审计做了 7 次变异，7 次全部指名道姓变红），
+但三处仍无覆盖：
+
+1. `lib/api-auth.test.mjs` 新增的那条只断言 `classifyApiPath("/api/sessions/<uuid>/subagents") === "session"`，
+   而 `classifyApiPath` 的默认分支就是 `session`（fail closed）→ 无法区分"分类正确"与"没被考虑过"。
+   应补：断言它不在 `PUBLIC_PATHS` / `GATEWAY_PATHS` 中，且子路径不会落进某个前缀规则。
+2. `countOmittedSubagentRuns()` 的 `truncatedMetaFiles` 分支零覆盖。
+3. 两个 route 文件的 `intParam` / `viewParam` / memo / `readParentSessionId` **一条单测都没有**
+   （`npm test` 只扫 `lib/**/*.test.mjs`）。`""` / `"-1"` / `"1e3"` / `"+5"` 的行为目前只在 `test:api` 里间接摸到两点。
+
+**触发条件**：下一次改这两个 route 的参数校验或 memo；或有人重新审视 `/api/sessions/*` 的鉴权分类。
+
+**验收**：参数校验抽成 `lib/subagent-params.ts`（纯函数）+ 单测；`api-auth` 补上面那条断言。
+
+**出处**：同上，审计报告 §3「测试强度抽查」的三条缺口。

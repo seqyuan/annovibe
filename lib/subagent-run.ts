@@ -216,6 +216,21 @@ function overlayDiskRun(run: SubagentRun, disk: SubagentDiskRun): SubagentRun {
   if (next.sessionBytes === undefined && child.sessionBytes !== undefined) {
     next.sessionBytes = child.sessionBytes;
   }
+  // The one exception to "disk never changes status". A detached row's `running`
+  // is not an observation — it is the *absence* of one, because pi-subagents
+  // rewrites the tool result as `exitCode: -2` when the child outlives the call
+  // and the transcript never learns the outcome. The artifact meta is then the
+  // only witness, and it does say: measured on a real session, a row still shown
+  // as `running` five days after its meta recorded `exitCode: 0`. Without this,
+  // the panel sits in `Active (1)` for ever and `useSubagentRuns` polls every
+  // three seconds until the panel is closed.
+  //
+  // Only a terminal disk status is adopted, and only for a detached row: for
+  // every other row the transcript stays authoritative (its `status` reflects
+  // the tool result, which the disk cannot see).
+  if (child.status === "completed" || child.status === "failed") {
+    if (next.detached === true) next.status = child.status;
+  }
   return next;
 }
 

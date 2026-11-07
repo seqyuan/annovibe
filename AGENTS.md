@@ -11,7 +11,7 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
-Current baseline (`0.8.186`, `main` == `origin/main`): `npm test` **902**,
+Current baseline (`0.8.187`, `main` == `origin/main`): `npm test` **906**,
 `npm run test:api` **97**, `npm run smoke:ui` **68** (**71** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
 `docs/NEXT-SESSION-HANDOFF.md` in the same commit.
@@ -116,6 +116,8 @@ app/api/
   sessions/[id]/route.ts          GET/PATCH/DELETE session
   sessions/[id]/context/route.ts  GET ?leafId= — context for a specific leaf
   sessions/[id]/media/route.ts    GET deferred thinking/image block payloads
+  sessions/[id]/subagents/route.ts        GET subagent runs of a session (disk only)
+  sessions/[id]/subagents/[runId]/route.ts GET one child's timeline / output
   sessions/[id]/export/route.ts   GET standalone HTML transcript
   file-index/route.ts             GET composer @ file index (git/walk, allow-listed)
   sessions/new/route.ts           returns 410 (no longer used)
@@ -136,6 +138,14 @@ app/api/
 lib/
   rpc-manager.ts      AgentSessionWrapper + registry + startRpcSession
   session-reader.ts   parse .jsonl into messages + entryIds (no model catalog)
+  session-origin.ts   root / fork / subagent / unknown, from the path shape
+  subagent-artifacts.ts   pi-subagents layouts: run dirs, bounded meta reads, child lookup
+  subagent-timeline.ts    bounded backward projection of a child session
+  subagent-runs.ts    pure assembly of the runs list (sums only what exists)
+  subagent-output.ts  tail read of a child's `*_output.md`
+  subagent-run.ts     run shape + transcript extraction + snapshot/disk overlay
+  subagent-run-format.ts  the one usage-line formatter
+  subagent-widget.ts  classify extension widgets; parse `PI_*_JSON:` payloads
   types.ts            shared TypeScript types
   normalize.ts        normalizeToolCalls() — field name mismatch between file format and our types
   path-security.ts    isPathWithinRoots() / isExistingPathWithinRoots() (realpath)
@@ -357,6 +367,59 @@ of assigning `content[contentIndex]` on a short array — a sparse array makes `
 `Cannot read properties of undefined (reading 'type')` into the **route** boundary, blanking the whole app.
 Consumers must pair that with `isContentBlock()` / `isPaddingBlock()` (`lib/content-blocks.ts`) and never
 assume `content[i]` is a block. `MessageErrorBoundary` wraps each row so one bad message costs one row.
+
+### Subagent children are a third kind of session
+
+`pi-subagents` writes three shapes under a session's own directory:
+
+```
+<sessionsRoot>/<cwd>/<ts>_<uuid>.jsonl                                   top level (root or fork)
+<sessionsRoot>/<cwd>/<parentBase>/<runGroup>/run-<N>/session.jsonl        child session
+<sessionsRoot>/<cwd>/<parentBase>/forks/<runDir>/<ts>_<uuid>.jsonl        fork-context child
+<sessionsRoot>/<cwd>/subagent-artifacts/<runId>_<agent>_<i>_meta.json    step artifacts (7-day sweep)
+```
+
+- **The directory name is not the session id.** The `run-0` sample on this
+  machine sits in `9d14247a…` while its header `id` is `01a19b36…`. Child
+  sessions are located by *enumerating directories* (`locateChildSession()`),
+  never by mapping an id back through `resolveSessionPath()` — that lookup
+  resolves to the parent or 404s, and either way it is the wrong file.
+- `SessionInfo.origin` (`lib/session-origin.ts`) answers `root / fork / subagent /
+  unknown` from the **path shape**; the header's `parentSession` only breaks the
+  two-segment tie, because the same machine has child sessions with and without
+  it. `buildSessionTree()` draws an edge only for `origin === "fork"`, so the day
+  a nested scan starts returning children they cannot silently become roots.
+- Children stay **out of the sidebar**: `listSessions` still scans only
+  top-level `*.jsonl`, and `lib/file-access.ts` roots do not include
+  `~/.pi/agent/sessions` (adding it would make `auth.json` / `models.json`
+  readable through `/api/files`). Drill-down reads them through the session
+  routes, which derive every path from `resolveSessionPath(id)` + membership.
+- `subagent-artifacts/` is **flat and shared by every session of that cwd**, so
+  `readArtifactMetas()` filters on the parent's header uuid — and the file cap
+  counts *this session's* metas, not the directory's. Capping the directory
+  first starved a session of its own metadata after ~50 runs had accumulated
+  (253 files, 3 ours, ours sorted last → 0 returned).
+- The timeline reads text only. An `image` block contributes `hasMedia` and
+  nothing else; a tool call contributes one whitelisted *target* field
+  (`file_path` / `path` / `command` / `pattern` / `url` / `query` / `description`
+  / `notebook_path`). Payload fields never reach a preview.
+- Never add these files to `lib/file-access.ts` roots and never widen
+  `/api/files` to reach them. Member-set validation **plus** kernel-realpath
+  containment **plus** the header kinship check is the whole boundary; a route
+  that replaces any of the three with a prefix check is a vulnerability.
+
+### A detached subagent receipt is not a status
+
+`pi-subagents` rewrites the tool result as `exitCode: -2` + `detached: true` when
+a background child outlives the call, and the transcript never learns the
+outcome. Reading `-2` as `failed` (the original bug) and reading it as `running`
+for ever (the second bug) are the same mistake: the transcript has no
+observation, so a row must not pretend to have one. The single exception to
+"disk never changes status" is that a **detached** row adopts a terminal status
+from the artifact meta — measured on a real session, a row still displayed as
+`running` five days after its meta recorded `exitCode: 0`, with the panel
+polling every three seconds for the privilege. Every other row keeps the
+transcript's status; the disk only fills gaps.
 
 ### `PI_*_JSON:` extension widgets are protocols, not display text
 `pi-subagents` uses `setWidget("subagent-async", ["PI_SUBAGENT_ASYNC_JSON:{…}"])` in RPC mode as a bounded

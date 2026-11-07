@@ -18,8 +18,8 @@
 
 ## 当前基线（2026-11-03）
 
-- AnnoVibe `0.8.185`（`package.json`；`v0.8.185` 已打 tag 并发布，npm `latest` = 0.8.185）
-  ——`main` == `origin/main`；最近 13 版（0.8.173–0.8.185）的净收益与三条事故教训见
+- AnnoVibe `0.8.187`（`package.json`；`v0.8.187` 已打 tag 并发布，npm `latest` = 0.8.187）
+  ——`main` == `origin/main`；最近 14 版（0.8.173–0.8.186）的净收益与三条事故教训见
   `docs/NEXT-SESSION-HANDOFF.md` 顶部
 - pi SDK `1.4.0`、next `16.4.3`、React 19
 - 门禁（改完必须全绿），CI 在 PR 与 main push 上跑同一套（`.github/workflows/release-preflight.yml`）：
@@ -27,7 +27,7 @@
 ```bash
 node_modules/.bin/tsc --noEmit     # 3–5s
 npm run lint                       # 0 warning（不接受新增警告）
-npm test                           # 782 个用例，全部是 lib/**/*.test.mjs
+npm test                           # 906 个用例，全部是 lib/**/*.test.mjs
 node scripts/audit-prod.mjs        # 生产审计门禁：通过（1 条 minimatch allowlist：传递依赖无 fix）
 ```
 
@@ -48,7 +48,7 @@ npm run test:api                   # 97 项凭据/写边界/分页/fork/branch/a
 scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 71 项（含分页）
 ```
 
-断言数以脚本实际输出为准（上面的 902 / 97 / 68 / 71 是当前基线值）。脚本里增删断言时，
+断言数以脚本实际输出为准（上面的 906 / 97 / 68 / 71 是当前基线值）。脚本里增删断言时，
 同一 commit 更新本节与 `docs/NEXT-SESSION-HANDOFF.md` 的数字。
 
 ## 代码地图（2026-10-31 规模；行数只作量级参考，不要当断言）
