@@ -1,8 +1,6 @@
 import { NextResponse } from "next/server";
 import { statSync } from "node:fs";
-import { join } from "node:path";
 import { apiErrorResponse } from "@/lib/api-error";
-import { realpathForSecurity } from "@/lib/realpath";
 import { resolveSessionPath } from "@/lib/session-reader";
 import { readSessionHeaderLine } from "@/lib/session-reparent";
 import {
@@ -10,6 +8,7 @@ import {
   readArtifactMetas,
   resolveSubagentLayout,
 } from "@/lib/subagent-artifacts";
+import { buildSubagentRunsCacheKey } from "@/lib/subagent-memo-key";
 import { buildSubagentRuns, countOmittedSubagentRuns } from "@/lib/subagent-runs";
 import type { SubagentRunsResponse } from "@/lib/types";
 
@@ -56,19 +55,20 @@ export async function GET(
 
     const layout = resolveSubagentLayout(filePath);
 
-    // Mtimes are read *before* the contents: an append during assembly then makes
-    // the next request compute a different key, so stale data is never re-served
-    // under a fresh-looking key. The member set is a single bounded `readdir` and
-    // has to come before the key so the per-run directory mtimes can join it; the
-    // expensive meta reads still happen after.
-    const baseSignature = [
-      safeRealpath(filePath),
-      mtimeOf(filePath),
-      mtimeOf(layout.runRoot),
-      mtimeOf(layout.artifactsDir),
-    ].join("\0");
+    // Mtimes / sizes are read *before* the contents: an in-place rewrite during
+    // assembly then makes the next request compute a different key, so stale data
+    // is never re-served under a fresh-looking key. The member set is a single
+    // bounded `readdir` and has to come before the key so the per-run directory
+    // mtimes and the artifact signature can join it; the expensive meta reads
+    // still happen after. See `lib/subagent-memo-key.ts` for why the artifact
+    // signature exists (same-name rewrites bump no directory mtime).
     const runDirInfo = listRunDirNames(layout.runRoot);
-    const cacheKey = `${baseSignature}\0${runDirSignature(layout.runRoot, runDirInfo.names)}`;
+    const cacheKey = buildSubagentRunsCacheKey({
+      sessionFile: filePath,
+      runRoot: layout.runRoot,
+      artifactsDir: layout.artifactsDir,
+      runDirNames: runDirInfo.names,
+    });
 
     if (!forceRefresh) {
       const cached = getMemo().get(cacheKey);
@@ -149,45 +149,10 @@ function readParentSessionId(filePath: string): string | null {
   }
 }
 
-function mtimeOf(target: string): string {
-  try {
-    return String(statSync(target).mtimeMs);
-  } catch {
-    // Missing path is a stable fact ("0"): a run root that never appears must not
-    // make every request a cache miss by changing the key each time.
-    return "0";
-  }
-}
-
-function safeRealpath(target: string): string {
-  try {
-    return realpathForSecurity(target);
-  } catch {
-    return target;
-  }
-}
-
 function isDirectory(target: string): boolean {
   try {
     return statSync(target).isDirectory();
   } catch {
     return false;
   }
-}
-
-/**
- * Per-run directory mtimes, folded into the memo key.
- *
- * `runRoot`'s own mtime changes when a run group appears, but not when
- * `<runRoot>/<runId>/run-0/session.jsonl` lands inside an existing group — and
- * with `artifactDir: "temp"` the artifacts directory never changes either, so
- * `hasSession` would stay false in the memo until the parent session is
- * appended again. Bounded by `MAX_RUNS` (50 `statSync` calls, ~0.1 ms).
- */
-function runDirSignature(runRoot: string, names: readonly string[]): string {
-  const parts: string[] = [];
-  for (const name of names) {
-    parts.push(`${name}@${mtimeOf(join(runRoot, name))}`);
-  }
-  return parts.join(",");
 }

@@ -172,8 +172,13 @@ export async function GET(
           };
           // `empty` has no member in the response's closed set and must not be
           // relabelled `unreadable` (an empty file is readable): `fileBytes: 0`
-          // with an empty page already says exactly that.
-          if (projection.degraded === "unreadable") degraded.timeline = "unreadable";
+          // with an empty page already says exactly that. `budget` is forwarded
+          // verbatim: the page is short because the byte budget stopped the walk,
+          // and the client needs that to explain it instead of dropping
+          // "load earlier" (docs/tech-debt.md §20 item 2).
+          if (projection.degraded === "unreadable" || projection.degraded === "budget") {
+            degraded.timeline = projection.degraded;
+          }
         }
       }
     }

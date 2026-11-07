@@ -390,7 +390,27 @@ export interface SubagentRunDetailResponse {
     bytes: number;
   } | null;
   /** 非致命降级：字段存在即“这部分拿不到”，整个响应仍是 200 */
-  degraded?: { timeline?: "no-session" | "unreadable"; output?: "no-artifact" | "unreadable" };
+  degraded?: {
+    /**
+     * `budget`：读取预算（`MAX_TIMELINE_BYTES_READ`）在文件头之前就停住了，
+     * 所以这一页偏短（有时为空）而更早的条目确实存在。
+     */
+    timeline?: "no-session" | "unreadable" | "budget";
+    output?: "no-artifact" | "unreadable";
+  };
+}
+
+/**
+ * Client-side record for one drill-down row: the response plus state only the
+ * hook can know. Never produced by a route, never sent over the wire — the
+ * server type above stays free of client bookkeeping.
+ */
+export interface SubagentRunDetailRecord extends SubagentRunDetailResponse {
+  /**
+   * 更早的条目被读取预算挡住了：同一下 offset 再请求一次只会拿到同一个空页，
+   * 所以交互上应停在这里并解释原因（`docs/tech-debt.md` §20 item 2）。
+   */
+  stalled?: boolean;
 }
 
 // RPC types

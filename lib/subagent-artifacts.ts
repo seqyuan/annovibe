@@ -489,11 +489,13 @@ function childSessionCandidates(
     add(join(runDir, siblingRunDirs[0], CHILD_SESSION_FILE_NAME), runDir);
   }
 
-  // 3. fork-context children (layout unverified on this machine, no samples).
-  //    NOTE: `listRunDirNames()` deliberately excludes `forks`, so this family
-  //    is only reachable when the same id also owns a run-group directory. A
-  //    fork-only run therefore has no drill-down — fail-closed on purpose until
-  //    the layout is measured (plan §8.2).
+  // 3. fork-context children. Measured with a real `context: "fork"` run
+  //    (2026-11-07): the launch creates **both** an (empty) run-group directory
+  //    `<runRoot>/<runId>/` — which is what makes the member check above pass —
+  //    and the forked session under `<runRoot>/forks/<runId>/<ts>_<uuid>.jsonl`,
+  //    whose header names the parent file. A parallel fork run puts one file per
+  //    child in the *same* directory with nothing to tell them apart, which is
+  //    why the block below refuses anything but a single candidate.
   const forkDir = join(runRoot, FORKS_DIR_NAME, runId);
   const forkFiles = listFileNames(forkDir).filter((name) => name.endsWith(".jsonl")).slice(0, MAX_CHILDREN);
   // This layout has no per-child directory, so nothing in it says which child a

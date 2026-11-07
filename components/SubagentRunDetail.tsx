@@ -22,7 +22,7 @@
  */
 
 import { useState } from "react";
-import type { SubagentRunDetailResponse, SubagentTimelineItem } from "@/lib/types";
+import type { SubagentRunDetailRecord, SubagentTimelineItem } from "@/lib/types";
 import type { SubagentRun } from "@/lib/subagent-run";
 import { formatRunUsageLine } from "@/lib/subagent-run-format";
 
@@ -34,7 +34,8 @@ interface Props {
   run: SubagentRun;
   /** Index of the child being drilled into. */
   child: number;
-  detail?: SubagentRunDetailResponse;
+  /** The route's response plus the hook's client-only `stalled` flag. */
+  detail?: SubagentRunDetailRecord;
   view: SubagentDetailTab;
   /** Detail-level failure (this row only; the panel stays put). */
   error?: string;
@@ -44,12 +45,24 @@ interface Props {
 }
 
 /**
+ * Why "加载更早" turns into text instead of a button.
+ *
+ * `MAX_TIMELINE_BYTES_READ` is 4 MB and it is checked at line boundaries, so one
+ * entry larger than that fills a whole page by itself: every further request
+ * lands on the same offset and returns the same empty page. Saying so is the
+ * only honest option — silently dropping the button made 200 older entries look
+ * like they never existed (`docs/tech-debt.md` §20 item 2).
+ */
+const STALLED_EARLIER_TEXT = "更早的记录被一条超大消息挡住（单次读取上限 4 MB）";
+
+/**
  * The `degraded` closed set (`lib/types.ts` → `SubagentRunDetailResponse`).
  * A value this build does not know is printed as-is rather than invented.
  */
 const DEGRADED_TEXT: Record<string, string> = {
   "no-session": "子会话不存在（可能已被清理）",
   unreadable: "读取失败",
+  budget: STALLED_EARLIER_TEXT,
   "no-artifact": "没有输出文件（artifacts 可能已过期）",
 };
 
@@ -204,12 +217,15 @@ function Notice({ children }: { children: React.ReactNode }) {
 }
 
 function TimelinePane({ detail, timeline, error, onLoadEarlier }: {
-  detail?: SubagentRunDetailResponse;
-  timeline: SubagentRunDetailResponse["timeline"];
+  detail?: SubagentRunDetailRecord;
+  timeline: SubagentRunDetailRecord["timeline"];
   error?: string;
   onLoadEarlier: (offset: number) => void;
 }) {
   const degraded = detail?.degraded?.timeline;
+  // Set by the hook when the byte budget blocked the requested depth: the server
+  // says "there is more", but no offset can reach it from here.
+  const stalled = detail?.stalled === true;
   if (!timeline) {
     // The row above already prints the error; a failed request must not also
     // claim "加载中" forever.
@@ -220,28 +236,36 @@ function TimelinePane({ detail, timeline, error, onLoadEarlier }: {
 
   const items = timeline.items;
   if (items.length === 0) {
+    if (stalled) return <Notice>{STALLED_EARLIER_TEXT}</Notice>;
     return <Notice>{timeline.fileBytes === 0 ? "子会话是空文件（运行刚启动或已损坏）" : "子会话里还没有可显示的记录"}</Notice>;
   }
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-      {timeline.hasEarlier && (
-        <button
-          onClick={() => onLoadEarlier(items.length)}
-          style={{
-            alignSelf: "flex-start",
-            marginBottom: 4,
-            padding: "2px 8px",
-            fontSize: 10,
-            borderRadius: 5,
-            border: "1px solid var(--border)",
-            background: "transparent",
-            color: "var(--text-dim)",
-            cursor: "pointer",
-          }}
-        >
-          加载更早
-        </button>
+      {stalled ? (
+        // A disabled-looking button would still invite a click that cannot work.
+        <div style={{ marginBottom: 4 }}>
+          <Notice>{STALLED_EARLIER_TEXT}</Notice>
+        </div>
+      ) : (
+        timeline.hasEarlier && (
+          <button
+            onClick={() => onLoadEarlier(items.length)}
+            style={{
+              alignSelf: "flex-start",
+              marginBottom: 4,
+              padding: "2px 8px",
+              fontSize: 10,
+              borderRadius: 5,
+              border: "1px solid var(--border)",
+              background: "transparent",
+              color: "var(--text-dim)",
+              cursor: "pointer",
+            }}
+          >
+            加载更早
+          </button>
+        )
       )}
       {items.map((item, index) => (
         <TimelineRow key={`${item.entryId}:${item.bytes}:${item.ts ?? ""}:${index}`} item={item} />
@@ -322,7 +346,7 @@ function KindChip({ item }: { item: SubagentTimelineItem }) {
 }
 
 function OutputPane({ output, degraded, error }: {
-  output: SubagentRunDetailResponse["output"];
+  output: SubagentRunDetailRecord["output"];
   degraded?: "no-artifact" | "unreadable";
   error?: string;
 }) {

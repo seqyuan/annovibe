@@ -1,4 +1,28 @@
 # Changelog
+## v0.8.189 — 2026-11-07
+
+清掉 `docs/tech-debt.md` §20 的三条触发式限制。三条里只有两条要改代码——第一条**实测后证明不需要改**。
+
+- **fork-context 子会话：实测，不改代码**。用一次真实的 `context: "fork"` 运行确认布局：扩展会**同时**创建
+  `<parentBase>/<runId>/`（空目录）与 `<parentBase>/forks/<runId>/<ts>_<uuid>.jsonl`，
+  前者的存在正好让成员集检查通过，后者的 header 的 `parentSession` 指回父文件（亲缘校验也成立）。
+  真实样本：`locateChildSession()` 命中、`hasSession: true`、时间线 11 条可读。
+  上一版注释里"布局未验证 / fork-only run 不可达"的说法因此是**错的**，已改成事实；
+  新增一条按实测形状（含空 run 目录、meta 无 `_<idx>_`）的回归用例。
+  并行 fork run 仍 fail-closed —— 多个子节点文件同在一个目录、无法区分，这是设计内的拒绝
+- **页内一条 > 4 MB 的行会让「加载更早」永久消失**：`projectTimeline()` 新增 `degraded: "budget"`，
+  并且"这次没翻到 `offset` 那么深"时仍报 `hasEarlier: true`（修前是空页 + `false` → 按钮消失，
+  前面 200 条永远读不到且无任何解释）。客户端用 `stalled` 挡住同一 offset 的重试（空页死循环的唯一防线
+  从服务端挪到了知道"这个 offset 已经问过"的那一侧），`SubagentRunDetail` 把按钮换成一句说明。
+  实测 5 MB 单行文件：`offset=1` → 空页 + `hasEarlier: true` + `degraded: "budget"`
+- **列表 memo 看不见同名就地重写**：新增 `lib/subagent-memo-key.ts`，键里纳入
+  `*_meta.json` / `*_output.md` 的 `name:mtimeMs:size` 签名（≤200 个文件，溢出计数），
+  并把"stat 先读、内容后读，方向安全"的顺序纪律写进注释。实测：同名覆盖后 key 必变
+  （同毫秒重写时 `mtimeMs` 不变，靠 `size` 生效——测试里写明了为什么只靠 mtime 不够）
+- **门禁**：`npm test` 909 → **920/920**、`tsc`、lint 干净；`test:api` / `smoke:ui` 断言未动
+- **还剩**：`tech-debt.md` §21 的三处覆盖缺口（api-auth 那条断言只测默认分支、route 参数校验与 memo
+  零单测）。§20 现在是关闭状态，索引里也标了
+
 ## v0.8.188 — 2026-11-07
 
 `v0.8.187` 的复审结果修复。两个复审子 agent（一个查代码、一个查"文档说的和代码是不是一回事"）

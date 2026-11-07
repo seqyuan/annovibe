@@ -29,6 +29,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   SubagentDiskRun,
+  SubagentRunDetailRecord,
   SubagentRunDetailResponse,
   SubagentRunsResponse,
   SubagentTimelineItem,
@@ -63,7 +64,7 @@ export interface SubagentRunsStatus {
 
 /** Everything the panel needs to render one open detail row. */
 export interface SubagentDetailBundle {
-  detail: Record<string, SubagentRunDetailResponse>;
+  detail: Record<string, SubagentRunDetailRecord>;
   detailView: Record<string, SubagentDetailView>;
   detailError: Record<string, string>;
   /** Timeline page (a no-op when it is already loaded). */
@@ -78,7 +79,7 @@ export interface UseSubagentRunsResult {
   error: string | null;
   refresh: () => void;
   /** Keyed by `subagentRunKey(runId, child)`. */
-  detail: Record<string, SubagentRunDetailResponse>;
+  detail: Record<string, SubagentRunDetailRecord>;
   detailView: Record<string, SubagentDetailView>;
   detailError: Record<string, string>;
   loadDetail: (runId: string, child: number) => void;
@@ -95,7 +96,7 @@ export function useSubagentRuns({
   const [diskRuns, setDiskRuns] = useState<SubagentDiskRun[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [detail, setDetail] = useState<Record<string, SubagentRunDetailResponse>>({});
+  const [detail, setDetail] = useState<Record<string, SubagentRunDetailRecord>>({});
   const [detailView, setDetailView] = useState<Record<string, SubagentDetailView>>({});
   const [detailError, setDetailError] = useState<Record<string, string>>({});
 
@@ -271,11 +272,18 @@ export function useSubagentRuns({
    * from the caller: the route pages back from the newest entry, so a `offset`
    * larger than the loaded count would skip entries into a hole. Re-fetching an
    * overlap is harmless — `mergeTimelineItems()` de-duplicates.
+   *
+   * `stalled` is the deadlock guard: when the byte budget stopped the walk short
+   * of this offset, the same request can only ever return the same empty page,
+   * so it is not sent again (`docs/tech-debt.md` §20 item 2). The last earlier
+   * page stays on screen and `SubagentRunDetail` explains why.
    */
   const loadEarlier = useCallback((runId: string, child: number, offset: number) => {
     const key = subagentRunKey(runId, child);
-    const loaded = detailRef.current[key]?.timeline?.items.length ?? 0;
+    const record = detailRef.current[key];
+    const loaded = record?.timeline?.items.length ?? 0;
     if (loaded <= 0) return; // nothing loaded yet: there is no "earlier" to append to
+    if (record?.stalled === true) return; // budget-blocked depth: retrying it is a loop
     const hint = Number.isFinite(offset) && offset > 0 ? Math.floor(offset) : loaded;
     setDetailView((prev) => (prev[key] === "timeline" ? prev : { ...prev, [key]: "timeline" }));
     void fetchDetailPage(runId, child, "timeline", Math.min(hint, loaded), true);
@@ -349,31 +357,52 @@ export function useSubagentRuns({
  * A page request only fills the half it asked for (`view=output` returns
  * `timeline: null`), so the other half is carried over — otherwise switching to
  * the output tab would blank the timeline the user just scrolled.
+ *
+ * `stalled` is set when an *empty* page comes back with `degraded.timeline ===
+ * "budget"`: that page exists only because a read budget stopped the walk, and
+ * the same offset can never return anything else. `timeline.hasEarlier` is
+ * preserved in that case (instead of trusting a `false` to overwrite it) so the
+ * row keeps saying "there is more, read on the disk" rather than "this is all
+ * there ever was" (`docs/tech-debt.md` §20 item 2).
  */
 function mergeDetailPage(
-  previous: SubagentRunDetailResponse | undefined,
+  previous: SubagentRunDetailRecord | undefined,
   incoming: SubagentRunDetailResponse,
   prepend: boolean,
-): SubagentRunDetailResponse {
+): SubagentRunDetailRecord {
   const degraded: NonNullable<SubagentRunDetailResponse["degraded"]> = {
     ...(previous?.degraded ?? {}),
     ...(incoming.degraded ?? {}),
   };
 
   let timeline = incoming.timeline ?? previous?.timeline ?? null;
+  let stalled = previous?.stalled === true;
   if (incoming.timeline) {
-    // This page answered for the timeline, so an older degradation no longer holds.
-    delete degraded.timeline;
+    const page = incoming.timeline;
+    // This page answered for the timeline. `no-session` / `unreadable` no longer
+    // hold; `budget` is a statement about *this* page, so it is carried.
+    if (incoming.degraded?.timeline === undefined) delete degraded.timeline;
+    const blockedByBudget = page.items.length === 0 && incoming.degraded?.timeline === "budget";
     if (prepend && previous?.timeline) {
       timeline = {
-        ...incoming.timeline,
-        items: mergeTimelineItems(incoming.timeline.items, previous.timeline.items),
+        ...page,
+        items: mergeTimelineItems(page.items, previous.timeline.items),
+        hasEarlier: blockedByBudget
+          ? previous.timeline.hasEarlier || page.hasEarlier
+          : page.hasEarlier,
       };
+    }
+    if (blockedByBudget) {
+      stalled = true;
+    } else if (page.items.length > 0) {
+      // A page that actually brought rows clears the guard: the next click is a
+      // fresh question about a deeper offset, not a retry of the blocked one.
+      stalled = false;
     }
   }
   if (incoming.output) delete degraded.output;
 
-  const merged: SubagentRunDetailResponse = {
+  const merged: SubagentRunDetailRecord = {
     sessionId: incoming.sessionId,
     runId: incoming.runId,
     child: incoming.child,
@@ -382,6 +411,7 @@ function mergeDetailPage(
     output: incoming.output ?? previous?.output ?? null,
   };
   if (Object.keys(degraded).length > 0) merged.degraded = degraded;
+  if (stalled) merged.stalled = true;
   return merged;
 }
 

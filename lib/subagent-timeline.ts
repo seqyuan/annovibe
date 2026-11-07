@@ -19,7 +19,9 @@
  *    Limitation, deliberately not hidden: a single line larger than the chunk
  *    cannot be skipped without locating its start, so a 6 MB line *inside* the
  *    page costs a 6 MB walk backwards. `MAX_TIMELINE_BYTES_READ` is checked at
- *    line boundaries only (see `docs`/report notes).
+ *    line boundaries only. A budget stop is reported, never hidden: the
+ *    projection carries `degraded: "budget"` and `hasEarlier: true`, and an
+ *    empty page in that state still says earlier entries exist.
  * 2. **No payload bytes.** `text` comes from `text` / `thinking` strings only.
  *    An `image` block sets `hasMedia` and nothing else — `data` / `source.data`
  *    are never read, so base64 can never leak into a timeline response. A line
@@ -100,8 +102,13 @@ export interface TimelineProjection {
   hasEarlier: boolean;
   bytesRead: number;
   fileBytes: number;
-  /** Degraded signal for an unreadable / empty file; `items` is then empty. */
-  degraded?: "unreadable" | "empty";
+  /**
+   * Degraded signal. `items` is empty for the first two; `budget` says the page
+   * is short (sometimes empty) because a read budget stopped the walk before the
+   * file head — earlier entries exist, they are just not fetchable this way.
+   * Closed set, mutually exclusive, priority `unreadable` > `empty` > `budget`.
+   */
+  degraded?: "unreadable" | "empty" | "budget";
 }
 
 export interface ProjectTimelineOptions {
@@ -451,14 +458,35 @@ export function projectTimeline(
   if (collected.length === 0 && skippedLines > 0) return degradedProjection("unreadable");
 
   const page = collected.slice(offset, offset + limit).reverse();
-  // A budget stop means earlier lines exist even though the page is short; an
-  // empty page must not claim `hasEarlier`, or the client would re-request the
-  // same offset forever.
-  const budgetHasMore = budgetStopped && !reachedHead;
-  return {
+
+  // Two facts about an unfinished walk, deliberately stated separately:
+  //
+  // - `budgetBlocked` is the *mechanism*: a read budget stopped us before the
+  //   file head, so older lines are still sitting there unread.
+  // - `underReached` is the *symptom* the old rule got wrong: this walk never
+  //   even reached `offset` (one line larger than `MAX_TIMELINE_BYTES_READ`
+  //   fills a whole page by itself). With `page.length > 0` as the only way to
+  //   report `earlier`, that page came back empty **and** `hasEarlier: false`,
+  //   so the UI dropped "load earlier" and 200 older entries became unreachable
+  //   with no explanation (`docs/tech-debt.md` §20 item 2).
+  //
+  // `underReached` cannot be true without `budgetBlocked` today (every other stop
+  // either reaches the head or collects a full `offset + limit + 1`), but it is
+  // the invariant a caller reasons about, so it is not left implicit.
+  const budgetBlocked = budgetStopped && !reachedHead;
+  const underReached = collected.length <= offset && !reachedHead;
+
+  const projection: TimelineProjection = {
     items: page,
-    hasEarlier: page.length > 0 && (collected.length > offset + limit || budgetHasMore),
+    // Keep an empty page from claiming `hasEarlier` when we simply ran out of
+    // file: that is what `reachedHead` is for. The re-request loop this used to
+    // guard against is handled on the client (`stalled`, `hooks/useSubagentRuns.ts`),
+    // which is the only place that knows an offset was already asked for.
+    hasEarlier: collected.length > offset + limit || budgetBlocked || underReached,
     bytesRead: stats.bytesRead,
     fileBytes: stats.fileSize,
   };
+  // `unreadable` / `empty` returned earlier, so the priority order holds.
+  if (budgetBlocked) projection.degraded = "budget";
+  return projection;
 }

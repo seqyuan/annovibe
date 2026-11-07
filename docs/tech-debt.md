@@ -30,7 +30,7 @@
 17. ~~扩展的机器可读 widget 没有闸门~~ ✅ 已修复（0.8.174）
 18. ~~流式装配的空洞与「裁剪过的重放不报 gap」~~ ✅ 已修复（0.8.173 / 0.8.181）
 19. ~~DELETE 重挂的 busy 分支与「真的原子」没有黑盒断言~~ ✅ 已修复（0.8.180）
-20. [子 agent 观察层：三条已知限制](#20-子-agent-观察层三条已知限制v08186-交付逐条触发式) ← **未关闭**
+20. ~~子 agent 观察层：三条已知限制~~ ✅ 已关闭（0.8.189）
 21. [子 agent 观察层：三处覆盖缺口](#21-子-agent-观察层三处覆盖缺口) ← **未关闭**
 
 > §17–§19 已关闭，保留是给"后来者以为它还没修"的人一个明确的终点；§20/§21 是本仓库**唯一未关闭**的条目。
@@ -781,27 +781,31 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
 注意 26e 的 `parentSession` 比较必须用**字符串**而不是 `sameFile()` —— 后者走 `realpathSync`，父文件已被删除，
 对"被跳过"的子会话也会返回 false（这是第二版断言假红的原因）。
 
-## 20. 子 agent 观察层：三条已知限制（v0.8.186 交付，逐条触发式）
+## 20. ~~子 agent 观察层：三条已知限制~~ ✅ 已全部关闭（0.8.189）
 
-**现状**：`v0.8.186` 的观察层（`lib/subagent-artifacts.ts` / `subagent-timeline.ts` / 两条只读路由）
-按 `pi-subagents@0.84.0` 的**实现细节**读盘。三条限制已知、已测、未修：
+**现状：三条都已关闭**（0.8.186 交付时记为已知限制，逐条实测后修掉或证明不存在）：
 
-1. **fork-context 子会话（`<parentBase>/forks/<runId>/`）本机无样本**。布局只从源码推得，
-   路由对该布局只在"恰好一个候选文件"或 `childIndex === 0` 时返回，其余 `RUN_NOT_FOUND`（fail-closed）。
-2. **页内一条 > 4 MB 的行会吃光 `MAX_TIMELINE_BYTES_READ`**：该页只剩 1 条，且下一次 `offset>0` 的请求
-   会返回空页 + `hasEarlier: false`，"加载更早"按钮消失（实测：header + 200 条 + 尾部 6 MB 行 →
-   `offset=0` 得 1 条，`offset>=1` 永远是空页）。彻底解需要给 `readLinesBackward` 一个"跳过整行"的分支。
-3. **列表 memo 的键看不见"同名就地重写"**：`*_meta.json` / `*_output.md` 是覆盖写，不改任何目录 mtime，
-   所以"内容变了、键没变"的窗口存在（真机 meta 只写一次，窗口很小）。`refresh=1` 只有重试按钮会发。
+1. ~~fork-context 子会话布局无样本~~ → **实测**（2026-11-07，一次真实的 `context: "fork"` 运行）：扩展会同时创建
+   `<parentBase>/<runId>/`（**空目录**，正是成员集检查需要的）与
+   `<parentBase>/forks/<runId>/<ts>_<uuid>.jsonl`（fork 子会话，header 的 `parentSession` 指回父文件）。
+   `locateChildSession()` 对真实样本命中、`hasSession: true`、时间线 11 条可读。**无需改代码**，只需把注释从
+   "未验证"改成事实；`lib/subagent-artifacts.test.mjs` 增加了按实测形状（含空 run 目录、meta 无 `_<idx>_`）
+   的回归用例。**并行 fork run** 会把多个子节点文件放进同一个 `forks/<runId>/` 且无法区分 → 仍然 fail-closed
+   （只有恰好一个候选才返回）。
+2. ~~页内一条 > 4 MB 的行让「加载更早」永久消失~~ → **已修**：`projectTimeline()` 新增 `degraded: "budget"`
+   （因预算停住且未到文件头），并在"这次没翻到 offset 那么深"时仍报 `hasEarlier: true`；
+   客户端的 `loadEarlier` 用 `stalled` 挡住同一 offset 的重试（避免用空页死循环），
+   `SubagentRunDetail` 把按钮换成一句说明。实测：5 MB 单行的文件 `offset=1` → 空页 + `hasEarlier: true`
+   + `degraded: "budget"`（修前是空页 + `hasEarlier: false`）。
+3. ~~列表 memo 的键看不见同名就地重写~~ → **已修**：新增 `lib/subagent-memo-key.ts`，
+   键里纳入 `*_meta.json` / `*_output.md` 的 `name:mtimeMs:size` 签名（≤200 个文件，溢出计数）；
+   实测同名覆盖后 key 必变（同毫秒重写时 `mtimeMs` 不变，靠 `size` 生效，测试里写明了为什么）。
 
-**触发条件**：① 用户配置了 fork 上下文的 subagent；② 子 agent 单条消息 > 4 MB（巨大 toolResult）；
-③ 同一个 run 的产物被重新生成（重试同一 run）。
+**触发条件**：无（三条都已处理）。并行 fork run 的"多候选"是**设计内的 fail-closed**，不是遗漏。
 
-**验收**：① 用一次 `context: "fork"` 的真实运行确认布局与 header，再决定放开；② `projectTimeline()`
-在 `offset > 0` 且 `collected.length <= offset` 时仍报 `hasEarlier`，并新增 `degraded: "budget"` 供 UI 提示；
-③ memo 键纳入相关 meta/output 的 `mtimeMs`+`size`（`readdir` + 逐个 `stat`，≤200 个）。
+**验收**：`npm test` 919 → **920/920**（新增 4 条 timeline budget、6 条 memo-key、1 条实测 fork 形状）。
 
-**出处**：2026-11-07 审计子 agent R 报告 F7 / F8 / F9（`report-R.md`），主 agent 复核后保留。
+**出处**：2026-11-07 审计报告 F7/F8/F9；本轮实测记录见 `docs/plans/2026-11-05-subagent-three-layer-plan.md`。
 
 ## 21. 子 agent 观察层：三处覆盖缺口
 
