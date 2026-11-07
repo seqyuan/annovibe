@@ -573,3 +573,35 @@ POST subagent_status(dir)  → 422（拒绝让浏览器指定任意 async 运行
 当成 `get_state` 了。**接口形状要按 POST 命令读，不要按 GET 猜。**
 
 **剩余**：P1-3（transient SSE + 客户端控件 + smoke 断言），之后才能发版——现在的控制面只有 API，没有按钮。
+
+### P1 控制层：完成（0.8.190）
+
+| 步 | 内容 |
+|---|---|
+| **P1-1** | `lib/subagent-rpc-client.ts`、`lib/subagent-integration.ts`（每 wrapper 一条 bus） |
+| **P1-2** | control box / 六条命令 / 投影脱敏 / `rpc-manager` +75 行接线 |
+| **P1-3** | `lib/subagent-control.ts`（纯逻辑：事件识别、能力解析、行动作、`stopping` 状态机、成本格式化）、`hooks/useSubagentControl.ts`（面板状态机 + `SubagentControlProvider`）、`emitTransient()` 瞬态通道、`delegate-subagent` effect、能力门控按钮与 steer textarea、`/smoke` 两个 props 驱动区块 + 3 条断言 |
+
+**验证（全部在克隆里，本机实例未碰）**：`npm test` 1015 → **1047**；`smoke:ui` 68 → **71/71**
+（`--many 300` 71 → **74/74**）；`tsc`/`lint`/`node --check` 干净。
+新增三条浏览器断言的实际输出：
+
+```
+stop on a running row moves it to stopping, never stopped | stop buttons=1 state=stopping
+a missing capability renders no control buttons at all     | stop=0 controls=0
+the expanded row prints a $ cost ledger line               | parent $0.5000 · children $0.2500 · total $0.7500 (下界)
+```
+
+**真机 HTTP 复验**（P1-3 之后重跑）：`get_state.subagentControl` 首次调用即
+`available:true, source:"ready", actions×5`；`subagent_capabilities` 同；空 `message` / 多余 `dir` 仍 422。
+
+**两条流式护栏（缺一条就是回归）**：
+1. `emitTransient()` 不入 replay 环、不刷 `lastEventAtMs` —— `jobs-changed` 每秒一次会把 200 条环挤满，
+   重连即 `replay_gap` 整段重载；刷 `lastEventAtMs` 则让 25 s stall 自愈被永久续命。
+2. 客户端把这两种类型排除在 `lastStreamActivityAtRef` 之外，且 `reduceAgentEvent` 的 patch 为空
+   （不得把 idle 翻成 running）。
+
+**一处规格内的取舍**：`control` 用 React context 下行而不是逐层 prop —— 抽屉由 `MessageList` 渲染，
+而 `MessageList` 不在 P1-3 的可改清单里。context 只承载渲染所需的动作与状态，不引入新的请求。
+
+**P1 之后仍未做**：P2 治理层（容器/深度呈现、capability ceiling、审计行、纪律落文档）与 `tech-debt §21`。

@@ -1,0 +1,374 @@
+"use client";
+
+/**
+ * 子 agent 控制面的客户端状态机（面板上那些按钮的那一半）。
+ *
+ * 分工：`lib/subagent-control.ts` 是纯决策（能力门控、动作矩阵、乐观状态机），
+ * 这里只负责**什么时候发请求**、把应答折进 state，以及不把服务端打爆。
+ *
+ * 五条规则，每条都对应一种真实发生过的失控方式：
+ *
+ * 1. **面板关闭时零请求。** 每个 fetcher 的第一行都是 `openRef` 守卫：关抽屉不是
+ *    「少发一点」，是一条都不发。
+ * 2. **`jobs-changed` 只置脏标记，250 ms 合并成一次 `subagent_status`。** 子 agent
+ *    输出期这条事件可达 ~1 次/秒；直接一事件一请求就是每秒一次 RPC + JSONL 扫描。
+ *    一次请求在飞时不再叠加：落定后如果还是脏的，再排一次。
+ * 3. **受理不是终止**（`lib/subagent-control.ts` 的 `applyAccepted`）：`stop`
+ *    成功之后行状态保持 `stopping`，等权威终态或 60 s 降级。这里**不**在回执上
+ *    写 `stopped`。
+ * 4. **每个 teardown 都作废在飞请求。** 换会话 / 关面板 / 卸载都会 `bump generation`，
+ *    迟到的应答既不能写进新会话，也不能把旧面板拉回来。
+ * 5. **回调 identity 稳定**（AGENTS「Hook callbacks must be identity-stable」）：
+ *    所有入参镜像进 ref，返回的函数都是零依赖 `useCallback`。`handleEvent` 会被
+ *    `hooks/useAgentSession.ts` 通过 ref 调用，抖动一次就是一整轮事件风暴。
+ */
+
+import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { sendAgentCommand } from "@/lib/agent-client";
+import {
+  ABSENT_SUBAGENT_CONTROL_CAPABILITIES,
+  applyAccepted,
+  applyAuthoritative,
+  applyChildStatus,
+  capabilitiesAllow,
+  collectAuthoritativeStates,
+  parseControlCapabilities,
+  rollback,
+  type SubagentControlBinding,
+  type SubagentTargetState,
+} from "@/lib/subagent-control";
+import type { AgentEvent } from "@/lib/agent-event-model";
+import type { SubagentControlCapabilities, SubagentCostSnapshot, SubagentStatusResult } from "@/lib/types";
+
+/** `jobs-changed` 的合并窗口。250 ms = 一次人类可感知的刷新节流，不是采样率。 */
+const STATUS_DEBOUNCE_MS = 250;
+
+export interface UseSubagentControlInput {
+  sessionId: string | null | undefined;
+  /** 抽屉打开。为 false 时**一个请求都不发**。 */
+  open: boolean;
+}
+
+/**
+ * `hooks/useAgentSession.ts` 通过 ref 拿到的两件事：SSE 事件和 `agent_settled`。
+ * 用 ref 而不是 prop：`handleAgentEvent` 是零依赖 `useCallback`，任何进依赖数组的
+ * 回调都会把它重建成一个新函数（AGENTS 的 identity-stable 条）。
+ */
+export interface SubagentControlHandle extends SubagentControlBinding {
+  /** 一条 SSE 事件（或一次 `agent_settled`）。永不抛错。 */
+  handleEvent: (event: AgentEvent) => void;
+  /** 手动重读成本账（面板打开 + `agent_settled` 各一次）。 */
+  refreshCost: () => void;
+}
+
+export function useSubagentControl({ sessionId, open }: UseSubagentControlInput): SubagentControlHandle {
+  const [capabilities, setCapabilities] = useState<SubagentControlCapabilities>(ABSENT_SUBAGENT_CONTROL_CAPABILITIES);
+  const [targets, setTargets] = useState<Map<string, SubagentTargetState>>(() => new Map());
+  const [cost, setCost] = useState<SubagentCostSnapshot | null>(null);
+  const [inflight, setInflight] = useState<ReadonlySet<string>>(() => new Set());
+  const [lastError, setLastError] = useState<string | null>(null);
+
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
+  const openRef = useRef(open);
+  openRef.current = open;
+  const capabilitiesRef = useRef(capabilities);
+  capabilitiesRef.current = capabilities;
+
+  /**
+   * 会话代次：每个 teardown 加一，迟到的应答（`generation` 不匹配）直接丢弃。
+   * 比 AbortController 好用的地方是它也能作废「已经发出去但还没有 fetch 句柄」的
+   * 那一步 —— `sendAgentCommand` 不接 signal。
+   */
+  const generationRef = useRef(0);
+  const dirtyRef = useRef(false);
+  const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const statusInflightRef = useRef(false);
+  const costInflightRef = useRef(false);
+
+  const clearStatusTimer = useCallback(() => {
+    if (statusTimerRef.current !== null) {
+      clearTimeout(statusTimerRef.current);
+      statusTimerRef.current = null;
+    }
+  }, []);
+
+  const markDirty = useCallback(() => {
+    dirtyRef.current = true;
+  }, []);
+
+  const errorMessage = (error: unknown): string => {
+    if (error instanceof Error && error.message) return error.message;
+    return "子 agent 控制请求失败";
+  };
+
+  /** 501 = 桥没了（能力快照过期）。降级成「不可用」，面板立刻收起所有按钮。 */
+  const isUnavailableError = (error: unknown): boolean =>
+    !!error && typeof error === "object"
+    && (error as { code?: unknown }).code === "SUBAGENT_UNAVAILABLE";
+
+  const refreshCapabilities = useCallback(async (): Promise<SubagentControlCapabilities> => {
+    const sid = sessionIdRef.current;
+    if (!sid || !openRef.current) return ABSENT_SUBAGENT_CONTROL_CAPABILITIES;
+    const generation = generationRef.current;
+    try {
+      const raw = await sendAgentCommand<unknown>(sid, { type: "subagent_capabilities" });
+      if (generation !== generationRef.current) return capabilitiesRef.current;
+      const parsed = parseControlCapabilities(raw);
+      capabilitiesRef.current = parsed;
+      setCapabilities(parsed);
+      return parsed;
+    } catch {
+      // 「问能不能用」失败就当作不能用：绝不因为一次网络抖动渲染按钮。
+      if (generation === generationRef.current) {
+        capabilitiesRef.current = ABSENT_SUBAGENT_CONTROL_CAPABILITIES;
+        setCapabilities(ABSENT_SUBAGENT_CONTROL_CAPABILITIES);
+      }
+      return ABSENT_SUBAGENT_CONTROL_CAPABILITIES;
+    }
+  }, []);
+
+  const refreshCost = useCallback(() => {
+    const sid = sessionIdRef.current;
+    if (!sid || !openRef.current) return;
+    if (!capabilitiesAllow(capabilitiesRef.current, "cost")) return;
+    if (costInflightRef.current) return;
+    costInflightRef.current = true;
+    const generation = generationRef.current;
+    void (async () => {
+      try {
+        const snapshot = await sendAgentCommand<SubagentCostSnapshot>(sid, { type: "subagent_cost" });
+        if (generation !== generationRef.current) return;
+        setCost(snapshot ?? null);
+      } catch (error) {
+        // 成本是装饰，不是操作：读不到就保持旧值，绝不因此报错或重试风暴。
+        if (generation !== generationRef.current) return;
+        if (isUnavailableError(error)) {
+          capabilitiesRef.current = ABSENT_SUBAGENT_CONTROL_CAPABILITIES;
+          setCapabilities(ABSENT_SUBAGENT_CONTROL_CAPABILITIES);
+        }
+      } finally {
+        costInflightRef.current = false;
+      }
+    })();
+  }, []);
+
+  // `flushStatus` 的 finally 需要「落定后再排一次」，而它是零依赖回调：递归引用
+  // 走 ref，否则 `flushStatus` 与 `scheduleStatus` 会互相进对方的依赖数组。
+  const scheduleStatusRef = useRef<() => void>(() => {});
+
+  const flushStatus = useCallback(() => {
+    const sid = sessionIdRef.current;
+    if (!sid || !openRef.current) return;
+    if (!capabilitiesAllow(capabilitiesRef.current, "status")) return;
+    if (statusInflightRef.current) return; // settle 后看脏标记再排一次
+    statusInflightRef.current = true;
+    const generation = generationRef.current;
+    void (async () => {
+      try {
+        const result = await sendAgentCommand<SubagentStatusResult>(sid, { type: "subagent_status" });
+        if (generation !== generationRef.current) return;
+        dirtyRef.current = false;
+        const states = collectAuthoritativeStates(result);
+        setTargets((previous) => applyAuthoritative(previous, states, Date.now()));
+      } catch (error) {
+        if (generation !== generationRef.current) return;
+        if (isUnavailableError(error)) {
+          capabilitiesRef.current = ABSENT_SUBAGENT_CONTROL_CAPABILITIES;
+          setCapabilities(ABSENT_SUBAGENT_CONTROL_CAPABILITIES);
+          dirtyRef.current = false;
+        } else {
+          setLastError(errorMessage(error));
+        }
+      } finally {
+        statusInflightRef.current = false;
+        if (dirtyRef.current && openRef.current && generation === generationRef.current) {
+          scheduleStatusRef.current();
+        }
+      }
+    })();
+  }, []);
+
+  /** 250 ms 合并窗口：排一次，不重复排。 */
+  const scheduleStatus = useCallback(() => {
+    if (!openRef.current || !sessionIdRef.current) return;
+    if (statusTimerRef.current !== null) return;
+    statusTimerRef.current = setTimeout(() => {
+      statusTimerRef.current = null;
+      flushStatus();
+    }, STATUS_DEBOUNCE_MS);
+  }, [flushStatus]);
+
+  scheduleStatusRef.current = scheduleStatus;
+
+  /**
+   * 一条 SSE 事件。两条纪律：
+   * - `subagent_activity` **只置脏标记**（合并成一次 status 读）；
+   * - `subagent_child_status` 就地更新子节点（不触发请求 —— 它本身就是刷新）。
+   */
+  const handleEvent = useCallback((event: AgentEvent) => {
+    const type = event.type;
+    if (type === "agent_settled") {
+      refreshCost();
+      return;
+    }
+    if (type === "subagent_child_status") {
+      setTargets((previous) => applyChildStatus(previous, {
+        runId: typeof event.runId === "string" ? event.runId : undefined,
+        childId: typeof event.childId === "string" ? event.childId : undefined,
+        status: typeof event.status === "string" ? event.status : undefined,
+        ts: typeof event.ts === "number" ? event.ts : undefined,
+      }));
+      return;
+    }
+    if (type === "subagent_activity") {
+      markDirty();
+      scheduleStatus();
+    }
+  }, [markDirty, refreshCost, scheduleStatus]);
+
+  const setInflightFor = useCallback((runId: string, active: boolean) => {
+    setInflight((previous) => {
+      if (active) {
+        if (previous.has(runId)) return previous;
+        const next = new Set(previous);
+        next.add(runId);
+        return next;
+      }
+      if (!previous.has(runId)) return previous;
+      const next = new Set(previous);
+      next.delete(runId);
+      return next;
+    });
+  }, []);
+
+  /**
+   * 一个控制动作的完整生命周期：乐观置状态 → 发命令 → 成功保持 pending（等权威
+   * 终态）→ 失败回滚 + 报错。
+   */
+  const runAction = useCallback(async (
+    runId: string,
+    command: Record<string, unknown>,
+    pending: "stop" | "interrupt" | null,
+  ) => {
+    const sid = sessionIdRef.current;
+    if (!sid || !runId) return;
+    const generation = generationRef.current;
+    setInflightFor(runId, true);
+    setLastError(null);
+    if (pending) {
+      setTargets((previous) => applyAccepted(previous, { runId, action: pending, now: Date.now() }));
+    }
+    try {
+      await sendAgentCommand(sid, command);
+      if (generation !== generationRef.current) return;
+      // 受理已经落地，但**不**写终态：确认要看 `subagent_status`。
+      markDirty();
+      scheduleStatus();
+    } catch (error) {
+      if (generation !== generationRef.current) return;
+      if (pending) setTargets((previous) => rollback(previous, runId, errorMessage(error)));
+      setLastError(errorMessage(error));
+      if (isUnavailableError(error)) {
+        capabilitiesRef.current = ABSENT_SUBAGENT_CONTROL_CAPABILITIES;
+        setCapabilities(ABSENT_SUBAGENT_CONTROL_CAPABILITIES);
+      }
+    } finally {
+      if (generation === generationRef.current) setInflightFor(runId, false);
+    }
+  }, [markDirty, scheduleStatus, setInflightFor]);
+
+  const stop = useCallback((runId: string) => {
+    void runAction(runId, { type: "subagent_stop", id: runId }, "stop");
+  }, [runAction]);
+
+  const interrupt = useCallback((runId: string) => {
+    void runAction(runId, { type: "subagent_interrupt", id: runId }, "interrupt");
+  }, [runAction]);
+
+  const steer = useCallback((runId: string, message: string) => {
+    // `mode: "steer"` = 送进正在跑的这一轮，而不是排成 follow-up。
+    void runAction(runId, { type: "subagent_steer", id: runId, message, mode: "steer" }, null);
+  }, [runAction]);
+
+  // 面板打开 → 探一次能力（`subagent_capabilities` 永远 200）→ 能用就顺手读一次
+  // 成本与状态；关闭 / 换会话 → 作废在飞请求、清定时器、清掉上一会话的 overlay。
+  const sessionKey = sessionId ?? null;
+  const previousSessionRef = useRef<string | null>(null);
+  useEffect(() => {
+    const previous = previousSessionRef.current;
+    previousSessionRef.current = sessionKey;
+    const sessionChanged = previous !== null && previous !== sessionKey;
+    if (!open || !sessionKey) {
+      clearStatusTimer();
+      dirtyRef.current = false;
+      generationRef.current += 1;
+      if (sessionChanged) {
+        setTargets(new Map());
+        setCost(null);
+        setInflight(new Set());
+        setLastError(null);
+      }
+      return;
+    }
+    if (sessionChanged) {
+      generationRef.current += 1;
+      setTargets(new Map());
+      setCost(null);
+      setInflight(new Set());
+      setLastError(null);
+    }
+    void (async () => {
+      const parsed = await refreshCapabilities();
+      if (!openRef.current) return;
+      refreshCost();
+      if (capabilitiesAllow(parsed, "status")) {
+        dirtyRef.current = true;
+        scheduleStatus();
+      }
+    })();
+  }, [open, sessionKey, clearStatusTimer, refreshCapabilities, refreshCost, scheduleStatus]);
+
+  useEffect(() => () => {
+    clearStatusTimer();
+    generationRef.current += 1;
+  }, [clearStatusTimer]);
+
+  return useMemo(() => ({
+    capabilities,
+    targets,
+    inflight,
+    cost,
+    lastError,
+    stop,
+    steer,
+    interrupt,
+    handleEvent,
+    refreshCost,
+  }), [capabilities, targets, inflight, cost, lastError, stop, steer, interrupt, handleEvent, refreshCost]);
+}
+
+// ── 面板侧的入口 ─────────────────────────────────────────────────────────────
+//
+// 抽屉（`SubagentFloatingPanel`）是 `MessageList` 渲的，而控制面归 `ChatWindow`
+// 所有。把 `control` 一层层当 prop 穿下去就要改 `MessageList` 的签名 —— 那是个
+// 纯展示组件，为一个面板加一条横穿 props 的通道不值得。用 context 直传，和
+// `SessionMediaContext` 同一个理由、同一种写法。
+
+const SubagentControlContext = createContext<SubagentControlBinding | null>(null);
+
+export function SubagentControlProvider({
+  control,
+  children,
+}: {
+  control: SubagentControlBinding | null;
+  children: ReactNode;
+}) {
+  // `createElement` 而不是 JSX：这个文件是 `.ts`（纯 hook 模块），没有 JSX 语法。
+  return createElement(SubagentControlContext.Provider, { value: control }, children);
+}
+
+/** 面板读到的控制面；`null` = 没有控制面（未接线 / 能力缺失），一个按钮都不许画。 */
+export function useSubagentControlBinding(): SubagentControlBinding | null {
+  return useContext(SubagentControlContext);
+}

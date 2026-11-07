@@ -1,4 +1,29 @@
 # Changelog
+## v0.8.190 — 2026-11-07
+
+子 agent **控制层**：能停、能插话、能看成本。上一版只有 API，这一版把它变成按钮。
+
+- **六条命令**：`subagent_capabilities / status / steer / interrupt / stop / cost`。宿主自己建一条
+  `EventBus` 注入 `resourceLoaderOptions`，pi-subagents 的进程内 RPC bridge 注册在它上面 ——
+  这条通道此前只有类型级证据，现在有真机验证：`status` 回扩展自己的数据、`cost` 出真实账、
+  能力广告五项动作三项事件、`available` 在第一次 `get_state` 就已为 `true`（`ready` 事件先到，不用 ping）
+- **每 wrapper 一条 bus**（刻意）：共用一条会让一个请求收到两条应答，并让 A 会话的 ping 被 B 会话的
+  bridge 应答；`destroy()` 先 dispose box（in-flight `steer` 立刻失败，不挂 15 秒），
+  且**绝不** stop 任何后台子 agent —— 销毁 wrapper 不是放弃会把结果写回来的工作
+- **两条流式护栏**：控制面事件走新增的 `emitTransient()`，**不进 replay 环**（`jobs-changed` 每秒一次会把
+  200 条环挤满 → 重连 `replay_gap` → 整段重载）、**不刷 `lastEventAtMs`**（否则 25 s 流式 stall 自愈被
+  永久续命）；客户端也把这两种类型排除在 stall 时钟外，且 reducer 的 patch 为空（不把 idle 翻成 running）
+- **能力门控**：`available === false`（未装插件）时**一个控制按钮都不渲染**，体验与之前完全一致
+- **`stop` 的语义**：按钮进入 `stopping` 后**不会**显示 `stopped` —— RPC 的 `state:"stopping"` 是受理回执，
+  不是终止证明；只有权威快照里的终态才清掉它（60 s 超时降级为"已请求，仍在运行"）
+- **门的证据**：新增三条浏览器断言（`stop → stopping 而非 stopped`、能力缺失时控制按钮数为 0、
+  成本行渲染 `$`），实际输出 `stop buttons=1 state=stopping` / `stop=0 controls=0` /
+  `parent $0.5000 · children $0.2500 · total $0.7500 (下界)`
+- **门禁**：`npm test` 1015 → **1047/1047**、`smoke:ui` 68 → **71/71**（`--many 300` 时 **74/74**）、
+  `tsc`/`lint` 干净；`test:api` 断言未动（P1-2 已加 30e–30j，需 production build 才能验证）
+- **验证方式**：build / `test:api` / `smoke:ui` 全在克隆里跑（`git clone --shared` + 软链 `node_modules`，
+  端口 31299 / 31234）；本机 30141 的实例全程未触碰，仓库 `.next` 未重建
+
 ## v0.8.189 — 2026-11-07
 
 清掉 `docs/tech-debt.md` §20 的三条触发式限制。三条里只有两条要改代码——第一条**实测后证明不需要改**。

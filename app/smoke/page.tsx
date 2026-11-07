@@ -16,6 +16,14 @@ import { MessageView } from "@/components/MessageView";
 import { ExtensionStatusBar, ExtensionBelowEditorBar } from "@/components/ExtensionUi";
 import { RetryBanner } from "@/components/RetryBanner";
 import { classifyExtensionWidgets, summarizeSubagentSnapshot } from "@/lib/subagent-widget";
+import { SubagentPanel, type SubagentRun } from "@/components/SubagentPanel";
+import {
+  applyAccepted,
+  parseControlCapabilities,
+  type SubagentControlBinding,
+  type SubagentTargetState,
+} from "@/lib/subagent-control";
+import type { SubagentControlCapabilities, SubagentCostSnapshot, SubagentUsageSnapshot } from "@/lib/types";
 import { classifyProviderError } from "@/lib/provider-error";
 import {
   ProcessPanel,
@@ -917,6 +925,102 @@ function LocalPathsFixture() {
   );
 }
 
+// ── Subagent control fixture ────────────────────────────────────────────────
+//
+// 控制面的三条 smoke 断言都在这两个区块里，用 `SubagentPanel` 直接渲染：
+// props 驱动，不需要真的装 pi-subagents、不需要 SSE，也不需要会话。
+// 「能力在」区块走的是**真状态机**（`applyAccepted()`）：点 stop 之后行状态是
+// `stopping`，而 `stopped` 只能由权威快照给出 —— smoke 要的正是这一点。
+
+function fixtureUsage(cost: number, turns: number): SubagentUsageSnapshot {
+  return { input: 120, output: 340, cacheRead: 0, cacheWrite: 0, cost, turns };
+}
+
+const SMOKE_SUBAGENT_RUNS: SubagentRun[] = [
+  {
+    id: "smoke-lane-a",
+    agent: "reviewer",
+    status: "running",
+    task: "审查运行时契约",
+    mode: "subagent",
+    runId: "run-smoke-lane-a",
+    childIndex: 0,
+    model: "smoke/model",
+    onDisk: false,
+    tokens: 460,
+    toolCount: 3,
+    usage: fixtureUsage(0.0123, 2),
+  },
+  {
+    id: "smoke-lane-b",
+    agent: "reviewer",
+    status: "failed",
+    task: "审查 web 客户端",
+    mode: "subagent",
+    runId: "run-smoke-lane-b",
+    childIndex: 1,
+    exitCode: 1,
+    onDisk: false,
+    usage: fixtureUsage(0.004, 1),
+  },
+];
+
+const SMOKE_SUBAGENT_COST: SubagentCostSnapshot = {
+  version: 1,
+  parent: fixtureUsage(0.5, 4),
+  children: [
+    { label: "reviewer #1", agent: "reviewer", runId: "run-smoke-lane-a", usage: fixtureUsage(0.0123, 2) },
+    { label: "reviewer #2", agent: "reviewer", runId: "run-smoke-lane-b", usage: fixtureUsage(0.004, 1) },
+  ],
+  childTotal: fixtureUsage(0.25, 3),
+  total: fixtureUsage(0.75, 7),
+  // 有一个未结算的 async 子 agent：成本行必须标「下界」。
+  unresolvedAsyncChildren: 1,
+};
+
+const SMOKE_SUBAGENT_CAPABILITIES: SubagentControlCapabilities = parseControlCapabilities({
+  available: true,
+  source: "ready",
+  actions: ["status", "steer", "interrupt", "stop", "cost"],
+  events: { jobsChanged: true, childStatus: true, asyncComplete: true },
+});
+
+const SMOKE_SUBAGENT_CAPABILITIES_MISSING: SubagentControlCapabilities = parseControlCapabilities({
+  available: false,
+  source: "absent",
+  reason: "not-installed",
+  actions: [],
+});
+
+/** `panelless` 控制面：真正的 `useSubagentControl()` 需要 SSE + 会话，这里只要绑定形状。 */
+function SubagentControlFixture({ available }: { available: boolean }) {
+  const [targets, setTargets] = useState<Map<string, SubagentTargetState>>(() => new Map());
+  const [steered, setSteered] = useState<string>("");
+  const inflight: ReadonlySet<string> = useMemo(() => new Set<string>(), []);
+
+  const control: SubagentControlBinding = {
+    capabilities: available ? SMOKE_SUBAGENT_CAPABILITIES : SMOKE_SUBAGENT_CAPABILITIES_MISSING,
+    targets,
+    inflight,
+    cost: SMOKE_SUBAGENT_COST,
+    lastError: null,
+    stop: (runId) => setTargets((previous) =>
+      applyAccepted(previous, { runId, action: "stop", now: Date.now() })),
+    interrupt: (runId) => setTargets((previous) =>
+      applyAccepted(previous, { runId, action: "interrupt", now: Date.now() })),
+    steer: (runId, message) => setSteered(`${runId}:${message}`),
+  };
+
+  return (
+    <div style={{ height: 300, overflow: "hidden", display: "flex", flexDirection: "column" }}>
+      <SubagentPanel runs={SMOKE_SUBAGENT_RUNS} control={control} />
+      <div data-smoke="subagent-last-steer" style={{ fontSize: 10, color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>
+        {steered}
+      </div>
+    </div>
+  );
+}
+
 export default function SmokePage() {
   const { isDark, toggleTheme } = useTheme();
   const repoRoot = useSmokeRepoRoot();
@@ -1107,6 +1211,14 @@ export default function SmokePage() {
           <div data-smoke="extension-below">
             <ExtensionBelowEditorBar widgets={extensionFixture.humanWidgets} />
           </div>
+        </SmokePanel>
+
+        <SmokePanel title="Subagent Control (available)" dataSmoke="subagent-control-available">
+          <SubagentControlFixture available />
+        </SmokePanel>
+
+        <SmokePanel title="Subagent Control (capabilities missing)" dataSmoke="subagent-control-missing">
+          <SubagentControlFixture available={false} />
         </SmokePanel>
 
         <SmokePanel title="Retry Banner" dataSmoke="retry-banner">

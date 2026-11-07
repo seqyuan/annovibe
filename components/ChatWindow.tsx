@@ -9,6 +9,11 @@ import { extractSubagentRuns, mergeSnapshotRuns, mergeSubagentRuns } from "@/lib
 import { summarizeSubagentSnapshot } from "@/lib/subagent-widget";
 import { useAgentSession } from "@/hooks/useAgentSession";
 import { useSubagentRuns, type SubagentDetailBundle, type SubagentRunsStatus } from "@/hooks/useSubagentRuns";
+import {
+  SubagentControlProvider,
+  useSubagentControl,
+  type SubagentControlHandle,
+} from "@/hooks/useSubagentControl";
 import { useDragDrop } from "@/hooks/useDragDrop";
 import { APP_NAME } from "@/lib/brand";
 import { derivePromptHistory } from "@/lib/composer-input-history";
@@ -196,6 +201,11 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     onAgentEnd?.();
   }, [notificationWorkspace, onAgentEnd, session?.id]);
 
+  // 子 agent 控制面。这个 ref 必须在 `useAgentSession` 之前存在：那个 hook 通过
+  // ref 读 `handleEvent`（零依赖 callback，不能把它放进依赖数组），而具体的
+  // 控制面实例在下面才创建（它要 `subagentPanelOpen`）。
+  const subagentControlRef = useRef<SubagentControlHandle | null>(null);
+
   const {
     data, loading, error, messages, entryIds, streamState,
     agentRunning, modelNames, modelList, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, memoryTools, thinkingLevel, slashCommands,
@@ -221,6 +231,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     chatInputRef,
     session, newSessionCwd, onAgentEnd: handleAgentEndWithNotification, onSessionCreated, onSessionForked,
     modelsRefreshKey, onBranchDataChange,
+    subagentControlRef,
   });
 
   useEffect(() => {
@@ -403,6 +414,16 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
 
   const isMobile = useIsMobile();
   const [subagentPanelOpen, setSubagentPanelOpen] = useState(false);
+
+  // 控制面：抽屉打开时探能力 + 读一次状态/成本，关闭时零请求。事件从 SSE 进来
+  // （`useAgentSession` 的 `delegate-subagent` effect 调 `handleEvent`）。
+  const subagentControl = useSubagentControl({
+    sessionId: data?.sessionId ?? session?.id ?? null,
+    open: subagentPanelOpen,
+  });
+  // 渲染期赋值：`useAgentSession` 已经在上方渲染，本帧之后的事件才走这条 ref
+  // （与 `handleAgentEventRef.current = ...` 同一个模式）。
+  subagentControlRef.current = subagentControl;
   // The async-status snapshot knows about a workflow's lanes while they run; the
   // transcript copy only learns about them when the tool returns.
   const transcriptSubagentRuns = useMemo(
@@ -746,6 +767,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
         </div>
       ) : (
       <>
+      <SubagentControlProvider control={subagentControl}>
       <MessageList
         data={data}
         session={session}
@@ -800,6 +822,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
         messageRefs={messageRefs}
         lastUserMsgRef={lastUserMsgRef as React.RefObject<HTMLDivElement | null>}
       />
+      </SubagentControlProvider>
       <div className="relative">
         {bashLive && (
           <div className="mx-auto w-full max-w-[820px] px-4 pb-2">

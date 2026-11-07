@@ -8,7 +8,7 @@
 
 1. `AGENTS.md` —— 架构、陷阱与发布规则（**必读，尤其是「Key Design Decisions & Traps」里的每一条**）
 2. `docs/tech-debt.md` —— **当前债务清单**（每条带 现状 / 触发条件 / 验收 / 出处；从这里开工）。
-   **截至 0.8.189 只剩 §21 可开工**（子 agent 观察层的三处覆盖缺口；其余是"裁决禁止 / 明确不做 / 季度人工"），
+   **截至 0.8.190 只剩 §21 可开工**（子 agent 观察层的三处覆盖缺口；其余是"裁决禁止 / 明确不做 / 季度人工"），
    所以新工作应来自用户需求，而不是从债务清单里找
 3. `docs/roadmap-0.9.md` —— **已关闭（CLOSED）** 的 0.9 施工图（工作包 A–G 全部完成），只作历史
 4. `docs/NEXT-SESSION-HANDOFF.md` 顶部基线（余下是历史记录，按需查）
@@ -18,7 +18,7 @@
 
 ## 当前基线（2026-11-03）
 
-- AnnoVibe `0.8.189`（`package.json`；`v0.8.189` 已打 tag 并发布）
+- AnnoVibe `0.8.190`（`package.json`；`v0.8.190` 已打 tag 并发布）
   ——`main` == `origin/main`；最近 14 版（0.8.173–0.8.186）的净收益与三条事故教训见
   `docs/NEXT-SESSION-HANDOFF.md` 顶部
 - pi SDK `1.4.0`、next `16.4.3`、React 19
@@ -27,7 +27,7 @@
 ```bash
 node_modules/.bin/tsc --noEmit     # 3–5s
 npm run lint                       # 0 warning（不接受新增警告）
-npm test                           # 920 个用例，全部是 lib/**/*.test.mjs
+npm test                           # 1047 个用例，全部是 lib/**/*.test.mjs
 node scripts/audit-prod.mjs        # 生产审计门禁：通过（1 条 minimatch allowlist：传递依赖无 fix）
 ```
 
@@ -43,12 +43,12 @@ node scripts/audit-prod.mjs        # 生产审计门禁：通过（1 条 minimat
 npm run build
 PI_CODING_AGENT_DIR=/tmp/ui-test ANNOVIBE_ENABLE_SMOKE=1 node_modules/.bin/next start -p 31234 -H 0.0.0.0 &
 scripts/ui-fixture.sh              # 两个假 provider + 两个项目 + 一个空会话
-npm run smoke:ui                   # 68 项检查（含请求循环、shell 模式、文件标签、模型菜单搜索/空态、headers 占位符，以及 subagent 运行钻取：面板懒加载 / 详情分页 / 无 view=full）
+npm run smoke:ui                   # 71 项检查（含请求循环、shell 模式、文件标签、模型菜单搜索/空态、headers 占位符、subagent 运行钻取：面板懒加载 / 详情分页 / 无 view=full，以及子 agent 控制面：能力门控 / stop→stopping / 成本行）
 npm run test:api                   # 97 项凭据/写边界/分页/fork/branch/agent-new/file-tree/Host 闸门/deferred media 断言（自己起 31299）
-scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 71 项（含分页）
+scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 74 项（含分页）
 ```
 
-断言数以脚本实际输出为准（上面的 920 / 97 / 68 / 71 是当前基线值）。脚本里增删断言时，
+断言数以脚本实际输出为准（上面的 1047 / 97 / 71 / 74 是当前基线值）。脚本里增删断言时，
 同一 commit 更新本节与 `docs/NEXT-SESSION-HANDOFF.md` 的数字。
 
 ## 代码地图（2026-10-31 规模；行数只作量级参考，不要当断言）
@@ -63,6 +63,7 @@ components/     ChatInput 2253 · ModelsConfig 2569 · SessionSidebar 1450 · Fi
 hooks/          useAgentSession 2283 · useExtensionUi 207 · useAgentStream 128 · useBashLive 127 ·
                 useWorkspaceTabs 73
 lib/            rpc-manager 1921 · session-reader 623 · agent-event-model 394 ·
+                subagent-control（能力门控 / 动作矩阵 / stopping 状态机，纯函数）·
                 session-sidebar-model 118 · models-config-model 150 · workspace-tab-model 40 ·
                 content-blocks / subagent-widget / subagent-run / session-reparent /
                 provider-error / provider-error-message / bash-live-buffer / sse-detach 形状（0.8.173–177 的闸门）·
@@ -90,6 +91,11 @@ docs/           adr/ plans/ prompts/ archive/ + roadmap-0.9 + handoff + componen
    （见 `lib/session-reparent.test.mjs` 的 umask 用例）。
 9. **扩展 widget 里的 `PI_*_JSON:` 是协议不是文案**：`hooks/useExtensionUi.ts` 只把
    `classifyExtensionWidgets()`（`lib/subagent-widget.ts`）筛出的人类可读部分交给渲染层（债务 §17）。
+10. **子 agent 控制面事件走 `emitTransient()`，不进 replay 环**（`lib/rpc-manager.ts`）：
+   `subagent_activity` / `subagent_child_status` 在输出期可达 ~1 次/秒。进 200 条 ring 会把
+   `message_update` delta 挤掉（重连即 `replay_gap` → 整段重载）；刷新 `lastEventAtMs` 则让 25 s
+   的流式 stall 自愈被永久续命。客户端对应用 `isSubagentControlEvent()`
+   （`lib/subagent-control.ts`）把这两个类型排除在 `lastStreamActivityAtRef` 之外。
 
 ## 环境注意（本机）
 

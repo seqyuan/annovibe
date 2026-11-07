@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { SubagentRun } from "./SubagentPanel";
 import type { SubagentDetailBundle, SubagentRunsStatus } from "@/hooks/useSubagentRuns";
+import { useSubagentControlBinding } from "@/hooks/useSubagentControl";
 import { SubagentPanel } from "./SubagentPanel";
 
 interface Props {
@@ -35,6 +36,13 @@ export function SubagentFloatingPanel({
   // The drawer is 250px for the run list, but a drilled-down timeline needs room
   // for a preview plus two chips per row — 560px while a detail row is open.
   const [detailOpen, setDetailOpen] = useState(false);
+
+  // The control plane belongs to `ChatWindow` (it owns the session and the SSE
+  // stream); this drawer is rendered by `MessageList`. A context keeps that one
+  // value out of `MessageList`'s prop list — same reason as `SessionMediaContext`.
+  // `null` = no control plane: the panel then renders zero control buttons, which
+  // is exactly the pre-P1 experience.
+  const control = useSubagentControlBinding();
 
   // A drawer that closes (or a session that goes away) must not leave the next
   // open 560px wide with nothing in it.
@@ -122,6 +130,7 @@ export function SubagentFloatingPanel({
               sessionId={sessionId}
               status={status}
               detail={detail}
+              control={control ?? undefined}
               onOpenDetail={onOpenDetail}
               onCloseDetail={onCloseDetail}
               onDetailOpenChange={setDetailOpen}

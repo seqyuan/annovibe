@@ -51,6 +51,7 @@ import {
   type QueuedMessages,
 } from "@/lib/agent-event-model";
 import { nextRunStartedAt } from "@/lib/run-timer";
+import { isSubagentControlEvent, type SubagentControlEventSink } from "@/lib/subagent-control";
 import { uploadChatImages, imageContentFromUpload } from "@/lib/image-upload-client";
 import { subscribeRunningSessionIds } from "@/lib/running-session-feed";
 import {
@@ -222,6 +223,13 @@ export interface UseAgentSessionOptions {
   onSessionForked?: (newSessionId: string) => void;
   modelsRefreshKey?: number;
   chatInputRef?: React.RefObject<ChatInputHandle | null>;
+  /**
+   * 子 agent 控制面（`hooks/useSubagentControl.ts`）。通过 **ref** 传而不是函数：
+   * `handleAgentEvent` 是零依赖 `useCallback`，任何进依赖数组的回调都会把它重建成
+   * 新函数（AGENTS 的 identity-stable 条），而那条重建链还会连带重跑会话 effect。
+   * `null` / 未接线时控制面事件直接丢掉（不影响流式）。
+   */
+  subagentControlRef?: React.RefObject<SubagentControlEventSink | null>;
   onBranchDataChange?: (tree: SessionTreeNode[], activeLeafId: string | null, onLeafChange: (leafId: string | null) => void) => void;
   setNewSessionModel?: (model: { provider: string; modelId: string } | null) => void;
   setToolPreset?: (preset: ToolPreset) => void;
@@ -262,7 +270,7 @@ export interface AttachedDocument {
 export function useAgentSession(opts: UseAgentSessionOptions) {
   const {
     session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked,
-    modelsRefreshKey, onBranchDataChange, chatInputRef,
+    modelsRefreshKey, onBranchDataChange, chatInputRef, subagentControlRef,
   } = opts;
 
   const isNew = session === null && newSessionCwd !== null;
@@ -1218,7 +1226,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // I1: any non-`message_update` event must be applied on a drained queue.
     if (flushBeforeAgentEvent(event.type)) flushPendingDeltas();
     if (sid) applyAgentEvent(sid, event);
-    if (event.type !== "heartbeat") lastStreamActivityAtRef.current = Date.now();
+    // 控制面事件（`subagent_activity` / `subagent_child_status`）**不**刷新流式活动
+    // 时钟：`jobs-changed` 在子 agent 输出期可达 ~1 次/秒，让它续命就等于关掉 25 s
+    // 的流式 stall 自愈（一条真卡死的流会永远等不到兜底重载）。
+    if (event.type !== "heartbeat" && !isSubagentControlEvent(event.type)) {
+      lastStreamActivityAtRef.current = Date.now();
+    }
 
     const result = reduceAgentEvent(eventStateRef.current, event, {
       sessionId: sid,
@@ -1270,6 +1283,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         case "delegate-bash":
           handleBashEvent(effect.event);
           break;
+        case "delegate-subagent":
+          // 控制面事件只交给面板的 hook：不改运行态、不重载、不碰流式缓冲。
+          subagentControlRef?.current?.handleEvent(effect.event);
+          break;
         case "completed-message":
           acceptCompletedMessage(effect.sessionId, effect.message, effect.entryId);
           break;
@@ -1293,6 +1310,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     flushPendingDeltas,
     enqueueDelta,
     dispatchStream,
+    // 稳定的 ref 对象（从 props 进来的同一个实例）：列出来只是为了让
+    // exhaustive-deps 干净，不会造成重建。
+    subagentControlRef,
   ]);
   handleAgentEventRef.current = handleAgentEvent;
 

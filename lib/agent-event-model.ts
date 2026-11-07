@@ -61,6 +61,15 @@ export type AgentEventEffect =
   | { type: "delegate-extension"; event: AgentEvent }
   /** Shell events are owned by hooks/useBashLive. */
   | { type: "delegate-bash"; event: AgentEvent }
+  /**
+   * 子 agent 控制面事件（`subagent_activity` / `subagent_child_status`，以及
+   * 一次 `agent_settled`）交给 `hooks/useSubagentControl.ts`。
+   *
+   * 这些是**瞬态指示灯**：不进 `AgentEventState`，也绝不把 idle 翻成 running。
+   * 一条 `jobs-changed` 只意味着「某个 run 的 job 列表变了」，它描述的不是本次
+   * 回复的内容；拿它驱动运行态会让子 agent 的后台噪声把主对话的 spinner 点亮。
+   */
+  | { type: "delegate-subagent"; event: AgentEvent }
   /** `message_end` arrived: the hook appends it with its dedup caches. */
   | { type: "completed-message"; message: AgentMessage; entryId: string | null; sessionId: string | null };
 
@@ -202,11 +211,14 @@ export function reduceAgentEvent(
       // pi settles once retries/compaction/follow-ups are done; agent_end
       // normally already finalized the run.
       const patch: Partial<AgentEventState> = { phase: null, retry: null };
+      // 一次运行真正结束 = 子 agent 账本变了的时刻：控制面据此重读一次 `cost`
+      // （每个 run 只读一次，不在流式期间轮询）。
+      const effects: AgentEventEffect[] = [{ type: "delegate-subagent", event }];
       if (state.runtime === "running") {
         patch.runtime = "idle";
-        return { patch, streamAction: { type: "end" }, effects: [] };
+        return { patch, streamAction: { type: "end" }, effects };
       }
-      return { patch, effects: [] };
+      return { patch, effects };
     }
 
     case "message_start":
@@ -368,6 +380,13 @@ export function reduceAgentEvent(
     case "extension_ui_request":
     case "extension_error":
       return { patch: {}, effects: [{ type: "delegate-extension", event }] };
+
+    // 子 agent 控制面：**只有**副作用，没有状态补丁。
+    // 两个事件都不碰 `runtime` / `phase` —— 见 `AgentEventEffect` 里
+    // `delegate-subagent` 的注释（idle 不翻 running 是硬要求）。
+    case "subagent_activity":
+    case "subagent_child_status":
+      return { patch: {}, effects: [{ type: "delegate-subagent", event }] };
 
     case "bash_execution_start":
     case "bash_execution_update":

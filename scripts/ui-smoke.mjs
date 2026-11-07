@@ -795,6 +795,88 @@ try {
   check("opening 详情 reveals the payload", /Service is too busy/.test(detailText), detailText.slice(0, 80));
   await page.screenshot({ path: `${SHOTS}/34-extension-retry.png`, fullPage: true });
 
+  // --- subagent control: capability gating, stop → stopping, cost line ---
+  //
+  // Three things no unit test can see:
+  //   1. a running row really renders the stop control when the capability says
+  //      so, and clicking it moves the row to `stopping` — **never** `stopped`
+  //      (a stop receipt is acceptance, not termination);
+  //   2. the same panel with `available: false` renders **zero** control
+  //      buttons, which is what keeps an install without pi-subagents looking
+  //      exactly like it did before this feature;
+  //   3. the expanded row prints a real `$` amount from the cost ledger.
+  //
+  // Both blocks are props-driven fixtures on `/smoke` (no extension, no session).
+  const controlAvailable = page.locator('[data-smoke="subagent-control-available"]');
+  const controlMissing = page.locator('[data-smoke="subagent-control-missing"]');
+  const readAttr = async (locator, name) => {
+    try {
+      return await locator.first().getAttribute(name);
+    } catch {
+      return null;
+    }
+  };
+  const readText = async (locator) => {
+    try {
+      return (await locator.first().innerText()).replace(/\n+/g, " | ");
+    } catch {
+      return "";
+    }
+  };
+
+  // ① capability present -> the stop control exists, and clicking it moves the
+  //    row to `stopping` (the receipt is acceptance, never termination).
+  const stopButton = controlAvailable.locator('[data-testid="subagent-stop"]');
+  const stopRendered = (await stopButton.count()) === 1;
+  if (stopRendered) {
+    // `stop` asks for confirmation first (same convention as fork). Scoped
+    // handler: without one Playwright dismisses the dialog and nothing happens.
+    const acceptStop = (dialog) => void dialog.accept();
+    page.on("dialog", acceptStop);
+    try {
+      await stopButton.first().click();
+    } finally {
+      page.off("dialog", acceptStop);
+    }
+  }
+  const stoppedPoll = stopRendered
+    ? await pollUntil(
+      () => readAttr(controlAvailable.locator('[data-testid="subagent-row-status"]'), "data-state"),
+      (state) => state === "stopping" || state === "stopped",
+      5000,
+      150,
+    )
+    : { value: null };
+  check(
+    "stop on a running row moves it to stopping, never stopped",
+    stopRendered && stoppedPoll.value === "stopping",
+    `stop buttons=${stopRendered ? 1 : 0} state=${stoppedPoll.value ?? "none"}`,
+  );
+
+  const missingStopCount = await controlMissing.locator('[data-testid="subagent-stop"]').count();
+  const missingControlCount = await controlMissing
+    .locator('[data-testid="subagent-stop"], [data-testid="subagent-interrupt"], [data-testid="subagent-steer-submit"]')
+    .count();
+  check(
+    "a missing capability renders no control buttons at all",
+    missingStopCount === 0 && missingControlCount === 0,
+    `stop=${missingStopCount} controls=${missingControlCount}`,
+  );
+
+  await controlAvailable.locator('[data-testid="subagent-run-header"]').first().click();
+  const costPoll = await pollUntil(
+    () => readText(controlAvailable.locator('[data-testid="subagent-cost"]')),
+    (text) => /\$\d+\.\d{4}/.test(text ?? ""),
+    5000,
+    150,
+  );
+  check(
+    "the expanded row prints a $ cost ledger line",
+    /\$\d+\.\d{4}/.test(costPoll.value ?? ""),
+    costPoll.value || "no cost line",
+  );
+  await page.screenshot({ path: `${SHOTS}/35-subagent-control.png`, fullPage: true });
+
   // --- mobile ---
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const mobileErrors = [];
@@ -1520,8 +1602,8 @@ try {
 // 35 base + 12 model-menu/headers/baseline/Save-state checks + 2 fork/branch checks
 // + 2 prompt checks + 2 deferred-media checks + 2 session-title checks
 // + 3 project-trust checks + 1 composer-textarea check + 6 subagent drill-down
-// checks (68); `--many` adds 3 paging checks (71).
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 71 : 68;
+// checks + 3 subagent control checks (71); `--many` adds 3 paging checks (74).
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 74 : 71;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);

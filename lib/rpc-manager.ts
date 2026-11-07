@@ -44,6 +44,7 @@ import {
   type SubagentControlBox,
 } from "./subagent-control-box";
 import { runSubagentControlCommand } from "./subagent-control-commands";
+import { toSubagentWireEvent } from "./subagent-control";
 import { CompactionError, classifyCompactionError } from "./compaction-error";
 import { installStreamReadErrorRetryCompat } from "./agent-retry-compat";
 import { projectClientEvent } from "./agent-event-wire";
@@ -337,8 +338,11 @@ export class AgentSessionWrapper {
     this.subagentControl = createSubagentControlBox({
       bus,
       sessionId: this.sessionId,
-      // 事件走已有的 SSE 管道；`projectControlEvent()` 已经剥掉 asyncDir 这类路径。
-      emit: (event) => this.emit(event as unknown as AgentEvent),
+      // 控制总线事件走**瞬态**通道（见 `emitTransient`）：它们是指示灯，不是会话内容。
+      emit: (event) => {
+        const wireEvent = toSubagentWireEvent(event);
+        if (wireEvent) this.emitTransient(wireEvent as unknown as AgentEvent);
+      },
     });
   }
 
@@ -1493,6 +1497,31 @@ export class AgentSessionWrapper {
     const sequencedEvent = this.sequenceEvent(event);
     this.bufferReplayEvent(sequencedEvent);
     for (const l of this.listeners) l(sequencedEvent);
+  }
+
+  /**
+   * **瞬态**事件：只推给当前在线的监听者，不进 replay 环、不刷新运行计时。
+   *
+   * 子 agent 控制面的 `jobs-changed` 在子 agent 输出期可达 ~1 次/秒。若它也走
+   * `emit()`：
+   *
+   * - 200 条 replay 环会在几秒内被挤满，接着一次重连（刷新页面 / 切标签页回来）
+   *   就丢掉全部 `message_update` delta → 客户端收到 `replay_gap` → 整段会话重载；
+   * - `recordRuntimeEvent()` 会刷新 `lastEventAtMs`，于是 25 s 的流式 stall 自愈
+   *   被一条与模型输出无关的指示灯事件永久续命（真的卡死时永远等不到兜底）。
+   *
+   * 代价是这类事件**不重放**：断线期间的控制面变化由面板自己重新读一次
+   * `subagent_status` 补齐（`hooks/useSubagentControl.ts` 打开即可见）。
+   * 监听器异常逐个吞掉：一个坏 SSE 客户端不能让扩展的 emit 循环抛错。
+   */
+  private emitTransient(event: AgentEvent): void {
+    for (const l of this.listeners) {
+      try {
+        l(event);
+      } catch (error) {
+        console.error("[rpc-manager] transient listener threw:", error);
+      }
+    }
   }
 
   private recordRuntimeEvent(event: AgentEvent): void {

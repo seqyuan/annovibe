@@ -5,6 +5,12 @@ import type { AgentMessage } from "@/lib/types";
 import { extractSubagentRuns } from "@/lib/subagent-run";
 import type { SubagentRun } from "@/lib/subagent-run";
 import { formatRunUsageLine, truncateText } from "@/lib/subagent-run-format";
+import {
+  deriveRowActions,
+  formatCostLine,
+  resolveRowStatus,
+  type SubagentControlBinding,
+} from "@/lib/subagent-control";
 import { subagentRunKey, type SubagentDetailBundle, type SubagentRunsStatus } from "@/hooks/useSubagentRuns";
 import { SubagentRunDetail } from "./SubagentRunDetail";
 
@@ -27,6 +33,14 @@ interface Props {
   status?: SubagentRunsStatus;
   /** Drill-down records + loaders, straight from `useSubagentRuns()`. */
   detail?: SubagentDetailBundle;
+  /**
+   * 控制面（`hooks/useSubagentControl.ts` 或 `/smoke` 的假控制面）。
+   *
+   * 缺省 / `capabilities.available === false` 时**一个控制按钮都不渲染** ——
+   * 没装 pi-subagents 的体验必须与加控制面之前完全一致，所以这里是「能力双门控」
+   * 的唯一入口（`deriveRowActions()`）。
+   */
+  control?: SubagentControlBinding;
   onOpenDetail?: (runId: string, childIndex: number) => void;
   onCloseDetail?: () => void;
   /** Told when the inline detail row opens / closes (the drawer grows to 560px). */
@@ -43,6 +57,7 @@ export function SubagentPanel({
   runs: providedRuns,
   status,
   detail,
+  control,
   onOpenDetail,
   onCloseDetail,
   onDetailOpenChange,
@@ -75,10 +90,26 @@ export function SubagentPanel({
 
   if (runs.length === 0) return null;
 
-  const shared = { detail, openDetail, onOpenDetail: handleOpenDetail, onCloseDetail: handleCloseDetail };
+  const shared = { detail, control, openDetail, onOpenDetail: handleOpenDetail, onCloseDetail: handleCloseDetail };
 
   return (
     <div style={{ height: "100%", overflow: "auto", padding: 12 }}>
+      {control?.lastError && (
+        <div
+          data-testid="subagent-control-error"
+          style={{
+            marginBottom: 8,
+            padding: "5px 8px",
+            borderRadius: 5,
+            border: "1px solid rgba(248,113,113,0.35)",
+            background: "rgba(248,113,113,0.06)",
+            fontSize: 11,
+            color: "var(--text-muted)",
+          }}
+        >
+          {`控制请求失败：${control.lastError}`}
+        </div>
+      )}
       {status?.error && (
         <div
           style={{
@@ -128,6 +159,7 @@ export function SubagentPanel({
 
 interface RunShared {
   detail?: SubagentDetailBundle;
+  control?: SubagentControlBinding;
   openDetail: OpenDetail | null;
   onOpenDetail: (runId: string, child: number) => void;
   onCloseDetail: () => void;
@@ -148,10 +180,37 @@ function RunSection({ title, runs, compact, ...shared }: {
   );
 }
 
-function RunCard({ run, detail, openDetail, onOpenDetail, onCloseDetail }: { run: SubagentRun } & RunShared) {
+function RunCard({ run, detail, control, openDetail, onOpenDetail, onCloseDetail }: { run: SubagentRun } & RunShared) {
   const [open, setOpen] = useState(false);
+  const [steerText, setSteerText] = useState("");
   const isRunning = run.status === "running";
-  const statusColor = run.status === "completed" ? "#22c55e" : run.status === "failed" ? "#ef4444" : isRunning ? "var(--accent)" : "var(--text-dim)";
+
+  // 这一行的控制面判定。三层叠加，顺序不能换：
+  // 1. `resolveRowStatus()` —— 本地 overlay（stopping / interrupting / gone）盖在
+  //    列表状态上。它**永远不返回 `stopped`**：`stopped` 只能由权威快照给出。
+  // 2. `deriveRowActions()` —— 「能力 × 状态」双门控。能力缺失时三项全 false。
+  // 3. `runId` 存在 —— 没有 run uuid 就没有能寻址的对象，按钮不发出去。
+  const target = run.runId ? control?.targets.get(run.runId) : undefined;
+  const status = resolveRowStatus(target, run.status);
+  const actions = deriveRowActions(
+    {
+      state: status,
+      kind: run.mode === "workflow" ? "workflow" : "subagent",
+      isRoot: (run.childIndex ?? 0) === 0,
+    },
+    control?.capabilities,
+  );
+  const controlRunId = run.runId;
+  const busy = Boolean(controlRunId) && control?.inflight.has(controlRunId as string) === true;
+  const statusColor = status === "completed"
+    ? "#22c55e"
+    : status === "failed"
+      ? "#ef4444"
+      : status === "stopping" || status === "interrupting"
+        ? "#f59e0b"
+        : isRunning
+          ? "var(--accent)"
+          : "var(--text-dim)";
   const borderColor = run.status === "failed" ? "rgba(248,113,113,0.35)" : isRunning ? "rgba(99,102,241,0.25)" : "var(--border)";
   const bg = run.status === "failed" ? "rgba(248,113,113,0.05)" : isRunning ? "rgba(99,102,241,0.05)" : "var(--bg-panel)";
   // One line, one formatter (`lib/subagent-run-format.ts`). `agent` is left out
@@ -168,7 +227,9 @@ function RunCard({ run, detail, openDetail, onOpenDetail, onCloseDetail }: { run
     exitCode: run.exitCode,
     detached: run.detached,
   });
+  const costLine = formatCostLine(control?.cost);
   const hasDetails = !!(run.summary || run.outputPath || run.sessionFile || run.artifacts?.length || run.model || run.runId);
+  const expandable = hasDetails || actions.steer || Boolean(costLine);
 
   // Only a run the server actually saw on disk has a child session to read. A
   // snapshot-only lane has no run directory yet; a cleaned-up run has no files.
@@ -187,6 +248,29 @@ function RunCard({ run, detail, openDetail, onOpenDetail, onCloseDetail }: { run
     onOpenDetail(drillRunId, drillChild);
   };
 
+  // `stop` 是不可逆的进程操作：与 fork 同一个约定，先 `window.confirm`。
+  const handleStop = () => {
+    if (!controlRunId || !control) return;
+    const label = run.agent || "这个子 agent";
+    if (typeof window !== "undefined" && !window.confirm(`停止 ${label} 的运行？`)) return;
+    control.stop(controlRunId);
+  };
+
+  const submitSteer = () => {
+    if (!controlRunId || !control) return;
+    const message = steerText.trim();
+    if (!message) return;
+    control.steer(controlRunId, message);
+    setSteerText("");
+  };
+
+  const handleSteerKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      submitSteer();
+    }
+  };
+
   return (
     <div
       style={{
@@ -198,31 +282,72 @@ function RunCard({ run, detail, openDetail, onOpenDetail, onCloseDetail }: { run
         overflow: "hidden",
       }}
     >
-      <button
-        onClick={() => hasDetails && setOpen((value) => !value)}
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 7,
-          width: "100%",
-          border: "none",
-          background: "transparent",
-          padding: "8px 10px",
-          color: "var(--text-muted)",
-          textAlign: "left",
-          cursor: hasDetails ? "pointer" : "default",
-        }}
-      >
-        <StatusDot running={isRunning} color={statusColor} />
-        <span style={{ fontWeight: 650, color: "var(--text)", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{run.agent}</span>
-        <span style={{ color: statusColor, fontSize: 10, fontWeight: 700, flexShrink: 0 }}>{run.status}</span>
-        {meta && <span style={{ color: "var(--text-dim)", fontSize: 10, marginLeft: "auto", whiteSpace: "nowrap" }}>{meta}</span>}
-        {hasDetails && (
-          <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="var(--text-dim)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, transform: open ? "rotate(180deg)" : "none", transition: "transform 0.15s" }}>
-            <polyline points="2 3.5 5 6.5 8 3.5" />
-          </svg>
+      {/* 头部是「一个展开按钮 + 一组控制按钮」的兄弟结构：把按钮嵌在按钮里是
+          无效 HTML（浏览器会把内层按钮拆出去），所以控件放在展开按钮之外。 */}
+      <div style={{ display: "flex", alignItems: "center" }}>
+        <button
+          data-testid="subagent-run-header"
+          onClick={() => expandable && setOpen((value) => !value)}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 7,
+            flex: 1,
+            minWidth: 0,
+            border: "none",
+            background: "transparent",
+            padding: "8px 10px",
+            color: "var(--text-muted)",
+            textAlign: "left",
+            cursor: expandable ? "pointer" : "default",
+          }}
+        >
+          <StatusDot running={status === "running"} color={statusColor} />
+          <span style={{ fontWeight: 650, color: "var(--text)", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{run.agent}</span>
+          <span data-testid="subagent-row-status" data-state={status} style={{ color: statusColor, fontSize: 10, fontWeight: 700, flexShrink: 0 }}>{status}</span>
+          {target?.expired && (
+            <span
+              data-testid="subagent-status-hint"
+              title="动作已受理，但上游还没有回终态（60 秒后降级为可重试）"
+              style={{ color: "var(--text-dim)", fontSize: 10, flexShrink: 0 }}
+            >
+              已请求，仍在运行
+            </span>
+          )}
+          {meta && <span style={{ color: "var(--text-dim)", fontSize: 10, marginLeft: "auto", whiteSpace: "nowrap" }}>{meta}</span>}
+          {expandable && (
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="var(--text-dim)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, transform: open ? "rotate(180deg)" : "none", transition: "transform 0.15s" }}>
+              <polyline points="2 3.5 5 6.5 8 3.5" />
+            </svg>
+          )}
+        </button>
+        {(actions.interrupt || actions.stop) && (
+          <div style={{ display: "flex", alignItems: "center", gap: 3, paddingRight: 8, flexShrink: 0 }}>
+            {actions.interrupt && (
+              <RowControlButton
+                testId="subagent-interrupt"
+                label={`打断 ${run.agent} 的当前步骤`}
+                disabled={busy}
+                onClick={() => control?.interrupt(controlRunId as string)}
+              >
+                <polyline points="5 2 5 6 8 8" />
+              </RowControlButton>
+            )}
+            {actions.stop && (
+              <RowControlButton
+                testId="subagent-stop"
+                label={`停止 ${run.agent} 的运行`}
+                danger
+                disabled={busy}
+                onClick={handleStop}
+              >
+                <line x1="3" y1="3" x2="7" y2="7" />
+                <line x1="7" y1="3" x2="3" y2="7" />
+              </RowControlButton>
+            )}
+          </div>
         )}
-      </button>
+      </div>
 
       {run.task && (
         <div style={{ padding: "0 10px 8px 25px", color: "var(--text-muted)", fontSize: 11, lineHeight: 1.4 }}>
@@ -253,7 +378,7 @@ function RunCard({ run, detail, openDetail, onOpenDetail, onCloseDetail }: { run
         </div>
       )}
 
-      {open && hasDetails && (
+      {open && expandable && (
         <div style={{ borderTop: `1px solid ${borderColor}`, background: "var(--bg)", padding: "8px 10px", display: "flex", flexDirection: "column", gap: 7 }}>
           {run.summary && (
             <pre style={{ margin: 0, color: "var(--text-muted)", fontSize: 11, lineHeight: 1.45, whiteSpace: "pre-wrap", wordBreak: "break-word", maxHeight: 160, overflow: "auto" }}>
@@ -261,6 +386,57 @@ function RunCard({ run, detail, openDetail, onOpenDetail, onCloseDetail }: { run
             </pre>
           )}
           <PathList run={run} />
+          {actions.steer && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <textarea
+                data-testid="subagent-steer-input"
+                value={steerText}
+                onChange={(event) => setSteerText(event.target.value)}
+                onKeyDown={handleSteerKeyDown}
+                rows={2}
+                placeholder="引导这个子 agent…（⌘/Ctrl+Enter 发送）"
+                style={{
+                  width: "100%",
+                  resize: "vertical",
+                  padding: "5px 7px",
+                  fontSize: 11,
+                  lineHeight: 1.4,
+                  borderRadius: 5,
+                  border: "1px solid var(--border)",
+                  background: "var(--bg-panel)",
+                  color: "var(--text)",
+                  fontFamily: "inherit",
+                }}
+              />
+              <button
+                data-testid="subagent-steer-submit"
+                onClick={submitSteer}
+                disabled={busy || steerText.trim().length === 0}
+                title="⌘/Ctrl+Enter"
+                style={{
+                  alignSelf: "flex-start",
+                  padding: "2px 9px",
+                  fontSize: 10,
+                  borderRadius: 5,
+                  border: "1px solid var(--border)",
+                  background: "transparent",
+                  color: busy || !steerText.trim() ? "var(--text-dim)" : "var(--text-muted)",
+                  cursor: busy || !steerText.trim() ? "not-allowed" : "pointer",
+                }}
+              >
+                发送
+              </button>
+            </div>
+          )}
+          {costLine && (
+            <div
+              data-testid="subagent-cost"
+              title={costLine.lowerBound ? "还有未结算的 async 子 agent：这是成本下界" : "本会话的子 agent 成本账"}
+              style={{ color: "var(--text-dim)", fontSize: 10, fontFamily: "var(--font-mono)" }}
+            >
+              {costLine.text}
+            </div>
+          )}
         </div>
       )}
 
@@ -280,6 +456,55 @@ function RunCard({ run, detail, openDetail, onOpenDetail, onCloseDetail }: { run
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * 行内控制按钮（图标）。`disabled` 只来自「这个 run 有一个控制请求在飞」——
+ * 状态门控已经在 `deriveRowActions()` 里做完，走到这里的按钮都是可以按的。
+ */
+function RowControlButton({
+  testId,
+  label,
+  danger,
+  disabled,
+  onClick,
+  children,
+}: {
+  testId: string;
+  label: string;
+  danger?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={onClick}
+      style={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        width: 20,
+        height: 20,
+        padding: 0,
+        borderRadius: 4,
+        border: "1px solid var(--border)",
+        background: "transparent",
+        color: disabled ? "var(--text-dim)" : danger ? "#ef4444" : "var(--text-muted)",
+        cursor: disabled ? "not-allowed" : "pointer",
+        opacity: disabled ? 0.5 : 1,
+      }}
+    >
+      <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+        {children}
+      </svg>
+    </button>
   );
 }
 
