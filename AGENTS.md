@@ -11,8 +11,8 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
-Current baseline (`0.8.190`, `main` == `origin/main`): `npm test` **1047**,
-`npm run test:api` **97**, `npm run smoke:ui` **71** (**74** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+Current baseline (`0.8.191`, `main` == `origin/main`): `npm test` **1074**,
+`npm run test:api` **103**, `npm run smoke:ui` **71** (**74** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
 `docs/NEXT-SESSION-HANDOFF.md` in the same commit.
 
@@ -146,6 +146,15 @@ lib/
   subagent-run.ts     run shape + transcript extraction + snapshot/disk overlay
   subagent-run-format.ts  the one usage-line formatter
   subagent-widget.ts  classify extension widgets; parse `PI_*_JSON:` payloads
+  subagent-run-states.ts  THE run-state table (terminal flags) — ASYNC_STATES and the terminal list derive from it
+  subagent-rpc-client.ts  pi-subagents in-process RPC transport: one request, first valid reply settles it
+  subagent-integration.ts the ONLY `createEventBus()` + `resourceLoaderOptions.eventBus` wiring point
+  subagent-control-box.ts server half: capability probe (`ping`/`ready`), command execution, transient emit
+  subagent-control-commands.ts  the six `subagent_*` commands: validate → capability → RPC (422 before 501)
+  subagent-control-projection.ts  pure projection of RPC replies (path redaction, whitelist, caps)
+  subagent-control.ts client half: capability gating, row-action matrix, optimistic stop/interrupt overlay
+  subagent-status-poll.ts client refresh pacing: debounce, one in flight, **fail ⇒ stop** (no auto retry)
+  subagent-memo-key.ts  memo keys for the subagent run list (stable identity across reloads)
   types.ts            shared TypeScript types
   normalize.ts        normalizeToolCalls() — field name mismatch between file format and our types
   path-security.ts    isPathWithinRoots() / isExistingPathWithinRoots() (realpath)
@@ -181,6 +190,8 @@ components/
   ChatWindow.tsx      chat orchestration (send/fork/navigate) + composer
   MessageList.tsx     scroll container, message loop, streaming bubble, minimap mount
   SubagentFloatingPanel.tsx  subagent status button + slide-over
+  SubagentPanel.tsx   run list + control buttons + cost line (the P1 control surface)
+  SubagentRunDetail.tsx  drill-down: child timeline / output / earlier pages
   ChatInput.tsx       input bar + model/thinking/tools/compact controls + drafts/slash commands
   ExtensionUi.tsx     extension status chips/widgets/notices/dialogs
   TurnWrittenFiles.tsx  per-turn written-file chips
@@ -201,6 +212,8 @@ hooks/
   useAgentStream.ts   SSE connection lifecycle
   useBashLive.ts      live shell output buffer
   useExtensionUi.ts   extension dialogs/statuses
+  useSubagentControl.ts  the control plane's client state machine (zero requests while the drawer is closed)
+  useSubagentRuns.ts  subagent run list + 3 s disk polling + drill-down loaders
 ```
 
 ---
@@ -356,6 +369,16 @@ cumulative snapshot form, so raw/legacy events still render. `message_end` remai
 assembled message. `lib/stream-session-manager.ts` separately accumulates text/tool calls from the same deltas.
 **Upgrade status**: pi SDK `1.4.0` is in place (see the 0.84 note kept for history). `message_update` still carries `assistantMessageEvent.partial`;
 `projectClientEvent()` keeps stripping it so the wire format stays delta-only. `agent_settled` is now forwarded.
+
+**There is a third channel: transient events** (`emitTransient()` in `rpc-manager.ts`, used for
+`subagent_activity` / `subagent_child_status`). They bypass `projectClientEvent()` entirely and deliberately:
+they do **not** enter the 200-event replay ring (`bufferReplayEvent`), do **not** refresh `lastEventAtMs`
+(`recordRuntimeEvent`), carry no `__eventId`/`__eventSequence` (so an `id:` frame is never sent and the
+client's `Last-Event-ID` cursor is neither advanced nor cleared), do **not** reset the idle timer, and they are
+never replayed — the panel re-reads `subagent_status` when it opens. The client keeps them out of
+`lastStreamActivityAtRef` (`isSubagentControlEvent()`), otherwise `jobs-changed` at ~1/s would keep the 25 s
+stall watchdog asleep forever. Both halves are pinned by `lib/subagent-streaming-guards.test.mjs` — that test
+is a "delete it and you shipped a regression" guard, not a style check (audit R4 M1/M2 survived without it).
 
 ### Streaming content must stay dense — no holes, ever
 Delta-only means a delta can arrive for a `contentIndex` the client never saw a `*_start` for: the SSE replay
@@ -534,6 +557,10 @@ menu, the session tree, the models config, shell mode, the `/smoke` extension st
 payload must render as a chip; a `belowEditor` widget must land below the composer) and the retry
 banner (collapsed: no `{`; expanded: the payload), a deferred tool-result image (the media request must
 carry `blockIndex` and the `<img>` must actually paint), plus two regression guards (request loop, `!cmd`).
+Three of its checks cover the subagent control surface: `stop` shows `stopping` (never `stopped`), an
+`available: false` capability snapshot renders **zero** control buttons, and the cost line prints
+`parent … · children … · total …`. Note the arithmetic at the end of the script is a comment only —
+`expectedChecks` (71 / 74 with `--many`) is the enforced number.
 Those `/smoke` checks exist because 0.8.173–0.176 shipped two defects — a `belowEditor` widget stuck
 above the composer and a umask-masked file mode — that no unit test or DOM-text assertion could see;
 only a rendered page did. Run it before/after touching `ChatInput`, `SessionSidebar`, `ModelsConfig` or the

@@ -7,7 +7,7 @@ import type { SubagentRun } from "@/lib/subagent-run";
 import { formatRunUsageLine, truncateText } from "@/lib/subagent-run-format";
 import {
   deriveRowActions,
-  formatCostLine,
+  visibleCostLine,
   resolveRowStatus,
   type SubagentControlBinding,
 } from "@/lib/subagent-control";
@@ -98,6 +98,9 @@ export function SubagentPanel({
         <div
           data-testid="subagent-control-error"
           style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
             marginBottom: 8,
             padding: "5px 8px",
             borderRadius: 5,
@@ -107,7 +110,29 @@ export function SubagentPanel({
             color: "var(--text-muted)",
           }}
         >
-          {`控制请求失败：${control.lastError}`}
+          <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
+            {`控制请求失败：${control.lastError}`}
+          </span>
+          {/* 失败后**不**自动重试（那会变成一条永不停止的 status 流）；重试只能是
+              人的动作，所以这里必须有一个按钮。 */}
+          <button
+            type="button"
+            data-testid="subagent-control-retry"
+            onClick={control.retryStatus}
+            style={{
+              marginLeft: "auto",
+              flexShrink: 0,
+              padding: "1px 7px",
+              fontSize: 10,
+              borderRadius: 4,
+              border: "1px solid var(--border)",
+              background: "transparent",
+              color: "var(--text-muted)",
+              cursor: "pointer",
+            }}
+          >
+            重试
+          </button>
         </div>
       )}
       {status?.error && (
@@ -187,9 +212,12 @@ function RunCard({ run, detail, control, openDetail, onOpenDetail, onCloseDetail
 
   // 这一行的控制面判定。三层叠加，顺序不能换：
   // 1. `resolveRowStatus()` —— 本地 overlay（stopping / interrupting / gone）盖在
-  //    列表状态上。它**永远不返回 `stopped`**：`stopped` 只能由权威快照给出。
+  //    列表状态上。它**从不凭空造出** `stopped`：`stopped` 只由权威快照
+  //    （`applyAuthoritative`）写进 overlay 再原样返回。
   // 2. `deriveRowActions()` —— 「能力 × 状态」双门控。能力缺失时三项全 false。
-  // 3. `runId` 存在 —— 没有 run uuid 就没有能寻址的对象，按钮不发出去。
+  // 3. `runId` 存在 —— 没有 run uuid 就没有能寻址的对象，按钮不发出去。这条对
+  //    `stop` / `steer` **和 `interrupt`** 都成立（0.8.190 只实现了前两个，
+  //    interrupt 在没有 runId 的行上是个点了没反应的空按钮）。
   const target = run.runId ? control?.targets.get(run.runId) : undefined;
   const status = resolveRowStatus(target, run.status);
   const actions = deriveRowActions(
@@ -227,9 +255,12 @@ function RunCard({ run, detail, control, openDetail, onOpenDetail, onCloseDetail
     exitCode: run.exitCode,
     detached: run.detached,
   });
-  const costLine = formatCostLine(control?.cost);
+  // 成本行同样要过 `cost` 能力门控：`refreshCost()` 只在能力允许时才读，所以
+  // 「能力缺失但 cost 还在 state 里」（`/smoke` 的缺装夹具、能力降级后的残留）
+  // 不该被渲染成一行账 —— 那会让「没装插件」看起来像装了一半。
+  const costLine = visibleCostLine(control?.capabilities, control?.cost);
   const hasDetails = !!(run.summary || run.outputPath || run.sessionFile || run.artifacts?.length || run.model || run.runId);
-  const expandable = hasDetails || actions.steer || Boolean(costLine);
+  const expandable = hasDetails || (actions.steer && Boolean(controlRunId)) || Boolean(costLine);
 
   // Only a run the server actually saw on disk has a child session to read. A
   // snapshot-only lane has no run directory yet; a cleaned-up run has no files.
@@ -321,9 +352,11 @@ function RunCard({ run, detail, control, openDetail, onOpenDetail, onCloseDetail
             </svg>
           )}
         </button>
-        {(actions.interrupt || actions.stop) && (
+        {((actions.interrupt && Boolean(controlRunId)) || actions.stop) && (
           <div style={{ display: "flex", alignItems: "center", gap: 3, paddingRight: 8, flexShrink: 0 }}>
-            {actions.interrupt && (
+            {/* 第三道门控（`runId` 存在）在这里，不是只写在注释里：没有 run uuid 时
+                按钮不该出现 —— 点下去 `runAction` 会立刻 return，看起来像「按了没反应」。 */}
+            {actions.interrupt && Boolean(controlRunId) && (
               <RowControlButton
                 testId="subagent-interrupt"
                 label={`打断 ${run.agent} 的当前步骤`}
@@ -386,7 +419,7 @@ function RunCard({ run, detail, control, openDetail, onOpenDetail, onCloseDetail
             </pre>
           )}
           <PathList run={run} />
-          {actions.steer && (
+          {actions.steer && Boolean(controlRunId) && (
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               <textarea
                 data-testid="subagent-steer-input"

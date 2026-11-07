@@ -232,3 +232,75 @@
 5. **浏览器基线**（只有升 6.x 才做）：pdf.js 6 的 `legacy/` 不再 polyfill `Promise.withResolvers`，
    下界是 Chrome/Edge 119+、Firefox 121+、Safari 17.4+；在目标浏览器上重跑 1–2 即可。
 
+
+## I. 子 agent 控制面（P1，0.8.190）—— 自动化测不到的那一半
+
+> **为什么这一节存在**：`docs/plans/2026-11-05-subagent-three-layer-plan.md` 的 §11 写着
+> 「真 RPC 往返不进 CI（需凭据/网络），走 `docs/manual-verify-checklist.md`」，而这一节一直**不存在**
+> （审计 R5-N6）。控制面的六条命令在 HTTP 层只有 30e–30j 六条断言，且它们**从未执行过**
+> （`docs/tech-debt.md` §22）；`smoke:ui` 的三条只验按钮/文案，用的还是手写夹具。
+> 所以「这套东西在真 pi-subagents 上能用」目前**只有这里的步骤能证明**。
+>
+> 前置：一台**装了** `pi-subagents` 的机器、一个真会话（`pi-subagents` 至少跑过一次子 agent，
+> 磁盘上要有 `<sessionsRoot>/<cwd>/<parentBase>/run-<N>/session.jsonl`）、以及一个**没装**
+> `pi-subagents` 的对照环境（第二台机器或临时 `PI_CODING_AGENT_DIR`）。
+> 打开右侧「子 agent」抽屉才会发请求；抽屉关着时应该**零请求**（Network 面板里不应出现 `subagent_*`）。
+
+**I1. 能力门控：装了才有按钮，没装一个都没有**
+
+1. 装了插件的机器上开一个跑过子 agent 的会话，打开抽屉。
+   **期望**：正在跑的行右侧出现两个图标按钮（`打断` = interrupt、`停止` = stop），
+   展开行里有引导输入框 + 「发送」。
+   **怎么看结果**：Network 里先有一条 `{"type":"subagent_capabilities"}` 的 POST，应答
+   `available: true` 且 `actions` 含 `interrupt/stop/steer/status/cost`。
+2. 在**没装**插件的环境重复同样的操作。
+   **期望**：抽屉里没有任何控制按钮、**也没有成本行**，只有磁盘运行记录列表。
+   **失败长什么样**：出现了任何控制按钮（门控漏了）→ `deriveRowActions()` 的能力门控回归；
+   出现了 `$` 成本行而按钮为 0（能力缺失但 `cost` 还在 state 里）→ `formatCostLine` 的
+   `capabilitiesAllow(..., "cost")` 门控被绕过（0.8.190 就是这个形态，热修后应消失）。
+
+**I2. `stop` 的语义：先 `stopping`，磁盘轮询收敛后才 `stopped`**
+
+1. 对一个**真在跑**的 lane 点「停止」→ 确认弹窗点确定。
+   **期望**：行状态立刻变成 `stopping`（琥珀色），**不是** `stopped`；两个按钮变灰不可按。
+2. 保持抽屉打开，看 3 s 一次的磁盘轮询（Network 里 `GET /api/sessions/<id>/subagents`）。
+   **期望**：子进程真的退出后，行状态变成 `stopped`（或 `complete` / `failed`，取决于退出码），
+   按钮按 `deriveRowActions()` 的规则重新出现/消失。
+3. 再对一个**不可停**的东西点一次（例如已经 `paused` 的子步骤）：按钮不该出现（`paused` 只有 run 根可停）。
+   **失败长什么样**：
+   - 回执一到就显示 `stopped` → 「受理不是终止」的回归（`applyAccepted` 不该写 `status`）。
+   - 一直停在 `stopping` 超过 60 s 且没有「已请求，仍在运行」提示 → 60 s 降级没接上；
+     现在它由一个**不依赖 RPC 的定时器**驱动（`expirePending()`），若仍卡住说明那个 effect 没生效。
+   - 60 s 之后按钮仍然全灰 → 同一处回归。
+   - 面板反复自动刷新 Network（>2 次/秒）→ `flushStatus` 的重试纪律回归
+     （热修前实测 3.7 请求/秒，见 `lib/subagent-status-poll.ts` 的头注释）。
+
+**I3. `steer` 真的送到了子 agent**
+
+1. 在一个 `running` 的行上展开，输入一句可识别的短句（例如 `STEER-SENTINEL-1`），
+   ⌘/Ctrl+Enter 或点「发送」。
+   **期望**：无错误提示；约一个回合后子 agent 的行为/输出里出现这句话。
+2. **怎么看结果**（不经 UI，直接看磁盘）：子 agent 的 `session.jsonl` 尾部应出现这条 user 文本：
+   ```bash
+   ls -t ~/.pi/agent/sessions/<cwd>/<parentBase>/run-*/session.jsonl | head -1 \
+     | xargs tail -c 4000 | grep -a "STEER-SENTINEL-1"
+   ```
+   （`<parentBase>` 是父会话文件名去掉 `.jsonl`；`~/.pi/agent/sessions` 也可能被
+   `PI_CODING_AGENT_DIR` 改写。）
+   **失败长什么样**：UI 无错但 `grep` 无命中 → 消息进了父会话/被吞；提示
+   「子 agent 控制通道不可用（…）」→ 501，bridge 没挂上（检查是否**两个** wrapper 抢了同一条 bus）；
+   422 → 参数校验挡了（`mode` 只认 `steer/follow_up/auto`，`message` ≤ 4000 字符）。
+
+**I4. 成本行与 `/subagent-cost` 一致**
+
+1. 展开任一跑过子 agent 的行，读成本行：`parent $X · children $Y · total $Z`
+   （末尾 `(下界)` 表示还有未结算的 async 子 agent）。
+2. 在同一个会话里执行 `/subagent-cost`（pi 命令，不是 annovibe 的按钮），对比三段数字。
+   **期望**：`parent` / `children` / `total` 三个数与命令输出一致（四位小数，按 0.0001 对齐；
+   UI 不会 `floor` 金额）。
+   **失败长什么样**：数字对不上 → `projectCost()` 投影掉了字段或 `formatCostAmount` 的取整错；
+   `total ≠ parent + children` → 上游 `unresolvedAsyncChildren > 0` 时这是**正常的**（下界），
+   否则说明账本被截断（`children` 列表有 20 条上限）。
+
+> 这四条都做完，`docs/tech-debt.md` §22 的两条才能关：①30e–30j 未执行、②面板行 `runId` 与
+> `asyncSnapshot.runs[].id` 是否同一 id 空间（I2/I4 通过就意味着 overlay 确实落在真实行上）。

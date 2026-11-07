@@ -15,10 +15,10 @@
  * - **不同会话共用一条 bus** → 会话 A 的 `ping/status` 可能被会话 B 的 bridge 应答
  *   （它回的是 B 的 run 列表和 B 的 `sessionId`），错得很安静。
  *
- * 所以生产路径的用法是**一个 wrapper 一条 bus**：
+ * 所以生产路径的用法是**一个 wrapper 一条 bus**（P1-2 已落地，接线在
+ * `lib/rpc-manager.ts` 的 `startRpcSession()` 里）：
  *
  * ```ts
- * // lib/rpc-manager.ts —— 接线属 P1-2，本文件只预留接缝
  * const subagentBus = createSubagentBus();          // 每次 startRpcSession 新建
  * const services = await createAgentSessionServices({
  *   cwd, agentDir, settingsManager,
@@ -33,10 +33,31 @@
  * ```
  *
  * 也就是 `lib/rpc-manager.ts` 里 `createAgentSessionServices({ … })` 的
- * `resourceLoaderOptions` 对象（当前 `:1861` 起，`extensionFactories` 在 `:1863`）
- * 再多一个 `eventBus` 字段 —— **这是唯一允许出现 eventBus 的地方**。
- * 复核命令：`grep -rn "eventBus" lib/ app/ hooks/ components/ | grep -v test`，
- * 结果里除了本文件和 `lib/rpc-manager.ts` 的那一行，不应有第三处。
+ * `resourceLoaderOptions` 对象里多一个 `eventBus` 字段 —— **这是唯一允许出现
+ * eventBus 的地方**。
+ *
+ * 复核命令（真实可执行，别用 `grep eventBus` —— `rpc-manager.ts` 里没有这个
+ * 字面量，注入是 `...subagentResourceLoaderOptions(subagentBus)` 展开的，所以
+ * 那条命令只会命中本文件自己，照着它复核的人会得出「根本没接线」）：
+ *
+ * ```bash
+ * grep -rnE "subagentResourceLoaderOptions|createSubagentBus" lib/ app/ --include='*.ts' \
+ *   | grep -v '\.test\.' | grep -vE ':[0-9]+: *(/?\*|//)'
+ * ```
+ *
+ * 那条命令（注释行已被过滤）在当前代码上输出**正好 5 行**，实测：
+ *
+ * ```
+ * lib/subagent-integration.ts:75:export function createSubagentBus(): SubagentEventBus {
+ * lib/subagent-integration.ts:98:export function subagentResourceLoaderOptions(
+ * lib/rpc-manager.ts:40:import { createSubagentBus, subagentResourceLoaderOptions } from "./subagent-integration";
+ * lib/rpc-manager.ts:1951:    const subagentBus = createSubagentBus();
+ * lib/rpc-manager.ts:1962:        ...subagentResourceLoaderOptions(subagentBus),
+ * ```
+ *
+ * 两个定义 + 一个 import + 两个调用。**注入点只有 `:1962` 那一处**；行号会漂，
+ * 按函数名找。多出第三个 `subagentResourceLoaderOptions(...)` 调用就是第二处
+ * 注入点，也就是「一个请求两条应答」那条事故。
  *
  * `subagentResourceLoaderOptions()` 不传参时退化为**进程级共享 bus**：只为单会话/
  * 探针/测试准备，别在多会话线上路径用（理由见上）。它挂在 `globalThis` 上，

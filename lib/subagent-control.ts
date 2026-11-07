@@ -23,6 +23,7 @@
  */
 
 import { stripAbsolutePaths } from "./subagent-control-projection.ts";
+import { SUBAGENT_TERMINAL_RUN_STATES } from "./subagent-run-states.ts";
 import type {
   SubagentControlAction,
   SubagentControlCapabilities,
@@ -347,8 +348,16 @@ export const SUBAGENT_PENDING_TIMEOUT_MS = 60_000;
  */
 export const SUBAGENT_GONE_GRACE_MS = 30_000;
 
-/** 权威终态：只有它们能清掉 `stopping` / `interrupting`。 */
-export const SUBAGENT_TERMINAL_STATES = ["stopped", "failed", "complete", "completed", "gone"] as const;
+/**
+ * 权威终态：只有它们能清掉 `stopping` / `interrupting`。
+ *
+ * 列表**从 `lib/subagent-run-states.ts` 那张唯一状态表派生**（`terminal: true`
+ * 的那些）。上一版在这里另写了一份，结果上游的 `rejected` / `partial` 漏了 ——
+ * 被拒绝或「结束但有缺」的 run 会停在 `stopping` 60 s 且按钮全灰（审计 R4-F4）。
+ * `partial` 是终态的理由：它表示「已经结束，只是有缺」；`rejected` 是「从来没跑过，
+ * 也不会再变」。两个都不会再产生新的观测。
+ */
+export const SUBAGENT_TERMINAL_STATES: readonly string[] = SUBAGENT_TERMINAL_RUN_STATES;
 
 export type SubagentPendingAction = "stop" | "interrupt";
 
@@ -398,7 +407,7 @@ export function isTerminalRunState(state: string | null | undefined): boolean {
 export function applyAccepted(
   targets: SubagentTargetMap,
   input: { runId: string; action: SubagentPendingAction; now: number },
-): Map<string, SubagentTargetState> {
+): SubagentTargetMap {
   const previous = targets.get(input.runId) ?? createTargetState(input.runId);
   const next = new Map(targets);
   next.set(input.runId, {
@@ -421,18 +430,28 @@ export interface SubagentAuthoritativeState {
  * 把权威快照折进 overlay。**只更新已经在跟踪的 run**：从没被操作过的行不需要
  * overlay，凭空造条目只会让 `targets` 变成第二份 run 列表。
  *
- * 顺序是「present → 终态清 pending → 60 s 降级 → 消失宽限」：
+ * 顺序是「present → 终态清 pending → 消失宽限 → 60 s 降级」：
  * - present：`status` 更新，`missingSince` 清空；
- * - 终态（`stopped` / `failed` / `complete`）清 `pending` —— **唯一**的清零途径；
- * - 60 s 仍无终态：降级为 `expired`（UI 说「已请求，仍在运行」），按钮重新可用；
- * - 快照里没有：先记住消失时间，过了 30 s 宽限才标 `gone`。
+ * - 终态（`SUBAGENT_TERMINAL_STATES`：`stopped` / `failed` / `complete` /
+ *   `partial` / `rejected` / `completed` / `gone`）清 `pending`；
+ * - 快照里没有：先记住消失时间，过了 30 s 宽限才标 `gone`（那条路径也清 `pending`）；
+ * - 60 s 仍无终态：`expirePending()` 降级为 `expired`（UI 说「已请求，仍在运行」），
+ *   按钮重新可用。
+ *
+ * 清 `pending` 的路径因此有**三条**（终态 / gone 宽限 / 60 s 降级），不是一条 ——
+ * 上一版注释写「唯一」，是错的（审计 R5-N5a）。前两条在这里，第三条在
+ * `expirePending()`，后者也由面板的定时器独立驱动（status 一直失败时也能降级）。
+ *
+ * **无变化时返回同一个 `Map` 引用**：`hooks/useSubagentControl.ts` 每条
+ * `jobs-changed` 都会 `setTargets()`，返回新引用就等于把整窗聊天区按事件速率
+ * 重渲染（审计 R4-F2）。
  */
 export function applyAuthoritative(
   targets: SubagentTargetMap,
   states: readonly SubagentAuthoritativeState[],
   now: number,
-): Map<string, SubagentTargetState> {
-  if (targets.size === 0) return new Map(targets);
+): SubagentTargetMap {
+  if (targets.size === 0) return targets;
   const observed = new Map<string, string>();
   for (const state of states) {
     if (typeof state?.runId === "string" && state.runId && typeof state.state === "string") {
@@ -442,25 +461,22 @@ export function applyAuthoritative(
 
   const next = new Map(targets);
   const at = Number.isFinite(now) ? now : Date.now();
+  let changed = false;
   for (const [runId, target] of targets) {
     const state = observed.get(runId);
     let updated: SubagentTargetState = target;
 
     if (state !== undefined) {
-      updated = { ...updated, status: state, missingSince: null };
+      // 只在真的变了的时候新建对象：每条 `jobs-changed` 都读一次 status，
+      // 无条件铺对象会让「什么都没变」也变成一次整窗重渲染（审计 R4-F2）。
+      if (target.status !== state || target.missingSince !== null) {
+        updated = { ...updated, status: state, missingSince: null };
+      }
       if (updated.pending !== null && isTerminalRunState(state)) {
         updated = { ...updated, pending: null, pendingSince: null, expired: false };
       }
-    } else {
-      updated = { ...updated, missingSince: target.missingSince ?? at };
-    }
-
-    if (
-      updated.pending !== null
-      && updated.pendingSince !== null
-      && at - updated.pendingSince >= SUBAGENT_PENDING_TIMEOUT_MS
-    ) {
-      updated = { ...updated, pending: null, pendingSince: null, expired: true };
+    } else if (target.missingSince === null) {
+      updated = { ...updated, missingSince: at };
     }
 
     if (
@@ -475,26 +491,48 @@ export function applyAuthoritative(
       updated = { ...updated, status: "gone", pending: null, pendingSince: null, expired: false };
     }
 
-    if (updated !== target) next.set(runId, updated);
+    if (updated !== target) {
+      next.set(runId, updated);
+      changed = true;
+    }
   }
-  return next;
+  // 60 s 降级只有一份实现（`expirePending`）：它同时是面板定时器的入口，所以
+  // 「status 一直失败」时那条降级也照样会发生。它无事可做时返回同一引用，所以
+  // `changed === false` 时下面这行仍然返回**原来那个 Map**（无变化 → 不重渲染）。
+  return expirePending(changed ? next : targets, at);
 }
 
 /**
  * `subagent_child_status` 的**就地**更新：只改已经在跟踪的 run。
  *
  * 一条 child-status **不是**权威快照：它说「这个子节点变了」，没说「run 变成
- * 什么了」。所以它只写 `childStatus`（以及权威终态时清 `pending`），绝不据此
- * 猜 run 的状态。
+ * 什么了」。所以它只写 `childStatus`，**不碰 `pending`、也不写 `status`** ——
+ * 「子节点停了」不等于「这个 run 到终态了」，清 `pending` 只能来自
+ * `applyAuthoritative()`（终态 / gone 宽限）与 `expirePending()`（60 s 降级）。
+ *
+ * 上一版注释在这里写了「以及权威终态时清 pending」，但实现从来没做过（行为是
+ * **对的**，注释是错的；审计 R4-F7）。谁要真的加那条行为，先读 `applyAuthoritative`
+ * 的三条清零路径。
+ *
+ * 无变化（未知 run / 同样的 childStatus）返回**同一个 `Map` 引用**。
  */
 export function applyChildStatus(
   targets: SubagentTargetMap,
   input: { runId?: string; childId?: string; status?: string; ts?: number },
-): Map<string, SubagentTargetState> {
+): SubagentTargetMap {
   const runId = input?.runId;
-  if (typeof runId !== "string" || !runId) return new Map(targets);
+  if (typeof runId !== "string" || !runId) return targets;
   const target = targets.get(runId);
-  if (!target) return new Map(targets);
+  if (!target) return targets;
+  const previousStatus = target.childStatus;
+  if (
+    previousStatus
+    && previousStatus.childId === input.childId
+    && previousStatus.status === input.status
+    && previousStatus.ts === input.ts
+  ) {
+    return targets;
+  }
   const next = new Map(targets);
   const updated: SubagentTargetState = {
     ...target,
@@ -504,14 +542,56 @@ export function applyChildStatus(
   return next;
 }
 
+/**
+ * 60 s 降级：`pending` 挂了超过 `SUBAGENT_PENDING_TIMEOUT_MS` 就不再指望上游回
+ * 终态，置 `expired`（UI 显示「已请求，仍在运行」，按钮重新可用）。
+ *
+ * 为什么它必须独立于 `subagent_status`：降级原本只在 `applyAuthoritative()` 里算，
+ * 而那个函数只有**成功的** status 读才会调用 —— status 一直失败时行会永久停在
+ * `stopping`，按钮全灰（审计 R4-F1 的副作用）。`hooks/useSubagentControl.ts` 因此
+ * 另有一个**不依赖 RPC** 的定时器直接调本函数。
+ *
+ * 无事可做时返回**同一个 `Map` 引用**（同上：不制造无意义的重渲染）。
+ */
+export function expirePending(
+  targets: SubagentTargetMap,
+  now: number,
+): SubagentTargetMap {
+  if (targets.size === 0) return targets;
+  const at = Number.isFinite(now) ? now : Date.now();
+  let changed = false;
+  const next = new Map(targets);
+  for (const [runId, target] of targets) {
+    if (target.pending === null || target.pendingSince === null) continue;
+    if (at - target.pendingSince < SUBAGENT_PENDING_TIMEOUT_MS) continue;
+    next.set(runId, { ...target, pending: null, pendingSince: null, expired: true });
+    changed = true;
+  }
+  return changed ? next : targets;
+}
+
+/**
+ * 下一次需要降级的时刻（epoch ms），没有在飞的 `pending` 时 `null`。
+ * 面板的定时器用它决定「多久之后再看一眼」，而不是每 60 s 空转一次。
+ */
+export function nextPendingExpiry(targets: SubagentTargetMap): number | null {
+  let earliest: number | null = null;
+  for (const target of targets.values()) {
+    if (target.pending === null || target.pendingSince === null) continue;
+    const deadline = target.pendingSince + SUBAGENT_PENDING_TIMEOUT_MS;
+    if (earliest === null || deadline < earliest) earliest = deadline;
+  }
+  return earliest;
+}
+
 /** 控制请求失败：清掉在飞动作并记下文案（行状态回到权威值）。 */
 export function rollback(
   targets: SubagentTargetMap,
   runId: string,
   error: string | null,
-): Map<string, SubagentTargetState> {
+): SubagentTargetMap {
   const target = targets.get(runId);
-  if (!target) return new Map(targets);
+  if (!target) return targets;
   const next = new Map(targets);
   next.set(runId, { ...target, pending: null, pendingSince: null, lastError: error });
   return next;
@@ -529,7 +609,9 @@ export function rollback(
  * 回跳到 `running`（一个回合内看起来像“没停住”）。非终态的 overlay 值（`running`
  * 之类）不抢先：行列表那份更新。
  *
- * 永远不会返回 `stopped`：`stopped` 只能来自权威快照（`applyAuthoritative`）。
+ * **从不凭空返回** `stopped`：`stopped` 只来自权威快照（`applyAuthoritative` 写进
+ * `status` 后由这里原样返回）。上一版注释写的是「永远不会返回 `stopped`」，那是
+ * 字面假话 —— `resolveRowStatus(undefined, "stopped")` 就是 `"stopped"`（审计 R5-N5b）。
  */
 export function resolveRowStatus(
   target: SubagentTargetState | undefined,
@@ -640,6 +722,11 @@ export interface SubagentControlBinding {
   stop: (runId: string) => void;
   steer: (runId: string, message: string) => void;
   interrupt: (runId: string) => void;
+  /**
+   * 面板上那一行「重试」：`subagent_status` 失败后**不会**自动重试（那会变成
+   * 3.7 请求/秒），所以人必须有一个按钮。`null` 的 binding 就没有这条。
+   */
+  retryStatus: () => void;
 }
 
 // ── 展示 ─────────────────────────────────────────────────────────────────────
@@ -661,6 +748,23 @@ export interface SubagentCostLine {
   total: string;
   lowerBound: boolean;
   text: string;
+}
+
+/**
+ * The cost ledger the panel may print, or `null`.
+ *
+ * Audit F6: the ledger used to render whenever `control.cost` was non-null, while
+ * every button next to it was gated on `capabilities.actions` — so a stale cost
+ * snapshot (installed-then-removed extension, or the smoke fixture) produced a
+ * `$` line under "no capabilities". The panel calls this instead, and the test
+ * below pins the gate rather than the formatting.
+ */
+export function visibleCostLine(
+  capabilities: SubagentControlCapabilities | null | undefined,
+  cost: SubagentCostSnapshot | null | undefined,
+): SubagentCostLine | null {
+  if (!capabilitiesAllow(capabilities, "cost")) return null;
+  return formatCostLine(cost);
 }
 
 export function formatCostLine(cost: SubagentCostSnapshot | null | undefined): SubagentCostLine | null {

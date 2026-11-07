@@ -1599,10 +1599,13 @@ try {
   await browser.close();
 }
 
-// 35 base + 12 model-menu/headers/baseline/Save-state checks + 2 fork/branch checks
+// 38 base (= 71 − 33 listed below; the base is the remainder, not a hand count)
+// + 12 model-menu/headers/baseline/Save-state checks + 2 fork/branch checks
 // + 2 prompt checks + 2 deferred-media checks + 2 session-title checks
 // + 3 project-trust checks + 1 composer-textarea check + 6 subagent drill-down
-// checks + 3 subagent control checks (71); `--many` adds 3 paging checks (74).
+// checks + 3 subagent control checks = 71; `--many` adds 3 paging checks (74).
+// NOTE: this arithmetic is documentation only. `expectedChecks` below is the
+// enforced number, and it is a strict equality — so an extra check fails the run.
 const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 74 : 71;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {

@@ -1,7 +1,9 @@
 # AnnoVibe 技术债务清单
 
-> **基线**：`0.8.172`（`main` == `origin/main`），门禁 `npm test` **691** / `npm run test:api` **85** /
-> `npm run smoke:ui` **49**（`--many 300` 时 **52**）。
+> **基线**：`0.8.190` + 控制面热修（`main` == `origin/main`），门禁 `npm test` **1073** /
+> `npm run test:api` **103**（推算值，30e–30j 未执行，见 §22）/ `npm run smoke:ui` **71**
+> （`--many 300` 时 **74**）。数字的唯一真源是 `AGENTS.md` 与 `docs/NEXT-SESSION-HANDOFF.md`；
+> 这里再写一份只是为了「从本文开工」时不必跳文件，三处不一致时以那两处为准。
 > **来源**：`docs/plans/2026-10-31-project-review-recommendations.md` §8 的审稿裁决（R0–R6）。
 >
 > 这里**不是路线图**。每条都是 trigger-based：不到触发条件就不做，做到验收条件即可关闭。
@@ -32,8 +34,9 @@
 19. ~~DELETE 重挂的 busy 分支与「真的原子」没有黑盒断言~~ ✅ 已修复（0.8.180）
 20. ~~子 agent 观察层：三条已知限制~~ ✅ 已关闭（0.8.189）
 21. [子 agent 观察层：三处覆盖缺口](#21-子-agent-观察层三处覆盖缺口) ← **未关闭**
+22. [子 agent 控制面：两处「未执行 / 未覆盖」](#22-子-agent-控制面两处未执行--未覆盖) ← **未关闭**
 
-> §17–§19 已关闭，保留是给"后来者以为它还没修"的人一个明确的终点；§20/§21 是本仓库**唯一未关闭**的条目。
+> §17–§20 已关闭，保留是给"后来者以为它还没修"的人一个明确的终点；**§21 / §22 是本仓库唯一未关闭的两个条目**（§21 是覆盖缺口，§22 是控制面两处待真机验证）。
 
 ---
 
@@ -803,7 +806,7 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
 
 **触发条件**：无（三条都已处理）。并行 fork run 的"多候选"是**设计内的 fail-closed**，不是遗漏。
 
-**验收**：`npm test` 919 → **920/920**（新增 4 条 timeline budget、6 条 memo-key、1 条实测 fork 形状）。
+**验收**：`npm test` 909 → **920/920**（新增 4 条 timeline budget、6 条 memo-key、1 条实测 fork 形状）。
 
 **出处**：2026-11-07 审计报告 F7/F8/F9；本轮实测记录见 `docs/plans/2026-11-05-subagent-three-layer-plan.md`。
 
@@ -824,3 +827,30 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
 **验收**：参数校验抽成 `lib/subagent-params.ts`（纯函数）+ 单测；`api-auth` 补上面那条断言。
 
 **出处**：同上，审计报告 §3「测试强度抽查」的三条缺口。
+
+## 22. 子 agent 控制面：两处「未执行 / 未覆盖」
+
+**现状**：
+
+1. **`test:api` 的 30e–30j 写进了脚本，但从未执行过。** `scripts/api-smoke.mjs` 里那六条
+   （`subagent_capabilities` / `status` / `steer` / 参数拒绝 / 401 / 403）位于无条件块内，所以
+   `test:api` 一旦跑起来就是 **103** 条；但 0.8.190 的发版过程遵守「本机有在跑的服务，不 build」，
+   构建与浏览器验证都在克隆里做 —— 这六条**一次都没红过，也一次都没绿过**。控制面在 HTTP 层
+   **只有**这六条断言（`interrupt` / `stop` / `cost` 三条命令零 HTTP 层断言）。
+2. **面板行的 `runId` 与 `asyncSnapshot.runs[].id` 是否同一 id 空间，没有用真机数据验证过。**
+   overlay（`stopping` / `interrupted` / `expired`）能否落到真实行上，取决于这两个 id 对得上；
+   `/smoke` 的夹具是**手写对齐**的，等于把结论写进了前提。审计在本机 13 个 `*_meta.json` 里确认
+   `runId` 与目录名一致，但在所有会话里**没有找到**一条带 `details.runId` 的真 `subagent` toolResult。
+
+**触发条件**：① 下一次有 production build 的环境（CI 的 `build-and-smoke` job 已经会 build，跑一次
+`npm run test:api` 即可）；或下一次改 `app/api/agent/[id]/route.ts` / `lib/subagent-control-commands.ts`。
+② 任何一次在**装了 pi-subagents 的真机**上验证面板（照 `docs/manual-verify-checklist.md` §I 做）。
+
+**验收**：① `npm run test:api` 实际输出 **103/103**，并把 `AGENTS.md` / `docs/NEXT-SESSION-HANDOFF.md` /
+`docs/prompts/00-context-primer.md` 里的「推算值」字样删掉。② 真机会话点一次 `stop`，面板行确实进
+`stopping` 并在磁盘轮询收敛后变 `stopped`（而不是 60 s 后被降级）；成本行数字与 `/subagent-cost` 一致
+（§I 的 I2 / I4 通过即可），两条都写进 §I 的通过记录后删掉本条。
+
+**出处**：`docs/plans/2026-11-05-subagent-three-layer-plan.md` §11（「真 RPC 往返不进 CI，走
+`docs/manual-verify-checklist.md`」，而那一节直到 0.8.190 热修才真正存在）；审计 R4 §5-2（id 空间未验证）、
+R5 N7 / §5-2（30e–30j 未执行）。

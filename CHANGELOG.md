@@ -1,4 +1,47 @@
 # Changelog
+## v0.8.191 — 2026-11-07
+
+`v0.8.190` 的控制面审计修复。两份审计（代码攻击 + 文档诚实性）报了 **17 条**，其中最高的一条是：
+**面板开着、status 一直失败，就会以 3.7 请求/秒无限重试**（≈13,300 次/小时，且每次 `send()`
+都会让 wrapper 永不 idle 淘汰）。另有两处"缺一条就是回归"的护栏**今天删掉测试全绿**。
+
+- **`flushStatus` 无限自旋（高）**：只有 501 清脏标，504/502/404/409/500 全都保持 `dirty`
+  → `finally` 里无条件重排 250 ms 去抖 → 3.7 请求/秒。现在：**任何**结算结果都清脏标；失败**不自动重试**
+  （错误留在面板上、给一个「重试」按钮）；轮询逻辑抽成 `lib/subagent-status-poll.ts`（时钟可注入、单飞、
+  可选有界退避）。实测「连续 3 次失败 → 只发 3 次请求后停住」
+- **`stopping` 的 60 s 降级是惰性的**：它只在 `applyAuthoritative()` 里算，而那个函数只由**成功**的 status 触发
+  → status 一直失败时按钮永久变灰。现在由**真正的定时器**驱动 `expirePending()`（零 RPC）
+- **两条流式护栏此前没有任何测试**：把 `emitTransient()` 改回 `emit()`、或删掉客户端 stall 时钟的排除，
+  `npm test` 100% 全绿（审计变异 M1/M2 存活）。新增 `lib/subagent-streaming-guards.test.mjs`：
+  行为层断言 `reduceAgentEvent` 对控制面事件返回空 patch（不把 idle 翻 running）+ 源码守卫断言
+  `emitTransient` 方法体内没有 replay/运行计时副作用、stall 时钟那行确实排除控制面事件。
+  **我自己做了反向验证**：注入 `bufferReplayEvent` → `not ok`；删掉排除 → `not ok`；复原 → 6/6 绿
+- **控制面事件无条件重建 `Map`（整窗重渲染）**：`applyChildStatus`/`applyAuthoritative`/`rollback`/
+  `expirePending` 在"什么都没变"时返回**同一引用**；面板关闭时 `child_status` 直接 return（不再 setState）
+- **`stripAbsolutePaths` 漏短路径、误伤分数**：`/tmp/x`、`/a/b`、`~/…`、`../../etc/passwd` 现在全部脱敏，
+  而 `50/50/50/50`、`1/2`、`2026/11/07`、URL、中文、markdown 链接一个字不动（13 组用例）
+- **终态表缺 `rejected`/`partial`** → 上游拒绝的 run 会停在 `stopping` 60 s。两份枚举改为由
+  `lib/subagent-run-states.ts` 单表派生，`rejected`/`partial` 归为终态
+- **`interrupt` 是死按钮**（注释说"runId 存在"是第三道门控，代码没实现）；**成本行绕过 `cost` 能力门控**
+  （审计 F6：按钮门控了，账本没门控）。成本行的门控抽成 `visibleCostLine()` 并单测
+- **RPC requestId 碰撞**：in-flight id 集合，重复 id 立即 reject（`randomUUID` 不会撞，但测试注入点暴露过
+  "一条应答结算两条请求"）
+- **文档（第三次"宣布了但没做"）**：`NEXT-SESSION-HANDOFF.md` 的「**它现在是空的**」在 `v0.8.188` 的
+  CHANGELOG 里被宣称已改正，实际**原封不动**——而那正是每个新 session 第一眼会读的那一行。
+  现在删掉并改成「§20 已关（0.8.189）／**§21 仍未关闭，是当前唯一可开工条目**」，表格补上 §20/§21
+- **`test:api` 的真值是 103 不是 97**（97 + 30e–30j 六条无条件断言，但**从未执行**）。四处文档统一为 103，
+  并明确标注"推算值、未执行"；`tech-debt.md` 新增 §22 记这两处"等构建 / 等真机"
+- **`AGENTS.md` 的 `File Map` 补 P1 的 6 个 lib 模块 + 2 个 hook + 2 个 component**（此前一个都没记）
+- **修掉三处假注释**：`lib/subagent-integration.ts` 里那条"复核命令"（`grep eventBus` 实际 0 行命中，
+  注入走的是 spread）、`lib/subagent-control.ts` 里 `resolveRowStatus`/`applyAuthoritative` 的"永不/唯一"
+  （实测清零路径有 3 条）、`applyChildStatus` 的"以及权威终态时清 pending"（它不清）
+- **`manual-verify-checklist.md` 补 P1 真机验证四步**（计划承诺过却不存在），每条写清怎么看结果与失败长什么样
+- **门禁**：`npm test` 1047 → **1074/1074**、`smoke:ui` **71/71**（`--many 300` **74/74**）、
+  `tsc`/`lint`/`node --check` 干净
+- **一条被我否掉的断言**：本来想用浏览器断言"能力缺失时没有成本行"，实测**在夹具里永远不会红**
+  （账本只在展开行里，且缺装夹具的行本来就无控件）——改为纯函数 `visibleCostLine()` + 单测。
+  写了一发不会红的断言比不写更坏
+
 ## v0.8.190 — 2026-11-07
 
 子 agent **控制层**：能停、能插话、能看成本。上一版只有 API，这一版把它变成按钮。
@@ -20,7 +63,8 @@
   成本行渲染 `$`），实际输出 `stop buttons=1 state=stopping` / `stop=0 controls=0` /
   `parent $0.5000 · children $0.2500 · total $0.7500 (下界)`
 - **门禁**：`npm test` 1015 → **1047/1047**、`smoke:ui` 68 → **71/71**（`--many 300` 时 **74/74**）、
-  `tsc`/`lint` 干净；`test:api` 断言未动（P1-2 已加 30e–30j，需 production build 才能验证）
+  `tsc`/`lint` 干净；`test:api` 97 → **103**（脚本里加了 30e–30j 六条，本轮**未执行** ——
+  本机有在跑的服务，构建与浏览器验证都在克隆里做；103 是「97 + 六条无条件断言」的推算值）
 - **验证方式**：build / `test:api` / `smoke:ui` 全在克隆里跑（`git clone --shared` + 软链 `node_modules`，
   端口 31299 / 31234）；本机 30141 的实例全程未触碰，仓库 `.next` 未重建
 

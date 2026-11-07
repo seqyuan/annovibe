@@ -21,7 +21,7 @@ import {
   applyAccepted,
   parseControlCapabilities,
   type SubagentControlBinding,
-  type SubagentTargetState,
+  type SubagentTargetMap,
 } from "@/lib/subagent-control";
 import type { SubagentControlCapabilities, SubagentCostSnapshot, SubagentUsageSnapshot } from "@/lib/types";
 import { classifyProviderError } from "@/lib/provider-error";
@@ -994,7 +994,7 @@ const SMOKE_SUBAGENT_CAPABILITIES_MISSING: SubagentControlCapabilities = parseCo
 
 /** `panelless` 控制面：真正的 `useSubagentControl()` 需要 SSE + 会话，这里只要绑定形状。 */
 function SubagentControlFixture({ available }: { available: boolean }) {
-  const [targets, setTargets] = useState<Map<string, SubagentTargetState>>(() => new Map());
+  const [targets, setTargets] = useState<SubagentTargetMap>(() => new Map());
   const [steered, setSteered] = useState<string>("");
   const inflight: ReadonlySet<string> = useMemo(() => new Set<string>(), []);
 
@@ -1009,6 +1009,9 @@ function SubagentControlFixture({ available }: { available: boolean }) {
     interrupt: (runId) => setTargets((previous) =>
       applyAccepted(previous, { runId, action: "interrupt", now: Date.now() })),
     steer: (runId, message) => setSteered(`${runId}:${message}`),
+    // 夹具里没有失败路径（`lastError` 恒为 null），所以「重试」按钮不会出现；
+    // 它存在只是为了让 `SubagentControlBinding` 的形状是完整的。
+    retryStatus: () => setTargets((previous) => new Map(previous)),
   };
 
   return (

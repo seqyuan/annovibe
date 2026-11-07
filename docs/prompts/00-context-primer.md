@@ -8,8 +8,10 @@
 
 1. `AGENTS.md` —— 架构、陷阱与发布规则（**必读，尤其是「Key Design Decisions & Traps」里的每一条**）
 2. `docs/tech-debt.md` —— **当前债务清单**（每条带 现状 / 触发条件 / 验收 / 出处；从这里开工）。
-   **截至 0.8.190 只剩 §21 可开工**（子 agent 观察层的三处覆盖缺口；其余是"裁决禁止 / 明确不做 / 季度人工"），
-   所以新工作应来自用户需求，而不是从债务清单里找
+   **截至 0.8.190 + 控制面热修只剩 §21 可开工**（子 agent 观察层的三处覆盖缺口；其余是"裁决禁止 /
+   明确不做 / 季度人工"）。§22 未关闭但**不是编码任务**：它等一次 `npm run test:api`（有构建的环境）
+   和一次真机面板验证（`docs/manual-verify-checklist.md` §I）。所以新工作应来自用户需求，
+   而不是从债务清单里找
 3. `docs/roadmap-0.9.md` —— **已关闭（CLOSED）** 的 0.9 施工图（工作包 A–G 全部完成），只作历史
 4. `docs/NEXT-SESSION-HANDOFF.md` 顶部基线（余下是历史记录，按需查）
 5. `docs/adr/0001`–`0005` —— 文件/请求边界、项目信任、SSE 与上下文载荷、API 凭据、Host 白名单按鉴权强制
@@ -27,7 +29,7 @@
 ```bash
 node_modules/.bin/tsc --noEmit     # 3–5s
 npm run lint                       # 0 warning（不接受新增警告）
-npm test                           # 1047 个用例，全部是 lib/**/*.test.mjs
+npm test                           # 1074 个用例，全部是 lib/**/*.test.mjs
 node scripts/audit-prod.mjs        # 生产审计门禁：通过（1 条 minimatch allowlist：传递依赖无 fix）
 ```
 
@@ -44,11 +46,12 @@ npm run build
 PI_CODING_AGENT_DIR=/tmp/ui-test ANNOVIBE_ENABLE_SMOKE=1 node_modules/.bin/next start -p 31234 -H 0.0.0.0 &
 scripts/ui-fixture.sh              # 两个假 provider + 两个项目 + 一个空会话
 npm run smoke:ui                   # 71 项检查（含请求循环、shell 模式、文件标签、模型菜单搜索/空态、headers 占位符、subagent 运行钻取：面板懒加载 / 详情分页 / 无 view=full，以及子 agent 控制面：能力门控 / stop→stopping / 成本行）
-npm run test:api                   # 97 项凭据/写边界/分页/fork/branch/agent-new/file-tree/Host 闸门/deferred media 断言（自己起 31299）
+npm run test:api                   # 103 项凭据/写边界/分页/fork/branch/agent-new/file-tree/Host 闸门/deferred media/subagent 控制面断言（自己起 31299）
+                                   #   30e–30j 六条**从未执行过**（本机不 build）：103 是推算值，见 docs/tech-debt.md §22
 scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 74 项（含分页）
 ```
 
-断言数以脚本实际输出为准（上面的 1047 / 97 / 71 / 74 是当前基线值）。脚本里增删断言时，
+断言数以脚本实际输出为准（上面的 1074 / 103 / 71 / 74 是当前基线值；103 是推算值，见上）。脚本里增删断言时，
 同一 commit 更新本节与 `docs/NEXT-SESSION-HANDOFF.md` 的数字。
 
 ## 代码地图（2026-10-31 规模；行数只作量级参考，不要当断言）

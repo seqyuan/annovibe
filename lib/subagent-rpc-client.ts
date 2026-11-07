@@ -17,7 +17,10 @@
  * 不做参数校验、不碰 SSE —— 那些属于 `lib/subagent-control-box.ts`（P1-2）。
  *
  * 结算纪律（每一条都有对应单测，改这里先看 `subagent-rpc-client.test.mjs`）：
- * - 一条请求一个随机 `requestId`，channel 就是 `reply:<requestId>`，所以不存在串线；
+ * - 一条请求一个随机 `requestId`，channel 就是 `reply:<requestId>` —— 串线因此依赖
+ *   两件事：**`randomUUID()` 的唯一性** 加上 **在飞 id 集合的显式检查**（同一个
+ *   id 第二次出现立刻 reject，而不是挂第二个监听去抢第一条应答）。只有前者的
+ *   话，测试注入点 / 未来的计数器实现会让「一条应答结算两条请求」真的发生；
  * - **首条合法应答即结算并退订**：重复应答（同一 bus 上有两个 bridge 时真的会发生，
  *   实测 1 个请求 2 条应答）只会被第一条兑现，后面的连 handler 都不在了；
  * - `version !== 1` 或 `requestId` 不匹配的应答视为**畸形**，不结算、继续等 ——
@@ -71,6 +74,24 @@ export class SubagentRpcTimeoutError extends Error {
     this.name = "SubagentRpcTimeoutError";
     this.method = method;
     this.timeoutMs = timeoutMs;
+  }
+}
+
+/**
+ * `requestId` 撞车：同一个 id 第二次进 `request()`。生产路径上 `randomUUID()` 不会
+ * 产生这种输入，所以这是**调用方/注入点坏了**的信号 —— 立刻 reject，既不覆盖旧
+ * 请求的 cancel，也不让两条 promise 抢同一条应答（审计 R4-F8）。
+ *
+ * 故意**不**继承任何"通道不可用"类错误：它不该把能力降级成 501，也不该被
+ * 当成网络故障重试。
+ */
+export class SubagentRpcDuplicateRequestIdError extends Error {
+  readonly requestId: string;
+
+  constructor(requestId: string) {
+    super(`subagent RPC requestId 重复（${requestId}）：拒绝挂第二个监听去抢同一条应答`);
+    this.name = "SubagentRpcDuplicateRequestIdError";
+    this.requestId = requestId;
   }
 }
 
@@ -142,6 +163,11 @@ export function createSubagentRpcClient(input: {
   const makeRequestId = input.makeRequestId ?? (() => randomUUID());
   /** 供 dispose() 一次性断掉所有 in-flight 请求。 */
   const pending = new Set<(reason: string) => void>();
+  /**
+   * 在飞 id。`pending` 只存 cancel，按 id 查不到东西；这一份让「同一个 id 第二次
+   * `request()`」变成一个立刻失败的调用，而不是一个永远等不到的 promise。
+   */
+  const inFlightIds = new Set<string>();
   let disposedReason: string | null = null;
 
   return {
@@ -156,6 +182,11 @@ export function createSubagentRpcClient(input: {
 
       const timeoutMs = normalizeTimeout(options?.timeoutMs);
       const requestId = makeRequestId();
+      if (inFlightIds.has(requestId)) {
+        // 显式检查，不覆盖旧的 cancel：旧请求仍然自己结算（应答或超时）。
+        return Promise.reject(new SubagentRpcDuplicateRequestIdError(requestId));
+      }
+      inFlightIds.add(requestId);
       const channel = SUBAGENT_RPC_REPLY_PREFIX + requestId;
 
       return new Promise<T>((resolve, reject) => {
@@ -177,6 +208,7 @@ export function createSubagentRpcClient(input: {
             off();
           }
           pending.delete(cancel);
+          inFlightIds.delete(requestId);
           finish();
         };
 
@@ -230,6 +262,7 @@ export function createSubagentRpcClient(input: {
       disposedReason = reason;
       for (const cancel of [...pending]) cancel(reason);
       pending.clear();
+      inFlightIds.clear();
     },
   };
 }

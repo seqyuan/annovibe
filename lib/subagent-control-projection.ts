@@ -32,6 +32,7 @@ import type {
   SubagentStopReceipt,
   SubagentUsageSnapshot,
 } from "./types.ts";
+import { SUBAGENT_UPSTREAM_RUN_STATES } from "./subagent-run-states.ts";
 
 export const PROJECTION_LIMITS = {
   /** 任意列表的上限。 */
@@ -49,17 +50,51 @@ export const PROJECTION_LIMITS = {
 } as const;
 
 /**
- * 绝对路径的样子：`/…` 或 `C:\…` / `\\server\…`，后面至少 8 个非空白非引号字符。
+ * 「看起来是路径」的片段：以 `/`、`~/`、`../`、`X:\` 开头的一串非空白字符。
  *
- * 已知副作用：URL（`https://host/path`）的路径段也会变成 `<path>`。这是有意的取舍 ——
- * 这段文案来自扩展，宁可让链接不可读，也不让一个 `error.message` 里的
- * `/Users/me/.pi/agent/...` 落到浏览器（见 `docs/tech-debt.md` 里同类判断）。
+ * 三个条件缺一不可，缺哪个都有实测反例（`docs/tech-debt.md` 与审计 R4-F3）：
+ *
+ * 1. **必须带路径前缀**（`/` / `~/` / `../` / 盘符）。所以 `50/50/50/50`、`1/2`、
+ *    `2026/11/07` 的中段（`/50`、`/2`、`/11`）不构成一个起点 —— 它们前面是数字，
+ *    被下面的 lookbehind 挡住。
+ * 2. **正文里必须出现 ASCII 字母或点**（`PATHISH_BODY`）。纯数字 / 纯斜杠串不是
+ *    路径：`/1/2` 这种「除号串」不能变成 `<path>`。
+ * 3. **前面不能紧贴单词字符、点、冒号或斜杠。** `:` 那一项是 URL：`https://host/a/b`
+ *    里的 `//host/a/b`、`/a/b` 都不该被吃掉（旧实现会把整条 URL 变成 `<path>`）。
+ *    斜杠/字母那一项挡住「从一个更长路径中间开始匹配」。中文标点（`路径：/x`）**不在**
+ *    排除集里 —— 全角冒号后面紧跟路径是中文错误文案的常态。
+ *
+ * 尾部标点（`)` `]` `,` `;` 句号）不算路径内容：`(/tmp/x)`、`see /tmp/x.` 只脱敏
+ * 路径本身，标点原样保留。
+ *
+ * 已知取舍：
+ * - **相对路径**（`a/b/c`、`./x`）不脱敏 —— 它们和「除法 / 比值」在文本里无法区分，
+ *   而服务端泄漏的都是绝对路径。`../../etc/passwd` 这种带 `../` 前缀的会被整段替换
+ *   （旧实现只吃掉 `..`，留了半段）。
+ * - **URL 保留**（见上）：代价是 `file:///tmp/x` 这种 file URL 里的路径也不脱敏。
+ *   服务端自己发出的 `error.message` 是裸路径，不产生 file URL，所以这可接受。
  */
-const ABSOLUTE_PATH_PATTERN = /(?:[A-Za-z]:)?[\\/][^\s"']{8,}/g;
+const PATH_CANDIDATE_PATTERN = /(?<![A-Za-z0-9_+.:/\\-])(?:[A-Za-z]:[\\/]|~[\\/]|\.\.[\\/]|[\\/])[^\s"'`()\[\]<>|,;]*/g;
+
+/** 正文（去掉前缀之后）必须含字母或点，纯数字/纯斜杠不算路径。 */
+const PATHISH_BODY = /[A-Za-z.]/;
+
+/** 前缀本身不是脱敏依据；正文过 `PATHISH_BODY` 才算路径。 */
+const PATH_PREFIX = /^(?:[A-Za-z]:[\\/]|~[\\/]|\.\.[\\/]|[\\/])/;
+
+/** 尾部标点不属于路径，替换后原样接回去。 */
+const TRAILING_PUNCTUATION = /[.,;:!?]+$/;
 
 /** 只做路径替换，不截断。 */
 export function stripAbsolutePaths(text: string): string {
-  return text.replace(ABSOLUTE_PATH_PATTERN, "<path>");
+  return text.replace(PATH_CANDIDATE_PATTERN, (match) => {
+    const prefix = PATH_PREFIX.exec(match)?.[0] ?? "";
+    const rest = match.slice(prefix.length);
+    const trailing = TRAILING_PUNCTUATION.exec(rest)?.[0] ?? "";
+    const body = trailing ? rest.slice(0, rest.length - trailing.length) : rest;
+    if (!PATHISH_BODY.test(body)) return match;
+    return `<path>${trailing}`;
+  });
 }
 
 /**
@@ -166,9 +201,12 @@ const MODES = ["single", "parallel", "chain", "workflow", "management"] as const
 const CONTEXTS = ["fresh", "fork", "mixed"] as const;
 const CHILD_CONTEXTS = ["fresh", "fork"] as const;
 const OUTPUT_STATES = ["present", "absent", "unknown"] as const;
-const ASYNC_STATES = [
-  "queued", "running", "complete", "failed", "partial", "paused", "stopped", "rejected",
-] as const;
+/**
+ * 上游 `ASYNC_STATES` 的闭合枚举 —— **从 `lib/subagent-run-states.ts` 那张唯一
+ * 状态表派生**，不在这里另写一份。上一版这两份枚举各写各的，`rejected` / `partial`
+ * 在终态表里缺失，被上游拒绝的 run 于是永远停在 `stopping`（审计 R4-F4）。
+ */
+const ASYNC_STATES: readonly string[] = SUBAGENT_UPSTREAM_RUN_STATES;
 const ASYNC_KINDS = ["subagent", "workflow", "step", "host-step"] as const;
 
 // ── status ────────────────────────────────────────────────────────────────────

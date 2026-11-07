@@ -4,21 +4,30 @@
  * 子 agent 控制面的客户端状态机（面板上那些按钮的那一半）。
  *
  * 分工：`lib/subagent-control.ts` 是纯决策（能力门控、动作矩阵、乐观状态机），
+ * `lib/subagent-status-poll.ts` 是刷新节奏（去抖、一条在飞、失败即停），
  * 这里只负责**什么时候发请求**、把应答折进 state，以及不把服务端打爆。
  *
- * 五条规则，每条都对应一种真实发生过的失控方式：
+ * 七条规则，每条都对应一种真实发生过的失控方式：
  *
  * 1. **面板关闭时零请求。** 每个 fetcher 的第一行都是 `openRef` 守卫：关抽屉不是
  *    「少发一点」，是一条都不发。
  * 2. **`jobs-changed` 只置脏标记，250 ms 合并成一次 `subagent_status`。** 子 agent
  *    输出期这条事件可达 ~1 次/秒；直接一事件一请求就是每秒一次 RPC + JSONL 扫描。
  *    一次请求在飞时不再叠加：落定后如果还是脏的，再排一次。
- * 3. **受理不是终止**（`lib/subagent-control.ts` 的 `applyAccepted`）：`stop`
+ * 3. **失败即停，重试交给人。** 0.8.190 的版本只在 501 上清脏标记，而 `finally`
+ *    无条件重排 —— 504 / 502 / 404 / 409 / 500 于是变成**持久**的 3.7 请求/秒
+ *    （≈13 300/小时，实测），并且每次请求都 `resetIdleTimer()`，wrapper 永不 idle
+ *    淘汰。现在任何结算都清脏标记、失败后控制器挂起（一条都不再发），面板上出现
+ *    一行「重试」（`retryStatus()`）。节奏逻辑在 `lib/subagent-status-poll.ts`。
+ * 4. **受理不是终止**（`lib/subagent-control.ts` 的 `applyAccepted`）：`stop`
  *    成功之后行状态保持 `stopping`，等权威终态或 60 s 降级。这里**不**在回执上
  *    写 `stopped`。
- * 4. **每个 teardown 都作废在飞请求。** 换会话 / 关面板 / 卸载都会 `bump generation`，
+ * 5. **60 s 的 `stopping` 降级不依赖 RPC。** 它由下面那个真正的定时器驱动
+ *    （`nextPendingExpiry()` + `expirePending()`），所以「status 一直失败」时按钮
+ *    也不会永远灰着 —— 旧实现只在成功的 status 里顺带算，等于没有。
+ * 6. **每个 teardown 都作废在飞请求。** 换会话 / 关面板 / 卸载都会 `bump generation`，
  *    迟到的应答既不能写进新会话，也不能把旧面板拉回来。
- * 5. **回调 identity 稳定**（AGENTS「Hook callbacks must be identity-stable」）：
+ * 7. **回调 identity 稳定**（AGENTS「Hook callbacks must be identity-stable」）：
  *    所有入参镜像进 ref，返回的函数都是零依赖 `useCallback`。`handleEvent` 会被
  *    `hooks/useAgentSession.ts` 通过 ref 调用，抖动一次就是一整轮事件风暴。
  */
@@ -32,16 +41,16 @@ import {
   applyChildStatus,
   capabilitiesAllow,
   collectAuthoritativeStates,
+  expirePending,
+  nextPendingExpiry,
   parseControlCapabilities,
   rollback,
   type SubagentControlBinding,
-  type SubagentTargetState,
+  type SubagentTargetMap,
 } from "@/lib/subagent-control";
+import { createSubagentStatusPoller, type SubagentStatusPoller } from "@/lib/subagent-status-poll";
 import type { AgentEvent } from "@/lib/agent-event-model";
 import type { SubagentControlCapabilities, SubagentCostSnapshot, SubagentStatusResult } from "@/lib/types";
-
-/** `jobs-changed` 的合并窗口。250 ms = 一次人类可感知的刷新节流，不是采样率。 */
-const STATUS_DEBOUNCE_MS = 250;
 
 export interface UseSubagentControlInput {
   sessionId: string | null | undefined;
@@ -63,7 +72,7 @@ export interface SubagentControlHandle extends SubagentControlBinding {
 
 export function useSubagentControl({ sessionId, open }: UseSubagentControlInput): SubagentControlHandle {
   const [capabilities, setCapabilities] = useState<SubagentControlCapabilities>(ABSENT_SUBAGENT_CONTROL_CAPABILITIES);
-  const [targets, setTargets] = useState<Map<string, SubagentTargetState>>(() => new Map());
+  const [targets, setTargets] = useState<SubagentTargetMap>(() => new Map());
   const [cost, setCost] = useState<SubagentCostSnapshot | null>(null);
   const [inflight, setInflight] = useState<ReadonlySet<string>>(() => new Set());
   const [lastError, setLastError] = useState<string | null>(null);
@@ -81,21 +90,7 @@ export function useSubagentControl({ sessionId, open }: UseSubagentControlInput)
    * 那一步 —— `sendAgentCommand` 不接 signal。
    */
   const generationRef = useRef(0);
-  const dirtyRef = useRef(false);
-  const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const statusInflightRef = useRef(false);
   const costInflightRef = useRef(false);
-
-  const clearStatusTimer = useCallback(() => {
-    if (statusTimerRef.current !== null) {
-      clearTimeout(statusTimerRef.current);
-      statusTimerRef.current = null;
-    }
-  }, []);
-
-  const markDirty = useCallback(() => {
-    dirtyRef.current = true;
-  }, []);
 
   const errorMessage = (error: unknown): string => {
     if (error instanceof Error && error.message) return error.message;
@@ -106,6 +101,59 @@ export function useSubagentControl({ sessionId, open }: UseSubagentControlInput)
   const isUnavailableError = (error: unknown): boolean =>
     !!error && typeof error === "object"
     && (error as { code?: unknown }).code === "SUBAGENT_UNAVAILABLE";
+
+  /**
+   * `subagent_status` 的刷新节奏控制器（`lib/subagent-status-poll.ts`）。
+   *
+   * 它替掉了三个裸 ref（`dirty` / 定时器 / 在飞）与一个会无限重排的 `finally`：
+   * 失败即挂起、任何结算都清脏标记、重试只能由人触发。
+   *
+   * 一次 render 只建一个（`ref` 守住），所以它的失败计数不会因为重渲染丢失。
+   */
+  const pollerRef = useRef<SubagentStatusPoller | null>(null);
+  if (pollerRef.current === null) {
+    pollerRef.current = createSubagentStatusPoller<SubagentStatusResult>({
+      fetch: () => {
+        const sid = sessionIdRef.current;
+        if (!sid) return Promise.reject(new Error("子 agent 控制请求失败：没有会话"));
+        return sendAgentCommand<SubagentStatusResult>(sid, { type: "subagent_status" });
+      },
+      onValue: (result) => {
+        setLastError(null);
+        setTargets((previous) => applyAuthoritative(previous, collectAuthoritativeStates(result), Date.now()));
+      },
+      onError: (error) => {
+        if (isUnavailableError(error)) {
+          // 通道没了：降级能力（面板收起按钮），并且不再自动刷新。
+          capabilitiesRef.current = ABSENT_SUBAGENT_CONTROL_CAPABILITIES;
+          setCapabilities(ABSENT_SUBAGENT_CONTROL_CAPABILITIES);
+          return true;
+        }
+        // 其余错误（504 / 502 / 404 / 409 / 500）只留文案，等人在面板上按「重试」。
+        setLastError(errorMessage(error));
+        return false;
+      },
+    });
+  }
+  const poller = pollerRef.current;
+
+  /**
+   * 只有能力广告里有 `status` 才允许置脏 / 刷新。放在这里而不是控制器里：控制器
+   * 不该知道 pi-subagents 的能力模型。
+   */
+  const markStatusDirty = useCallback(() => {
+    if (!capabilitiesAllow(capabilitiesRef.current, "status")) return;
+    poller.markDirty();
+  }, [poller]);
+
+  /** 面板上那一行「重试」：解除挂起、清失败计数、立刻发一次。 */
+  const retryStatus = useCallback(() => {
+    const sid = sessionIdRef.current;
+    if (!sid || !openRef.current) return;
+    if (!capabilitiesAllow(capabilitiesRef.current, "status")) return;
+    setLastError(null);
+    poller.retry();
+  }, [poller]);
 
   const refreshCapabilities = useCallback(async (): Promise<SubagentControlCapabilities> => {
     const sid = sessionIdRef.current;
@@ -153,58 +201,14 @@ export function useSubagentControl({ sessionId, open }: UseSubagentControlInput)
     })();
   }, []);
 
-  // `flushStatus` 的 finally 需要「落定后再排一次」，而它是零依赖回调：递归引用
-  // 走 ref，否则 `flushStatus` 与 `scheduleStatus` 会互相进对方的依赖数组。
-  const scheduleStatusRef = useRef<() => void>(() => {});
-
-  const flushStatus = useCallback(() => {
-    const sid = sessionIdRef.current;
-    if (!sid || !openRef.current) return;
-    if (!capabilitiesAllow(capabilitiesRef.current, "status")) return;
-    if (statusInflightRef.current) return; // settle 后看脏标记再排一次
-    statusInflightRef.current = true;
-    const generation = generationRef.current;
-    void (async () => {
-      try {
-        const result = await sendAgentCommand<SubagentStatusResult>(sid, { type: "subagent_status" });
-        if (generation !== generationRef.current) return;
-        dirtyRef.current = false;
-        const states = collectAuthoritativeStates(result);
-        setTargets((previous) => applyAuthoritative(previous, states, Date.now()));
-      } catch (error) {
-        if (generation !== generationRef.current) return;
-        if (isUnavailableError(error)) {
-          capabilitiesRef.current = ABSENT_SUBAGENT_CONTROL_CAPABILITIES;
-          setCapabilities(ABSENT_SUBAGENT_CONTROL_CAPABILITIES);
-          dirtyRef.current = false;
-        } else {
-          setLastError(errorMessage(error));
-        }
-      } finally {
-        statusInflightRef.current = false;
-        if (dirtyRef.current && openRef.current && generation === generationRef.current) {
-          scheduleStatusRef.current();
-        }
-      }
-    })();
-  }, []);
-
-  /** 250 ms 合并窗口：排一次，不重复排。 */
-  const scheduleStatus = useCallback(() => {
-    if (!openRef.current || !sessionIdRef.current) return;
-    if (statusTimerRef.current !== null) return;
-    statusTimerRef.current = setTimeout(() => {
-      statusTimerRef.current = null;
-      flushStatus();
-    }, STATUS_DEBOUNCE_MS);
-  }, [flushStatus]);
-
-  scheduleStatusRef.current = scheduleStatus;
-
   /**
-   * 一条 SSE 事件。两条纪律：
+   * 一条 SSE 事件。三条纪律：
    * - `subagent_activity` **只置脏标记**（合并成一次 status 读）；
-   * - `subagent_child_status` 就地更新子节点（不触发请求 —— 它本身就是刷新）。
+   * - `subagent_child_status` 就地更新子节点（不触发请求 —— 它本身就是刷新），
+   *   并且**面板关着就直接丢**：`applyChildStatus` 现在无变化时返回同一引用，但
+   *   一条真的变了的 child-status 仍会 `setTargets`，而面板关着时那个渲染没有
+   *   任何观察者（审计 R4-F2）。
+   * - 面板关着时这两个事件都不该进任何 state。
    */
   const handleEvent = useCallback((event: AgentEvent) => {
     const type = event.type;
@@ -212,6 +216,7 @@ export function useSubagentControl({ sessionId, open }: UseSubagentControlInput)
       refreshCost();
       return;
     }
+    if (!openRef.current) return;
     if (type === "subagent_child_status") {
       setTargets((previous) => applyChildStatus(previous, {
         runId: typeof event.runId === "string" ? event.runId : undefined,
@@ -222,10 +227,9 @@ export function useSubagentControl({ sessionId, open }: UseSubagentControlInput)
       return;
     }
     if (type === "subagent_activity") {
-      markDirty();
-      scheduleStatus();
+      markStatusDirty();
     }
-  }, [markDirty, refreshCost, scheduleStatus]);
+  }, [markStatusDirty, refreshCost]);
 
   const setInflightFor = useCallback((runId: string, active: boolean) => {
     setInflight((previous) => {
@@ -263,8 +267,7 @@ export function useSubagentControl({ sessionId, open }: UseSubagentControlInput)
       await sendAgentCommand(sid, command);
       if (generation !== generationRef.current) return;
       // 受理已经落地，但**不**写终态：确认要看 `subagent_status`。
-      markDirty();
-      scheduleStatus();
+      markStatusDirty();
     } catch (error) {
       if (generation !== generationRef.current) return;
       if (pending) setTargets((previous) => rollback(previous, runId, errorMessage(error)));
@@ -276,7 +279,7 @@ export function useSubagentControl({ sessionId, open }: UseSubagentControlInput)
     } finally {
       if (generation === generationRef.current) setInflightFor(runId, false);
     }
-  }, [markDirty, scheduleStatus, setInflightFor]);
+  }, [markStatusDirty, setInflightFor]);
 
   const stop = useCallback((runId: string) => {
     void runAction(runId, { type: "subagent_stop", id: runId }, "stop");
@@ -292,7 +295,7 @@ export function useSubagentControl({ sessionId, open }: UseSubagentControlInput)
   }, [runAction]);
 
   // 面板打开 → 探一次能力（`subagent_capabilities` 永远 200）→ 能用就顺手读一次
-  // 成本与状态；关闭 / 换会话 → 作废在飞请求、清定时器、清掉上一会话的 overlay。
+  // 成本与状态；关闭 / 换会话 → 作废在飞请求、停掉刷新控制器、清掉上一会话的 overlay。
   const sessionKey = sessionId ?? null;
   const previousSessionRef = useRef<string | null>(null);
   useEffect(() => {
@@ -300,8 +303,7 @@ export function useSubagentControl({ sessionId, open }: UseSubagentControlInput)
     previousSessionRef.current = sessionKey;
     const sessionChanged = previous !== null && previous !== sessionKey;
     if (!open || !sessionKey) {
-      clearStatusTimer();
-      dirtyRef.current = false;
+      poller.deactivate();
       generationRef.current += 1;
       if (sessionChanged) {
         setTargets(new Map());
@@ -322,17 +324,34 @@ export function useSubagentControl({ sessionId, open }: UseSubagentControlInput)
       const parsed = await refreshCapabilities();
       if (!openRef.current) return;
       refreshCost();
-      if (capabilitiesAllow(parsed, "status")) {
-        dirtyRef.current = true;
-        scheduleStatus();
-      }
+      if (capabilitiesAllow(parsed, "status")) poller.activate();
     })();
-  }, [open, sessionKey, clearStatusTimer, refreshCapabilities, refreshCost, scheduleStatus]);
+  }, [open, sessionKey, poller, refreshCapabilities, refreshCost]);
+
+  /**
+   * `stopping` / `interrupting` 的 60 s 降级：**一个真正的定时器**，不经过 RPC。
+   *
+   * 旧实现只在 `applyAuthoritative()` 里顺带算，而那个函数只有成功的 status 读
+   * 才会跑 → status 一直失败（或请求被挂起）时行会永久停在 `stopping`，按钮全灰
+   * 且不可重试。这个 effect 每次 `targets` 变化都重新对一次表：有在飞的 pending
+   * 就排到最早那个到期点的后 50 ms，到点调 `expirePending()`（无变化时返回同一
+   * 引用，不会自激）。
+   */
+  useEffect(() => {
+    if (!open || !sessionKey) return;
+    const deadline = nextPendingExpiry(targets);
+    if (deadline === null) return;
+    const delay = Math.max(0, deadline - Date.now()) + 50;
+    const handle = setTimeout(() => {
+      setTargets((previous) => expirePending(previous, Date.now()));
+    }, delay);
+    return () => clearTimeout(handle);
+  }, [open, sessionKey, targets]);
 
   useEffect(() => () => {
-    clearStatusTimer();
+    poller.deactivate();
     generationRef.current += 1;
-  }, [clearStatusTimer]);
+  }, [poller]);
 
   return useMemo(() => ({
     capabilities,
@@ -343,9 +362,10 @@ export function useSubagentControl({ sessionId, open }: UseSubagentControlInput)
     stop,
     steer,
     interrupt,
+    retryStatus,
     handleEvent,
     refreshCost,
-  }), [capabilities, targets, inflight, cost, lastError, stop, steer, interrupt, handleEvent, refreshCost]);
+  }), [capabilities, targets, inflight, cost, lastError, stop, steer, interrupt, retryStatus, handleEvent, refreshCost]);
 }
 
 // ── 面板侧的入口 ─────────────────────────────────────────────────────────────
