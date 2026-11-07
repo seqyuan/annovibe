@@ -1,4 +1,46 @@
 # Changelog
+## v0.8.186 — 2026-11-07
+
+子 agent 的**观察层**：能看见每个 run 在干什么，能钻进去读它的时间线与输出。全部只读，
+零 `AgentSession` —— 一条 `readdir` + 一次有界反向读，不起 wrapper、不加载扩展。
+
+之前只有一块"别人的快照"：`pi-subagents` 通过 `setWidget` 推一行 `PI_SUBAGENT_ASYNC_JSON:`，
+我们解析成有界树显示。磁盘上其实一直躺着完整事实（子会话 JSONL、`*_meta.json`、`*_output.md`），
+只是没有任何一条路把它们读过来。
+
+- **会话四分类**（`lib/session-origin.ts`）：`root / fork / subagent / unknown` 按**路径形状**判定，
+  header 的 `parentSession` 只做辅证 —— 实测同一台机器上子会话有的带这个 header 有的不带。
+  `SessionInfo.origin` 必填，`buildSessionTree()` 只给真正的 fork 建边：将来谁把嵌套子会话纳入列表，
+  它们也不会静默变成根节点
+- **artifacts 层**（`lib/subagent-artifacts.ts`）：三种磁盘布局、成员集先于访问（坏 runId 零 fs 调用）、
+  有界 meta 读、kernel 语义 realpath 容器检查、header 亲缘校验。**目录名不是会话 id**
+  （目录 `9d14247a…`，其 header id 是 `01a19b36…`），所以子会话只能按目录枚举定位
+- **时间线投影**（`lib/subagent-timeline.ts`）：从文件尾反向读，一条 734,545 B 的真实子会话
+  `limit=40` → **40 条 / 9,289 B / 6.4 ms / 1 个 256 KB chunk**。不复用 `resolveSessionTailPage()`：
+  turn 对齐会让 `limit=50` 返回 90 条 / 348 KB，且会挤掉**主会话**的 skeleton 缓存
+- **两条只读路由**：`GET /api/sessions/[id]/subagents` 与 `…/subagents/[runId]`。响应里不含任何绝对路径；
+  子会话不存在 / 产物已过期 / 文件不可读都是 200 + `degraded`，只有参数非法与"运行不存在"才 4xx
+- **用量行**：`worker · deepseek/deepseek-flash:high · 89 tools · 100k→34k tok · 15m46s · exit 0`
+  （数据来自父会话 `toolResult.details`，零额外读盘；`formatTokenCount` 是仓库唯一来源）
+- **三条静默缺陷修掉**：`omitted` 解析出来却从不进摘要（20+ lane 时静默少数，现在 `+N not shown` 且在
+  120 字裁剪**之前**拼入）；`mergeSnapshotRuns()` 用容器 id **覆盖** `runId`（钻取键），改 `parentNodeId`；
+  `exitCode: -2`（detached 回执）被渲染成 `failed`，现在是 `running / detached`
+- **两处只有真机才看得见的**：`subagent({action:"status"})` 是查询不是运行（真机会话里 31 行有 18 行幻影，
+  其中 8 行是这类查询的 `Tool subagent not found`）；`locateChildSession()` 曾回退到**任意**兄弟子目录，
+  让 `child=3` 拿到 `run-0` 的时间线 —— 现在只有"该 run 仅一个子目录"时才回退，回归测试关掉守卫必红
+- **toolCall 行会说出目标**：真机时间线原本是四十行 `toolCall read`，现在 `read /Volumes/…/AGENTS.md`
+  （白名单字段：`file_path`/`path`/`command`/`pattern`/`url`/`query`/`description`/`notebook_path`，
+  payload 字段永不进预览）
+- **前端**：面板关着 **0 请求**，打开 1 次列表；`详情`按页取 `view=timeline` / `view=output`（**不用
+  `view=full`**，那会把两页叠成 36.5 KB），切回不重读
+- **门禁**：`npm test` 782 → **902/902**、`test:api` 93 → **97/97**、`smoke:ui` 62 → **68/68**
+  （`--many 300` 时 **71/71**）
+- **验证方式说明**：本机 30141 上有一个正在服务的实例，所以 `build` / `test:api` / `smoke:ui`
+  全部在克隆里跑（`git clone --shared` + 软链 `node_modules`，端口 31299 / 31234），
+  仓库 `.next` 未被重建。新增的 6 条 drill-down 浏览器断言已进 `smoke:ui`（62 → 68）
+- **同时修掉一处夹具陷阱**（`scripts/subagent-fixture.py`）：手写 JSONL 少一个括号会被 pi **静默跳过**，
+  于是 UI 看起来像坏了。现在每一行由 `json.dumps` 生成，并在结尾逐行 `json.loads` 自证
+
 ## v0.8.185 — 2026-11-03
 
 project-trust 横幅有了浏览器断言，`§3` 全部关账（`smoke:ui` 59 → 62）。
