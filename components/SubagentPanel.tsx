@@ -6,6 +6,7 @@ import { extractSubagentRuns } from "@/lib/subagent-run";
 import type { SubagentRun } from "@/lib/subagent-run";
 import { formatRunUsageLine, truncateText } from "@/lib/subagent-run-format";
 import {
+  controlErrorNotice,
   deriveRowActions,
   visibleCostLine,
   resolveRowStatus,
@@ -72,9 +73,16 @@ export function SubagentPanel({
     [messages],
   );
   const runs = providedRuns ?? transcriptRuns ?? EMPTY_RUNS;
+  // `paused` 在控制面上是**终态**（与上游 `terminalState()` 对齐，见
+  // `lib/subagent-run-states.ts`），但它仍然列在 `Active` 段：它需要人的注意力，
+  // 而 `done` 的语义是「成功或失败结束了」。控制面（按钮 / pending）不受影响。
   const active = runs.filter((run) => run.status === "running" || run.status === "queued" || run.status === "paused");
   const done = runs.filter((run) => run.status === "completed" || run.status === "failed");
   const [openDetail, setOpenDetail] = useState<OpenDetail | null>(null);
+  // 错误条：通道不可用时是一行**静态说明**，不是按钮 —— `retryStatus()` 本身就被
+  // 能力门控挡在门外，画个按钮就是个死按钮（审计 R6-F4）。决策在
+  // `lib/subagent-control.ts` 的 `controlErrorNotice()`，单测钉住两种错误的差异。
+  const notice = controlErrorNotice(control?.capabilities, control?.lastError);
 
   const handleOpenDetail = (runId: string, child: number) => {
     setOpenDetail({ runId, child });
@@ -94,9 +102,10 @@ export function SubagentPanel({
 
   return (
     <div style={{ height: "100%", overflow: "auto", padding: 12 }}>
-      {control?.lastError && (
+      {notice && (
         <div
-          data-testid="subagent-control-error"
+          data-testid={notice.retryable ? "subagent-control-error" : "subagent-control-unavailable"}
+          title={control?.lastError ?? undefined}
           style={{
             display: "flex",
             alignItems: "center",
@@ -111,28 +120,31 @@ export function SubagentPanel({
           }}
         >
           <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
-            {`控制请求失败：${control.lastError}`}
+            {notice.message}
           </span>
           {/* 失败后**不**自动重试（那会变成一条永不停止的 status 流）；重试只能是
-              人的动作，所以这里必须有一个按钮。 */}
-          <button
-            type="button"
-            data-testid="subagent-control-retry"
-            onClick={control.retryStatus}
-            style={{
-              marginLeft: "auto",
-              flexShrink: 0,
-              padding: "1px 7px",
-              fontSize: 10,
-              borderRadius: 4,
-              border: "1px solid var(--border)",
-              background: "transparent",
-              color: "var(--text-muted)",
-              cursor: "pointer",
-            }}
-          >
-            重试
-          </button>
+              人的动作，所以可重试的失败必须有一个按钮。不可用的通道没有按钮：
+              它连请求都发不出去，画出来只会是一个按了没反应的死按钮。 */}
+          {notice.retryable && (
+            <button
+              type="button"
+              data-testid="subagent-control-retry"
+              onClick={control?.retryStatus}
+              style={{
+                marginLeft: "auto",
+                flexShrink: 0,
+                padding: "1px 7px",
+                fontSize: 10,
+                borderRadius: 4,
+                border: "1px solid var(--border)",
+                background: "transparent",
+                color: "var(--text-muted)",
+                cursor: "pointer",
+              }}
+            >
+              重试
+            </button>
+          )}
         </div>
       )}
       {status?.error && (

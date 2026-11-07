@@ -448,7 +448,10 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
   // Disk-side facts for the drawer. `enabled` is "the drawer is open", so a
   // closed panel costs zero requests; `runningSubagentCount` drives the 3 s poll.
   // Nothing here creates rows — `mergeSubagentRuns()` only fills empty fields
-  // (session size, usage, exit code) and never touches `status`.
+  // (session size, usage, exit code) and touches `status` in exactly one case: a
+  // **detached** row adopts the artifact meta's terminal status (that receipt is
+  // the absence of an observation, not one — see `lib/subagent-run.ts`). Every
+  // other row keeps the transcript's status.
   const subagentDisk = useSubagentRuns({
     sessionId: data?.sessionId ?? session?.id ?? null,
     enabled: subagentPanelOpen,

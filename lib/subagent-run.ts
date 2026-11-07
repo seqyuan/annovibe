@@ -146,9 +146,12 @@ export function mergeSnapshotRuns(
  * transcript cannot know is a child's byte size, or a field the run reported at a
  * moment this browser never observed. So this merge is **additive**:
  *
- * - **Status is never touched.** `running` / `failed` come from the snapshot and
- *   the toolResult; a disk meta is written at an instant and would flicker a
- *   finished run back to `failed` (or worse, resurrect a stopped one).
+ * - **Status is never touched — with one exception, a detached row.**
+ *   `running` / `failed` come from the snapshot and the toolResult; a disk meta is
+ *   written at an instant and would flicker a finished run back to `failed` (or
+ *   worse, resurrect a stopped one). The exception is `overlayDiskRun()`'s: a
+ *   detached receipt is the **absence** of an observation, so the artifact meta is
+ *   the only witness to how it ended (see that function's comment).
  * - **Only empty slots are filled.** An existing value always wins, so a second
  *   reload can never rewrite text the user is reading with an older disk copy.
  * - **A row without a `runId` is returned untouched** (same object reference):
@@ -358,7 +361,23 @@ export function mergeSubagentDetails(run: SubagentRun, details: unknown, fallbac
   const exitCode = firstNumber(first?.exitCode);
   const usage = readUsage(first?.usage);
   const runUsage = readUsage(details.totalChildUsage);
-  const detached = isDetachedResult(first);
+  // The detached receipt is **per child**, not per call. On a real session the
+  // envelope carried neither `detached` nor `exitCode` (keys: mode / runId /
+  // timeoutMs / results / artifacts / totalChildUsage / totalCost / context / …)
+  // while `results[0]` carried `{exitCode: -2, detached: true}`. Reading only
+  // `results[0]` (the 0.8.188 shape of this line) therefore missed a detached
+  // lane 1..n in a parallel/chain batch: the row kept `exitCode: 0` from the
+  // sibling that finished first, said `exit 0` about a run that is still
+  // burning tokens, never adopted the disk terminal status (`overlayDiskRun()`
+  // needs the transcript's own detached evidence) and kept
+  // `runningSubagentCount` >= 1 so the 3 s disk polling never stopped — R4-F1
+  // coming back in the multi-child case (audit R7-P1). The envelope is checked
+  // as well, because a future pi-subagents may summarise it there.
+  const detached = isDetachedResult({
+    detached: details.detached,
+    exitCode: details.exitCode,
+    results,
+  });
 
   return {
     ...run,

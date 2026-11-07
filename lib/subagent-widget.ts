@@ -17,10 +17,12 @@
  * The rule this module enforces: a widget whose bytes are a protocol payload is
  * parsed into a typed snapshot (or dropped), never shown as text.
  *
- * Dependency-free (type-only import) so `npm test` can load it directly.
+ * Dependency-free (a type-only import of `./types` plus the frozen state table of
+ * `./subagent-run-states.ts`, which imports nothing) so `npm test` can load it directly.
  */
 
 import type { ExtensionWidgetItem } from "./types";
+import { SUBAGENT_UPSTREAM_RUN_STATES, type SubagentUpstreamRunState } from "./subagent-run-states.ts";
 
 export const SUBAGENT_ASYNC_WIDGET_KEY = "subagent-async";
 export const SUBAGENT_ASYNC_PREFIX = "PI_SUBAGENT_ASYNC_JSON:";
@@ -44,10 +46,15 @@ export const MAX_SNAPSHOT_MODEL = 80;
 export const MAX_SNAPSHOT_THINKING = 16;
 export const MAX_SUMMARY_CHARS = 120;
 
-const NODE_STATES = [
-  "queued", "running", "complete", "failed", "partial", "paused", "stopped", "rejected",
-] as const;
-export type SubagentNodeState = (typeof NODE_STATES)[number] | "unknown";
+/**
+ * 快照节点状态 = 上游状态表的成员（**派生**，不手写）。
+ *
+ * 这里曾经是第四份手写列表（审计 R6-F6）。它当时与上游逐字一致，所以看不出问题；
+ * 一旦漂移，`mergeSnapshotRuns()` 会把新状态映射成 `null` 并静默回退旧状态 —— 一个
+ * 上游新加的终态会在面板上永远显示成 `running`。
+ */
+const NODE_STATES: readonly SubagentUpstreamRunState[] = SUBAGENT_UPSTREAM_RUN_STATES;
+export type SubagentNodeState = SubagentUpstreamRunState | "unknown";
 
 const NODE_KINDS = ["subagent", "workflow", "step", "host-step"] as const;
 export type SubagentNodeKind = (typeof NODE_KINDS)[number] | "unknown";

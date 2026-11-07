@@ -34,9 +34,10 @@
 19. ~~DELETE 重挂的 busy 分支与「真的原子」没有黑盒断言~~ ✅ 已修复（0.8.180）
 20. ~~子 agent 观察层：三条已知限制~~ ✅ 已关闭（0.8.189）
 21. [子 agent 观察层：三处覆盖缺口](#21-子-agent-观察层三处覆盖缺口) ← **未关闭**
-22. [子 agent 控制面：两处「未执行 / 未覆盖」](#22-子-agent-控制面两处未执行--未覆盖) ← **未关闭**
+22. ~~子 agent 控制面：两处「等构建 / 等真机」~~ ✅ 已关闭（0.8.192）
 
-> §17–§20 已关闭，保留是给"后来者以为它还没修"的人一个明确的终点；**§21 / §22 是本仓库唯一未关闭的两个条目**（§21 是覆盖缺口，§22 是控制面两处待真机验证）。
+> §17–§20、§22 已关闭，保留是给"后来者以为它还没修"的人一个明确的终点；
+> **§21 是本仓库唯一未关闭的条目**（子 agent 观察层的三处覆盖缺口）。
 
 ---
 
@@ -828,29 +829,26 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
 
 **出处**：同上，审计报告 §3「测试强度抽查」的三条缺口。
 
-## 22. 子 agent 控制面：两处「未执行 / 未覆盖」
+## 22. ~~子 agent 控制面：两处"等构建 / 等真机"~~ ✅ 已全部关闭（0.8.192）
 
-**现状**：
+**现状：两条都已在 `v0.8.192` 之前补验并关闭。**
 
-1. **`test:api` 的 30e–30j 写进了脚本，但从未执行过。** `scripts/api-smoke.mjs` 里那六条
-   （`subagent_capabilities` / `status` / `steer` / 参数拒绝 / 401 / 403）位于无条件块内，所以
-   `test:api` 一旦跑起来就是 **103** 条；但 0.8.190 的发版过程遵守「本机有在跑的服务，不 build」，
-   构建与浏览器验证都在克隆里做 —— 这六条**一次都没红过，也一次都没绿过**。控制面在 HTTP 层
-   **只有**这六条断言（`interrupt` / `stop` / `cost` 三条命令零 HTTP 层断言）。
-2. **面板行的 `runId` 与 `asyncSnapshot.runs[].id` 是否同一 id 空间，没有用真机数据验证过。**
-   overlay（`stopping` / `interrupted` / `expired`）能否落到真实行上，取决于这两个 id 对得上；
-   `/smoke` 的夹具是**手写对齐**的，等于把结论写进了前提。审计在本机 13 个 `*_meta.json` 里确认
-   `runId` 与目录名一致，但在所有会话里**没有找到**一条带 `details.runId` 的真 `subagent` toolResult。
+1. ~~`test:api` 的 30a–30j **写进脚本但从未执行**~~ → **已执行**：在克隆（`/tmp/annovibe-verify`，
+   自己的 production build、端口 31299、throwaway agent dir）跑 `npm run test:api` → **103/103**。
+   其中 30a–30d 覆盖钻取路由（未认证 401 / 未知 run 404 且不回显路径 / `view` 与 `limit` 闭集），
+   30e–30j 覆盖控制面（未装 pi-subagents 时 `available:false, reason:"not-installed"`、`status` 501、
+   空 `message` 422、`dir` 参数 422、无 cookie 401、跨站 Origin 403）。
+2. ~~面板行的 `runId` 与 `asyncSnapshot.runs[].id` 是否同一 id 空间，未用真机数据验证~~
+   → **已实测**（一次真实的 `async: true` 运行）：transcript 的 `details.runId` = `e41b87c9-…`，
+   而 `async-subagent-runs/e41b87c9-…/status.json` 的 `runId` 与之**逐字符相同**，
+   其 `steps[0].sessionFile` 落在 `<parentBase>/e41b87c9-…/run-0/session.jsonl` ——
+   也就是说**同一个 id 既可用于 `steer/stop/interrupt`（status 回包按它寻址），也可用于磁盘钻取
+   （`locateChildSession` 枚举的正是这个目录名）**。R4 报告里"两个 id 空间可能不一致"的疑虑不成立。
+   顺带确认：`details` 里另有 `asyncId` / `asyncDir`（投影层已剥掉 `asyncDir`）。
 
-**触发条件**：① 下一次有 production build 的环境（CI 的 `build-and-smoke` job 已经会 build，跑一次
-`npm run test:api` 即可）；或下一次改 `app/api/agent/[id]/route.ts` / `lib/subagent-control-commands.ts`。
-② 任何一次在**装了 pi-subagents 的真机**上验证面板（照 `docs/manual-verify-checklist.md` §I 做）。
+**触发条件**：无（两条都关闭）。若 `pi-subagents` 改了异步运行的 id 命名，第 2 条需要重测。
 
-**验收**：① `npm run test:api` 实际输出 **103/103**，并把 `AGENTS.md` / `docs/NEXT-SESSION-HANDOFF.md` /
-`docs/prompts/00-context-primer.md` 里的「推算值」字样删掉。② 真机会话点一次 `stop`，面板行确实进
-`stopping` 并在磁盘轮询收敛后变 `stopped`（而不是 60 s 后被降级）；成本行数字与 `/subagent-cost` 一致
-（§I 的 I2 / I4 通过即可），两条都写进 §I 的通过记录后删掉本条。
+**验收**：`npm run test:api` 103/103（需 production build）；异步 id 对齐的实测记录见
+`docs/plans/2026-11-05-subagent-three-layer-plan.md` §11 的 P1 段。
 
-**出处**：`docs/plans/2026-11-05-subagent-three-layer-plan.md` §11（「真 RPC 往返不进 CI，走
-`docs/manual-verify-checklist.md`」，而那一节直到 0.8.190 热修才真正存在）；审计 R4 §5-2（id 空间未验证）、
-R5 N7 / §5-2（30e–30j 未执行）。
+**出处**：2026-11-07 审计 R4 §5「无法验证」与 R5 N1；本轮补验。

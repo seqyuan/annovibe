@@ -23,7 +23,7 @@
  */
 
 import { stripAbsolutePaths } from "./subagent-control-projection.ts";
-import { SUBAGENT_TERMINAL_RUN_STATES } from "./subagent-run-states.ts";
+import { SUBAGENT_LIVE_RUN_STATES, SUBAGENT_TERMINAL_RUN_STATES } from "./subagent-run-states.ts";
 import type {
   SubagentControlAction,
   SubagentControlCapabilities,
@@ -280,6 +280,11 @@ export function capabilitiesAllow(
   action: SubagentControlAction,
 ): boolean {
   if (!capabilities?.available) return false;
+  // 纵深防御（审计 R6-F7）：`actions` 由网络来的形状给，畸形时 `.includes` 会抛
+  // TypeError，而面板**没有**自己的 error boundary —— 一次渲染期抛错会冒到
+  // `app/error.tsx` 的路由边界，整个 app shell 被换成一页「服务似乎挂了」。
+  // 没有数组 = 没有广告 = 不能用，与 `available: false` 同一个答案。
+  if (!Array.isArray(capabilities.actions)) return false;
   return capabilities.actions.includes(action);
 }
 
@@ -291,7 +296,14 @@ export interface SubagentRowNode {
   state: string;
   /** 上游节点类型（`subagent` / `workflow` / `step` / `host-step`）。 */
   kind?: string;
-  /** 这个 popover 行是否是一个 run 的根节点（`childIndex === 0` / 没有父容器）。 */
+  /**
+   * 这个 popover 行是否是一个 run 的根节点（`childIndex === 0` / 没有父容器）。
+   *
+   * 0.8.192 起**没有任何规则读它** —— 以前「paused 的 run 根可停」是唯一用途，而
+   * paused 改成终态后 stop 不再区分根/子（见 `lib/subagent-run-states.ts` 的
+   * 「paused 是终态」）。保留是因为调用方手上本来就有这个事实（删掉只是噪音），
+   * 但要加“只有根才能……”的规则前，先想清楚它是否真能观测到差异。
+   */
   isRoot?: boolean;
 }
 
@@ -303,14 +315,26 @@ export interface SubagentRowActions {
 
 const NO_ACTIONS: SubagentRowActions = Object.freeze({ stop: false, steer: false, interrupt: false });
 
-const LIVE_STATES = new Set(["running", "queued"]);
+/**
+ * 仍然可能变化的显示状态（`running` / `queued`），**从唯一状态表派生**。
+ *
+ * 这里曾经手写 `new Set(["running", "queued"])`（审计 R6-F6 数出来的第三份），
+ * 而派生的 `SUBAGENT_LIVE_RUN_STATES` 全仓库零引用 —— 再加一个非终态状态时
+ * `stop` 按钮会**静默消失**，正好是「派生」想要防的漂移。`paused` 不在里面：它是
+ * 终态（0.8.192 与上游 `terminalState()` 对齐，见 `lib/subagent-run-states.ts`）。
+ */
+const LIVE_STATES: ReadonlySet<string> = new Set<string>(SUBAGENT_LIVE_RUN_STATES);
 
 /**
  * 能力 × 状态 → 这一行能按哪些按钮。**双门控**：能力广告里没有这条 action、
  * 或当前状态不接受它，就为 `false`。
  *
- * - `stop`：`running` / `queued`，或 `paused` 且是 run 根节点（paused 的子步骤
- *   没有可停的进程；只有 run 根能把自己收掉）。
+ * - `stop`：`running` / `queued`（`LIVE_STATES`）。**`paused` 不在里面** ——
+ *   上游把 paused 当终态并为它写 `endedAt`，对 paused 发 stop 的受理回执永远等不到
+ *   一个「非 paused」的权威状态，行就灰满 60 s 再变回可点，形成永久循环
+ *   （审计 R6-F1 实测）。裁决写在 `lib/subagent-run-states.ts` 的「paused 是终态」
+ *   一节：选「与上游对齐」而不是「只删这一条」，因为后者挡不住
+ *   「stop 一个 running、上游把它变成 paused」那条路。
  * - `steer`：`running` / `queued` —— 已经结束的东西没有输入通道。
  * - `interrupt`：`running` 且 `kind !== "workflow"`（workflow 容器没有「当前
  *   步骤」可打断，只有它的 step 子节点有）。
@@ -326,10 +350,9 @@ export function deriveRowActions(
   const state = node.state;
   const workflow = node.kind === "workflow";
   return {
-    stop: capabilities.actions.includes("stop")
-      && (LIVE_STATES.has(state) || (state === "paused" && node.isRoot === true)),
-    steer: capabilities.actions.includes("steer") && LIVE_STATES.has(state),
-    interrupt: capabilities.actions.includes("interrupt") && state === "running" && !workflow,
+    stop: capabilitiesAllow(capabilities, "stop") && LIVE_STATES.has(state),
+    steer: capabilitiesAllow(capabilities, "steer") && LIVE_STATES.has(state),
+    interrupt: capabilitiesAllow(capabilities, "interrupt") && state === "running" && !workflow,
   };
 }
 
@@ -355,7 +378,8 @@ export const SUBAGENT_GONE_GRACE_MS = 30_000;
  * 的那些）。上一版在这里另写了一份，结果上游的 `rejected` / `partial` 漏了 ——
  * 被拒绝或「结束但有缺」的 run 会停在 `stopping` 60 s 且按钮全灰（审计 R4-F4）。
  * `partial` 是终态的理由：它表示「已经结束，只是有缺」；`rejected` 是「从来没跑过，
- * 也不会再变」。两个都不会再产生新的观测。
+ * 也不会再变」；`paused` 同理（上游 `terminalState()` 也为它写 `endedAt`，见
+ * `lib/subagent-run-states.ts` 的「paused 是终态」）。
  */
 export const SUBAGENT_TERMINAL_STATES: readonly string[] = SUBAGENT_TERMINAL_RUN_STATES;
 
@@ -433,7 +457,8 @@ export interface SubagentAuthoritativeState {
  * 顺序是「present → 终态清 pending → 消失宽限 → 60 s 降级」：
  * - present：`status` 更新，`missingSince` 清空；
  * - 终态（`SUBAGENT_TERMINAL_STATES`：`stopped` / `failed` / `complete` /
- *   `partial` / `rejected` / `completed` / `gone`）清 `pending`；
+ *   `partial` / `paused` / `rejected` / `completed` / `gone`）清 `pending` **与**
+ *   `expired`；
  * - 快照里没有：先记住消失时间，过了 30 s 宽限才标 `gone`（那条路径也清 `pending`）；
  * - 60 s 仍无终态：`expirePending()` 降级为 `expired`（UI 说「已请求，仍在运行」），
  *   按钮重新可用。
@@ -472,7 +497,12 @@ export function applyAuthoritative(
       if (target.status !== state || target.missingSince !== null) {
         updated = { ...updated, status: state, missingSince: null };
       }
-      if (updated.pending !== null && isTerminalRunState(state)) {
+      // 终态到就**无条件**清 `expired`（审计 R6-F3）：`pending` 与 `expired` 是
+      // 两个字段，不要互相做条件。60 s 降级（`expirePending()`）已经把 `pending`
+      // 置空并写 `expired: true`，所以「先降级、后终态」这个顺序（定时器与 status
+      // 应答的竞争，而不是边角）会让行同时显示 `stopped` 与「已请求，仍在运行」，
+      // 而且永远不消 —— 面板那一行只看 `target.expired`。
+      if (isTerminalRunState(state) && (updated.pending !== null || updated.expired)) {
         updated = { ...updated, pending: null, pendingSince: null, expired: false };
       }
     } else if (target.missingSince === null) {
@@ -765,6 +795,44 @@ export function visibleCostLine(
 ): SubagentCostLine | null {
   if (!capabilitiesAllow(capabilities, "cost")) return null;
   return formatCostLine(cost);
+}
+
+/** 面板错误条要画什么；`null` = 不画。 */
+export interface SubagentControlNotice {
+  /** 已经拼好的用户可见文案。 */
+  message: string;
+  /** `true` 才画「重试」按钮；`false` 是一行静态说明（按钮按了也不会有请求）。 */
+  retryable: boolean;
+}
+
+/** 通道不可用时那一行静态说明的文案（没有按钮）。 */
+export const SUBAGENT_UNAVAILABLE_NOTICE = "pi-subagents 未安装或不可用";
+
+/**
+ * 控制面的错误条策略 —— 一个纯决策，所以它可以被单测钉住（审计 R6-F4 这条路径
+ * 一个断言都没有）。
+ *
+ * 两种情况必须分开：
+ *
+ * - **通道不可用**（501 `SUBAGENT_UNAVAILABLE` / 能力快照缺失）：不可重试。
+ *   `retryStatus()` 的第二行就是能力门控，能力撤了它连 `setLastError(null)` 都
+ *   不做 —— 画一个按钮就是**死按钮**，而它会是面板上唯一还活着的控件（其他按钮
+ *   都随能力一起消失），那片红框也永远消不掉。
+ * - **其余失败**（504 / 502 / 404 / 409 / 500）：可重试。控制器失败即挂起、
+ *   不会自动重试（那会变成 3.7 请求/秒），人必须有一个按钮。
+ *
+ * `lastError` 为 `null` 时不画：没有失败的请求就没有错误条。
+ */
+export function controlErrorNotice(
+  capabilities: SubagentControlCapabilities | null | undefined,
+  lastError: string | null | undefined,
+): SubagentControlNotice | null {
+  const message = typeof lastError === "string" ? lastError.trim() : "";
+  if (!message) return null;
+  if (!capabilitiesAllow(capabilities, "status")) {
+    return { message: SUBAGENT_UNAVAILABLE_NOTICE, retryable: false };
+  }
+  return { message: `控制请求失败：${message}`, retryable: true };
 }
 
 export function formatCostLine(cost: SubagentCostSnapshot | null | undefined): SubagentCostLine | null {

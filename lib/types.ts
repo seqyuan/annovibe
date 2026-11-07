@@ -9,6 +9,9 @@ import type { SessionOrigin } from "./session-origin.ts";
 // implementation modules below with a plain `import { ... }`.
 import type { SubagentDiskStatus, SubagentUsage } from "./subagent-artifacts.ts";
 import type { SubagentChildSummary, SubagentDiskRun } from "./subagent-runs.ts";
+// Same rule for the run-state table: it is a frozen array of literals with no
+// imports at all, but client code only needs the *type* here.
+import type { SubagentUpstreamRunState } from "./subagent-run-states.ts";
 // `lib/subagent-timeline.ts` reads the child session with `node:fs` as well, so the
 // timeline item is forwarded as a type for the same reason (see the note above).
 import type { SubagentTimelineItem } from "./subagent-timeline.ts";
@@ -595,11 +598,16 @@ export interface SubagentControlReceipt {
  * `state: "stopping"` acknowledges that the stop operation was **accepted for
  * that run**; it is not terminal proof that anything has exited. Read `status`
  * (and the process-terminal evidence it carries) to establish termination.
+ *
+ * 除 `stopping`（受理专用写法）外，其余取值**从 `lib/subagent-run-states.ts` 的
+ * 唯一状态表派生**（审计 R6-F6：这里曾手写 8 个字面量，缺 `partial` / `rejected`）。
  */
+export type SubagentStopReceiptState = "stopping" | SubagentUpstreamRunState;
+
 export interface SubagentStopReceipt {
   ok: true;
   runId?: string;
-  state?: "stopping" | "stopped" | "queued" | "running" | "paused" | "complete" | "failed";
+  state?: SubagentStopReceiptState;
   childId?: string;
 }
 

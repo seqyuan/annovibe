@@ -266,14 +266,25 @@
 2. 保持抽屉打开，看 3 s 一次的磁盘轮询（Network 里 `GET /api/sessions/<id>/subagents`）。
    **期望**：子进程真的退出后，行状态变成 `stopped`（或 `complete` / `failed`，取决于退出码），
    按钮按 `deriveRowActions()` 的规则重新出现/消失。
-3. 再对一个**不可停**的东西点一次（例如已经 `paused` 的子步骤）：按钮不该出现（`paused` 只有 run 根可停）。
+3. 再对一个**不可停**的东西点一次（例如已经 `paused` 的行，或 `complete` / `failed` 的行）：
+   按钮不该出现。`paused` **完全不可停**（0.8.192 起它与上游 `terminalState()` 对齐、算终态；
+   以前「paused 的 run 根可停」正是 60 s 灰按钮循环的入口，见 `lib/subagent-run-states.ts`）。
    **失败长什么样**：
+   - `paused` 的行上出现了「停止」→ H2 回退：`deriveRowActions()` 的 stop 条件又要读
+     `state === "paused" && isRoot`，而 paused 的权威快照清不掉 `pending`，点一次就灰 60 s、
+     然后按钮回来，可以永远重复。
    - 回执一到就显示 `stopped` → 「受理不是终止」的回归（`applyAccepted` 不该写 `status`）。
    - 一直停在 `stopping` 超过 60 s 且没有「已请求，仍在运行」提示 → 60 s 降级没接上；
      现在它由一个**不依赖 RPC 的定时器**驱动（`expirePending()`），若仍卡住说明那个 effect 没生效。
    - 60 s 之后按钮仍然全灰 → 同一处回归。
+   - 行同时显示 `stopped` **和**「已请求，仍在运行」→ 降级后到达的终态没有清 `expired`
+     （审计 R6-F3；`applyAuthoritative()` 里 `expired` 必须**无条件**随终态清）。
    - 面板反复自动刷新 Network（>2 次/秒）→ `flushStatus` 的重试纪律回归
      （热修前实测 3.7 请求/秒，见 `lib/subagent-status-poll.ts` 的头注释）。
+   - 面板在**一次** 504 之后就再没发过 `subagent_status`（连子 agent 结束也不动）→ 有界复活被删
+     （0.8.192 起 `agent_settled` / 重开抽屉 / 距上次失败 ≥30 s 的第一条事件各允许一次探测）。
+   - 红框旁边那个「重试」按下去没反应、红框也消不掉 → 通道不可用时**不该**画重试按钮，
+     应改成一行「pi-subagents 未安装或不可用」的静态说明（审计 R6-F4）。
 
 **I3. `steer` 真的送到了子 agent**
 

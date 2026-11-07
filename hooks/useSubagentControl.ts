@@ -14,11 +14,14 @@
  * 2. **`jobs-changed` 只置脏标记，250 ms 合并成一次 `subagent_status`。** 子 agent
  *    输出期这条事件可达 ~1 次/秒；直接一事件一请求就是每秒一次 RPC + JSONL 扫描。
  *    一次请求在飞时不再叠加：落定后如果还是脏的，再排一次。
- * 3. **失败即停，重试交给人。** 0.8.190 的版本只在 501 上清脏标记，而 `finally`
- *    无条件重排 —— 504 / 502 / 404 / 409 / 500 于是变成**持久**的 3.7 请求/秒
+ * 3. **失败即停，重试交给人或一个有界事件。** 0.8.190 的版本只在 501 上清脏标记，而
+ *    `finally` 无条件重排 —— 504 / 502 / 404 / 409 / 500 于是变成**持久**的 3.7 请求/秒
  *    （≈13 300/小时，实测），并且每次请求都 `resetIdleTimer()`，wrapper 永不 idle
- *    淘汰。现在任何结算都清脏标记、失败后控制器挂起（一条都不再发），面板上出现
- *    一行「重试」（`retryStatus()`）。节奏逻辑在 `lib/subagent-status-poll.ts`。
+ *    淘汰。现在任何结算都清脏标记、失败后控制器挂起（一条都不再发），面板上出现一行
+ *    「重试」（`retryStatus()`）。0.8.191 的挂起是**永久**的（一次瞬时 504 就让快照
+ *    停更，只有人能救）；0.8.192 加回**有界**复活：`agent_settled` / 重开抽屉 /
+ *    距上次失败 ≥30 s（逐次逆退到 5 min）的第一条事件 → **一次**探测。
+ *    节奏逻辑在 `lib/subagent-status-poll.ts`。
  * 4. **受理不是终止**（`lib/subagent-control.ts` 的 `applyAccepted`）：`stop`
  *    成功之后行状态保持 `stopping`，等权威终态或 60 s 降级。这里**不**在回执上
  *    写 `stopped`。
@@ -202,18 +205,23 @@ export function useSubagentControl({ sessionId, open }: UseSubagentControlInput)
   }, []);
 
   /**
-   * 一条 SSE 事件。三条纪律：
+   * 一条 SSE 事件。四条纪律：
    * - `subagent_activity` **只置脏标记**（合并成一次 status 读）；
    * - `subagent_child_status` 就地更新子节点（不触发请求 —— 它本身就是刷新），
    *   并且**面板关着就直接丢**：`applyChildStatus` 现在无变化时返回同一引用，但
    *   一条真的变了的 child-status 仍会 `setTargets`，而面板关着时那个渲染没有
    *   任何观察者（审计 R4-F2）。
-   * - 面板关着时这两个事件都不该进任何 state。
+   * - 面板关着时这些事件都不该进任何 state。
+   * - `agent_settled` 是一次**有界复活**（审计 R6-F2）：挂起（一次瞬时 504）之后只有
+   *   三种东西能把它叫起来 —— 人点「重试」、重开抽屉、以及这里。它不清失败计数，所以
+   *   再失败时逆退窗口继续拉长（`lib/subagent-status-poll.ts`）。
    */
   const handleEvent = useCallback((event: AgentEvent) => {
     const type = event.type;
     if (type === "agent_settled") {
       refreshCost();
+      // 一次 run 只结束一次，所以这个入口天然有界；面板关着 / 能力没了就一条都不发。
+      if (openRef.current && capabilitiesAllow(capabilitiesRef.current, "status")) poller.probe();
       return;
     }
     if (!openRef.current) return;
@@ -229,7 +237,7 @@ export function useSubagentControl({ sessionId, open }: UseSubagentControlInput)
     if (type === "subagent_activity") {
       markStatusDirty();
     }
-  }, [markStatusDirty, refreshCost]);
+  }, [markStatusDirty, poller, refreshCost]);
 
   const setInflightFor = useCallback((runId: string, active: boolean) => {
     setInflight((previous) => {

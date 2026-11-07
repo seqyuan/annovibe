@@ -30,6 +30,7 @@ import type {
   SubagentStatusResult,
   SubagentStatusSnapshot,
   SubagentStopReceipt,
+  SubagentStopReceiptState,
   SubagentUsageSnapshot,
 } from "./types.ts";
 import { SUBAGENT_UPSTREAM_RUN_STATES } from "./subagent-run-states.ts";
@@ -398,9 +399,14 @@ export function projectCost(data: unknown): SubagentCostSnapshot {
 // ── 控制回执 ──────────────────────────────────────────────────────────────────
 
 const DELIVERY_STATUSES = ["delivered", "queued"] as const;
-const STOP_STATES = [
-  "stopping", "stopped", "queued", "running", "paused", "complete", "failed",
-] as const;
+/**
+ * `stop` 回执的 `state` 闭合枚举：`stopping`（受理专用写法）+ **全部上游状态**。
+ *
+ * 从唯一状态表派生（审计 R6-F6：这里曾手写 7 个，缺 `partial` / `rejected`，
+ * 于是上游真那样回包时 `state` 被丢成 `undefined`）。`completed` / `gone` 是本仓库
+ * 自造的显示状态，不该出现在上游回包里，所以它们不在 `SUBAGENT_UPSTREAM_RUN_STATES`。
+ */
+const STOP_STATES: readonly SubagentStopReceiptState[] = ["stopping", ...SUBAGENT_UPSTREAM_RUN_STATES];
 
 /**
  * `steer` / `interrupt` 回执。
