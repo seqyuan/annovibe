@@ -37,6 +37,13 @@ import { planEventReplay } from "./sse-replay";
 import { planFork } from "./fork-plan";
 import { materializeSessionHeader } from "./session-header-file";
 import { commandRequiresIdle } from "./agent-command-gate";
+import { createSubagentBus, subagentResourceLoaderOptions } from "./subagent-integration";
+import {
+  ABSENT_SUBAGENT_CAPABILITIES,
+  createSubagentControlBox,
+  type SubagentControlBox,
+} from "./subagent-control-box";
+import { runSubagentControlCommand } from "./subagent-control-commands";
 import { CompactionError, classifyCompactionError } from "./compaction-error";
 import { installStreamReadErrorRetryCompat } from "./agent-retry-compat";
 import { projectClientEvent } from "./agent-event-wire";
@@ -289,6 +296,11 @@ export class AgentSessionWrapper {
   private pendingUiResponses = new Map<string, PendingExtensionUi>();
   private extensionStatuses = new Map<string, string>();
   private extensionWidgets = new Map<string, { lines: string[]; placement: string }>();
+  /**
+   * 子 agent 控制面。`null` = 还没接线（未走到 `startRpcSession`）或已 dispose。
+   * 它替这个 wrapper 持有 pi-subagents 的 bus / RPC 客户端 / 能力缓存。
+   */
+  private subagentControl: SubagentControlBox | null = null;
 
   constructor(
     public readonly inner: AgentSessionLike,
@@ -311,6 +323,28 @@ export class AgentSessionWrapper {
 
   isAlive(): boolean {
     return this._alive;
+  }
+
+  /**
+   * 接上子 agent 控制面。**每个 wrapper 一条 bus**（见 `lib/subagent-integration.ts`）：
+   * 这条 bus 同时是扩展的 `pi.events`，pi-subagents 会把 RPC bridge 注册在它上面。
+   *
+   * 必须在 `bindExtensions()` 之前调用 —— `ready` 在 `session_start` 之后才发，
+   * 订阅晚一步就只剩主动 `ping` 这条路（虽然也行，但会白等 1.5 s）。
+   */
+  attachSubagentControl(bus: Parameters<typeof createSubagentControlBox>[0]["bus"]): void {
+    this.subagentControl?.dispose("subagent-control-reattached");
+    this.subagentControl = createSubagentControlBox({
+      bus,
+      sessionId: this.sessionId,
+      // 事件走已有的 SSE 管道；`projectControlEvent()` 已经剥掉 asyncDir 这类路径。
+      emit: (event) => this.emit(event as unknown as AgentEvent),
+    });
+  }
+
+  /** 不发 RPC 的能力快照，给 `get_state` 用（`available: false` 也是有效答案）。 */
+  subagentControlCapabilities(): unknown {
+    return this.subagentControl?.peekCapabilities() ?? ABSENT_SUBAGENT_CAPABILITIES;
   }
 
   isBusy(): boolean {
@@ -890,6 +924,20 @@ export class AgentSessionWrapper {
         }
       }
 
+      case "subagent_capabilities":
+      case "subagent_status":
+      case "subagent_steer":
+      case "subagent_interrupt":
+      case "subagent_stop":
+      case "subagent_cost": {
+        // Deliberately outside `assertCommandIdle(type)`: `steer` / `interrupt` /
+        // `stop` exist *because* the session is busy. Validation, capability gating
+        // and error→HTTP mapping all live in `lib/subagent-control-commands.ts`;
+        // this layer only routes. `subagentControl === null` degrades to
+        // 501 / `available: false` rather than throwing something unsupported.
+        return runSubagentControlCommand(this.subagentControl, command);
+      }
+
       case "get_state": {
         const model = this.inner.model;
         const contextUsage = this.inner.getContextUsage();
@@ -931,6 +979,10 @@ export class AgentSessionWrapper {
             lines: widget.lines,
             placement: widget.placement,
           })),
+          // Always present: a client must be able to tell "not available" from
+          // "field missing", so the absent case is an explicit snapshot rather
+          // than `undefined`. Never triggers an RPC (get_state is polled).
+          subagentControl: this.subagentControlCapabilities(),
         };
       }
 
@@ -1200,6 +1252,18 @@ export class AgentSessionWrapper {
   destroy(): void {
     if (!this._alive) return;
     this._alive = false;
+    // Control plane first: an in-flight `steer` / `stop` must fail now instead of
+    // hanging for its full 15 s budget while the wrapper is already gone. This
+    // only releases the box (client + bus subscriptions) — it must NEVER stop a
+    // background subagent: destroying a wrapper is not a decision to abandon
+    // work that will still write its result.
+    try {
+      this.subagentControl?.dispose("wrapper-destroyed");
+    } catch (error) {
+      // A broken transport must not keep `session_detached` from its listeners.
+      console.warn("[annovibe] subagent control dispose failed:", error instanceof Error ? error.name : typeof error);
+    }
+    this.subagentControl = null;
     if (this.idleTimer) clearTimeout(this.idleTimer);
     if (this.pendingAgentEndTimer) clearTimeout(this.pendingAgentEndTimer);
     this.pendingAgentEndTimer = null;
@@ -1853,12 +1917,20 @@ export async function startRpcSession(
     // Project-local extensions/settings/skills stay dormant until the user
     // trusts the project. Inline AnnoVibe factories are always loaded.
     const trustReloadOptions = projectTrustReloadOptions(cwd, agentDir);
+    // 每次 start 新建一条 bus：wrapper 被 idle 淘汰 / 项目信任变化 / 插件重载替换时，
+    // 旧 bridge 只留在被丢弃的那条 bus 上（SDK 不会替我们 invalidate 它）。
+    const subagentBus = createSubagentBus();
     const services = await createAgentSessionServices({
       cwd,
       agentDir,
       settingsManager,
       ...(trustReloadOptions ? { resourceLoaderReloadOptions: trustReloadOptions } : {}),
       resourceLoaderOptions: {
+        // pi-subagents 的进程内 RPC bridge 注册在**它拿到的这条 bus** 上，所以这条
+        // bus 必须是我们建的、并且交给同一个 wrapper 的 box。一个 wrapper 一条 bus：
+        // 复用会让一个请求收到两条应答，并让 A 会话的 ping 被 B 会话的 bridge 应答
+        // （见 lib/subagent-integration.ts 的实测记录）。全仓库只有这一处注入。
+        ...subagentResourceLoaderOptions(subagentBus),
         additionalSkillPaths: plotPackageRoot ? [join(plotPackageRoot, "skills")] : [],
         extensionFactories: [
           registerAnnoVibePlotKernelExtension,
@@ -1894,6 +1966,9 @@ export async function startRpcSession(
     promptBox.base = (inner as { systemPrompt?: string }).systemPrompt ?? "";
 
     const wrapper = new AgentSessionWrapper(inner, services.modelRuntime);
+    // 控制面接线：box 与扩展共用这一条 bus。绑定要在 bindExtensions 之前 ——
+    // 扩展在激活时注册 bridge，`ready` 在 session_start 之后才发，先订才不会漏。
+    wrapper.attachSubagentControl(subagentBus);
     // Bind before computing the custom prompt: extension session_start handlers
     // may set statuses/widgets, and resources_discover may add skills/prompts.
     // A broken extension must not make the session unusable.

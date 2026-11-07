@@ -424,3 +424,193 @@ export interface RpcSessionState {
   sessionName?: string;
   messageCount: number;
 }
+
+// ── Subagent control plane (POST /api/agent/[id] → `subagent_*`) ──────────────
+//
+// These are the **projected** shapes produced by
+// `lib/subagent-control-projection.ts`, not pi-subagents' raw RPC replies: every
+// absolute path (`sessionFile` / `asyncDir` / `cwd`) and every field the
+// projection does not name is dropped before the data leaves the server.
+// Clients gate their buttons on `available` / `actions` / `events` only — never
+// on a version number, and never by probing the extension themselves.
+//
+// `available: false` is a normal answer (pi-subagents not installed, no bridge,
+// or the bridge belongs to a different session), not an error.
+
+export type SubagentControlAction = "status" | "steer" | "interrupt" | "stop" | "cost";
+
+/** How the capability answer was obtained: an early `ready` event, a `ping`, or nothing. */
+export type SubagentControlCapabilitySource = "ready" | "ping" | "absent";
+
+export type SubagentControlUnavailableReason =
+  /** no bridge answered `ping` (package not installed / extension inactive) */
+  | "not-installed"
+  /** a bridge exists but the RPC round-trip failed */
+  | "no-rpc"
+  /** the bridge answered for a *different* session id (stale extension context) */
+  | "stale-context";
+
+export interface SubagentControlEvents {
+  jobsChanged: boolean;
+  childStatus: boolean;
+  asyncComplete: boolean;
+}
+
+export interface SubagentControlCapabilities {
+  available: boolean;
+  source: SubagentControlCapabilitySource;
+  reason?: SubagentControlUnavailableReason;
+  actions: SubagentControlAction[];
+  events: SubagentControlEvents;
+}
+
+export interface SubagentUsageSnapshot {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  cost: number;
+  turns: number;
+}
+
+/** One foreground child row of a `status` reply. */
+export interface SubagentStatusChildSnapshot {
+  index: number;
+  agent: string;
+  runId?: string;
+  workflowKey?: string;
+  model?: string;
+  requestedModel?: string;
+  thinking?: string;
+  context?: "fresh" | "fork";
+  exitCode?: number;
+  processSignal?: string;
+  detached?: boolean;
+  interrupted?: boolean;
+  timedOut?: boolean;
+  stopped?: boolean;
+  contextOverflow?: boolean;
+  outputPartial?: boolean;
+  outputState?: "present" | "absent" | "unknown";
+  error?: string;
+  usage: SubagentUsageSnapshot;
+}
+
+/** Opaque-key display row from `data.fleet`. Never carries a run/async id. */
+export interface SubagentStatusFleetEntrySnapshot {
+  key: string;
+  agent: string;
+  role?: string;
+  model?: string;
+  effort?: string;
+  startedAt?: number;
+  goal?: string;
+  tokens: { input: number; output: number; total: number };
+}
+
+export interface SubagentStatusFleetSnapshot {
+  totalActive: number;
+  omitted: number;
+  entries: SubagentStatusFleetEntrySnapshot[];
+}
+
+export interface SubagentStatusNodeActivitySnapshot {
+  state?: string;
+  currentTool?: string;
+  turnCount?: number;
+  toolCount?: number;
+}
+
+/** One node of the bounded async snapshot; `id` *is* the async run id here. */
+export interface SubagentStatusNodeSnapshot {
+  id: string;
+  kind: string;
+  label: string;
+  state: string;
+  agent?: string;
+  model?: string;
+  thinking?: string;
+  startedAt?: number;
+  updatedAt?: number;
+  endedAt?: number;
+  activity?: SubagentStatusNodeActivitySnapshot;
+  children: SubagentStatusNodeSnapshot[];
+}
+
+export interface SubagentStatusAsyncSnapshot {
+  generatedAt?: number;
+  omitted?: { runs: number; children: number; byteLimitExceeded: boolean };
+  runs: SubagentStatusNodeSnapshot[];
+}
+
+export interface SubagentStatusSnapshot {
+  mode?: "single" | "parallel" | "chain" | "workflow" | "management";
+  runId?: string;
+  toolCallId?: string;
+  asyncId?: string;
+  context?: "fresh" | "fork" | "mixed";
+  background?: boolean;
+  timedOut?: boolean;
+  stopped?: boolean;
+  isError?: boolean;
+  results: SubagentStatusChildSnapshot[];
+  fleet?: SubagentStatusFleetSnapshot;
+  asyncSnapshot?: SubagentStatusAsyncSnapshot;
+}
+
+export interface SubagentStatusResult {
+  snapshot: SubagentStatusSnapshot;
+  /** Human summary from the extension, path-redacted and truncated. */
+  text?: string;
+}
+
+export interface SubagentCostChildSnapshot {
+  label: string;
+  agent?: string;
+  runId?: string;
+  usage: SubagentUsageSnapshot;
+}
+
+export interface SubagentCostSnapshot {
+  version: 1;
+  parent: SubagentUsageSnapshot;
+  children: SubagentCostChildSnapshot[];
+  childTotal: SubagentUsageSnapshot;
+  total: SubagentUsageSnapshot;
+  /** Non-zero means `childTotal` is a lower bound. */
+  unresolvedAsyncChildren: number;
+}
+
+/** `steer` / `interrupt` acceptance receipt. */
+export interface SubagentControlReceipt {
+  ok: true;
+  runId?: string;
+  /** `delivered` = the child consumed it; `queued` = it will. */
+  deliveryStatus?: "delivered" | "queued";
+}
+
+/**
+ * `stop` acceptance receipt.
+ *
+ * `state: "stopping"` acknowledges that the stop operation was **accepted for
+ * that run**; it is not terminal proof that anything has exited. Read `status`
+ * (and the process-terminal evidence it carries) to establish termination.
+ */
+export interface SubagentStopReceipt {
+  ok: true;
+  runId?: string;
+  state?: "stopping" | "stopped" | "queued" | "running" | "paused" | "complete" | "failed";
+  childId?: string;
+}
+
+/** Forwarded `subagents:rpc:v1` lifecycle event (`emit` → SSE). */
+export interface SubagentControlEventPayload {
+  type: "subagent_control_event";
+  event: "jobsChanged" | "childStatus" | "asyncComplete";
+  runId?: string;
+  childId?: string;
+  status?: string;
+  agent?: string;
+  stepIndex?: number;
+  ts?: number;
+}

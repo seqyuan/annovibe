@@ -11,6 +11,7 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { apiErrorResponse } from "@/lib/api-error";
 import { ModelSelectionError } from "@/lib/model-selection-error";
 import { ModelPersistError } from "@/lib/rpc-manager";
+import { isSubagentControlError } from "@/lib/subagent-control-commands";
 
 export const dynamic = "force-dynamic";
 
@@ -90,6 +91,20 @@ export async function POST(
     if (error instanceof ModelSelectionError) {
       return apiErrorResponse(error, {
         context: "POST /api/agent/[id] set_model",
+        status: error.status,
+        code: error.code,
+        expose: true,
+      });
+    }
+    // `subagent_*` control commands answer with their own closed code set
+    // (`SUBAGENT_UNAVAILABLE` 501 / `SUBAGENT_RPC_TIMEOUT` 504 / `SUBAGENT_RUN_NOT_FOUND`
+    // 404 / `SUBAGENT_INVALID_PARAMS` 422 / `SUBAGENT_RUN_NOT_CONTROLLABLE` 409 /
+    // `SUBAGENT_CAPABILITY_MISSING` 501 / `SUBAGENT_EXECUTION_FAILED` 502).
+    // They are domain answers (the UI acts on `code`), and the message already went
+    // through `redactSubagentText()` — no absolute path can reach the browser here.
+    if (isSubagentControlError(error)) {
+      return apiErrorResponse(error, {
+        context: "POST /api/agent/[id] subagent_control",
         status: error.status,
         code: error.code,
         expose: true,

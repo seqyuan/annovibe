@@ -2009,6 +2009,97 @@ try {
       badLimit.status === 400 && codeOf(badLimit.text) === "INVALID_LIMIT",
       `${badLimit.status} code=${codeOf(badLimit.text)}`,
     );
+
+    // --- 30e–30j: subagent control plane (POST /api/agent/<id> → subagent_*) ---
+    //
+    // This fixture has no pi-subagents package, so the *unavailable* branch is the
+    // one a real deployment hits first: `subagent_capabilities` must answer 200 with
+    // an explicit `available: false` (never a missing field, never a 500), and the
+    // acting commands must refuse with a closed 501 code **without** hanging on an
+    // RPC. The validation assertions (30g/30h) run before any capability probe, so
+    // they stay fast and prove “422 costs zero RPC” at the HTTP layer too. The happy
+    // path needs a real pi-subagents install — see docs/manual-verify-checklist.md;
+    // payload shapes are pinned by lib/subagent-control-*.test.mjs.
+    {
+      const agentBase = `/api/agent/${drillSessionId}`;
+      const control = (body, headers = {}) => rawRequest({
+        method: "POST",
+        path: agentBase,
+        headers: { "content-type": "application/json", cookie: drillCookie, ...headers },
+        body,
+        timeout: 30000,
+      });
+
+      const capabilities = await control({ type: "subagent_capabilities" });
+      const capabilitiesBody = (() => {
+        try {
+          return JSON.parse(String(capabilities.text ?? ""));
+        } catch {
+          return {};
+        }
+      })();
+      const controlCaps = capabilitiesBody?.data ?? {};
+      check(
+        "30e subagent_capabilities -> 200 with an explicit available:false snapshot",
+        capabilities.status === 200
+          && controlCaps.available === false
+          && Array.isArray(controlCaps.actions)
+          && controlCaps.actions.length === 0
+          && typeof controlCaps.source === "string"
+          && controlCaps.events !== undefined,
+        `${capabilities.status} ${JSON.stringify(controlCaps).slice(0, 120)}`,
+      );
+
+      const unavailableStatus = await control({ type: "subagent_status", id: "r1" });
+      check(
+        "30f subagent_status without pi-subagents -> 501 SUBAGENT_UNAVAILABLE",
+        unavailableStatus.status === 501
+          && codeOf(unavailableStatus.text) === "SUBAGENT_UNAVAILABLE",
+        `${unavailableStatus.status} code=${codeOf(unavailableStatus.text)}`,
+      );
+
+      const blankMessage = await control({ type: "subagent_steer", id: "r1", message: "   " });
+      check(
+        "30g subagent_steer with a blank message -> 422 SUBAGENT_INVALID_PARAMS",
+        blankMessage.status === 422
+          && codeOf(blankMessage.text) === "SUBAGENT_INVALID_PARAMS",
+        `${blankMessage.status} code=${codeOf(blankMessage.text)}`,
+      );
+
+      // `dir` is a real upstream status param (an async run directory). Accepting it
+      // from a browser would let the caller pick a server path, so it is a 422 here.
+      const extraDir = await control({ type: "subagent_status", id: "r1", dir: "/tmp/agents/run-3" });
+      const extraDirBody = String(extraDir.text ?? "");
+      check(
+        "30h subagent_status with a dir param -> 422 and no path echoed back",
+        extraDir.status === 422
+          && codeOf(extraDirBody) === "SUBAGENT_INVALID_PARAMS"
+          && !extraDirBody.includes("/tmp/"),
+        `${extraDir.status} ${extraDirBody.slice(0, 80)}`,
+      );
+
+      const anonymous = await rawRequest({
+        method: "POST",
+        path: agentBase,
+        headers: { "content-type": "application/json" },
+        body: { type: "subagent_capabilities" },
+      });
+      check(
+        "30i subagent control without a cookie -> 401",
+        anonymous.status === 401,
+        String(anonymous.status),
+      );
+
+      const crossSite = await control({ type: "subagent_capabilities" }, {
+        origin: "https://evil.example",
+        "sec-fetch-site": "cross-site",
+      });
+      check(
+        "30j subagent control with a cross-site Origin -> 403",
+        crossSite.status === 403,
+        String(crossSite.status),
+      );
+    }
   }
 } catch (error) {
   check("api smoke completed", false, error instanceof Error ? error.message : String(error));

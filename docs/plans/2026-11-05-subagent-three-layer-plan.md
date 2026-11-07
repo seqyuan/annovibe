@@ -545,3 +545,31 @@ payload 字段永不进预览（测试断言 `SECRET` 不出现）；`arguments`
 
 `git log`：`0e67f0d` 观察层三大件 → `8d66553` 钻取 + 三条静默缺陷 → `9e8fcac` 前端钻取 + toolCall 目标 →
 `846022c` 断言进套件。工作树干净。
+
+### P1 控制层：后台已落地并**真机验证**（0.8.190 前，未发版）
+
+| 步 | 内容 | 验证 |
+|---|---|---|
+| **P1-1** | `lib/subagent-rpc-client.ts`（结算纪律：首条应答即退订、重复丢弃、dispose 立断）、`lib/subagent-integration.ts`（**每 wrapper 一条 bus**） | 真扩展 `ping` ✓，能力广告 13 项 ✓，`dispose` 立断 ✓ |
+| **P1-2** | `lib/subagent-control-box.ts`、`lib/subagent-control-commands.ts`（六条命令 + 先校验后 RPC）、`lib/subagent-control-projection.ts`（剥绝对路径 / 丢未知字段 / 脱敏文案）、`lib/rpc-manager.ts` +75 行接线 | 真机 HTTP 全链路见下 |
+
+**真机 HTTP 验证**（克隆里的 production build + 独立 agent dir + 真实 `pi-subagents` 软链，端口 31234）：
+
+```
+POST subagent_capabilities → available:true, source:"ready", actions×5, events×3
+POST subagent_status       → 扩展真回包（mode:management / fleet.totalActive:0 / asyncSnapshot）
+POST subagent_cost         → 真实用量账（parent/childTotal/total）
+POST get_state             → subagentControl 快照（首次调用即有，说明 ready 事件先到）
+POST subagent_steer(空)     → 422 SUBAGENT_INVALID_PARAMS
+POST subagent_status(dir)  → 422（拒绝让浏览器指定任意 async 运行目录）
+```
+
+**这一步解决了一个此前只有类型级证据的假设**：注入自有 `EventBus` 之后，pi-subagents 的 RPC
+**照常注册并且应答**（`status` 返回真数据而不是 `no_active_session`），且会话启动不受影响。
+`get_state` 的 `subagentControl` 在第一次调用时就是 `available: true` —— 说明 `ready` 事件先于查询到达，
+不需要主动 ping 也能知道能力。
+
+**教训（给自己）**：第一次探针读成 `subagentControl: null`，因为我把 GET `/api/agent/<id>`（只回 `running`）
+当成 `get_state` 了。**接口形状要按 POST 命令读，不要按 GET 猜。**
+
+**剩余**：P1-3（transient SSE + 客户端控件 + smoke 断言），之后才能发版——现在的控制面只有 API，没有按钮。
