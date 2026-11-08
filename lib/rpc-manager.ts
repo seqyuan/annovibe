@@ -41,8 +41,10 @@ import { createSubagentBus, subagentResourceLoaderOptions } from "./subagent-int
 import {
   createSubagentCeilingBox,
   registerSubagentCeilingExtension,
+  subagentCeilingSnapshot,
   type SubagentCeilingBox,
 } from "./subagent-ceiling-extension";
+import { appendSubagentAudit, buildSubagentAuditEntry } from "./subagent-audit";
 import {
   ABSENT_SUBAGENT_CAPABILITIES,
   createSubagentControlBox,
@@ -359,6 +361,40 @@ export class AgentSessionWrapper {
   /** 不发 RPC 的能力快照，给 `get_state` 用（`available: false` 也是有效答案）。 */
   subagentControlCapabilities(): unknown {
     return this.subagentControl?.peekCapabilities() ?? ABSENT_SUBAGENT_CAPABILITIES;
+  }
+
+  /**
+   * `subagent` 调用的一行审计：**这次 launch 被允许了什么**（`lib/subagent-audit.ts`）。
+   *
+   * 为什么延迟到下一个宏任务：`tool_execution_start` 是每个工具调用都会经过的
+   * **热路径**，模型此刻正在等这次工具调用的结果。这里只做一次字符串比较、一次
+   * 纯内存 `snapshot()`、一次 `setImmediate` 排队；`stat` + `appendFileSync`（冷盘或
+   * 慢网络盘上是毫秒级）都在事件循环的下一轮，调用方不承担任何磁盘延迟。
+   *
+   * 纪律：盒子没接上就不写（`policy` 只能是"没接线"而不是"没限制"），
+   * `ANNOVIBE_SUBAGENT_CEILING=off` 时连构建都不做，任何异常吞掉 ——
+   * 一个工具调用不能因为审计写失败而失败。
+   */
+  private scheduleSubagentAudit(event: AgentEvent): void {
+    const box = this.subagentCeiling;
+    if (!box) return;
+    const view = box.snapshot();
+    if (view.mode === "off") return;
+    const sessionId = this.sessionId;
+    const toolCallId = typeof event.toolCallId === "string" ? event.toolCallId : "";
+    // `args` 只被读键名与长度（见 `lib/subagent-audit.ts`）：`task` / `prompt`
+    // 的**内容**在整条链路上都没有被读过一次。
+    const args = event.args;
+    setImmediate(() => {
+      try {
+        appendSubagentAudit(buildSubagentAuditEntry({ sessionId, toolCallId, args, ceiling: view }));
+      } catch (error) {
+        console.warn(
+          "[annovibe] subagent audit line failed (the launch itself is unaffected):",
+          error instanceof Error ? error.name : typeof error,
+        );
+      }
+    });
   }
 
   /**
@@ -1005,6 +1041,9 @@ export class AgentSessionWrapper {
           // "field missing", so the absent case is an explicit snapshot rather
           // than `undefined`. Never triggers an RPC (get_state is polled).
           subagentControl: this.subagentControlCapabilities(),
+          // Same contract (`null` = 未接线), and the same "no RPC / no import / no fs"
+          // rule: this is the box's in-memory snapshot, count-only and path-free.
+          subagentCeiling: subagentCeilingSnapshot(this.subagentCeiling),
         };
       }
 
@@ -1597,6 +1636,8 @@ export class AgentSessionWrapper {
         const name = typeof event.toolName === "string" ? event.toolName : "tool";
         if (id) this.activeTools.set(id, name);
         this.setRuntimePhase("running_tools", now);
+        // 「这次 subagent launch 被允许了什么」——热路径，只排队不写盘。
+        if (name === "subagent") this.scheduleSubagentAudit(event);
         break;
       }
 

@@ -11,7 +11,7 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
-Current baseline (`0.8.195`, `main` == `origin/main`): `npm test` **1154**,
+Current baseline (`0.8.195`, `main` == `origin/main`): `npm test` **1172**,
 `npm run test:api` **103**, `npm run smoke:ui` **74** (**77** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
 `docs/NEXT-SESSION-HANDOFF.md` in the same commit.
@@ -454,6 +454,49 @@ decides: `lib/subagent-widget.ts` (`classifyExtensionWidgets()`) is the only pat
 `useExtensionUi` to the renderer, and `ExtensionStatusBar` never receives raw `lines` for a machine key.
 `lib/subagent-run.ts` merges the parsed snapshot into the subagent panel so running lanes are visible
 before their `subResult` is written.
+
+### The capability ceiling is dry-run, and its audit line is one line
+“Whatever the parent turned off, a child must not be able to turn back on.” `lib/subagent-ceiling-model.ts`
+builds the ceiling from the live loadout (`getActiveToolNames()`, dedupe + sort, `denyExtensions: false`),
+`lib/subagent-ceiling-extension.ts` keeps one registration in pi-subagents' in-process registry in sync on
+`session_start` / `before_agent_start` / `session_shutdown`, and the mode switch is
+`ANNOVIBE_SUBAGENT_CEILING` = `off` | `dry-run` (**default**) | `enforce`. Dry-run computes and logs one line
+and registers nothing, so shipping it changes no behaviour; the empty allow-list is meaningful (`[]` = “the
+child gets nothing”, `undefined` = “no restriction”), and an unknown env value stays **off** with one warning.
+
+Two traps, both measured rather than guessed:
+
+- **`0.83.1` is a hard version floor** (`MIN_PI_SUBAGENTS_VERSION`). Before it, pi-subagents' per-session
+  lookup did not find a host extension's registration: it looked enforced and enforced nothing. Below the
+  floor the runtime reports `too-old` and refuses to register — the *worse* failure is the one that looks fine.
+- **`jiti` cannot use the `new Function("return import(...)")` form.** That form is what Next/webpack needs
+  (a literal `import(variable)` becomes a bundle-relative module context). pi's extension loader compiles to
+  CJS inside a `vm`, where it throws `A dynamic import callback was not specified.` — and the catch that
+  turned that into “optional feature unavailable” was the silent fail-open from the P2-2 probe: children kept
+  `bash`. `lib/subagent-ceiling-runtime.ts` therefore tries both forms (runtime-built import, then a literal
+  `import(/* webpackIgnore: true */ …)`) and reports `failed` if both die.
+
+**The count moves during a session, and that is correct.** Measured on a live session: `get_state`
+reported `allowedTools: 19` before the first turn and `8` after it, because the ceiling is rebuilt from the
+parent's *live* loadout on `before_agent_start`. So `get_state.subagentCeiling.allowedTools` and an audit
+line's `allowedTools` array describe different moments — they may legitimately disagree, and neither is stale.
+Do not "fix" that by freezing the value at startup: a frozen ceiling keeps a tool the user has since disabled.
+
+The ceiling's own visibility is `get_state.subagentCeiling` (`subagentCeilingSnapshot()`): `null` = not wired,
+otherwise `{ mode, status, allowedTools: <count>, reason? }` — count-only, path-free, and read from the box's
+in-memory snapshot so a polled `get_state` triggers **no** RPC, import or fs. Its status and the audit line's
+`policy` come from one table (`subagentPolicyFromCeiling`), so “enforced” cannot mean two things.
+The panel-side warning (“子 agent 能力受限 / 未生效”) is still open — see `docs/tech-debt.md` §23.
+
+One audit line per `subagent` call, `~/.pi/agent/subagent-audit.jsonl` (`lib/subagent-audit.ts`, best-effort
+like `lib/auth-audit.ts`: never throws, one warning, capped at 1 MiB then one `audit_disabled` marker). It
+records what the launch **aimed at** — call shape (`single`/`chain`/`parallel`/`workflow`/`status`) from key
+*presence* only, one sanitized `agent` name, `taskCount`, `policy`, ≤40 tool names — and **never the payload**:
+one tool input can carry a whole file; `~/.pi/agent` is app-readable with no redaction route; and the
+authoritative record of “what the child actually did” is the **child session's own JSONL**, which the subagent
+routes already read. `args.task` / `args.prompt` / `args.message` are never read — not even their length — and
+`taskCount`/`action` come from `typeof`/`Array.length` alone. The write is queued with `setImmediate` from
+`tool_execution_start` (every tool call is a hot path) and skipped entirely when the mode is `off`.
 
 ### Model runtime (pi 1.4, introduced in 0.84)
 `ModelRuntime` replaces `AuthStorage` / `ModelRegistry.create(authStorage)`:

@@ -38,7 +38,8 @@
 23. [capability ceiling：切 enforce 前必须做的 8 件事](#23-子-agent-capability-ceiling切到-enforce-之前必须做的-8-件事) ← **未关闭**
 
 > §17–§22 已全部关闭，保留是给"后来者以为它还没修"的人一个明确的终点；
-> **本文当前没有未关闭条目**——新债直接加在这里（§23 起），写完删旧条目，别另开文件。
+> **本文当前唯一的未关闭条目是 §23**（capability ceiling 切 enforce 的前置）——新债直接加在这里，
+> 写完删旧条目，别另开文件。
 
 ---
 
@@ -879,9 +880,15 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
 
 **切默认之前要补的（按重要性）**：
 
-1. **可见性**：loader 坏掉 = `status:"failed"` + 一行 `console.warn`，然后**什么都不限制**。
-   切默认前必须 (a) 把 `box.snapshot()` 加进 `get_state`，(b) 在子 agent 面板给一个
-   "子 agent 能力受限 / 未生效" 的提示。否则等于把 fail-open 藏起来。
+1. **可见性**（拆两半，后半未做）：loader 坏掉 = `status:"failed"` + 一行 `console.warn`，然后**什么都不限制**。
+   - **前半（✅ 已完成，2026-11-08）**：(a) `box.snapshot()` 已经进了 `get_state`：
+     `get_state.subagentCeiling`（`lib/subagent-ceiling-extension.ts` 的 `subagentCeilingSnapshot()`），
+     `null` = 未接线，否则 `{ mode, status, allowedTools: <数量>, reason? }`；`status` 与审计行的 `policy`
+     共用一张表（`subagentPolicyFromCeiling()`），`reason` 只允许闭集短码（load 失败的错误消息含绝对路径，
+     已被 `sanitizeCeilingReason()` 吃掉）。读的是盒子内存快照，`get_state` 被轮询也不触发 RPC / import / fs。
+     测试：`lib/subagent-audit.test.mjs`（dry-run / registered / loader 坏掉三态 + 路径不泄漏）。
+   - **后半（⬜ 未做）**：(b) 在子 agent 面板给一个「子 agent 能力受限 / 未生效」的提示。没有它，
+     等于把 fail-open 藏起来（用户不会去翻 `get_state` 的 JSON）。
 2. **项目信任接线**：`denyExtensions: true` 会同时砍掉扩展与 `mcp:` 选择器，需要先有
    `ProjectTrustStore` 的决策源；在此之前 `denyExtensions` 恒 `false`。
 3. **默认值落点**：现在只有环境变量。切默认要进 `~/.pi/agent/settings.json`（`lib/annovibe-settings.ts`），
@@ -893,13 +900,20 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
 6. **MCP 死角**：`mcp:` 选择器**不受** `allowedTools` 约束，只有 `denyExtensions` 能拦。
    也就是 enforce 之后"父关掉的 MCP 工具子也开不了"仍不成立。
 7. **文档**：`AGENTS.md` 补机制/默认值/`0.83.1` 版本门槛/`jiti` 不能用 `new Function` 这两条。
-8. **会话 meta 落审计行**（计划 P2 第三件）：一行 launch 决策（`policy` / `allowedTools` 数量 / `removedTools`），
-   绝不记 payload。
+   ✅ 已完成（2026-11-08，AGENTS.md「The capability ceiling is dry-run, and its audit line is one line」）。
+8. **会话 meta 落审计行** ✅ **已完成（2026-11-08）**：一行 launch 决策落 `~/.pi/agent/subagent-audit.jsonl`
+   （`lib/subagent-audit.ts`：`action` / `agent` / `taskCount` / `decision` / `policy` / `allowedTools` ≤40 /
+   可选 `piSubagents`），**绝不记 payload**（只读 `args` 的键名与长度）；单行 ≤512 字节，超过 1 MiB 写一行
+   `detail:"audit_disabled"` 后停写。写点：`rpc-manager` 的 `tool_execution_start`（`setImmediate` 延迟，
+   热路径不碰磁盘），`ANNOVIBE_SUBAGENT_CEILING=off` 时连构建都不做。
+   注意：这条**不是**真正剩下的 `removedTools` 字段——那个仍只能从子会话的 `status.json` 读。
 
 **触发条件**：任何人想把 `ANNOVIBE_SUBAGENT_CEILING` 默认改成 `enforce`；或 `pi-subagents` 升级到
 `< 0.83.1` 的旧版本（此时 ceiling 只拦前台 launch）。
 
-**验收**：上述 1–4 完成（5–8 可并行），再加一条"loader 坏掉时 `get_state` 能看出来"的测试。
+**验收**：上述 1(a)、7、8 已完成；切默认前还差 **1(b)**、**2**、**3**、**4**（5、6 可并行），
+再加一条"loader 坏掉时 `get_state` 能看出来"的测试（已落地：`lib/subagent-audit.test.mjs`）。
+第 4 条里"把 `capabilityAudit` 断言搬进 `npm test`"仍未做，所以本条目**保持未关闭**。
 
 **出处**：2026-11-07 P2-2 实现报告 §6 与探针 E 组（jiti 里 `new Function("return import(...)")` 直接抛
 `A dynamic import callback was not specified.`，导致**静默 fail-open**——子 agent 照旧拿到 bash）。

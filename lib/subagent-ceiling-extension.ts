@@ -38,6 +38,7 @@ import {
   type SubagentCeilingRuntime,
   type SubagentCeilingStatus,
 } from "./subagent-ceiling-runtime.ts";
+import { subagentPolicyFromCeiling, type SubagentAuditPolicy } from "./subagent-audit.ts";
 
 export interface SubagentCeilingBoxOptions {
   /** Live loadout of the session (pi's `getActiveToolNames()`), read at every sync. */
@@ -186,6 +187,71 @@ export function createSubagentCeilingBox(options: SubagentCeilingBoxOptions): Su
         applied: handle !== null,
       };
     },
+  };
+}
+
+/** The `get_state` shape: count-only, path-free, no free text. */
+export interface SubagentCeilingState {
+  mode: SubagentCeilingMode;
+  status: SubagentCeilingStatus;
+  /** **A count, not the list** — `get_state` is a status line, not an inventory. */
+  allowedTools: number;
+  /** Closed-set short code (never a message): see {@link sanitizeCeilingReason}. */
+  reason?: string;
+}
+
+const CEILING_REASON_CODES = new Set([
+  "missing-session-id",
+  "not-installed",
+  "not-configured",
+  "unknown-version",
+  "below-min-version",
+  "unknown",
+]);
+
+/**
+ * The runtime's `reason` is sometimes an error message — and a module-load error
+ * message contains an absolute path (`Cannot find module '/Users/…/.pi/agent/…'`).
+ * Only closed-set codes may leave the process through `get_state`.
+ */
+export function sanitizeCeilingReason(reason: string | undefined): string | undefined {
+  if (!reason) return undefined;
+  if (CEILING_REASON_CODES.has(reason)) return reason;
+  // `below-0.83.1` is the runtime's one templated reason.
+  if (/^below-\d+\.\d+\.\d+$/u.test(reason)) return "below-min-version";
+  return "unknown";
+}
+
+/**
+ * Count-only view of the box for `get_state` (task B of the ceiling audit work).
+ *
+ * `null` = never wired; the field is present either way so a client can tell
+ * "this build has no ceiling" from "the field is missing".
+ *
+ * Boundary discipline: this reads the box's **in-memory** snapshot (built by
+ * `session_start` / `before_agent_start`) and returns it. It never calls
+ * `sync()`, never resolves the runtime, never imports the package and never
+ * touches the fs — `get_state` is polled by every open tab.
+ *
+ * `status` reuses {@link subagentPolicyFromCeiling} (the same table the audit
+ * line uses), so "enforced" can never mean two different things in the two
+ * places a user might look.
+ */
+export function subagentCeilingSnapshot(box: SubagentCeilingBox | null): SubagentCeilingState | null {
+  if (!box) return null;
+  let view: SubagentCeilingSnapshot;
+  try {
+    view = box.snapshot();
+  } catch {
+    // A status reader must never be the thing that breaks a polled endpoint.
+    return { mode: "off", status: "failed", allowedTools: 0, reason: "unknown" };
+  }
+  const policy: SubagentAuditPolicy = subagentPolicyFromCeiling(view);
+  return {
+    mode: view.mode,
+    status: policy === "enforced" ? "registered" : policy,
+    allowedTools: view.allowedTools.length,
+    ...(view.reason ? { reason: sanitizeCeilingReason(view.reason) } : {}),
   };
 }
 

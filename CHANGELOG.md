@@ -1,4 +1,38 @@
 # Changelog
+## v0.8.196 — 2026-11-07
+
+P2 治理层第三件：**审计行**（每个 `subagent` 调用留一行"这次 launch 被允许了什么"）+ **可见性**
+（ceiling 的状态进 `get_state`，`tech-debt §23` 第 1 条前半与第 8 条由此关闭）。
+
+真机验证（克隆里的 production build + 真实 pi-subagents + 真实模型调用）：
+
+```
+get_state.subagentCeiling → {"mode":"dry-run","status":"dry-run","allowedTools":19}
+真实 prompt → 模型调用了一次 subagent → 审计文件出现且只有一行：
+{"ts":…,"sessionId":"aaaa1111-…","toolCallId":"call_00_…","action":"single","agent":"scout",
+ "taskCount":1,"decision":"allowed","policy":"dry-run",
+ "allowedTools":["bash","edit","find","grep","ls","read","subagents_enable","write"]}
+任务文本 grep 命中数：0   ← payload 从未落盘
+```
+
+- **`lib/subagent-audit.ts`**：一行 JSON，字段全部是闭集/有界（`action` 由 `args` 的**存在性**推导，
+  `taskCount` 是数量，`agent` ≤64 且非法字符替换，`allowedTools` ≤40 且超出置 `truncatedTools`）。
+  `task` / `prompt` / `message` 的**内容一次都没被读过**——理由写在文件头：一条 tool 输入可以携带整个文件；
+  `~/.pi/agent` 对 app 可读而我们没有脱敏 route；"子 agent 到底做了什么"的权威记录是**子会话自己的 JSONL**，
+  审计回答的是"谁被允许启动什么"
+- **写点在热路径上**：`tool_execution_start` 里只做一次比较 + 一次纯内存快照 + 一次 `setImmediate` 排队，
+  `stat` 与 `appendFileSync` 都在下一个事件循环；超过 1 MiB 停止追加并写一行 `audit_disabled`；
+  写失败只 `console.warn` 一次，**永不抛、永不阻塞**（一个工具调用不能因为审计写失败而失败）
+- **`policy` 与 `get_state` 用同一张表**（`subagentPolicyFromCeiling()`）：`enforce` 但**还没 sync** 不映射成
+  `enforced`——"还不知道"不是"已限制"。runtime 的失败消息实测**含绝对路径**，已用闭集短码吃掉
+- **计数会随会话变化，而且这是对的**：实测同一会话 `get_state` 报 `19`（首轮前）→ `8`（首轮后），
+  因为 ceiling 在 `before_agent_start` 从父的**实时** loadout 重建。所以 `get_state` 的计数与审计行里的
+  数组描述的是**不同时刻**，两者不一致是正常的——**不要**为了"看起来一致"把它们冻结在启动时，
+  那会让父已经关掉的工具在 ceiling 里复活。这条已写进 `AGENTS.md`
+- **门禁**：`npm test` 1154 → **1172/1172**、`smoke:ui` **74/74**（`--many` 77/77）、`test:api` **103/103**
+- **`tech-debt §23`**：第 1 条前半（`get_state` 可见性）与第 8 条（审计行）已完成；仍**未关闭**
+  （还差面板提示、项目信任接线、默认值落 settings、MCP 死角等）
+
 ## v0.8.195 — 2026-11-07
 
 P2 治理层第二件：**capability ceiling 的机制**（默认 `dry-run`，行为不变）。
