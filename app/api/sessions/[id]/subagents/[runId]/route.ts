@@ -3,12 +3,12 @@ import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { apiErrorResponse } from "@/lib/api-error";
 import { resolveSessionPath } from "@/lib/session-reader";
-import { readSessionHeaderLine } from "@/lib/session-reparent";
 import {
   MAX_CHILDREN,
   listRunDirNames,
   locateChildSession,
   readArtifactMetas,
+  readParentSessionId,
   resolveSubagentLayout,
 } from "@/lib/subagent-artifacts";
 import type { SubagentMeta } from "@/lib/subagent-artifacts";
@@ -20,6 +20,7 @@ import {
   matchOutputArtifactName,
   readOutputTail,
 } from "@/lib/subagent-output";
+import { parseSubagentIntParam, parseSubagentViewParam } from "@/lib/subagent-params";
 import { buildSubagentRuns } from "@/lib/subagent-runs";
 import { projectTimeline } from "@/lib/subagent-timeline";
 import type { SubagentChildSummary, SubagentRunDetailResponse } from "@/lib/types";
@@ -28,8 +29,6 @@ export const dynamic = "force-dynamic";
 
 const DEFAULT_LIMIT = 40;
 const MAX_LIMIT = 100;
-const VIEWS = ["timeline", "output", "full"] as const;
-type DetailView = (typeof VIEWS)[number];
 
 /**
  * Drill-down into **one** subagent child: its timeline and its final output.
@@ -68,19 +67,19 @@ export async function GET(
   const url = new URL(req.url);
   const query = url.searchParams;
 
-  const child = intParam(query.get("child"), 0, 0, MAX_CHILDREN - 1);
+  const child = parseSubagentIntParam(query.get("child"), 0, 0, MAX_CHILDREN - 1);
   if (child === null) {
     return paramError(`child must be an integer 0..${MAX_CHILDREN - 1}`, "INVALID_CHILD");
   }
 
-  const view = viewParam(query.get("view"));
+  const view = parseSubagentViewParam(query.get("view"));
   if (view === null) {
     return paramError("view must be timeline, output or full", "INVALID_VIEW");
   }
 
-  const limit = intParam(query.get("limit"), DEFAULT_LIMIT, 1, MAX_LIMIT);
-  const offset = intParam(query.get("offset"), 0, 0, Number.MAX_SAFE_INTEGER);
-  const maxOutputBytes = intParam(
+  const limit = parseSubagentIntParam(query.get("limit"), DEFAULT_LIMIT, 1, MAX_LIMIT);
+  const offset = parseSubagentIntParam(query.get("offset"), 0, 0, Number.MAX_SAFE_INTEGER);
+  const maxOutputBytes = parseSubagentIntParam(
     query.get("maxOutputBytes"),
     OUTPUT_TAIL_DEFAULT_BYTES,
     OUTPUT_TAIL_MIN_BYTES,
@@ -204,30 +203,6 @@ export async function GET(
   }
 }
 
-/**
- * `null` when `raw` is present but not an integer in `[min, max]`; `fallback`
- * when the parameter is absent. An empty value (`?limit=`) is invalid, not a
- * default — otherwise a client bug would silently get 40 items.
- */
-function intParam(
-  raw: string | null,
-  fallback: number,
-  min: number,
-  max: number,
-): number | null {
-  if (raw === null) return fallback;
-  if (!/^-?\d+$/.test(raw.trim())) return null;
-  const value = Number(raw.trim());
-  if (!Number.isSafeInteger(value)) return null;
-  return value < min || value > max ? null : value;
-}
-
-function viewParam(raw: string | null): DetailView | null {
-  if (raw === null) return "full";
-  const value = raw.trim();
-  return (VIEWS as readonly string[]).includes(value) ? (value as DetailView) : null;
-}
-
 function paramError(error: string, code: string): NextResponse {
   return NextResponse.json({ error, code }, { status: 400 });
 }
@@ -306,21 +281,5 @@ function isRegularFile(target: string): boolean {
     return statSync(target).isFile();
   } catch {
     return false;
-  }
-}
-
-/** The parent uuid written in the session's first line (bounded 64 KB head read). */
-function readParentSessionId(filePath: string): string | null {
-  const headerLine = readSessionHeaderLine(filePath);
-  if (!headerLine) return null;
-  try {
-    const parsed = JSON.parse(headerLine) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-    const header = parsed as Record<string, unknown>;
-    if (header.type !== "session") return null;
-    const value = typeof header.id === "string" ? header.id.trim() : "";
-    return value || null;
-  } catch {
-    return null;
   }
 }

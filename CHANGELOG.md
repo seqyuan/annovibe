@@ -1,4 +1,32 @@
 # Changelog
+## v0.8.193 — 2026-11-07
+
+清账版：把 `tech-debt.md` §21 的三处覆盖缺口与第三轮审计剩下的低危项一次收掉。**债务清单到此为空。**
+
+- **§21-1 鉴权断言此前只覆盖"默认分支"**：`classifyApiPath("/api/sessions/<id>/subagents") === "session"`
+  对 fail-closed 的默认分支恒真，无法区分"分类正确"与"根本没被考虑过"。现在两条子 agent 路径都断言
+  `session`，并断言它们不在 `PUBLIC_PATHS` / `GATEWAY_PATHS`、不在 internal/memory 前缀通道下，
+  另加两条"近亲路径"（`/api/sessionsfoo/…`、`/api/session/…`）确认前缀规则不会误吞
+- **§21-2 `truncatedMetaFiles` 零覆盖**：补两条（基线为 0；与 `scanCapped` 互不污染——前者是"本会话的
+  meta 被上限挡住"，后者是"整段遍历没看完"，两个数字不能相加）
+- **§21-3 两个 route 的私有逻辑零单测**：`intParam` / `viewParam` 搬进 `lib/subagent-params.ts`（纯函数，
+  行为一字未改：`""` / `"-1"` / `"1e3"` / `"+5"` / `" 7 "` / `"007"` / 小数 / 超上限全部有断言）；
+  `readParentSessionId()` 两个 route 各有一份的实现收敛到 `lib/subagent-artifacts.ts` 一处（只追加，不改既有函数）
+- **账本数字会误导**：`cost.total` 缺失时打印 `total $0.0000`（而 parent 是 $1.0000）→ 回退 `parent + children`；
+  `formatCostAmount` 对 ≥1e15 做钳制，不再出现 `$1e+21`
+- **两条"纪律"其实没被钉住**：`flush()` 的 catch 里 `dirty = false` 是**不可观测的死行**（删掉 13/13 全绿）
+  —— 删掉并改注释，改用例钉住"每轮结算后只有一个定时器 / 挂起后零定时器"；"同一时刻只有一条在飞"
+  此前零覆盖（删掉闸门全绿）→ 补一条"在飞时 markDirty + 推进去抖窗口 → 调用数仍为 1、峰值并发 1"
+- **`onValue` 抛一次会把面板永久挂起**，且错误文案是"渲染异常"而不是"通道失败" → 移出 `try`，独立 `catch`
+- **一条测试冻结了错误判据**：`lib/subagent-control.test.mjs` 里"两份枚举同源"那条硬编码了
+  `{queued, running, paused}` 为非常态，于是把 `paused` 改对反而变红。改成从状态表派生期望值
+  —— 现在 `paused` 的取值翻转它仍绿（它只管同源，不管取值），并由两条行为测试接手
+- **`+N not shown` 的窄口子**：只覆盖"扩展自己承认的 omitted"。我们钳到 20 lane 时若载荷 >20 且没写
+  `omitted`，会静默丢。改成 `max(载荷声明, 被我们钳掉的条数)`，22 lane 无 `omitted` → `+2 not shown`
+- **门禁**：`npm test` 1088 → **1109/1109**、`smoke:ui` **71/71**、`test:api` **103/103**（三者本轮都实测，
+  在克隆里跑；本机 30141 未触碰）
+- **债务清单**：§1–§22 **全部关闭**，§21 是最后一条。13 次变异验证逐条记在 `report-H3.md` §2
+
 ## v0.8.192 — 2026-11-07
 
 第三轮审计（"修复的副作用" + 回归猎手）报了 **12 条**，其中一条是**真回退**：

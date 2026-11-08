@@ -9,7 +9,13 @@
  *
  * 六条纪律，每条都对应上面那种失控方式：
  *
- * 1. **任何结算都清脏标记。** 不是"成功才清"：一条失败的应答也是结算。
+ * 1. **脏标记在发请求之前清，不在一段代码的末尾清。** 它是一道**发件闸门**，不是
+ *    结算产物：`flush()` 在 `await fetch()` **之前**把它清掉（于是“在飞期间到达的事件”
+ *    会重新置脏，落定后再补排一次），此后剩下的 `dirty` 只可能来自两种地方：
+ *    ①在飞期间的新事件（成功分支）；②有界自动重试（`maxRetries > 0` 的失败分支，
+ *    那里会显式重新置脏）。失败分支**不再**写一行 `dirty = false`——那行删掉 7/7
+ *    仍全绿（审计 R6-F9），它用一句“任何结算都清脏标记”的假不变量掩盖了真实机制。
+ *    真正挡住失败风暴的是下一行：挂起后一条请求都不发。
  * 2. **失败不自动重试。** 默认 `maxRetries: 0` —— 失败后控制器进入 `suspended`，
  *    后续 `markDirty()`（子 agent 还在输出，事件源源不断）**一条请求都不发**，
  *    重试交给人（面板上的「重试」）。
@@ -204,12 +210,30 @@ export function createSubagentStatusPoller<T>(
     return clock.now() - suspendedAt >= window;
   };
 
+  /**
+   * 折叠一条成功的回包。**独立** try/catch，不算通道失败（审计 R6-F11）。
+   *
+   * `onValue` 以前在 `fetch` 的 try 里：它抛一次就会被当成“这次请求失败”，
+   * `failures += 1` → `suspended`，面板就此永久挂起（只有人点“重试”能救），
+   * 而错误文案是“渲染异常”而不是“通道失败”。两者是完全不同的故障：回包已经
+   * 到岸了，出问题的是把回包折进 state 的那一步，重发请求不会让它变好。
+   * 所以：不计入 `failures`、不挂起、不重排，只留一行控制台记录。
+   */
+  const deliverValue = (value: T): void => {
+    try {
+      options.onValue(value);
+    } catch (error) {
+      console.error("[subagent-status-poll] onValue threw; snapshot left unapplied", error);
+    }
+  };
+
   const flush = async (): Promise<void> => {
     if (!active || inflight || suspended) return;
     if (!dirty) return;
     const token = generation;
     inflight = true;
     // 先清脏标记再发请求：在飞期间新到的事件会重新置脏，落定后再排一次。
+    // 纪律 1 的全部实现就在这里 —— 失败分支没有第二处清脏标记的地方（R6-F9）。
     dirty = false;
     let retryIn: number | null = null;
     try {
@@ -217,11 +241,12 @@ export function createSubagentStatusPoller<T>(
       if (token !== generation) return;
       failures = 0;
       suspendedAt = null;
-      options.onValue(value);
+      deliverValue(value);
     } catch (error) {
       if (token !== generation) return;
-      // 纪律 1：**任何**结算都清脏标记（成功分支已在上面清过，这里覆盖失败）。
-      dirty = false;
+      // 成功分支已在 `await` 之前清过脏标记；这里**没有** `dirty = false`：它删掉之后
+      // 7/7 仍然全绿（审计 R6-F9），保留它只会把“任何结算都清脏标记”写成一条不存在
+      // 的保证。真正拦住失败风暴的是下面的 `suspended`。
       failures += 1;
       const unavailable = options.onError(error, failures);
       if (unavailable || failures > maxRetries) {

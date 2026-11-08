@@ -765,10 +765,22 @@ export interface SubagentControlBinding {
  * 金额 → `$0.0123`。四位小数是刻意的：子 agent 的账本常见 $0.00xx，
  * 两位小数会把它们全显示成 `$0.00`。非有限 / 负数按 0 处理（与服务端
  * `pickAmount()` 一致）。
+ *
+ * `MAX_COST_AMOUNT` 是一个**显示**上限，不是经济判断：`toFixed()` 在 |x| ≥ 1e21 时
+ * 退回指数写法（`$1e+21`），那是任何账本都读不出来的数字，而账本是最容易被截图
+ * 引用的东西（审计 R6-F8）。钳在 1e15 之后 `toFixed(4)` 永远给十进制，而且这个值
+ * 仍远在 `Number.MAX_SAFE_INTEGER` 之内（4 位小数不丢精度）。
  */
+export const MAX_COST_AMOUNT = 1e15;
+
+/** 一个成本字段的数值形态：非有限 / 非正 → 0，超过显示上限 → 钳住。 */
+function costAmount(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return 0;
+  return Math.min(value, MAX_COST_AMOUNT);
+}
+
 export function formatCostAmount(value: unknown): string {
-  const amount = typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
-  return `$${amount.toFixed(4)}`;
+  return `$${costAmount(value).toFixed(4)}`;
 }
 
 /** 成本行的三段账，`unresolvedAsyncChildren > 0` 时 `lowerBound` 为真。 */
@@ -837,9 +849,16 @@ export function controlErrorNotice(
 
 export function formatCostLine(cost: SubagentCostSnapshot | null | undefined): SubagentCostLine | null {
   if (!cost) return null;
+  const parentValue = costAmount(cost.parent?.cost);
+  const childrenValue = costAmount(cost.childTotal?.cost);
+  // `total` 缺失时回退到 `parent + children`（审计 R6-F8）：今天的 `projectCost()`
+  // 恒写 `total`，所以这只在投影被绕过 / 上游改了字段时出现 —— 而那时打印
+  // `total $0.0000` 配上 `parent $1.0000`，等于把账本读成「白跑」。判定看字段**在不在**
+  // （有限数），不看值大不大：上游明确报 0 就照抄 0。
+  const totalDeclared = typeof cost.total?.cost === "number" && Number.isFinite(cost.total.cost);
   const parent = formatCostAmount(cost.parent?.cost);
   const children = formatCostAmount(cost.childTotal?.cost);
-  const total = formatCostAmount(cost.total?.cost);
+  const total = formatCostAmount(totalDeclared ? cost.total?.cost : parentValue + childrenValue);
   const lowerBound = (cost.unresolvedAsyncChildren ?? 0) > 0;
   return {
     parent,

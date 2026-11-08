@@ -33,11 +33,11 @@
 18. ~~流式装配的空洞与「裁剪过的重放不报 gap」~~ ✅ 已修复（0.8.173 / 0.8.181）
 19. ~~DELETE 重挂的 busy 分支与「真的原子」没有黑盒断言~~ ✅ 已修复（0.8.180）
 20. ~~子 agent 观察层：三条已知限制~~ ✅ 已关闭（0.8.189）
-21. [子 agent 观察层：三处覆盖缺口](#21-子-agent-观察层三处覆盖缺口) ← **未关闭**
+21. ~~子 agent 观察层：三处覆盖缺口~~ ✅ 已关闭（0.8.193）
 22. ~~子 agent 控制面：两处「等构建 / 等真机」~~ ✅ 已关闭（0.8.192）
 
-> §17–§20、§22 已关闭，保留是给"后来者以为它还没修"的人一个明确的终点；
-> **§21 是本仓库唯一未关闭的条目**（子 agent 观察层的三处覆盖缺口）。
+> §17–§22 已全部关闭，保留是给"后来者以为它还没修"的人一个明确的终点；
+> **本文当前没有未关闭条目**——新债直接加在这里（§23 起），写完删旧条目，别另开文件。
 
 ---
 
@@ -811,9 +811,9 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
 
 **出处**：2026-11-07 审计报告 F7/F8/F9；本轮实测记录见 `docs/plans/2026-11-05-subagent-three-layer-plan.md`。
 
-## 21. 子 agent 观察层：三处覆盖缺口
+## 21. ~~子 agent 观察层：三处覆盖缺口~~ ✅ 已关闭（0.8.193）
 
-**现状**：`v0.8.186` 新增测试强度整体高于仓库平均（审计做了 7 次变异，7 次全部指名道姓变红），
+**原现状**：`v0.8.186` 新增测试强度整体高于仓库平均（审计做了 7 次变异，7 次全部指名道姓变红），
 但三处仍无覆盖：
 
 1. `lib/api-auth.test.mjs` 新增的那条只断言 `classifyApiPath("/api/sessions/<uuid>/subagents") === "session"`，
@@ -823,9 +823,25 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
 3. 两个 route 文件的 `intParam` / `viewParam` / memo / `readParentSessionId` **一条单测都没有**
    （`npm test` 只扫 `lib/**/*.test.mjs`）。`""` / `"-1"` / `"1e3"` / `"+5"` 的行为目前只在 `test:api` 里间接摸到两点。
 
-**触发条件**：下一次改这两个 route 的参数校验或 memo；或有人重新审视 `/api/sessions/*` 的鉴权分类。
+**触发条件（当时的）**：下一次改这两个 route 的参数校验或 memo；或有人重新审视 `/api/sessions/*` 的鉴权分类。
 
-**验收**：参数校验抽成 `lib/subagent-params.ts`（纯函数）+ 单测；`api-auth` 补上面那条断言。
+**关闭（0.8.193）**：三条都已补上，`npm test` 1088 → **1109**。
+
+1. **`lib/api-auth.test.mjs`**：两条子 agent 路径都断言 `classifyApiPath() === "session"`（含末尾斜杠），
+   并且断言它们**不在** `PUBLIC_PATHS` / `GATEWAY_PATHS`（`__testing` 的**真实**导出，不是猜的名字）、
+   **不在** internal / memory 两个前缀通道下（独立复述前缀集合，不从 `classifyApiPath()` 的结果反推）；
+   另加一条近亲路径的「前缀规则不许误吞」（`/api/sessionsfoo/…`、`/api/sessions-other/…`、
+   `/api/session/…` 仍是 fail-closed 的 `session`，且与真路径**同类**）。
+2. **`lib/subagent-runs.test.mjs`**：`truncatedMetaFiles: 3` → `omitted.children` +3（带「三项全 0」的基线），
+   以及它与 `scanCapped` 互不污染（后者只进 `omitted.scanCapped`，`0` 时整个键不出现）。
+3. **`lib/subagent-params.ts` + `lib/subagent-params.test.mjs`**：`parseSubagentIntParam()` /
+   `parseSubagentViewParam()` 从 route 原样搬出（`""` / `"   "` / `"-1"` / `"1e3"` / `"+5"` / `" 7 "` / `"007"` /
+   `"1.0"` / `"7px"` / 超上下界 / 非 safe integer / `"Timeline"` 全部有断言）；`readParentSessionId()`
+   两份副本合并成 `lib/subagent-artifacts.ts` 的**一份**导出，两个 route 都改用它，3 条测试
+   （正常 header / 无 id——含空 id、第一行不是 session header、半写 header / 文件不存在）。
+
+**验收对照**：原文要求「参数校验抽成 `lib/subagent-params.ts`（纯函数）+ 单测；`api-auth` 补上面那条断言」，
+已全部落地；变异验证（改坏即红）贴在提交说明与 `/tmp/subagent-plans/report-H3.md` §2。
 
 **出处**：同上，审计报告 §3「测试强度抽查」的三条缺口。
 

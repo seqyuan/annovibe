@@ -132,15 +132,26 @@ function normalizeNode(
   depth: number,
   fallbackId: string,
   caps: { maxChildren: number; maxDepth: number },
+  /** 我们自己因为 `caps` 没列出来的子节点数（“+N not shown” 的一部分）。 */
+  drops: { children: number },
 ): SubagentSnapshotNode | null {
   if (!isRecord(value)) return null;
   const label = boundedString(value.label, MAX_SNAPSHOT_LABEL) ?? "";
   const id = boundedString(value.id, MAX_SNAPSHOT_ID) ?? (label || fallbackId);
   const children: SubagentSnapshotNode[] = [];
-  if (Array.isArray(value.children) && depth < caps.maxDepth) {
-    for (const [index, child] of value.children.slice(0, caps.maxChildren).entries()) {
-      const normalized = normalizeNode(child, depth + 1, `${id}/${index}`, caps);
-      if (normalized) children.push(normalized);
+  if (Array.isArray(value.children)) {
+    if (depth < caps.maxDepth) {
+      const keptChildren = value.children.slice(0, caps.maxChildren);
+      // 被 `maxChildren` 砍掉的子节点也是“没显示的东西”，不能不计（审计 R7 §1）。
+      drops.children += value.children.length - keptChildren.length;
+      for (const [index, child] of keptChildren.entries()) {
+        const normalized = normalizeNode(child, depth + 1, `${id}/${index}`, caps, drops);
+        if (normalized) children.push(normalized);
+      }
+    } else {
+      // 深度封顶：整棵子树一行都没列。只计 1（下限而不是虚报）：孙层往里到底丢了多少
+      // 个节点没人知道，而“至少还有一个没显示”是能被断言的那部分。
+      drops.children += 1;
     }
   }
   return {
@@ -196,20 +207,33 @@ export function parseSubagentAsyncWidget(lines: readonly string[]): SubagentSnap
   );
 
   const runs: SubagentSnapshotNode[] = [];
-  for (const [index, run] of payload.runs.slice(0, Math.max(0, maxRuns)).entries()) {
-    const normalized = normalizeNode(run, 0, `run-${index}`, { maxChildren, maxDepth });
+  // 我们**没去枚举**的 run 与子节点。与载荷自己承认的 `omitted` 取 max，见下。
+  const drops = { runs: 0, children: 0 };
+  const keptRunEntries = payload.runs.slice(0, Math.max(0, maxRuns));
+  drops.runs = payload.runs.length - keptRunEntries.length;
+  for (const [index, run] of keptRunEntries.entries()) {
+    const normalized = normalizeNode(run, 0, `run-${index}`, { maxChildren, maxDepth }, drops);
     if (normalized) runs.push(normalized);
   }
   const omittedRecord = isRecord(payload.omitted) ? payload.omitted : null;
   const omittedRuns = boundedNumber(omittedRecord?.runs) ?? 0;
   const omittedChildren = boundedNumber(omittedRecord?.children) ?? 0;
+  // `+N not shown` 以前只覆盖**载荷自己承认的**丢弃。我们自己的上限（`maxRuns` /
+  // `maxChildren` 钳到 MAX_SNAPSHOT_*）也会丢：上游把 `caps.maxRuns` 调大（默认 20 → 比如
+  // 32）而发出了 22 lane、或干脆不写 `omitted` 时，2 条就静默没了（审计 R7 §1 的窄口子）。
+  // 所以两边取 **max** 而不是相加：载荷承认的那几条可能就是我们钳掉的那几条，相加会
+  // 把同一个丢重复计一次。
+  const droppedByOurCaps = drops.runs + drops.children;
+  const declaredTotal = omittedRuns + omittedChildren;
+  const totalOmitted = Math.max(declaredTotal, droppedByOurCaps);
   return {
     runs,
-    omitted: omittedRuns + omittedChildren,
+    omitted: totalOmitted,
     ...(omittedRecord
       ? {
           omittedDetail: {
-            runs: omittedRuns,
+            // 差额只能算到 `runs` 上：`children` 是载荷自己的分项，我们不知道它哪一项少报了。
+            runs: omittedRuns + (totalOmitted - declaredTotal),
             children: omittedChildren,
             byteLimitExceeded: omittedRecord.byteLimitExceeded === true,
           },

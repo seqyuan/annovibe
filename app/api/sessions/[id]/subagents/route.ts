@@ -2,10 +2,10 @@ import { NextResponse } from "next/server";
 import { statSync } from "node:fs";
 import { apiErrorResponse } from "@/lib/api-error";
 import { resolveSessionPath } from "@/lib/session-reader";
-import { readSessionHeaderLine } from "@/lib/session-reparent";
 import {
   listRunDirNames,
   readArtifactMetas,
+  readParentSessionId,
   resolveSubagentLayout,
 } from "@/lib/subagent-artifacts";
 import { buildSubagentRunsCacheKey } from "@/lib/subagent-memo-key";
@@ -123,29 +123,6 @@ function writeMemo(key: string, value: SubagentRunsResponse): void {
     const oldest = memo.keys().next();
     if (oldest.done) break;
     memo.delete(oldest.value);
-  }
-}
-
-/**
- * The parent uuid written in the session's first line.
- *
- * Read from the same bounded head window as everything else (`readSessionHeaderLine`
- * caps the read at 64 KB and returns only the first complete line). We cannot use
- * `parseSessionHeaderLine()` alone: it intentionally narrows the result to the
- * reparenting fields (`cwd` / `parentSession`) and drops `id`.
- */
-function readParentSessionId(filePath: string): string | null {
-  const headerLine = readSessionHeaderLine(filePath);
-  if (!headerLine) return null;
-  try {
-    const parsed = JSON.parse(headerLine) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-    const header = parsed as Record<string, unknown>;
-    if (header.type !== "session") return null;
-    const value = typeof header.id === "string" ? header.id.trim() : "";
-    return value || null;
-  } catch {
-    return null;
   }
 }
 

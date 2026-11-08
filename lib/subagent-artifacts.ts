@@ -705,3 +705,37 @@ function clampCap(value: number | undefined, fallback: number, ceiling: number):
   const floor = 0;
   return Math.min(Math.max(Math.floor(value), floor), ceiling);
 }
+
+/**
+ * The **header uuid** of a session file — the value `readArtifactMetas()` filters
+ * metas on (`meta.parentSessionId === readParentSessionId(file)`).
+ *
+ * Two details are load-bearing:
+ *
+ * 1. It reads through `readSessionHeaderLine()`: a bounded 64 KB window and only
+ *    the first complete line, so this stays cheap on a 50 MB session and cannot
+ *    be turned into a full-file read by a header that never ends.
+ * 2. It cannot use `parseSessionHeaderLine()`: that one deliberately narrows the
+ *    result to the reparenting fields (`cwd` / `parentSession`) and **drops `id`**.
+ *    Parsing here also requires `type === "session"`, so a stray first line that
+ *    happens to carry an `id` is not mistaken for a session header.
+ *
+ * `null` means "no usable header" (missing file, half-written header, no id):
+ * the callers degrade to "no metas" instead of inventing an owner. Extracted from
+ * the two subagent routes, which each carried an identical copy
+ * (docs/tech-debt.md §21 item 3).
+ */
+export function readParentSessionId(filePath: string): string | null {
+  const headerLine = readSessionHeaderLine(filePath);
+  if (!headerLine) return null;
+  try {
+    const parsed = JSON.parse(headerLine) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const header = parsed as Record<string, unknown>;
+    if (header.type !== "session") return null;
+    const value = typeof header.id === "string" ? header.id.trim() : "";
+    return value || null;
+  } catch {
+    return null;
+  }
+}
