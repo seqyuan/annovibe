@@ -1,42 +1,9 @@
 # Changelog
 ## v0.8.198 — 2026-11-09
 
-> 版本号说明：本段正文原先写作 `v0.8.197`，但实现子 agent 已经把 `package.json` 预置成 0.8.197，
-> 发版脚本再 bump 一次就成了 **0.8.198**（`v0.8.197` 这个 tag 从未存在）。标题按实际发布版本改正。
+> 版本号说明：本段一度分成了两条（实现子 agent 预先把 `package.json` 写成 0.8.197 并加了一条 197 的条目，
+> 发版脚本再 bump 一次就成了 **0.8.198**，而 `v0.8.197` 这个 tag 从未存在）。已合并为一条，标题按实际发布版本。
 
-第四轮审计（P2 代码 + 整体回归）修复合集。8 个版本、`rpc-manager` 每版都在改，这一轮把两件事抓了出来：
-**一个把 fail-open 伪装成"已限制"的状态**，以及**P2 接线一条测试都没有**。
-
-- **`reload()` 之后 ceiling 再也不注册，而日志说它是 `enforced`（中）**：pi 的 `reload()` 就是
-  "shutdown → 同一个 box → session_start"，而我们的 `session_shutdown → dispose()` 是不可逆的。
-  于是 reload 之后 `get_state` 仍报 `{"status":"registered"}`、审计行写
-  `policy:"enforced", allowedTools:[]` —— **一行说反话的日志**，正是 `tech-debt §23` 第 1 条警告的那种
-  把 fail-open 藏起来。现在：`dispose()` 之后可以再次 `sync()`；快照暴露 `applied`，据此给出新的闭集值
-  **`not-synced`**；`enforce` 未 applied 的审计行 `policy` 是 `not-synced` 而**不可能**是 `enforced`
-  —— `policy:"enforced" + allowedTools:[]` 这个组合现在结构上不可能出现
-- **P2 接线零测试（中低）**：审计在变异副本里证明了 7 个变体全绿——把 `get_state` 的字段改成 `undefined`、
-  把 `setImmediate` 换回同步写盘、把 `before_agent_start` 换成不存在的钩子……纯函数测试一条都抓不到，
-  因为它们测的模块里根本没有这些调用点。新增 `lib/subagent-wiring-guards.test.mjs`（5 组源码守卫：
-  `get_state` 的两个键、审计必须在 `setImmediate` 回调里且回调外不许有第二处、`extensionFactories` 四个工厂、
-  `session_start`/`before_agent_start` 两个事件、destroy 的 dispose 顺序）
-- **一个未处理 rejection（低，真 bug）**：`void this.subagentCeiling?.sync()` 没有 `.catch()`——
-  盒子自身有 try/catch，但一旦 reject 就是**未处理 rejection**（进程可能死）。已补，并加源码守卫
-- **`countLeaves` 没有预算（低）**：`maxVisits` 只覆盖渲染遍历 → 给它同一个预算
-- **平铺路径被 `None.` 改了（低）**：R8 指出"无快照时逐字节等价"不再成立。裁决：`None.` 只在**树模式**出现，
-  平铺路径保持原样（既有 smoke 与用户熟悉的形态）；文档改为准确表述
-- **两处措辞纠正**：空 ceiling 的注释说"child gets nothing"，实际是**带 skill 的 agent 直接 launch 失败**
-  （`requireReadTool`）；`(unnamed)` 与 `unnamed` 两种拼法统一
-- **文档（这一版自己也在纠正自己）**：`v0.8.193`–`v0.8.196` 四段日期全写 `11-07`，实际是 `11-08`/`11-09`
-  ——按 tag 的实际提交日期改正；`v0.8.192` 段与 `v0.8.188` 段对"187 段是否已改正"互相打脸，统一说法；
-  `tech-debt` 顶部"§1–§22 全部关闭"与 §1/§4/§14 的裁决/例行口径冲突，改成准确表述；
-  `AGENTS.md` 的 `File Map` 补上 P2 与 P1 漏记的 6 个文件；**`AGENTS.md` 里"`buildSessionTree()` 只给 fork
-  建边所以 subagent 行不会变成 root"是写反的**（实测它们就是成为顶层行，真正的防线是 `listSessions` 只扫顶层）；
-  "disk 永不改 status 的唯一例外"补上它的三个前提
-- **门禁**：`npm test` 1172 → **1191/1191**、`smoke:ui` **74/74**（`--many` 77/77）、`test:api` **103/103**
-- **一条我自己的假阴性**：验证接线护栏时第一次"变异存活"，查下来是**我的替换没生效**（缩进不匹配），
-  不是护栏弱。加上 `assert old in s` 后它立刻变红。判分前先确认变异真的落地了
-
-## v0.8.197 — 2026-11-09
 
 第四轮审计（P2 代码 + 整体回归）的修复。两条真缺陷都在 **ceiling 的可见性**上：一条能把
 fail-open 说成"已强制"，另一条让那 7 个接线点在变异测试里全绿；其余是预算、拼写与文档的口径。
@@ -87,6 +54,11 @@ fail-open 说成"已强制"，另一条让那 7 个接线点在变异测试里�
   `tsc` / `eslint` 干净。`smoke:ui` / `test:api` 本轮**未执行**（本机有在服务的实例，构建不在本地做），
   基线仍是 74/74（`--many` 77/77）与 103/103
 
+
+- **一条我自己的假阴性**：验证接线护栏时第一次显示"变异存活"，查下来是**我的替换没生效**（缩进不匹配），
+  不是护栏弱；加上 `assert old in s` 后它立刻变红。判分前先确认变异真的落地了
+- **门禁补记**：`smoke:ui` 74/74（`--many 300` 77/77）与 `test:api` 103/103 已在克隆里复跑通过
+  （`SubagentPanel` 改过，平铺路径必须被证明未变）
 ## v0.8.196 — 2026-11-09
 
 P2 治理层第三件：**审计行**（每个 `subagent` 调用留一行"这次 launch 被允许了什么"）+ **可见性**
