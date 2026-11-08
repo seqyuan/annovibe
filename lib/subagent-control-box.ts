@@ -37,6 +37,7 @@ import {
   projectStatus,
   projectStopReceipt,
 } from "./subagent-control-projection.ts";
+import { parseSubagentCeilingSnapshot } from "./subagent-ceiling-model.ts";
 import type {
   SubagentControlAction,
   SubagentControlCapabilities,
@@ -76,6 +77,14 @@ export interface SubagentControlBoxInput {
   sessionId: string;
   /** 转发事件（`AgentSessionWrapper.emit`）。回调抛错不能影响扩展的 emit 循环。 */
   emit: (event: Record<string, unknown>) => void;
+  /**
+   * 能力上限的快照（`subagentCeilingSnapshot(box)`，读内存、零 RPC）。
+   *
+   * 为什么搭在能力应答上而不是只留在 `get_state`：面板本来就会因为**打开抽屉**
+   * 发一次 `subagent_capabilities`，所以“上限没生效”这个事实能零额外请求到达 UI。
+   * 缺省 = 未接线，`ceiling` 字段为 `null`（面板不画那一行）。
+   */
+  ceiling?: () => unknown;
 }
 
 export interface SubagentControlTarget {
@@ -213,6 +222,22 @@ export function createSubagentControlBox(input: SubagentControlBoxInput): Subage
   const client = createSubagentRpcClient({ bus });
   const unsubscribers: Array<() => void> = [];
 
+  /**
+   * 把上限快照挂到能力应答上。**每次都重新读**（盒子内是纯内存），并且只走投影：
+   * 闭集、计数、无路径 —— 与 `lib/subagent-control-projection.ts` 同一条规则。
+   * 读快照抛错不能弄坏一个轮询端点，所以整块吞成 `null`（= 未接线）。
+   */
+  function withCeiling(capabilities: SubagentControlCapabilities): SubagentControlCapabilities {
+    if (!input.ceiling) return capabilities;
+    let ceiling = null;
+    try {
+      ceiling = parseSubagentCeilingSnapshot(input.ceiling());
+    } catch {
+      ceiling = null;
+    }
+    return { ...capabilities, ceiling };
+  }
+
   let disposedReason: string | null = null;
   let resolved: SubagentControlCapabilities | null = null;
   let inflight: Promise<SubagentControlCapabilities> | null = null;
@@ -299,11 +324,13 @@ export function createSubagentControlBox(input: SubagentControlBoxInput): Subage
   }
 
   return {
-    capabilities: resolveCapabilities,
+    async capabilities(): Promise<SubagentControlCapabilities> {
+      return withCeiling(await resolveCapabilities());
+    },
 
     peekCapabilities(): SubagentControlCapabilities {
-      if (disposedReason !== null) return absentCapabilities("no-rpc");
-      return resolved ?? ABSENT_SUBAGENT_CAPABILITIES;
+      if (disposedReason !== null) return withCeiling(absentCapabilities("no-rpc"));
+      return withCeiling(resolved ?? ABSENT_SUBAGENT_CAPABILITIES);
     },
 
     async status(target?: SubagentControlTarget): Promise<SubagentStatusResult> {

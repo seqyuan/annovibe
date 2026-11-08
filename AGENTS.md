@@ -11,8 +11,8 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
-Current baseline (`0.8.198`, `main` == `origin/main`): `npm test` **1191**,
-`npm run test:api` **103**, `npm run smoke:ui` **74** (**77** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+Current baseline (`0.8.198`, `main` == `origin/main`): `npm test` **1220**,
+`npm run test:api` **103**, `npm run smoke:ui` **76** (**79** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
 `docs/NEXT-SESSION-HANDOFF.md` in the same commit.
 
@@ -160,7 +160,10 @@ lib/
   subagent-tree-model.ts  panel hierarchy rows from (runs, snapshot): containers, depth, honest `+N not shown`;
                       every traversal is budgeted, including the rollup, and it degrades to a flat list, never throws
   subagent-ceiling-model.ts  the pure half of the capability ceiling: dedupe+sort the allow-list, `ceilingChanged()`,
-                      `ceilingModeFromEnv()` (unset = dry-run, unknown = off + one warning)
+                      the closed sets (modes / statuses / reason codes), `resolveSubagentCeilingMode()`
+                      (env > settings > dry-run; `ceilingModeFromEnv()` is its env-only wrapper) and the wire
+                      projection `parseSubagentCeilingSnapshot()` (closed sets, count, no paths — used on both
+                      sides of the network)
   subagent-ceiling-runtime.ts  the ONLY module that imports `pi-subagents/capability-ceiling`: version floor
                       (`0.83.1`), dual-form loader (jiti vs webpack), every failure returns a status
   subagent-ceiling-extension.ts  the inline extension + the box: session_start/before_agent_start sync,
@@ -491,6 +494,12 @@ builds the ceiling from the live loadout (`getActiveToolNames()`, dedupe + sort,
 and registers nothing, so shipping it changes no behaviour; the empty allow-list is meaningful (`[]` ≠
 `undefined` — omitting the field would mean “no restriction”, which is the bug this feature exists to
 prevent), and an unknown env value stays **off** with one warning.
+**Mode resolution order: env > `annovibe-settings.json` (`subagentCeiling`) > `dry-run`**
+(`resolveSubagentCeilingMode({ env, settings })` in `lib/subagent-ceiling-model.ts`; the box resolves it once
+at creation and passes the answer down as `deps.mode`, so `lib/subagent-ceiling-runtime.ts` — and its tests —
+never read the user's settings file). An invalid settings value degrades to `dry-run` with one warning, never
+to `enforce`; spelling the default out loud (`ANNOVIBE_SUBAGENT_CEILING=dry-run`) is honoured (it used to fall into
+the unknown branch → warning + **off**, i.e. the opposite of what it says).
 What `[]` *does* downstream is measured, not guessed: pi-subagents launches an agent with no skills with
 `tools: []`, and **throws** for an agent that needs lazy skills (`… excludes required tool 'read' for lazy
 skill loading.`). Fail-closed and correct — but the honest description is “a launch that fails with a message
@@ -510,6 +519,15 @@ Two traps, both measured rather than guessed:
   `bash`. `lib/subagent-ceiling-runtime.ts` therefore tries both forms (runtime-built import, then a literal
   `import(/* webpackIgnore: true */ …)`) and reports `failed` if both die.
 
+**Where the ceiling is proven to work:** `lib/subagent-ceiling-contract.test.mjs`, in `npm test`. It calls the
+*installed* pi-subagents' `resolvePiLaunchToolPlan()` (entry resolved from the package's own `exports` map,
+`pi-subagents/child-tool-plan`) and asserts the audit: ceiling `allowedTools: ["read"]` + agent `tools:
+["bash","read","grep"]` ⇒ `effectiveTools === ["read"]`, `removedTools` contains `bash`; `allowedTools: []`
+removes **all three**; no ceiling ⇒ every tool kept and **no** `capabilityAudit`. That last one is the negative
+control — without it the first two would pass against a function that ignores the field entirely. It needs no
+Next build and skips (never fails) where pi-subagents is not installed. This is the one assertion that can
+notice an upstream rename; everything else on our side only proves what we *asked for*.
+
 **The count moves during a session, and that is correct.** Measured on a live session: `get_state`
 reported `allowedTools: 19` before the first turn and `8` after it, because the ceiling is rebuilt from the
 parent's *live* loadout on `before_agent_start`. So `get_state.subagentCeiling.allowedTools` and an audit
@@ -522,7 +540,14 @@ the box's in-memory snapshot so a polled `get_state` triggers **no** RPC, import
 audit line's `policy` come from one table (`subagentPolicyFromCeiling`), so “enforced” cannot mean two things.
 
 **`applied` is the only evidence that a registration exists right now** — not `status`. The runtime object
-outlives `dispose()`, so `status` keeps saying `registered` after the handle is gone. Two consequences that
+outlives `dispose()`, so `status` keeps saying `registered` after the handle is gone. `not-synced` is the
+closed-set value for “`enforce` is on but nothing is registered right now”, and **the UI must show it as
+`warn`** — never as “enforced” (`describeCeilingHint()` → `data-tone="warn"`, pinned by
+`lib/subagent-control.test.mjs` + two `npm run smoke:ui` checks). That is the reason the capability reply now
+carries `ceiling` (`{ mode, status, allowedTools: <count>, reason? } | null`, projected by
+`parseSubagentCeilingSnapshot()` — closed sets, a count, no paths, no free text): the panel re-reads it on the
+`subagent_capabilities` call it already makes when the drawer opens, so “the ceiling is not in effect” is
+visible without reading `get_state`'s JSON. Two consequences that
 must not be re-broken:
 
 - **`dispose()` is not death.** pi's `session.reload()` is exactly “emit `session_shutdown`, build a new
@@ -660,8 +685,10 @@ Three of its checks cover the subagent control surface: `stop` shows `stopping` 
 `parent … · children … · total …`. Another three cover the subagent **tree** (S12): a `workflow`
 container renders its own row with no agent chip and no control buttons, its lanes carry
 `data-subagent-depth` 1 under a container at 0, and a truncated layer prints `+N not shown` after its
-last sibling. Note the arithmetic at the end of the script is a comment only —
-`expectedChecks` (74 / 77 with `--many`) is the enforced number.
+last sibling. Two more cover the capability-ceiling hint: a `dry-run` snapshot must say「未强制」with
+`data-tone="muted"`, and an `enforce` + `not-synced` snapshot must be `warn` and must **not** contain
+「已强制」. Note the arithmetic at the end of the script is a comment only —
+`expectedChecks` (76 / 79 with `--many`) is the enforced number.
 Those `/smoke` checks exist because 0.8.173–0.176 shipped two defects — a `belowEditor` widget stuck
 above the composer and a umask-masked file mode — that no unit test or DOM-text assertion could see;
 only a rendered page did. Run it before/after touching `ChatInput`, `SessionSidebar`, `ModelsConfig` or the

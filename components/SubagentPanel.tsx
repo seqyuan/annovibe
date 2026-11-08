@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type CSSProperties } from "react";
 import type { AgentMessage } from "@/lib/types";
 import { extractSubagentRuns } from "@/lib/subagent-run";
 import type { SubagentRun } from "@/lib/subagent-run";
@@ -8,6 +8,7 @@ import { formatRunUsageLine, truncateText } from "@/lib/subagent-run-format";
 import {
   controlErrorNotice,
   deriveRowActions,
+  describeCeilingHint,
   visibleCostLine,
   resolveRowStatus,
   type SubagentControlBinding,
@@ -69,6 +70,30 @@ export type { SubagentRun } from "@/lib/subagent-run";
 /** One shared empty list: a fresh literal per render defeats downstream memos. */
 const EMPTY_RUNS: SubagentRun[] = [];
 
+/**
+ * 上限提示行的配色。默认态（`muted`）刻意用中性色：`off` / `dry-run` 是**默认**，
+ * 不是故障；只有真的「应该有约束而没有」（`warn`）才用告警色，否则告警会变成背景噪声。
+ */
+function ceilingHintStyle(tone: "ok" | "warn" | "muted"): CSSProperties {
+  const palette = tone === "warn"
+    ? { border: "rgba(251,191,36,0.35)", background: "rgba(251,191,36,0.08)", color: "#fbbf24" }
+    : tone === "ok"
+      ? { border: "rgba(52,211,153,0.30)", background: "rgba(52,211,153,0.06)", color: "#34d399" }
+      : { border: "var(--border)", background: "transparent", color: "var(--text-dim)" };
+  return {
+    display: "flex",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 8,
+    padding: "4px 8px",
+    borderRadius: 5,
+    border: `1px solid ${palette.border}`,
+    background: palette.background,
+    color: palette.color,
+    fontSize: 11,
+  };
+}
+
 export function SubagentPanel({
   messages,
   runs: providedRuns,
@@ -106,6 +131,9 @@ export function SubagentPanel({
   // 能力门控挡在门外，画个按钮就是个死按钮（审计 R6-F4）。决策在
   // `lib/subagent-control.ts` 的 `controlErrorNotice()`，单测钉住两种错误的差异。
   const notice = controlErrorNotice(control?.capabilities, control?.lastError);
+  // 「上限到底生效了没有」：文案与语气全在 `describeCeilingHint()`（六种输入都有单测）。
+  // `null` = 未接线（没装 pi-subagents / 老 wrapper）→ **一行都不画**，这是默认体验。
+  const ceilingHint = describeCeilingHint(control?.capabilities.ceiling);
 
   const handleOpenDetail = (runId: string, child: number) => {
     setOpenDetail({ runId, child });
@@ -128,6 +156,19 @@ export function SubagentPanel({
 
   return (
     <div style={{ height: "100%", overflow: "auto", padding: 12 }}>
+      {/* 上限提示行：抽屉关着时整块不渲染（`SubagentFloatingPanel` 不挂它），
+          所以“关着不发请求”这条仍然成立。颜色只由 tone 决定：默认态（off / dry-run）
+          是 muted —— 把默认画成告警会把真告警变成背景噪声。 */}
+      {ceilingHint && (
+        <div
+          data-testid="subagent-ceiling-hint"
+          data-tone={ceilingHint.tone}
+          title={ceilingHint.text}
+          style={ceilingHintStyle(ceilingHint.tone)}
+        >
+          {ceilingHint.text}
+        </div>
+      )}
       {notice && (
         <div
           data-testid={notice.retryable ? "subagent-control-error" : "subagent-control-unavailable"}

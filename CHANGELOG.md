@@ -1,4 +1,28 @@
 # Changelog
+## v0.8.199 — 2026-11-09
+
+`tech-debt §23` 的三项：**"上限没生效"现在在 UI 上看得见**、默认值进 settings、以及一条不依赖构建的契约测试。
+
+- **面板提示**：`subagent_capabilities` 的应答多了 `ceiling`（服务端已有盒子，零额外请求），
+  `describeCeilingHint()` 把它翻成一行话 —— `dry-run` 写"只记录，未强制"（muted）、
+  **`enforce` 但尚未同步写"未生效"并标 warn**、`too-old`/`unavailable`/`failed` 写"不可用 + 闭集短码"、
+  `null`（未装 pi-subagents）**什么都不渲染**。抽屉关着不发请求，默认体验不变
+- **默认值落 settings**：`AnnoVibeSettings.subagentCeiling`（`off` / `dry-run` / `enforce`，默认 `dry-run`），
+  解析顺序 **env > `annovibe-settings.json` > `dry-run`**，非法值降级成 `dry-run` 并告警——**不会**因为
+  写错一个字符串就悄悄变成 `enforce`
+- **一条不依赖构建的契约测试**（§23 第 4 条）：直接调已安装 `pi-subagents` 的
+  `resolvePiLaunchToolPlan()`，断言 `allowedTools: ["read"]` 下 `effectiveTools` 只剩 `read`、
+  `removedTools` 含 `bash`。它在 `npm test` 里跑（本轮实测 **ran, not skipped**），
+  守住的是"ceiling 的真实生效点"，而不是我们的封装
+- **门禁**：`npm test` 1191 → **1220/1220**（0 skip）、`smoke:ui` 74 → **76/76**（`--many` 77 → **79/79**）、
+  `test:api` **103/103**。两条新断言的实际输出：
+  `tone=muted text="子 agent 能力上限：dry-run（只记录，未强制）"` /
+  `tone=warn text="子 agent 能力上限：未生效（enforce 已开启但尚未同步）"`
+- **`tech-debt §23` 进度**：第 1 条后半、第 3 条、第 4 条已完成；仍**未关闭**
+  （剩：项目信任接线 `denyExtensions`、`mcp:` 死角、空 ceiling 的 UI 文案）
+- **实现子 agent 这次没有预置版本号** —— 上一版正是因为预置了 `0.8.197` 而实际发布成 `0.8.198`，
+  规则已写进它的 prompt
+
 ## v0.8.198 — 2026-11-09
 
 > 版本号说明：本段一度分成了两条（实现子 agent 预先把 `package.json` 写成 0.8.197 并加了一条 197 的条目，

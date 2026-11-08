@@ -23,6 +23,7 @@
  */
 
 import { stripAbsolutePaths } from "./subagent-control-projection.ts";
+import { parseSubagentCeilingSnapshot, type SubagentCeilingSnapshotWire } from "./subagent-ceiling-model.ts";
 import { SUBAGENT_LIVE_RUN_STATES, SUBAGENT_TERMINAL_RUN_STATES } from "./subagent-run-states.ts";
 import type {
   SubagentControlAction,
@@ -250,6 +251,10 @@ export function parseControlCapabilities(input: unknown): SubagentControlCapabil
     ? SUBAGENT_CONTROL_ACTIONS.filter((action) => advertisesAction(raw, bag, action))
     : [];
 
+  // 能力上限：**同一份闭集投影**同时跑在服务端（`lib/subagent-control-box.ts`）和这里，
+  // 所以“上限没生效”能零额外请求到达面板。`null` / 缺席 = 未接线（不画提示行）。
+  const ceiling = parseSubagentCeilingSnapshot(raw.ceiling);
+
   // available 但一条 action 都没广告 = 不能用（与服务端的判断保持一致）。
   if (actions.length === 0) {
     return {
@@ -258,6 +263,7 @@ export function parseControlCapabilities(input: unknown): SubagentControlCapabil
       ...(reason ? { reason } : { reason: "no-rpc" as const }),
       actions: [],
       events: { ...NO_EVENTS },
+      ceiling,
     };
   }
 
@@ -272,6 +278,7 @@ export function parseControlCapabilities(input: unknown): SubagentControlCapabil
       childStatus: events?.childStatus === true,
       asyncComplete: events?.asyncComplete === true,
     },
+    ceiling,
   };
 }
 
@@ -807,6 +814,73 @@ export function visibleCostLine(
 ): SubagentCostLine | null {
   if (!capabilitiesAllow(capabilities, "cost")) return null;
   return formatCostLine(cost);
+}
+
+// ── 能力上限的提示行 ─────────────────────────────────────────────────────────
+
+/** 提示的语气：ok = 真的在强制；warn = 应该有约束而没有；muted = 本来就不该有。 */
+export type SubagentCeilingHintTone = "ok" | "warn" | "muted";
+
+export interface SubagentCeilingHint {
+  text: string;
+  tone: SubagentCeilingHintTone;
+}
+
+/** 文案前缀，单独导出是为了让测试与面板不会各写一份。 */
+export const SUBAGENT_CEILING_HINT_PREFIX = "子 agent 能力上限：";
+
+/**
+ * 「上限到底生效了没有」一句话。
+ *
+ * 为什么这不是“再一个状态条”：ceiling 的失败模式是 **fail-open** —— loader 坏掉时
+ * 子 agent 照旧拿到全部工具，而唯一的痕迹是 `get_state` 里一个 JSON 字段和一行
+ * `console.warn`。用户不会去翻 JSON，所以这个事实必须画在面板上。
+ * 反之 `dry-run`/`off` 是**默认**，也不是错误：它们是 muted，不是红色告警 ——
+ * 把默认状态画成告警会让告警变成背景噪声。
+ *
+ * 六种输入（全部钉在 `subagent-control.test.mjs`）：
+ *
+ * | mode | status | 文案 | tone |
+ * |---|---|---|---|
+ * | `off` | — | `子 agent 能力上限：关闭` | muted |
+ * | `dry-run` | — | `子 agent 能力上限：dry-run（只记录，未强制）` | muted |
+ * | `enforce` | `registered` | `子 agent 能力上限：已强制 · N 个工具` | ok |
+ * | `enforce` | `not-synced` | `子 agent 能力上限：未生效（enforce 已开启但尚未同步）` | **warn** |
+ * | `enforce` | `too-old`/`unavailable`/`failed` | `子 agent 能力上限：不可用（<闭集短码>）` | **warn** |
+ * | *anything else* | — | 不画（`null`） | — |
+ *
+ * “anything else”包括：`null`/`undefined`（未接线 —— 没装 pi-subagents 的体验必须
+ * 与加 ceiling 之前一模一样）、畸形对象、以及 `enforce` 配一个不自洽的状态
+ * （`off` / `dry-run`：服务端永远不会那样组合，静默不画比猜一个文案安全）。
+ *
+ * 绝不抛：这段代码在渲染期跑，而面板**没有**自己的 error boundary，一次抛错会冒到
+ * `app/error.tsx` 把整个 app shell 换成“服务似乎挂了”。
+ */
+export function describeCeilingHint(
+  ceiling: SubagentCeilingSnapshotWire | null | undefined,
+): SubagentCeilingHint | null {
+  const view = parseSubagentCeilingSnapshot(ceiling);
+  if (!view) return null;
+  const prefix = SUBAGENT_CEILING_HINT_PREFIX;
+  if (view.mode === "off") return { text: `${prefix}关闭`, tone: "muted" };
+  if (view.mode === "dry-run") {
+    return { text: `${prefix}dry-run（只记录，未强制）`, tone: "muted" };
+  }
+  // mode === "enforce"：只有这一支可能真的在约束子 agent。
+  switch (view.status) {
+    case "registered":
+      return { text: `${prefix}已强制 · ${view.allowedTools} 个工具`, tone: "ok" };
+    case "not-synced":
+      // enforce 已开、但此刻在 pi-subagents 的注册表里没有任何 handle：
+      // 子 agent 还是拿到全部工具。这是**唯一**必须用 warn 说的 fail-open 窗口。
+      return { text: `${prefix}未生效（enforce 已开启但尚未同步）`, tone: "warn" };
+    case "too-old":
+    case "unavailable":
+    case "failed":
+      return { text: `${prefix}不可用（${view.reason ?? view.status}）`, tone: "warn" };
+    default:
+      return null;
+  }
 }
 
 /** 面板错误条要画什么；`null` = 不画。 */

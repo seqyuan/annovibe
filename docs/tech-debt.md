@@ -39,7 +39,8 @@
 
 > §17–§22 已全部关闭，保留是给"后来者以为它还没修"的人一个明确的终点；
 > **本文当前唯一的未关闭条目是 §23**（capability ceiling 切 enforce 的前置）——新债直接加在这里，
-> 写完删旧条目，别另开文件。
+> 写完删旧条目，别另开文件。§23 的 8 条里 1(a)/1(b)/3/4/7/8 已完成，剩下的触发条件是
+> **项目信任接线**（第 2 条）、**空 ceiling 的 UI 文案**（第 5 条）、**MCP 死角**（第 6 条）。
 >
 > **"§2–§22 的缺陷类条目全部关闭"这个说法要分清三类条目**（0.8.197 统一口径；在此之前
 > `CHANGELOG` 的 0.8.193 段写过"§1–§22 全部关闭"，与本文自相矛盾）：
@@ -888,7 +889,7 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
 
 **切默认之前要补的（按重要性）**：
 
-1. **可见性**（拆两半，后半未做）：loader 坏掉 = `status:"failed"` + 一行 `console.warn`，然后**什么都不限制**。
+1. **可见性**（拆两半，两半都已完成）：loader 坏掉 = `status:"failed"` + 一行 `console.warn`，然后**什么都不限制**。
    - **前半（✅ 已完成，2026-11-08）**：(a) `box.snapshot()` 已经进了 `get_state`：
      `get_state.subagentCeiling`（`lib/subagent-ceiling-extension.ts` 的 `subagentCeilingSnapshot()`），
      `null` = 未接线，否则 `{ mode, status, allowedTools: <数量>, reason? }`；`status` 与审计行的 `policy`
@@ -901,14 +902,41 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
      现在 `dispose()` 只释放 handle（在途 `sync()` 由 `epoch` 拦住），`session_start` 重新注册；
      快照多一个 `applied`（`handle !== null` 是唯一证据），`enforce` + 未注册 = 闭集新值 `not-synced`。
      测试：`lib/subagent-ceiling-extension.test.mjs` + `lib/subagent-wiring-guards.test.mjs`。
-   - **后半（⬜ 未做）**：(b) 在子 agent 面板给一个「子 agent 能力受限 / 未生效」的提示。没有它，
-     等于把 fail-open 藏起来（用户不会去翻 `get_state` 的 JSON）。
+   - **后半（✅ 已完成，2026-11-09，P2-4）**：(b) 子 agent 面板上那行提示。没有它，fail-open 只存在于
+     `get_state` 的 JSON 里（用户不会去翻）。
+     - 服务端：`subagent_capabilities` 的应答多一个 `ceiling` 字段（`{ mode, status, allowedTools: <数量>,
+       reason? } | null`）。面板本来就会因为**打开抽屉**发一次这个命令，所以零额外请求；读取的是同一个盒子
+       内存快照（不发 RPC / 不 import / 不碰 fs）。投影走 `parseSubagentCeilingSnapshot()`
+       （`lib/subagent-ceiling-model.ts`）：闭集、计数字、无路径，服务端与客户端**同一份**。
+     - 客户端：`describeCeilingHint()`（`lib/subagent-control.ts`，纯函数）→ `{ text, tone } | null`，
+       `tone` 是 `ok` / `warn` / `muted`；`components/SubagentPanel.tsx` 渲染
+       `data-testid="subagent-ceiling-hint"` + `data-tone`。抽屉关着时整块不渲染。
+     - 六种输入的文案钉在 `lib/subagent-control.test.mjs`：`off` / `dry-run` = muted（默认态不许画成告警），
+       `enforce + registered` = ok +「N 个工具」，`enforce + not-synced` = **warn**，`too-old` /
+       `unavailable` / `failed` = warn + 闭集短码，`null` / 畸形 / 自相矛盾的组合 = 不画且不抛。
+     - 浏览器：`/smoke` 两个 props 驱动区块（`subagent-ceiling-dryrun` / `subagent-ceiling-notsynced`）+
+       `npm run smoke:ui` 两条断言（74 → **76**，`--many` 77 → **79**）。
 2. **项目信任接线**：`denyExtensions: true` 会同时砍掉扩展与 `mcp:` 选择器，需要先有
    `ProjectTrustStore` 的决策源；在此之前 `denyExtensions` 恒 `false`。
-3. **默认值落点**：现在只有环境变量。切默认要进 `~/.pi/agent/settings.json`（`lib/annovibe-settings.ts`），
-   且 `dry-run` 作为可回退中间态保留一个版本。
-4. **审计行 + 不依赖构建的契约测试**：把探针里 `resolvePiLaunchToolPlan()` 的 `capabilityAudit` 断言
-   搬进 `npm test`（只依赖已装的 pi-subagents，缺包 skip）。
+3. **默认值落点** ✅ **已完成（2026-11-09，P2-4）**：`lib/annovibe-settings.ts` 多一个
+   `subagentCeiling: "off" | "dry-run" | "enforce"`（默认 `dry-run`，写进 `annovibe-settings.json`），
+   normalize 时做闭集校验：非法值 → `dry-run` + **一次** `console.warn`（绝不抛，绝不升级成 `enforce`）。
+   解析顺序是 **`ANNOVIBE_SUBAGENT_CEILING` > settings > `dry-run`**
+   （`resolveSubagentCeilingMode({ env, settings })`，两个入参都可注入；纯函数）；
+   盒子在创建时读一次设置并把结果通过 `deps.mode` 交给运行时，所以 `lib/subagent-ceiling-runtime.ts`
+   （及它的单测）不依赖开发机的真实设置文件。
+   顺带修掉一处：`ANNOVIBE_SUBAGENT_CEILING=dry-run`（文档里的默认值**拼写完整**时）原来落进 unknown 分支
+   → 告警 + **off**，正好是说反。`dry-run` 现在是被认识的取值。`dry-run` 作为可回退中间态保留一个版本。
+   测试：`lib/subagent-ceiling-model.test.mjs`（env 优先 / settings 生效 / 非法值降级 / 两者都缺 / off 与
+   enforce 透传）、`lib/annovibe-settings.test.mjs`（默认值落盘 / 三值往返 / 非法值降级 / 无关写入不丢值）、
+   `lib/subagent-wiring-guards.test.mjs`（盒子真的调了解析器）。
+4. **审计行 + 不依赖构建的契约测试** ✅ **已完成（2026-11-09，P2-4）**：`lib/subagent-ceiling-contract.test.mjs`
+   在 `npm test` 里直接调用已安装 `pi-subagents` 的 `resolvePiLaunchToolPlan()`（入口按包的 `exports`
+   解析 `pi-subagents/child-tool-plan`，退回 `bundle/child-tool-plan.js`），断言
+   `capabilityAudit.effectiveTools === ["read"]`、`removedTools` 含 `bash`、`allowedTools: []` 会移除**全部**
+   工具，并带一条**反向对照**（不传 ceiling → 工具全留、`capabilityAudit` 为 `undefined`）。
+   这条是"不依赖 Next 构建"的契约：它是 ceiling 的唯一真实生效点，探针结论搬进门禁之前，
+   一次上游重命名就能让子 agent 静默拿回 `bash` 而所有门禁全绿。pi-subagents 未安装时 **skip**（不 fail）。
 5. **空 ceiling 的用户可见后果**：父会话把工具全关时，pi-subagents 的 `requireReadTool` 会让某些 agent
    **启动失败**（而不是"子 agent 没工具"）——fail-closed 但文案需要提示。
    *（2026-11-09 更新）* 行为已按上游真函数实测：`[]` + 无 skills → 正常启动（`tools: []`）；
@@ -929,9 +957,10 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
 **触发条件**：任何人想把 `ANNOVIBE_SUBAGENT_CEILING` 默认改成 `enforce`；或 `pi-subagents` 升级到
 `< 0.83.1` 的旧版本（此时 ceiling 只拦前台 launch）。
 
-**验收**：上述 1(a)、7、8 已完成；切默认前还差 **1(b)**、**2**、**3**、**4**（5、6 可并行），
-再加一条"loader 坏掉时 `get_state` 能看出来"的测试（已落地：`lib/subagent-audit.test.mjs`）。
-第 4 条里"把 `capabilityAudit` 断言搬进 `npm test`"仍未做，所以本条目**保持未关闭**。
+**验收**：上述 1(a)、1(b)、3、4、7、8 已完成（"loader 坏掉时 `get_state` 能看出来"的测试也已落地：
+`lib/subagent-audit.test.mjs`）。切默认前还差 **2**（项目信任接线，`denyExtensions` 恒 `false`）、
+**5**（空 ceiling 的**用户可见文案**：行为已按上游真函数实测，"启动失败"这件事面板/报错里还没说）、
+**6**（`mcp:` 选择器不受 `allowedTools` 约束）。所以本条目**保持未关闭**。
 
 **出处**：2026-11-07 P2-2 实现报告 §6 与探针 E 组（jiti 里 `new Function("return import(...)")` 直接抛
 `A dynamic import callback was not specified.`，导致**静默 fail-open**——子 agent 照旧拿到 bash）。

@@ -350,6 +350,9 @@ export class AgentSessionWrapper {
     this.subagentControl = createSubagentControlBox({
       bus,
       sessionId: this.sessionId,
+      // 能力上限快照：搭在能力应答上，面板打开抽屉时就拿到了（零额外请求）。
+      // 读的是盒子内存（`subagentCeilingSnapshot()` 不碰 RPC / import / fs）。
+      ceiling: () => subagentCeilingSnapshot(this.subagentCeiling),
       // 控制总线事件走**瞬态**通道（见 `emitTransient`）：它们是指示灯，不是会话内容。
       emit: (event) => {
         const wireEvent = toSubagentWireEvent(event);

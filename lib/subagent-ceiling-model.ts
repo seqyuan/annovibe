@@ -17,9 +17,67 @@
  * allow-list bug (a tool the parent really needs, an agent name, an MCP selector)
  * fails closed in the child. Do not flip the default without the probe evidence
  * in `docs/` / the P2-2 report.
+ *
+ * The mode is resolved **env > `annovibe-settings.json` > `dry-run`** by
+ * `resolveSubagentCeilingMode()` below. Everything else in this module is pure and
+ * import-free (no fs, no SDK, no module loading), which is why the wire projection
+ * (`parseSubagentCeilingSnapshot`) lives here too: both the server box and the
+ * client parser need the same closed sets.
  */
 
 export type SubagentCeilingMode = "off" | "dry-run" | "enforce";
+
+/** The closed set of modes, in one place: settings normalisation, env parsing and the
+ * wire projection all read it from here (no second copy to drift). */
+export const SUBAGENT_CEILING_MODES: readonly SubagentCeilingMode[] = ["off", "dry-run", "enforce"];
+
+/**
+ * The closed set of *statuses* a ceiling reader may see.
+ *
+ * Derived from `subagentPolicyFromCeiling()` (`lib/subagent-audit.ts`) at the call
+ * site — `registered` is the one value that function never returns, because it
+ * reports the handle (`applied`) rather than the runtime object's own opinion.
+ * Anything outside this list is dropped, never forwarded: `status` is a machine
+ * value, not a message.
+ */
+export const SUBAGENT_CEILING_STATUSES = [
+  "off",
+  "dry-run",
+  "registered",
+  "not-synced",
+  "too-old",
+  "unavailable",
+  "failed",
+] as const;
+
+export type SubagentCeilingStatusValue = (typeof SUBAGENT_CEILING_STATUSES)[number];
+
+/**
+ * Closed-set reason codes. A *message* may never leave the process here: the
+ * module-load failure path carries `Cannot find module '/Users/…/…'`.
+ */
+export const SUBAGENT_CEILING_REASON_CODES = [
+  "missing-session-id",
+  "not-installed",
+  "not-configured",
+  "unknown-version",
+  "below-min-version",
+  "unknown",
+] as const;
+
+/**
+ * The **wire** shape of a ceiling snapshot (`get_state.subagentCeiling` and
+ * `subagent_capabilities.ceiling`): closed sets, a **count** instead of the tool
+ * list, no paths, no free text.
+ */
+export interface SubagentCeilingSnapshotWire {
+  mode: SubagentCeilingMode;
+  status: SubagentCeilingStatusValue;
+  /** A count, never the list — a status line is not an inventory. */
+  allowedTools: number;
+  /** Closed-set short code (see {@link SUBAGENT_CEILING_REASON_CODES}). */
+  reason?: string;
+}
 
 export interface SubagentCeiling {
   /**
@@ -37,7 +95,11 @@ export interface SubagentCeiling {
   denyExtensions: boolean;
 }
 
-/** Env var read by `ceilingModeFromEnv`; the runtime does not read it itself. */
+/**
+ * The one switch, read by `createSubagentCeilingBox()` (via
+ * {@link resolveSubagentCeilingMode}) and by the runtime's env-only fallback.
+ * Nothing else reads it.
+ */
 export const SUBAGENT_CEILING_MODE_ENV = "ANNOVIBE_SUBAGENT_CEILING";
 
 /**
@@ -90,21 +152,159 @@ export function ceilingChanged(previous: SubagentCeiling | null, next: SubagentC
   return false;
 }
 
+/** Where the resolved mode came from — a closed set, used by tests and logs. */
+export type SubagentCeilingModeSource = "env" | "settings" | "default";
+
+export interface ResolveSubagentCeilingModeInput {
+  /** Raw `ANNOVIBE_SUBAGENT_CEILING` value (already read from `process.env` by the caller). */
+  env?: string | undefined;
+  /**
+   * `annovibe-settings.json`'s `subagentCeiling`. Typed `unknown` on purpose: this
+   * function must survive a hand-edited file, and validating it here (not just in
+   * `normalizeSettings()`) is what keeps a malformed value from ever reaching the
+   * box as a mode.
+   */
+  settings?: unknown;
+}
+
+export interface ResolvedSubagentCeilingMode {
+  mode: SubagentCeilingMode;
+  source: SubagentCeilingModeSource;
+  /** True when the caller should say something once (a value it could not honour). */
+  warned: boolean;
+}
+
+/** Env aliases, matched case-insensitively after trimming. `true`/`1` are the
+ * shell conventions operators actually type. */
+const ENV_MODE_VALUES: Readonly<Record<string, SubagentCeilingMode>> = {
+  off: "off",
+  "0": "off",
+  false: "off",
+  "dry-run": "dry-run",
+  enforce: "enforce",
+  "1": "enforce",
+  true: "enforce",
+};
+
 /**
- * Parse the mode switch.
+ * Resolve the mode switch: **env > `annovibe-settings.json` > `dry-run`**.
  *
- * Unset → `dry-run` (the "compute and record but change nothing" default).
- * Known aliases are matched case-insensitively after trimming.
+ * The order is deliberate. The env var is the operator's explicit switch (and the
+ * only thing a test can set without touching the user's settings file), so it
+ * wins; settings carry the decision across restarts; `dry-run` is the default that
+ * changes no behaviour.
  *
- * An **unknown** value is `off`, not `enforce`: a typo (`enforced`, `dryrun`,
- * `ture`) must not silently start tightening every child. `warned` tells the
- * caller to say so once — silently ignoring a value the operator clearly meant to
- * set would be worse than not honouring it.
+ * Failure directions:
+ *
+ * - **unknown env value → `off` + warn**, never `enforce`: a typo (`enforced`,
+ *   `ture`, `on`) must not silently start tightening every child, and it must not
+ *   silently look honoured either.
+ * - **invalid settings value → `dry-run` + warn**: the file is hand-editable, and
+ *   `dry-run` is the same answer the store's `normalizeSettings()` gives. In the
+ *   real call path this branch is unreachable (the store normalises first); it
+ *   exists so a direct caller cannot pass junk through. A blank string / `null`
+ *   counts as "the field was cleared", not as a value to complain about.
+ *
+ * `"dry-run"` is accepted as an env value as well. It used to fall into the
+ * unknown branch — i.e. the *documented default* spelled out loud logged “unknown
+ * value” and turned the ceiling **off**, which is the opposite of what it says.
+ */
+export function resolveSubagentCeilingMode(
+  input: ResolveSubagentCeilingModeInput = {},
+): ResolvedSubagentCeilingMode {
+  const env = (input.env ?? "").trim().toLowerCase();
+  if (env.length > 0) {
+    const mode = ENV_MODE_VALUES[env];
+    if (mode) return { mode, source: "env", warned: false };
+    return { mode: "off", source: "env", warned: true };
+  }
+
+  // A blank string is "the field was cleared", i.e. absent — same as deleting the key.
+  // Anything else that is not one of the three modes is a value a human typed and
+  // got wrong, so it is reported rather than silently ignored.
+  const rawSettings = input.settings;
+  const settings = typeof rawSettings === "string" ? rawSettings.trim().toLowerCase() : "";
+  if (settings.length > 0) {
+    if ((SUBAGENT_CEILING_MODES as readonly string[]).includes(settings)) {
+      return { mode: settings as SubagentCeilingMode, source: "settings", warned: false };
+    }
+    return { mode: "dry-run", source: "settings", warned: true };
+  }
+  // Present but not a string at all (a number / object in a hand-edited file).
+  if (rawSettings !== undefined && rawSettings !== null && typeof rawSettings !== "string") {
+    return { mode: "dry-run", source: "settings", warned: true };
+  }
+
+  return { mode: "dry-run", source: "default", warned: false };
+}
+
+/**
+ * Env-only view of {@link resolveSubagentCeilingMode}.
+ *
+ * Kept because `lib/subagent-ceiling-runtime.ts` resolves the mode on its own when
+ * a caller did not pass one — and it must stay **hermetic**: reading
+ * `annovibe-settings.json` there would make the runtime's tests depend on the
+ * developer's machine (a real file saying `off` would silently change them). The
+ * box resolves env **and** settings and hands the answer down via `deps.mode`.
  */
 export function ceilingModeFromEnv(raw: string | undefined): { mode: SubagentCeilingMode; warned: boolean } {
-  const value = raw?.trim().toLowerCase() ?? "";
-  if (value.length === 0) return { mode: "dry-run", warned: false };
-  if (value === "off" || value === "0" || value === "false") return { mode: "off", warned: false };
-  if (value === "enforce" || value === "1" || value === "true") return { mode: "enforce", warned: false };
-  return { mode: "off", warned: true };
+  const resolved = resolveSubagentCeilingMode({ env: raw });
+  return { mode: resolved.mode, warned: resolved.warned };
+}
+
+/**
+ * `sanitizeCeilingReason()` without the extension wrapper: closed-set codes only,
+ * and the runtime's one templated reason (`below-0.83.1`) folded into
+ * `below-min-version`. Unknown input → `unknown`, never the original string.
+ */
+export function sanitizeCeilingReasonCode(reason: string | undefined): string | undefined {
+  if (!reason) return undefined;
+  if ((SUBAGENT_CEILING_REASON_CODES as readonly string[]).includes(reason)) {
+    return reason;
+  }
+  if (/^below-\d+\.\d+\.\d+$/u.test(reason)) return "below-min-version";
+  return "unknown";
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+/**
+ * Project **anything** into the wire shape, or `null`.
+ *
+ * Same discipline as `lib/subagent-control-projection.ts`: whitelist the fields,
+ * coerce the count, drop everything else — a new field added upstream must not
+ * reach the browser by default. Used on both sides of the wire (the server box
+ * projects its snapshot, the client projects the reply), so the closed sets can
+ * only ever be written once.
+ *
+ * Never throws: this runs on network input and on a status reader.
+ */
+export function parseSubagentCeilingSnapshot(raw: unknown): SubagentCeilingSnapshotWire | null {
+  const record = asRecord(raw);
+  if (!record) return null;
+  const mode = record.mode;
+  if (typeof mode !== "string" || !(SUBAGENT_CEILING_MODES as readonly string[]).includes(mode)) {
+    return null;
+  }
+  const status = record.status;
+  if (typeof status !== "string" || !(SUBAGENT_CEILING_STATUSES as readonly string[]).includes(status)) {
+    return null;
+  }
+  const rawCount = record.allowedTools;
+  // Counts are counts: a negative / non-finite / fractional value is not an error
+  // worth failing the whole snapshot over, it is a 0 (same rule as `pickCount()`).
+  const count = typeof rawCount === "number" && Number.isFinite(rawCount) && rawCount > 0
+    ? Math.min(Number.MAX_SAFE_INTEGER, Math.floor(rawCount))
+    : 0;
+  const reason = typeof record.reason === "string" ? sanitizeCeilingReasonCode(record.reason) : undefined;
+  return {
+    mode: mode as SubagentCeilingMode,
+    status: status as SubagentCeilingStatusValue,
+    allowedTools: count,
+    ...(reason ? { reason } : {}),
+  };
 }

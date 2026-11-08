@@ -7,6 +7,10 @@ import type { SessionOrigin } from "./session-origin.ts";
 // a type-only import/re-export is erased at compile time, so client code can
 // name these shapes without pulling in the server module. Never import the
 // implementation modules below with a plain `import { ... }`.
+// The capability-ceiling snapshot rides along on the `subagent_capabilities` reply.
+// Type-only import: `lib/subagent-ceiling-model.ts` is import-free (no fs / SDK), but
+// the wire shape belongs to that module so the closed sets have exactly one owner.
+import type { SubagentCeilingSnapshotWire } from "./subagent-ceiling-model.ts";
 import type { SubagentDiskStatus, SubagentUsage } from "./subagent-artifacts.ts";
 import type { SubagentChildSummary, SubagentDiskRun } from "./subagent-runs.ts";
 // Same rule for the run-state table: it is a frozen array of literals with no
@@ -465,6 +469,17 @@ export interface SubagentControlCapabilities {
   reason?: SubagentControlUnavailableReason;
   actions: SubagentControlAction[];
   events: SubagentControlEvents;
+  /**
+   * The capability ceiling (`off` / `dry-run` / `enforce`) as the server sees it.
+   *
+   * `null` / absent = **not wired** (no ceiling box in this wrapper) — the panel
+   * then renders no hint at all, which is exactly the pre-ceiling experience.
+   * `available: false` does *not* imply `ceiling: null`: an install without
+   * pi-subagents has no control bridge but the ceiling box still knows its mode,
+   * and “enforce is on but nothing is registered” is the one thing the user must
+   * be able to see without reading `get_state`'s JSON.
+   */
+  ceiling?: SubagentCeilingSnapshotWire | null;
 }
 
 export interface SubagentUsageSnapshot {

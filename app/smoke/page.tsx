@@ -25,6 +25,7 @@ import {
   type SubagentTargetMap,
 } from "@/lib/subagent-control";
 import type { SubagentControlCapabilities, SubagentCostSnapshot, SubagentUsageSnapshot } from "@/lib/types";
+import type { SubagentCeilingSnapshotWire } from "@/lib/subagent-ceiling-model";
 import { classifyProviderError } from "@/lib/provider-error";
 import {
   ProcessPanel,
@@ -993,6 +994,24 @@ const SMOKE_SUBAGENT_CAPABILITIES_MISSING: SubagentControlCapabilities = parseCo
   actions: [],
 });
 
+// ── 能力上限提示行夹具 ───────────────────────────────────────────────────────
+//
+// 这两个快照对应唯一需要人看见的两种读数（文案与语气全在 `describeCeilingHint()`）：
+//   1. `dry-run`（默认）：算出来但不注册，**未强制** —— muted，不是告警；
+//   2. `enforce` + `not-synced`：enforce 已开但此刻注册表里没有 handle，子 agent
+//      仍然拿到全部工具。这是 fail-open 窗口，必须是 warn，且**不能**写“已强制”。
+const SMOKE_CEILING_DRY_RUN: SubagentCeilingSnapshotWire = {
+  mode: "dry-run",
+  status: "dry-run",
+  allowedTools: 3,
+};
+
+const SMOKE_CEILING_NOT_SYNCED: SubagentCeilingSnapshotWire = {
+  mode: "enforce",
+  status: "not-synced",
+  allowedTools: 0,
+};
+
 // ── 层级视图夹具（容器行 / 缩进 / `+N not shown`）──────────────────────────
 //
 // 快照是唯一知道容器层级的来源：一个 `workflow` 容器 + 三条 lane，其中 1 条 failed。
@@ -1064,17 +1083,21 @@ const SMOKE_TREE_RUNS: SubagentRun[] = [
 ];
 
 /** `panelless` 控制面：真正的 `useSubagentControl()` 需要 SSE + 会话，这里只要绑定形状。 */
-function SubagentControlFixture({ available, runs: providedRuns, snapshot }: {
+function SubagentControlFixture({ available, runs: providedRuns, snapshot, ceiling }: {
   available: boolean;
   runs?: SubagentRun[];
   snapshot?: SubagentSnapshot | null;
+  /** 不传 = 未接线（服务端没有 ceiling 盒子），面板**一行都不画**。 */
+  ceiling?: SubagentCeilingSnapshotWire | null;
 }) {
   const [targets, setTargets] = useState<SubagentTargetMap>(() => new Map());
   const [steered, setSteered] = useState<string>("");
   const inflight: ReadonlySet<string> = useMemo(() => new Set<string>(), []);
 
   const control: SubagentControlBinding = {
-    capabilities: available ? SMOKE_SUBAGENT_CAPABILITIES : SMOKE_SUBAGENT_CAPABILITIES_MISSING,
+    capabilities: available
+      ? { ...SMOKE_SUBAGENT_CAPABILITIES, ...(ceiling ? { ceiling } : {}) }
+      : SMOKE_SUBAGENT_CAPABILITIES_MISSING,
     targets,
     inflight,
     cost: SMOKE_SUBAGENT_COST,
@@ -1297,6 +1320,14 @@ export default function SmokePage() {
 
         <SmokePanel title="Subagent Control (capabilities missing)" dataSmoke="subagent-control-missing">
           <SubagentControlFixture available={false} />
+        </SmokePanel>
+
+        <SmokePanel title="Subagent Control (ceiling: dry-run, not enforced)" dataSmoke="subagent-ceiling-dryrun">
+          <SubagentControlFixture available ceiling={SMOKE_CEILING_DRY_RUN} />
+        </SmokePanel>
+
+        <SmokePanel title="Subagent Control (ceiling: enforce but not synced)" dataSmoke="subagent-ceiling-notsynced">
+          <SubagentControlFixture available ceiling={SMOKE_CEILING_NOT_SYNCED} />
         </SmokePanel>
 
         <SmokePanel title="Subagent Tree (containers / depth / omitted)" dataSmoke="subagent-tree">

@@ -41,11 +41,13 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
   buildSubagentCeiling,
   ceilingChanged,
-  ceilingModeFromEnv,
+  resolveSubagentCeilingMode,
+  sanitizeCeilingReasonCode,
   SUBAGENT_CEILING_MODE_ENV,
   type SubagentCeiling,
   type SubagentCeilingMode,
 } from "./subagent-ceiling-model.ts";
+import { readAnnoVibeSettings } from "./annovibe-settings.ts";
 import {
   resolveCeilingRuntime,
   type CeilingRuntimeDeps,
@@ -86,12 +88,30 @@ export interface SubagentCeilingBox {
 }
 
 export function createSubagentCeilingBox(options: SubagentCeilingBoxOptions): SubagentCeilingBox {
-  const envMode = ceilingModeFromEnv(process.env[SUBAGENT_CEILING_MODE_ENV]);
-  const mode: SubagentCeilingMode = options.deps?.mode ?? envMode.mode;
-  if (envMode.warned && options.deps?.mode === undefined) {
+  // Mode resolution: **env > `annovibe-settings.json` > `dry-run`**
+  // (`resolveSubagentCeilingMode`). `deps.mode` is the test seam and wins over both.
+  //
+  // The settings read happens *here* (and not in the runtime module) so the runtime
+  // and its tests stay hermetic; the box is created once per session start, so this
+  // is one small JSON read per wrapper, not per turn.
+  const resolvedMode = options.deps?.mode === undefined
+    ? resolveSubagentCeilingMode({
+      env: process.env[SUBAGENT_CEILING_MODE_ENV],
+      settings: readAnnoVibeSettings().subagentCeiling,
+    })
+    : { mode: options.deps.mode, source: "env" as const, warned: false };
+  const mode: SubagentCeilingMode = resolvedMode.mode;
+  if (resolvedMode.warned) {
     // A misspelled switch must not silently tighten children, and it must not
-    // silently look honoured either: say it once, then stay off.
-    console.warn(`[annovibe] ${SUBAGENT_CEILING_MODE_ENV} has an unknown value; subagent ceiling stays off`);
+    // silently look honoured either: say it once, then stay where the resolver put
+    // us (env typo → off, bad settings value → dry-run). The message names the
+    // *source* that failed — “ANNOVIBE_SUBAGENT_CEILING is unknown” sends the reader
+    // to an env var they never set when the file was the problem.
+    console.warn(
+      resolvedMode.source === "env"
+        ? `[annovibe] ${SUBAGENT_CEILING_MODE_ENV} has an unknown value; subagent ceiling stays ${mode}`
+        : `[annovibe] annovibe-settings.json subagentCeiling has an unknown value; subagent ceiling stays ${mode}`,
+    );
   }
 
   let sessionId: string | null = null;
@@ -229,26 +249,17 @@ export interface SubagentCeilingState {
   applied: boolean;
 }
 
-const CEILING_REASON_CODES = new Set([
-  "missing-session-id",
-  "not-installed",
-  "not-configured",
-  "unknown-version",
-  "below-min-version",
-  "unknown",
-]);
-
 /**
  * The runtime's `reason` is sometimes an error message — and a module-load error
  * message contains an absolute path (`Cannot find module '/Users/…/.pi/agent/…'`).
  * Only closed-set codes may leave the process through `get_state`.
+ *
+ * Delegates to `sanitizeCeilingReasonCode()` (`lib/subagent-ceiling-model.ts`) so
+ * the closed set has one owner; kept exported because this is the name the audit /
+ * `get_state` path (and its tests) already use.
  */
 export function sanitizeCeilingReason(reason: string | undefined): string | undefined {
-  if (!reason) return undefined;
-  if (CEILING_REASON_CODES.has(reason)) return reason;
-  // `below-0.83.1` is the runtime's one templated reason.
-  if (/^below-\d+\.\d+\.\d+$/u.test(reason)) return "below-min-version";
-  return "unknown";
+  return sanitizeCeilingReasonCode(reason);
 }
 
 /**

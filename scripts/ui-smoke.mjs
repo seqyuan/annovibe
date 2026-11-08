@@ -877,6 +877,38 @@ try {
   );
   await page.screenshot({ path: `${SHOTS}/35-subagent-control.png`, fullPage: true });
 
+  // --- subagent capability ceiling: the hint line, in both readings that matter ---
+  //
+  // `get_state.subagentCeiling` 从 0.8.195 起就在了，但**客户端读不到它**：ceiling 的
+  // 失败模式是 fail-open（loader 坏掉以后子 agent 照旧拿到全部工具），而唯一的痕迹是
+  // 一个 JSON 字段 + 一行 console.warn。这两条只能靠真渲染看见：
+  //   1. `dry-run`（默认）必须明说“未强制”，而不是让人以为已经限制住了；
+  //   2. `enforce` + `not-synced`（reload 窗口）必须 warn，且**不能**出现“已强制”——
+  //      那正是把 fail-open 说成约束的描述。
+  const ceilingDryRun = page.locator('[data-smoke="subagent-ceiling-dryrun"] [data-testid="subagent-ceiling-hint"]');
+  const ceilingDryRunText = await readText(ceilingDryRun);
+  check(
+    "the ceiling hint says a dry-run ceiling is not enforced",
+    (await ceilingDryRun.count()) === 1
+      && (await readAttr(ceilingDryRun, "data-tone")) === "muted"
+      && /dry-run/.test(ceilingDryRunText)
+      && /未强制/.test(ceilingDryRunText)
+      && !/已强制/.test(ceilingDryRunText),
+    `tone=${await readAttr(ceilingDryRun, "data-tone")} text="${ceilingDryRunText}"`,
+  );
+  const ceilingNotSynced = page
+    .locator('[data-smoke="subagent-ceiling-notsynced"] [data-testid="subagent-ceiling-hint"]');
+  const ceilingNotSyncedText = await readText(ceilingNotSynced);
+  check(
+    "an enforce ceiling that is not synced warns, and never claims it is enforced",
+    (await ceilingNotSynced.count()) === 1
+      && (await readAttr(ceilingNotSynced, "data-tone")) === "warn"
+      && /未生效/.test(ceilingNotSyncedText)
+      && !/已强制/.test(ceilingNotSyncedText),
+    `tone=${await readAttr(ceilingNotSynced, "data-tone")} text="${ceilingNotSyncedText}"`,
+  );
+  await page.screenshot({ path: `${SHOTS}/38-subagent-ceiling.png`, fullPage: true });
+
   // --- subagent tree: container rows, depth, and the honest `+N not shown` ---
   //
   // `mergeSnapshotRuns()` 只留叶子，面板曾经因此把 `workflow` / `step` 容器整个丢掉：
@@ -1662,11 +1694,12 @@ try {
 // + 12 model-menu/headers/baseline/Save-state checks + 2 fork/branch checks
 // + 2 prompt checks + 2 deferred-media checks + 2 session-title checks
 // + 3 project-trust checks + 1 composer-textarea check + 6 subagent drill-down
-// checks + 3 subagent control checks + 3 subagent tree checks = 74;
+// checks + 3 subagent control checks + 2 subagent ceiling-hint checks
+// + 3 subagent tree checks = 76;
 // `--many` adds 3 paging checks (77).
 // NOTE: this arithmetic is documentation only. `expectedChecks` below is the
 // enforced number, and it is a strict equality — so an extra check fails the run.
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 77 : 74;
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 79 : 76;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);

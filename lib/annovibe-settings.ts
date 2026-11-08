@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { SUBAGENT_CEILING_MODES, type SubagentCeilingMode } from "./subagent-ceiling-model.ts";
 
 export interface AnnoVibeSettings {
   generativeUI: boolean;
@@ -21,6 +22,16 @@ export interface AnnoVibeSettings {
    * upgrading does not keep auto-forking without an explicit opt-in.
    */
   forkSettingsVersion: number;
+  /**
+   * Subagent capability ceiling: `off` | `dry-run` | `enforce` (default `dry-run`).
+   *
+   * This is the **persisted** half of the switch; `ANNOVIBE_SUBAGENT_CEILING` still
+   * wins over it (explicit, testable, ops-friendly) — the order is
+   * env > this file > `dry-run` (`resolveSubagentCeilingMode()`). There is no UI
+   * for it on purpose: `enforce` is a behaviour change for every child launch and
+   * flipping it belongs to hand-editing this value, not to a mis-click.
+   */
+  subagentCeiling: SubagentCeilingMode;
 }
 
 export const DEFAULT_PLOT_IDLE_TIMEOUT_MS = 48 * 60 * 60 * 1000;
@@ -34,10 +45,14 @@ const DEFAULT_SETTINGS: AnnoVibeSettings = {
   forkAutoTokens: 400_000,
   forkMinMessages: 20,
   forkSettingsVersion: 1,
+  subagentCeiling: "dry-run",
 };
 
 /** Bump when the fork settings need another one-time migration. */
 const FORK_SETTINGS_VERSION = 1;
+
+/** Once per process: a hand-edited bad value must not print on every read. */
+let warnedInvalidCeilingMode = false;
 
 function getSettingsPath(): string {
   return join(getAgentDir(), "annovibe-settings.json");
@@ -78,7 +93,31 @@ function normalizeSettings(raw: unknown): AnnoVibeSettings {
       ? Math.min(Math.round(data.forkMinMessages), 500)
       : DEFAULT_SETTINGS.forkMinMessages,
     forkSettingsVersion: FORK_SETTINGS_VERSION,
+    subagentCeiling: normalizeCeilingMode(data.subagentCeiling),
   };
+}
+
+/**
+ * Closed-set check, default `dry-run`, and **never throws**: this file is hand-editable,
+ * and a typo must not turn into either "enforce" (the one failure that changes what
+ * every child may do) or a crashed settings read.
+ *
+ * The warning is printed once per process — `normalizeSettings()` runs on every read,
+ * and a console line per request would be the only thing anyone ever sees.
+ */
+function normalizeCeilingMode(raw: unknown): SubagentCeilingMode {
+  if (raw === undefined) return DEFAULT_SETTINGS.subagentCeiling;
+  const value = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  if ((SUBAGENT_CEILING_MODES as readonly string[]).includes(value)) {
+    return value as SubagentCeilingMode;
+  }
+  if (!warnedInvalidCeilingMode) {
+    warnedInvalidCeilingMode = true;
+    console.warn(
+      `[annovibe] annovibe-settings.json: subagentCeiling must be one of ${SUBAGENT_CEILING_MODES.join(" / ")}; using "${DEFAULT_SETTINGS.subagentCeiling}"`,
+    );
+  }
+  return DEFAULT_SETTINGS.subagentCeiling;
 }
 
 export function readAnnoVibeSettings(): AnnoVibeSettings {
