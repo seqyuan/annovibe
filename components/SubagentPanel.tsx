@@ -13,6 +13,14 @@ import {
   type SubagentControlBinding,
 } from "@/lib/subagent-control";
 import { subagentRunKey, type SubagentDetailBundle, type SubagentRunsStatus } from "@/hooks/useSubagentRuns";
+import {
+  buildSubagentRows,
+  hiddenRowLabel,
+  isSubagentHiddenRow,
+  type SubagentTreeRow,
+} from "@/lib/subagent-tree-model";
+import { SUBAGENT_TREE_INDENT_PX } from "@/lib/render-limits";
+import type { SubagentSnapshot } from "@/lib/subagent-widget";
 import { SubagentRunDetail } from "./SubagentRunDetail";
 
 /** The one detail row that can be open at a time (`closeDetail()` takes no id). */
@@ -35,6 +43,14 @@ interface Props {
   /** Drill-down records + loaders, straight from `useSubagentRuns()`. */
   detail?: SubagentDetailBundle;
   /**
+   * 异步状态快照（`useExtensionUi` 解析出来的 `SubagentSnapshot`）。
+   *
+   * **它是唯一知道容器层级的来源**：`runs` 里只有叶子（`mergeSnapshotRuns()` 用
+   * `collectLeafNodes()` 把 `workflow` / `step` 丢掉了）。传了就按树渲染（容器行 +
+   * 缩进 + `+N not shown`），不传就退化成今天的平铺列表 —— 两者 DOM 不能混。
+   */
+  snapshot?: SubagentSnapshot | null;
+  /**
    * 控制面（`hooks/useSubagentControl.ts` 或 `/smoke` 的假控制面）。
    *
    * 缺省 / `capabilities.available === false` 时**一个控制按钮都不渲染** ——
@@ -56,6 +72,7 @@ const EMPTY_RUNS: SubagentRun[] = [];
 export function SubagentPanel({
   messages,
   runs: providedRuns,
+  snapshot,
   status,
   detail,
   control,
@@ -73,11 +90,17 @@ export function SubagentPanel({
     [messages],
   );
   const runs = providedRuns ?? transcriptRuns ?? EMPTY_RUNS;
+  // 行的形状由 `lib/subagent-tree-model.ts` 决定（纯函数，单测覆盖）：没有快照时就是
+  // 今天的一 run 一行，有快照时是容器 / 叶子 / 诚实行。面板只负责按顺序画。
+  const tree = useMemo(() => buildSubagentRows({ runs, snapshot }), [runs, snapshot]);
+  // 平铺路径的两个分段：顺序 = `runs` 的顺序（`filter` 保序，与今天逐字一致）。
   // `paused` 在控制面上是**终态**（与上游 `terminalState()` 对齐，见
   // `lib/subagent-run-states.ts`），但它仍然列在 `Active` 段：它需要人的注意力，
   // 而 `done` 的语义是「成功或失败结束了」。控制面（按钮 / pending）不受影响。
-  const active = runs.filter((run) => run.status === "running" || run.status === "queued" || run.status === "paused");
-  const done = runs.filter((run) => run.status === "completed" || run.status === "failed");
+  const activeRows = tree.rows.filter((row) =>
+    row.run?.status === "running" || row.run?.status === "queued" || row.run?.status === "paused");
+  const doneRows = tree.rows.filter((row) =>
+    row.run?.status === "completed" || row.run?.status === "failed");
   const [openDetail, setOpenDetail] = useState<OpenDetail | null>(null);
   // 错误条：通道不可用时是一行**静态说明**，不是按钮 —— `retryStatus()` 本身就被
   // 能力门控挡在门外，画个按钮就是个死按钮（审计 R6-F4）。决策在
@@ -96,7 +119,10 @@ export function SubagentPanel({
     onCloseDetail?.();
   };
 
-  if (runs.length === 0) return null;
+  // 树路径（有快照）里 Active / Completed 不再分段：一个 workflow 可以同时有在跑的和
+  // 结束的 lane，按段切开就只能要么把容器复制两份（rollup 全错）、要么让子行失去父行
+  // （深度缩进变成孤立的 12px）。容器行的 rollup 已经把「几条在跑 / 几条失败」讲完了。
+  if (tree.rows.length === 0) return null;
 
   const shared = { detail, control, openDetail, onOpenDetail: handleOpenDetail, onCloseDetail: handleCloseDetail };
 
@@ -184,11 +210,15 @@ export function SubagentPanel({
         </div>
       )}
       {status?.loading && <div style={{ marginBottom: 8, fontSize: 10, color: "var(--text-dim)" }}>读取磁盘运行记录…</div>}
-      {active.length > 0 && (
-        <RunSection title={`Active (${active.length})`} runs={active} {...shared} />
-      )}
-      {done.length > 0 && (
-        <RunSection title={`Completed (${done.length})`} runs={done} compact={active.length > 0} {...shared} />
+      {snapshot ? (
+        <div data-testid="subagent-tree">
+          {tree.rows.map((row) => <SubagentRow key={row.key} row={row} {...shared} />)}
+        </div>
+      ) : (
+        <>
+          <RunSection title={`Active (${activeRows.length})`} rows={activeRows} {...shared} />
+          <RunSection title={`Completed (${doneRows.length})`} rows={doneRows} compact={activeRows.length > 0} {...shared} />
+        </>
       )}
     </div>
   );
@@ -202,9 +232,9 @@ interface RunShared {
   onCloseDetail: () => void;
 }
 
-function RunSection({ title, runs, compact, ...shared }: {
+function RunSection({ title, rows, compact, ...shared }: {
   title: string;
-  runs: SubagentRun[];
+  rows: SubagentTreeRow[];
   compact?: boolean;
 } & RunShared) {
   return (
@@ -212,12 +242,118 @@ function RunSection({ title, runs, compact, ...shared }: {
       <div style={{ fontSize: 11, fontWeight: 600, color: "var(--text-dim)", marginBottom: 8, textTransform: "uppercase", letterSpacing: "0.05em" }}>
         {title}
       </div>
-      {runs.map((run) => <RunCard key={run.id} run={run} {...shared} />)}
+      {/* 缺席 ≠ 没有：空段落要明写 `None.`。以前整段不渲染，于是「没有」与「读不到」
+          在面板上长得一模一样（本项目在 board-render 已经裁过的同一条规则）。 */}
+      {rows.length === 0
+        ? <div data-testid="subagent-empty-section" style={{ fontSize: 11, color: "var(--text-dim)", fontStyle: "italic" }}>None.</div>
+        : rows.map((row) => <SubagentRow key={row.key} row={row} {...shared} />)}
     </div>
   );
 }
 
-function RunCard({ run, detail, control, openDetail, onOpenDetail, onCloseDetail }: { run: SubagentRun } & RunShared) {
+/** 一颗树的一行：诚实行 / 容器行 / 叶子行（叶子就是原来的 `RunCard`）。 */
+function SubagentRow({ row, ...shared }: { row: SubagentTreeRow } & RunShared) {
+  if (isSubagentHiddenRow(row)) return <HiddenRow row={row} />;
+  if (row.isContainer) return <ContainerRow row={row} />;
+  // 叶子行一定带 run（模型会给没有对应 run 的快照叶子造一条）。这里只是类型收窄。
+  if (!row.run) return null;
+  return <RunCard run={row.run} depth={row.depth} {...shared} />;
+}
+
+/**
+ * 容器行（`workflow` / `step` / `host-step`）。
+ *
+ * **没有 agent 芯片、没有状态点、没有任何控制按钮**：容器在扩展里是个组织节点，不是
+ * 能寻址的对象 —— stop / interrupt / steer 只对叶子有意义（它们的门控里都要求 `runId`）。
+ * 右侧的 rollup 与顶部 chip 用同一条叶子口径。
+ */
+function ContainerRow({ row }: { row: SubagentTreeRow }) {
+  const rollup = row.rollup;
+  return (
+    <>
+      <div
+        data-testid="subagent-container-row"
+        data-subagent-depth={row.depth}
+        data-kind={row.kind}
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 7,
+          marginLeft: row.depth * SUBAGENT_TREE_INDENT_PX,
+          marginBottom: 6,
+          padding: "6px 10px",
+          borderRadius: 6,
+          border: "1px dashed var(--border)",
+          background: "transparent",
+          fontSize: 12,
+          color: "var(--text-muted)",
+        }}
+      >
+        <span
+          style={{
+            flexShrink: 0,
+            padding: "0 4px",
+            borderRadius: 4,
+            border: "1px solid var(--border)",
+            fontSize: 9,
+            fontWeight: 700,
+            letterSpacing: "0.06em",
+            textTransform: "uppercase",
+            color: "var(--text-dim)",
+          }}
+        >
+          {row.kind}
+        </span>
+        <span style={{ fontWeight: 600, color: "var(--text)", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          {row.label}
+        </span>
+        {rollup && (
+          <span
+            data-testid="subagent-container-rollup"
+            title="子树里各状态的叶子数 + 直接子节点数（容器不计入 agent 数）"
+            style={{ marginLeft: "auto", flexShrink: 0, color: "var(--text-dim)", fontSize: 10, whiteSpace: "nowrap" }}
+          >
+            {containerRollupText(rollup)}
+          </span>
+        )}
+      </div>
+      {/* 未展开的容器（深度到顶）自己带 `hidden`：它后面没有子行，注脚就跟着它。 */}
+      {row.hidden !== undefined && <HiddenRow row={row} />}
+    </>
+  );
+}
+
+/** `+N not shown`。诚实行：不画芯片、不画按钮，只把“少了几条”说出来。 */
+function HiddenRow({ row }: { row: SubagentTreeRow }) {
+  return (
+    <div
+      data-testid="subagent-hidden-row"
+      data-subagent-depth={row.depth}
+      style={{
+        marginLeft: row.depth * SUBAGENT_TREE_INDENT_PX,
+        padding: "0 10px 6px",
+        fontSize: 10,
+        fontStyle: "italic",
+        color: "var(--text-dim)",
+      }}
+    >
+      {row.label || hiddenRowLabel(row.hidden ?? 0)}
+    </div>
+  );
+}
+
+/** 容器右侧那一行。顺序与顶部 chip 相同（最紧急的桶在左边），只打印非零桶。 */
+function containerRollupText(rollup: NonNullable<SubagentTreeRow["rollup"]>): string {
+  const parts: string[] = [];
+  if (rollup.running > 0) parts.push(`${rollup.running} running`);
+  if (rollup.failed > 0) parts.push(`${rollup.failed} failed`);
+  if (rollup.queued > 0) parts.push(`${rollup.queued} queued`);
+  if (rollup.complete > 0) parts.push(`${rollup.complete} complete`);
+  parts.push(`${rollup.children} ${rollup.children === 1 ? "child" : "children"}`);
+  return parts.join(" · ");
+}
+
+function RunCard({ run, depth = 0, detail, control, openDetail, onOpenDetail, onCloseDetail }: { run: SubagentRun; depth?: number } & RunShared) {
   const [open, setOpen] = useState(false);
   const [steerText, setSteerText] = useState("");
   const isRunning = run.status === "running";
@@ -316,7 +452,10 @@ function RunCard({ run, detail, control, openDetail, onOpenDetail, onCloseDetail
 
   return (
     <div
+      data-testid="subagent-run-row"
+      data-subagent-depth={depth}
       style={{
+        marginLeft: depth * SUBAGENT_TREE_INDENT_PX,
         borderRadius: 6,
         border: `1px solid ${borderColor}`,
         background: bg,

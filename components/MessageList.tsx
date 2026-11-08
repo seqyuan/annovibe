@@ -7,6 +7,7 @@ import type { AgentPhase } from "@/lib/agent-runtime-phase";
 import type { QueuedMessages } from "@/lib/agent-event-model";
 import type { SubagentRun } from "./SubagentPanel";
 import { SubagentFloatingPanel } from "./SubagentFloatingPanel";
+import type { SubagentSnapshot } from "@/lib/subagent-widget";
 import type { SubagentDetailBundle, SubagentRunsStatus } from "@/hooks/useSubagentRuns";
 import { MessageView } from "./MessageView";
 import { MessageErrorBoundary } from "./MessageErrorBoundary";
@@ -43,6 +44,8 @@ interface Props {
   compactionShadowCounts: Map<string, number>;
   activeSubagentCount: number;
   subagentRuns: SubagentRun[];
+  /** 原始异步快照：容器/深度树要用它，合并后的行只剩叶子。 */
+  subagentSnapshot?: SubagentSnapshot | null;
   subagentPanelOpen: boolean;
   onToggleSubagentPanel: () => void;
   /** Drill-down plumbing for the subagent drawer (pass-through only). */
@@ -118,6 +121,7 @@ export function MessageList({
   compactionShadowCounts,
   activeSubagentCount,
   subagentRuns,
+  subagentSnapshot,
   subagentPanelOpen,
   onToggleSubagentPanel,
   subagentStatus,
@@ -344,6 +348,7 @@ export function MessageList({
         )}
         <SubagentFloatingPanel
           subagentRuns={subagentRuns}
+          snapshot={subagentSnapshot}
           activeSubagentCount={activeSubagentCount}
           isMobile={isMobile}
           open={subagentPanelOpen}

@@ -16,6 +16,7 @@ import { MessageView } from "@/components/MessageView";
 import { ExtensionStatusBar, ExtensionBelowEditorBar } from "@/components/ExtensionUi";
 import { RetryBanner } from "@/components/RetryBanner";
 import { classifyExtensionWidgets, summarizeSubagentSnapshot } from "@/lib/subagent-widget";
+import type { SubagentSnapshot } from "@/lib/subagent-widget";
 import { SubagentPanel, type SubagentRun } from "@/components/SubagentPanel";
 import {
   applyAccepted,
@@ -992,8 +993,82 @@ const SMOKE_SUBAGENT_CAPABILITIES_MISSING: SubagentControlCapabilities = parseCo
   actions: [],
 });
 
+// ── 层级视图夹具（容器行 / 缩进 / `+N not shown`）──────────────────────────
+//
+// 快照是唯一知道容器层级的来源：一个 `workflow` 容器 + 三条 lane，其中 1 条 failed。
+// `omittedDetail.children: 2` 模拟上游自己钳掉的 2 条 —— 面板末尾必须有一行
+// `+2 not shown`（"少了几条"不能静默）。
+//
+// `runs` 的形状与 `mergeSnapshotRuns()` 的输出一致（每个叶子上带 `nodeId`）。
+function smokeTreeSnapshot(): SubagentSnapshot {
+  return {
+    runs: [
+      {
+        id: "smoke-tree-workflow",
+        kind: "workflow",
+        label: "review lane",
+        state: "running",
+        children: [
+          { id: "smoke-tree-leaf-a", kind: "step", label: "审查运行时契约", state: "running", agent: "reviewer", children: [] },
+          { id: "smoke-tree-leaf-b", kind: "step", label: "审查 web 客户端", state: "running", agent: "reviewer", children: [] },
+          { id: "smoke-tree-leaf-c", kind: "step", label: "审查契约", state: "failed", agent: "reviewer", children: [] },
+        ],
+      },
+    ],
+    omitted: 2,
+    omittedDetail: { runs: 0, children: 2, byteLimitExceeded: false },
+  };
+}
+
+const SMOKE_TREE_RUNS: SubagentRun[] = [
+  {
+    id: "smoke-tree-leaf-a",
+    agent: "reviewer",
+    status: "running",
+    task: "审查运行时契约",
+    mode: "subagent",
+    runId: "run-smoke-tree-a",
+    nodeId: "smoke-tree-leaf-a",
+    parentNodeId: "smoke-tree-workflow",
+    childIndex: 0,
+    onDisk: false,
+    usage: fixtureUsage(0.0111, 2),
+  },
+  {
+    id: "smoke-tree-leaf-b",
+    agent: "reviewer",
+    status: "running",
+    task: "审查 web 客户端",
+    mode: "subagent",
+    runId: "run-smoke-tree-b",
+    nodeId: "smoke-tree-leaf-b",
+    parentNodeId: "smoke-tree-workflow",
+    childIndex: 1,
+    onDisk: false,
+    usage: fixtureUsage(0.0022, 1),
+  },
+  {
+    id: "smoke-tree-leaf-c",
+    agent: "reviewer",
+    status: "failed",
+    task: "审查契约",
+    mode: "subagent",
+    runId: "run-smoke-tree-c",
+    nodeId: "smoke-tree-leaf-c",
+    parentNodeId: "smoke-tree-workflow",
+    childIndex: 2,
+    exitCode: 1,
+    onDisk: false,
+    usage: fixtureUsage(0.0033, 1),
+  },
+];
+
 /** `panelless` 控制面：真正的 `useSubagentControl()` 需要 SSE + 会话，这里只要绑定形状。 */
-function SubagentControlFixture({ available }: { available: boolean }) {
+function SubagentControlFixture({ available, runs: providedRuns, snapshot }: {
+  available: boolean;
+  runs?: SubagentRun[];
+  snapshot?: SubagentSnapshot | null;
+}) {
   const [targets, setTargets] = useState<SubagentTargetMap>(() => new Map());
   const [steered, setSteered] = useState<string>("");
   const inflight: ReadonlySet<string> = useMemo(() => new Set<string>(), []);
@@ -1016,7 +1091,7 @@ function SubagentControlFixture({ available }: { available: boolean }) {
 
   return (
     <div style={{ height: 300, overflow: "hidden", display: "flex", flexDirection: "column" }}>
-      <SubagentPanel runs={SMOKE_SUBAGENT_RUNS} control={control} />
+      <SubagentPanel runs={providedRuns ?? SMOKE_SUBAGENT_RUNS} snapshot={snapshot} control={control} />
       <div data-smoke="subagent-last-steer" style={{ fontSize: 10, color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>
         {steered}
       </div>
@@ -1222,6 +1297,10 @@ export default function SmokePage() {
 
         <SmokePanel title="Subagent Control (capabilities missing)" dataSmoke="subagent-control-missing">
           <SubagentControlFixture available={false} />
+        </SmokePanel>
+
+        <SmokePanel title="Subagent Tree (containers / depth / omitted)" dataSmoke="subagent-tree">
+          <SubagentControlFixture available runs={SMOKE_TREE_RUNS} snapshot={smokeTreeSnapshot()} />
         </SmokePanel>
 
         <SmokePanel title="Retry Banner" dataSmoke="retry-banner">

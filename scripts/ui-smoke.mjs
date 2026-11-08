@@ -877,6 +877,65 @@ try {
   );
   await page.screenshot({ path: `${SHOTS}/35-subagent-control.png`, fullPage: true });
 
+  // --- subagent tree: container rows, depth, and the honest `+N not shown` ---
+  //
+  // `mergeSnapshotRuns()` 只留叶子，面板曾经因此把 `workflow` / `step` 容器整个丢掉：
+  // 用户看到一排平行 agent，既不知道谁属于哪个 workflow，也看不出里面还有几条没展开。
+  // 这三条只在**真渲染**下才能判断：
+  //   1. 容器行存在，且**没有** agent 芯片（`subagent-run-header`）、没有控制按钮
+  //      —— 容器在扩展里不是可寻址对象；同时叶子必须真的有 stop 按钮，否则「没有
+  //      按钮」可能只是能力缺失，断言就没意义；
+  //   2. 层级靠 `data-subagent-depth` 看得见（容器 0 / 三条 lane 1）；
+  //   3. 快照钳掉的 2 条必须在同层最后一个兄弟**之后**说出 `+2 not shown`。
+  const treePanel = page.locator('[data-smoke="subagent-tree"]');
+  const treeRowLocator = treePanel.locator(
+    '[data-testid="subagent-container-row"], [data-testid="subagent-run-row"], [data-testid="subagent-hidden-row"]',
+  );
+  const treeSeq = await treeRowLocator.evaluateAll((rows) => rows.map(
+    (row) => `${row.getAttribute("data-testid")}@${row.getAttribute("data-subagent-depth")}`,
+  ));
+  const containerLocator = treePanel.locator('[data-testid="subagent-container-row"]');
+  const containerRow = containerLocator.first();
+  const containerText = await readText(containerRow);
+  const containerControls = await containerRow.locator(
+    '[data-testid="subagent-run-header"], [data-testid="subagent-stop"], [data-testid="subagent-interrupt"], [data-testid="subagent-steer-submit"]',
+  ).count();
+  const laneStops = await treePanel.locator('[data-testid="subagent-run-row"] [data-testid="subagent-stop"]').count();
+  check(
+    "a workflow container renders its own row, with no agent chip and no control buttons",
+    (await containerLocator.count()) === 1
+      && containerControls === 0
+      && laneStops > 0
+      && /workflow/i.test(containerText)
+      && !/reviewer/.test(containerText)
+      && /2 running · 1 failed · 3 children/.test(containerText),
+    `rows=${treeSeq.length} laneStops=${laneStops} controls=${containerControls} container="${containerText.slice(0, 120)}"`,
+  );
+  const containerDepth = await readAttr(containerLocator, "data-subagent-depth");
+  const laneDepths = await treePanel.locator('[data-testid="subagent-run-row"]').evaluateAll(
+    (rows) => rows.map((row) => row.getAttribute("data-subagent-depth")),
+  );
+  check(
+    "the workflow's lanes indent one level under the container",
+    containerDepth === "0" && laneDepths.length === 3 && laneDepths.every((depth) => depth === "1"),
+    `container=${containerDepth} lanes=${laneDepths.join(",") || "none"} seq=${treeSeq.join(" ")}`,
+  );
+  const hiddenRow = treePanel.locator('[data-testid="subagent-hidden-row"]');
+  const hiddenText = await readText(hiddenRow);
+  const hiddenIndex = treeSeq.findIndex((row) => row.startsWith("subagent-hidden-row"));
+  const lastSiblingIndex = treeSeq.reduce(
+    (last, row, index) => (row.startsWith("subagent-run-row") ? index : last),
+    -1,
+  );
+  check(
+    "a truncated layer prints +N not shown after its last sibling",
+    (await hiddenRow.count()) === 1
+      && /\+2 not shown/.test(hiddenText)
+      && hiddenIndex > lastSiblingIndex,
+    `text="${hiddenText}" hidden=${hiddenIndex} lastSibling=${lastSiblingIndex} seq=${treeSeq.join(" ")}`,
+  );
+  await page.screenshot({ path: `${SHOTS}/36-subagent-tree.png`, fullPage: true });
+
   // --- mobile ---
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const mobileErrors = [];
@@ -1603,10 +1662,11 @@ try {
 // + 12 model-menu/headers/baseline/Save-state checks + 2 fork/branch checks
 // + 2 prompt checks + 2 deferred-media checks + 2 session-title checks
 // + 3 project-trust checks + 1 composer-textarea check + 6 subagent drill-down
-// checks + 3 subagent control checks = 71; `--many` adds 3 paging checks (74).
+// checks + 3 subagent control checks + 3 subagent tree checks = 74;
+// `--many` adds 3 paging checks (77).
 // NOTE: this arithmetic is documentation only. `expectedChecks` below is the
 // enforced number, and it is a strict equality — so an extra check fails the run.
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 74 : 71;
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 77 : 74;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);

@@ -1,4 +1,29 @@
 # Changelog
+## v0.8.194 — 2026-11-07
+
+P2 治理层第一件：**面板终于能看见层级**。之前 `mergeSnapshotRuns()` 用 `collectLeafNodes()` 丢弃容器，
+于是 `workflow` / `step` 在面板里完全消失——用户看到一排平行的 agent，不知道谁属于哪个 workflow，
+也不知道某一层还有几条没展开。
+
+- **`lib/subagent-tree-model.ts`（纯函数）**：`buildSubagentRows({runs, snapshot})` → 容器行 / 叶子行 / 诚实行
+  三种。容器行没有 agent 芯片、没有控制按钮（按钮只属于能寻址的叶子），右侧显示
+  `2 running · 1 failed · 3 children`；`rollup` **只数叶子**（与 `summarizeSubagentSnapshot()` 用
+  `collectLeafNodes()` 是同一口径，别让面板行数和 chip 计数打架）
+- **没有快照时逐字节等价于今天的平铺**：这是硬要求，否则钻取与既有 smoke 会红
+- **`+N not shown` 现在按层报**：某个容器的子节点被深度/行数预算钳掉时，在同一层最后一个兄弟之后打一行
+  诚实行（`None.` 用在空段：缺席 ≠ 没有）
+- **阈值集中在 `lib/render-limits.ts`**（深度 3 / 行数 120 / 缩进 12px / 文案 64 字符，各带取值理由），
+  组件里不再有字面量
+- **补齐生产接线**：子 agent 实现时把这条列为"唯一缺口"（`ChatWindow` → `MessageList` →
+  `SubagentFloatingPanel` 的 prop 链不在它的允许清单里），所以树只在 `/smoke` 里能看见。主 agent 补了这条
+  ——否则就是第四次"宣布了但没做"
+- **门禁**：`npm test` 1109 → **1126/1126**、`smoke:ui` 71 → **74/74**（`--many 300` 74 → **77/77**）、
+  `test:api` **103/103**。三条新断言的实际输出：
+  `container="WORKFLOW | review lane | 2 running · 1 failed · 3 children"` /
+  `depth seq=subagent-container-row@0 subagent-run-row@1 ×3` /
+  `text="+2 not shown" hidden=4 lastSibling=3`
+- **验证方式**：build / smoke / test:api 全在克隆里（端口 31234 / 31299），本机 30141 未触碰
+
 ## v0.8.193 — 2026-11-07
 
 清账版：把 `tech-debt.md` §21 的三处覆盖缺口与第三轮审计剩下的低危项一次收掉。**债务清单到此为空。**

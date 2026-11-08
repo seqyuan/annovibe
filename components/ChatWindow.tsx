@@ -792,6 +792,9 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
         compactionShadowCounts={compactionShadowCounts}
         activeSubagentCount={activeSubagentCount}
         subagentRuns={subagentRuns}
+        // The tree view needs the raw snapshot: `mergeSnapshotRuns()` flattens it
+        // into leaf rows, so containers (workflow / step) survive only here.
+        subagentSnapshot={extensionSubagentSnapshot}
         subagentPanelOpen={subagentPanelOpen}
         onToggleSubagentPanel={() => setSubagentPanelOpen((v) => !v)}
         subagentStatus={subagentStatus}

@@ -11,8 +11,8 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
-Current baseline (`0.8.193`, `main` == `origin/main`): `npm test` **1109**,
-`npm run test:api` **103**, `npm run smoke:ui` **71** (**74** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+Current baseline (`0.8.193`, `main` == `origin/main`): `npm test` **1126**,
+`npm run test:api` **103**, `npm run smoke:ui` **74** (**77** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
 `docs/NEXT-SESSION-HANDOFF.md` in the same commit.
 
@@ -559,8 +559,11 @@ banner (collapsed: no `{`; expanded: the payload), a deferred tool-result image 
 carry `blockIndex` and the `<img>` must actually paint), plus two regression guards (request loop, `!cmd`).
 Three of its checks cover the subagent control surface: `stop` shows `stopping` (never `stopped`), an
 `available: false` capability snapshot renders **zero** control buttons, and the cost line prints
-`parent … · children … · total …`. Note the arithmetic at the end of the script is a comment only —
-`expectedChecks` (71 / 74 with `--many`) is the enforced number.
+`parent … · children … · total …`. Another three cover the subagent **tree** (S12): a `workflow`
+container renders its own row with no agent chip and no control buttons, its lanes carry
+`data-subagent-depth` 1 under a container at 0, and a truncated layer prints `+N not shown` after its
+last sibling. Note the arithmetic at the end of the script is a comment only —
+`expectedChecks` (74 / 77 with `--many`) is the enforced number.
 Those `/smoke` checks exist because 0.8.173–0.176 shipped two defects — a `belowEditor` widget stuck
 above the composer and a umask-masked file mode — that no unit test or DOM-text assertion could see;
 only a rendered page did. Run it before/after touching `ChatInput`, `SessionSidebar`, `ModelsConfig` or the
