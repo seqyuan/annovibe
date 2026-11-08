@@ -39,6 +39,11 @@ import { materializeSessionHeader } from "./session-header-file";
 import { commandRequiresIdle } from "./agent-command-gate";
 import { createSubagentBus, subagentResourceLoaderOptions } from "./subagent-integration";
 import {
+  createSubagentCeilingBox,
+  registerSubagentCeilingExtension,
+  type SubagentCeilingBox,
+} from "./subagent-ceiling-extension";
+import {
   ABSENT_SUBAGENT_CAPABILITIES,
   createSubagentControlBox,
   type SubagentControlBox,
@@ -302,6 +307,11 @@ export class AgentSessionWrapper {
    * 它替这个 wrapper 持有 pi-subagents 的 bus / RPC 客户端 / 能力缓存。
    */
   private subagentControl: SubagentControlBox | null = null;
+  /**
+   * 子 agent 能力上限（父关掉的工具，子也开不了）。`null` = 未接线。
+   * 默认 `dry-run`：只计算 + 打一行日志，不注册（见 `lib/subagent-ceiling-model.ts`）。
+   */
+  private subagentCeiling: SubagentCeilingBox | null = null;
 
   constructor(
     public readonly inner: AgentSessionLike,
@@ -349,6 +359,14 @@ export class AgentSessionWrapper {
   /** 不发 RPC 的能力快照，给 `get_state` 用（`available: false` 也是有效答案）。 */
   subagentControlCapabilities(): unknown {
     return this.subagentControl?.peekCapabilities() ?? ABSENT_SUBAGENT_CAPABILITIES;
+  }
+
+  /**
+   * 接上能力上限盒子。盒子由 `startRpcSession()` 建（它同时把盒子交给 inline
+   * extension 工厂），wrapper 只负责 `set_tools` 后同步一次、`destroy()` 时释放。
+   */
+  attachSubagentCeiling(box: SubagentCeilingBox): void {
+    this.subagentCeiling = box;
   }
 
   isBusy(): boolean {
@@ -1201,6 +1219,10 @@ export class AgentSessionWrapper {
         const toolNames = this.filterAvailableToolNames(command.toolNames);
         this.inner.setActiveToolsByName(toolNames);
         this.applyRuntimePrompts();
+        // Tool loadout changed → the child ceiling changed. Fire-and-forget: the
+        // next `before_agent_start` sync is the safety net, and a ceiling problem
+        // must not fail this command.
+        void this.subagentCeiling?.sync();
         // Sidecar update is best-effort — failure must not block tool activation
         updateSessionMeta(this.sessionId, { lastToolNames: this.inner.getActiveToolNames() }).catch(() => {});
         return null;
@@ -1268,6 +1290,16 @@ export class AgentSessionWrapper {
       console.warn("[annovibe] subagent control dispose failed:", error instanceof Error ? error.name : typeof error);
     }
     this.subagentControl = null;
+    // Ceiling next to the control plane: order does not matter (they share nothing
+    // but the session id), keeping them adjacent is what makes the pair readable.
+    // Releasing here is what stops a ceiling from outliving its wrapper in
+    // pi-subagents' globalThis registry.
+    try {
+      this.subagentCeiling?.dispose();
+    } catch (error) {
+      console.warn("[annovibe] subagent ceiling dispose failed:", error instanceof Error ? error.name : typeof error);
+    }
+    this.subagentCeiling = null;
     if (this.idleTimer) clearTimeout(this.idleTimer);
     if (this.pendingAgentEndTimer) clearTimeout(this.pendingAgentEndTimer);
     this.pendingAgentEndTimer = null;
@@ -1949,6 +1981,13 @@ export async function startRpcSession(
     // 每次 start 新建一条 bus：wrapper 被 idle 淘汰 / 项目信任变化 / 插件重载替换时，
     // 旧 bridge 只留在被丢弃的那条 bus 上（SDK 不会替我们 invalidate 它）。
     const subagentBus = createSubagentBus();
+    // 能力上限盒子：工具 loadout 在 inner 建好之后才存在，所以先给一个读取器，后面再填。
+    // `dry-run`（默认）下它只算 + 打一行日志，绝不注册。
+    let ceilingSource: { getActiveToolNames: () => string[] } | null = null;
+    const subagentCeiling = createSubagentCeilingBox({
+      agentDir,
+      getActiveToolNames: () => ceilingSource?.getActiveToolNames() ?? [],
+    });
     const services = await createAgentSessionServices({
       cwd,
       agentDir,
@@ -1965,6 +2004,8 @@ export async function startRpcSession(
           registerAnnoVibePlotKernelExtension,
           registerAnnoVibeMemoryExtension,
           registerAnnovibeSystemPromptExtension(promptBox),
+          // 零 prompt footprint：不注册工具、不改 prompt、不写 settings。
+          registerSubagentCeilingExtension(subagentCeiling),
         ],
       },
     });
@@ -1995,6 +2036,9 @@ export async function startRpcSession(
     promptBox.base = (inner as { systemPrompt?: string }).systemPrompt ?? "";
 
     const wrapper = new AgentSessionWrapper(inner, services.modelRuntime);
+    // 让能力上限盒子读到真实 loadout，并让 wrapper 在 set_tools 后同步、destroy 时释放。
+    ceilingSource = inner;
+    wrapper.attachSubagentCeiling(subagentCeiling);
     // 控制面接线：box 与扩展共用这一条 bus。绑定要在 bindExtensions 之前 ——
     // 扩展在激活时注册 bridge，`ready` 在 session_start 之后才发，先订才不会漏。
     wrapper.attachSubagentControl(subagentBus);

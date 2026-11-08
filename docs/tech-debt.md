@@ -35,6 +35,7 @@
 20. ~~子 agent 观察层：三条已知限制~~ ✅ 已关闭（0.8.189）
 21. ~~子 agent 观察层：三处覆盖缺口~~ ✅ 已关闭（0.8.193）
 22. ~~子 agent 控制面：两处「等构建 / 等真机」~~ ✅ 已关闭（0.8.192）
+23. [capability ceiling：切 enforce 前必须做的 8 件事](#23-子-agent-capability-ceiling切到-enforce-之前必须做的-8-件事) ← **未关闭**
 
 > §17–§22 已全部关闭，保留是给"后来者以为它还没修"的人一个明确的终点；
 > **本文当前没有未关闭条目**——新债直接加在这里（§23 起），写完删旧条目，别另开文件。
@@ -868,3 +869,37 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
 `docs/plans/2026-11-05-subagent-three-layer-plan.md` §11 的 P1 段。
 
 **出处**：2026-11-07 审计 R4 §5「无法验证」与 R5 N1；本轮补验。
+
+## 23. 子 agent capability ceiling：切到 `enforce` 之前必须做的 8 件事
+
+**现状**：`v0.8.195` 落地了 ceiling 的**机制**，默认 `dry-run`（只计算 + 打一行日志，不注册，
+行为与之前完全一致）。`enforce` 由 `ANNOVIBE_SUBAGENT_CEILING=enforce` 显式开启，已实测生效：
+注册 `allowedTools: ["read"]` 后，子会话 `session.jsonl` 里连 `"name":"bash"` 都不存在，
+`status.json` 的 `capabilityAudit.removedTools` 含 `bash`；dry-run 下行为不变。
+
+**切默认之前要补的（按重要性）**：
+
+1. **可见性**：loader 坏掉 = `status:"failed"` + 一行 `console.warn`，然后**什么都不限制**。
+   切默认前必须 (a) 把 `box.snapshot()` 加进 `get_state`，(b) 在子 agent 面板给一个
+   "子 agent 能力受限 / 未生效" 的提示。否则等于把 fail-open 藏起来。
+2. **项目信任接线**：`denyExtensions: true` 会同时砍掉扩展与 `mcp:` 选择器，需要先有
+   `ProjectTrustStore` 的决策源；在此之前 `denyExtensions` 恒 `false`。
+3. **默认值落点**：现在只有环境变量。切默认要进 `~/.pi/agent/settings.json`（`lib/annovibe-settings.ts`），
+   且 `dry-run` 作为可回退中间态保留一个版本。
+4. **审计行 + 不依赖构建的契约测试**：把探针里 `resolvePiLaunchToolPlan()` 的 `capabilityAudit` 断言
+   搬进 `npm test`（只依赖已装的 pi-subagents，缺包 skip）。
+5. **空 ceiling 的用户可见后果**：父会话把工具全关时，pi-subagents 的 `requireReadTool` 会让某些 agent
+   **启动失败**（而不是"子 agent 没工具"）——fail-closed 但文案需要提示。
+6. **MCP 死角**：`mcp:` 选择器**不受** `allowedTools` 约束，只有 `denyExtensions` 能拦。
+   也就是 enforce 之后"父关掉的 MCP 工具子也开不了"仍不成立。
+7. **文档**：`AGENTS.md` 补机制/默认值/`0.83.1` 版本门槛/`jiti` 不能用 `new Function` 这两条。
+8. **会话 meta 落审计行**（计划 P2 第三件）：一行 launch 决策（`policy` / `allowedTools` 数量 / `removedTools`），
+   绝不记 payload。
+
+**触发条件**：任何人想把 `ANNOVIBE_SUBAGENT_CEILING` 默认改成 `enforce`；或 `pi-subagents` 升级到
+`< 0.83.1` 的旧版本（此时 ceiling 只拦前台 launch）。
+
+**验收**：上述 1–4 完成（5–8 可并行），再加一条"loader 坏掉时 `get_state` 能看出来"的测试。
+
+**出处**：2026-11-07 P2-2 实现报告 §6 与探针 E 组（jiti 里 `new Function("return import(...)")` 直接抛
+`A dynamic import callback was not specified.`，导致**静默 fail-open**——子 agent 照旧拿到 bash）。

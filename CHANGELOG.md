@@ -1,4 +1,37 @@
 # Changelog
+## v0.8.195 — 2026-11-07
+
+P2 治理层第二件：**capability ceiling 的机制**（默认 `dry-run`，行为不变）。
+
+先回答计划里那个只有类型级证据的地基问题——"注册了 ceiling，pi-subagents 真的会照它削减子 agent 的工具吗"：
+**会**，实测三组对照（child session 里直接数 `"name":"bash"` 的 toolCall）：
+
+| 配置 | 子会话里的 bash 调用 |
+|---|---|
+| 无 ceiling（对照） | `{"command":"echo hi"}` + 结果 `hi` |
+| **`enforce`**（`allowedTools: ["read"]`） | **没有**（文件里连 `"name":"bash"` 都不存在） |
+| `enforce` + async | 没有；`status.json` 的 `capabilityAudit.removedTools` 含 `bash` |
+| 默认 `dry-run` | 有（行为未变，只多一行日志） |
+
+- **三个模块**：`lib/subagent-ceiling-model.ts`（纯函数：`allowedTools` 去重排序，**空数组有意义**——
+  父一个工具都没开时子也不能有；未知模式值一律落 `off` 并告警，宁可不动也不要因为拼错而悄悄收紧）、
+  `lib/subagent-ceiling-runtime.ts`（版本门槛 `< 0.83.1` 不注册、解析已装副本的
+  `pi-subagents/capability-ceiling`、任何失败都不抛）、`lib/subagent-ceiling-extension.ts`（inline 工厂：
+  `session_start` 取 sessionId、`before_agent_start` 幂等 sync、`session_shutdown` dispose；零 prompt footprint）
+- **一个静默 fail-open 被抓住并修掉**：Next/webpack 需要的 `new Function("return import(s)")` 形式在
+  **jiti（pi 的扩展加载器）里直接抛** `A dynamic import callback was not specified.` —— 后果不是报错，
+  而是**什么都不限制**（探针 E 组：子 agent 照旧拿到 bash）。改成双形式 loader（`new Function` 优先、
+  回退带 `webpackIgnore` 的字面 `import()`），并留一条"真包冒烟"单测覆盖这条路径（缺包时 skip）
+- **默认不动行为**：`ANNOVIBE_SUBAGENT_CEILING` 未设 = `dry-run`（只算不注册、只打一行
+  `{mode, allowedTools 数量}`，不记 payload 不记路径）；`off` 连日志都不打
+- **注册表跨模块实例共享已验证**：从 bundle 路径、同一 bundle 的第二 module record、以及 `src/` 里另一个
+  文件的独立模块实例读回 `sources:["annovibe"]` 都成立，`dispose()` 后读回 `undefined`
+- **门禁**：`npm test` 1126 → **1154/1154**、`smoke:ui` **74/74**（`--many` 77/77）、`test:api` **103/103**
+  （后两者在克隆里跑，本机 30141 未触碰）
+- **为什么不上 `enforce`**：`tech-debt §23` 列了 8 条前置。最要紧的一条——loader 坏掉时只有一行
+  `console.warn`，然后什么都不限制；切默认之前必须让它在 `get_state` 与面板上**看得见**。
+  把 fail-open 藏起来之后默认打开，比不打开更糟
+
 ## v0.8.194 — 2026-11-07
 
 P2 治理层第一件：**面板终于能看见层级**。之前 `mergeSnapshotRuns()` 用 `collectLeafNodes()` 丢弃容器，
