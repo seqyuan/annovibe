@@ -1,5 +1,90 @@
 # Changelog
-## v0.8.196 — 2026-11-07
+## v0.8.197 — 2026-11-09
+
+第四轮审计（P2 代码 + 整体回归）修复合集。8 个版本、`rpc-manager` 每版都在改，这一轮把两件事抓了出来：
+**一个把 fail-open 伪装成"已限制"的状态**，以及**P2 接线一条测试都没有**。
+
+- **`reload()` 之后 ceiling 再也不注册，而日志说它是 `enforced`（中）**：pi 的 `reload()` 就是
+  "shutdown → 同一个 box → session_start"，而我们的 `session_shutdown → dispose()` 是不可逆的。
+  于是 reload 之后 `get_state` 仍报 `{"status":"registered"}`、审计行写
+  `policy:"enforced", allowedTools:[]` —— **一行说反话的日志**，正是 `tech-debt §23` 第 1 条警告的那种
+  把 fail-open 藏起来。现在：`dispose()` 之后可以再次 `sync()`；快照暴露 `applied`，据此给出新的闭集值
+  **`not-synced`**；`enforce` 未 applied 的审计行 `policy` 是 `not-synced` 而**不可能**是 `enforced`
+  —— `policy:"enforced" + allowedTools:[]` 这个组合现在结构上不可能出现
+- **P2 接线零测试（中低）**：审计在变异副本里证明了 7 个变体全绿——把 `get_state` 的字段改成 `undefined`、
+  把 `setImmediate` 换回同步写盘、把 `before_agent_start` 换成不存在的钩子……纯函数测试一条都抓不到，
+  因为它们测的模块里根本没有这些调用点。新增 `lib/subagent-wiring-guards.test.mjs`（5 组源码守卫：
+  `get_state` 的两个键、审计必须在 `setImmediate` 回调里且回调外不许有第二处、`extensionFactories` 四个工厂、
+  `session_start`/`before_agent_start` 两个事件、destroy 的 dispose 顺序）
+- **一个未处理 rejection（低，真 bug）**：`void this.subagentCeiling?.sync()` 没有 `.catch()`——
+  盒子自身有 try/catch，但一旦 reject 就是**未处理 rejection**（进程可能死）。已补，并加源码守卫
+- **`countLeaves` 没有预算（低）**：`maxVisits` 只覆盖渲染遍历 → 给它同一个预算
+- **平铺路径被 `None.` 改了（低）**：R8 指出"无快照时逐字节等价"不再成立。裁决：`None.` 只在**树模式**出现，
+  平铺路径保持原样（既有 smoke 与用户熟悉的形态）；文档改为准确表述
+- **两处措辞纠正**：空 ceiling 的注释说"child gets nothing"，实际是**带 skill 的 agent 直接 launch 失败**
+  （`requireReadTool`）；`(unnamed)` 与 `unnamed` 两种拼法统一
+- **文档（这一版自己也在纠正自己）**：`v0.8.193`–`v0.8.196` 四段日期全写 `11-07`，实际是 `11-08`/`11-09`
+  ——按 tag 的实际提交日期改正；`v0.8.192` 段与 `v0.8.188` 段对"187 段是否已改正"互相打脸，统一说法；
+  `tech-debt` 顶部"§1–§22 全部关闭"与 §1/§4/§14 的裁决/例行口径冲突，改成准确表述；
+  `AGENTS.md` 的 `File Map` 补上 P2 与 P1 漏记的 6 个文件；**`AGENTS.md` 里"`buildSessionTree()` 只给 fork
+  建边所以 subagent 行不会变成 root"是写反的**（实测它们就是成为顶层行，真正的防线是 `listSessions` 只扫顶层）；
+  "disk 永不改 status 的唯一例外"补上它的三个前提
+- **门禁**：`npm test` 1172 → **1191/1191**、`smoke:ui` **74/74**（`--many` 77/77）、`test:api` **103/103**
+- **一条我自己的假阴性**：验证接线护栏时第一次"变异存活"，查下来是**我的替换没生效**（缩进不匹配），
+  不是护栏弱。加上 `assert old in s` 后它立刻变红。判分前先确认变异真的落地了
+
+## v0.8.197 — 2026-11-09
+
+第四轮审计（P2 代码 + 整体回归）的修复。两条真缺陷都在 **ceiling 的可见性**上：一条能把
+fail-open 说成"已强制"，另一条让那 7 个接线点在变异测试里全绿；其余是预算、拼写与文档的口径。
+
+- **`session_shutdown` 之后 ceiling 永不重新注册，而 `get_state` / 审计行说 `enforced`（中，R8-F1）**：
+  pi 的 `session.reload()` 就是"`session_shutdown` → 同一个 box 建新 runner → `session_start`"，
+  而 `dispose()` 当时是**终态**（`disposed = true`，`sync()` 从此空转）。reload 之后整个余生没有注册，
+  `get_state` 仍然报 `{"mode":"enforce","status":"registered","allowedTools":0}`、审计行写
+  `policy:"enforced", allowedTools:[]` —— 一句和事实相反的话。现在 `dispose()` **只释放 handle**
+  （并 bump 一个 `epoch`，让**在途**的那次 `sync()` 不会登记到已经不在的 runner 上），下一次
+  `session_start` 重新注册。真机形状的事件序列现在是 `registers=1 → disposes=1 → registers=2`
+- **`subagentCeilingSnapshot()` 丢掉 `applied`，`status` 因此恒假（中，R8-F1）**：`status` 从
+  `runtime.status` 反推，而运行时对象活得比 `dispose()` 久。现在快照暴露 `applied`，并据此给出真实状态：
+  `enforce` + 未注册 = **闭集新值 `not-synced`**（不是 `registered`）。审计行的 `policy` 走同一张表，
+  所以 `enforce` 但未生效时是 `not-synced` 而不是 `enforced`。**选了 `not-synced` 而不是 `dry-run`**：
+  `dry-run` 是"我们决定不强制"，与"本想强制但此刻没生效"是两件事；也不合并进 `unavailable` —— 那个值的
+  读者动作是"去装/升级 pi-subagents"，而这里包装得好好的
+- **P2 的接线零测试：7 个变异全绿（中低，R8-F2）**：新增 `lib/subagent-wiring-guards.test.mjs`（源码形态
+  守卫，照 `subagent-streaming-guards` 的写法：去掉注释、只匹配调用语法）：`get_state` 的两个快照键 /
+  `setImmediate` 回调内才写盘 + 回调外无写 / 只有 `name === "subagent"` 才排审计 / `extensionFactories`
+  四个工厂 / 扩展的三个事件名 / `session_start` 的 handler 真的 `sync()` / `destroy()` 里控制面先于
+  ceiling / `set_tools` 的 `sync()` 带 `.catch()`。**每条都改坏一次验证变红**，红灯名见
+  `report-H4.md` §2
+- **`void this.subagentCeiling?.sync()` 没有 `.catch()`（低，R9）**：今天 `sync()` 自己全部 try/catch，所以
+  不可达；一旦它开始 reject，代价是一次**未处理 rejection**（Node ≥15 = uncaughtException）。补 `.catch(() => {})`
+- **`countLeaves()` 是唯一没有预算的遍历（低，R8-F3）**：`maxVisits` 只覆盖渲染，rollup 对**每个**容器
+  从头递归一遍整棵树。深度 ≥ ~4k 的链内部 `RangeError` 被 `catch` 吞掉 → **整棵树静默消失**
+  （`runs` 为空时面板什么都不画），8^6 = 262k 节点的灌水快照要 **334 ms**（`useMemo` 里，主线程）。
+  现在 rollup 与渲染用**同一个上限**（独立计数器，不互相偷预算）、每个节点只算一次，预算耗尽时只报
+  直接子节点数（精确）而不报假的 `0 running`
+- **空 ceiling 的注释/测试名比事实乐观（低，R8-F4）**：`[]` 真正的后果是**带 skill 的 agent 启动直接抛**
+  （`… excludes required tool 'read' for lazy skill loading.`，上游 `resolvePiLaunchToolPlan()` 实测），
+  不是"子 agent 没工具"。注释、测试名与 `AGENTS.md` 改成事实
+- **`(unnamed)` 与 `unnamed` 两种拼法并存（低，R8-F5）**：正常行写 `unnamed`、`audit_disabled` marker 写
+  `(unnamed)`，于是 `jq 'select(.agent=="(unnamed)")'` 只能捞到 marker。统一到 `(unnamed)`（`(` 不在
+  pi-subagents 的标识符集里，所以净化**永远不可能**产出它 —— 这才是它能当过滤器用的原因）
+- **平铺路径也打 `None.`，于是"无快照逐字节等价"不成立（低，R8-F8 / C7）**：放弃空段 `None.`，平铺路径
+  恢复 0.8.194 之前"只渲染非空段"的形状（树路径根本没有 Active / Completed 分段，`None.` 无处可去）。
+  取舍写在 `components/SubagentPanel.tsx` 与 `lib/subagent-tree-model.ts` 的文件头
+- **文档（R9）**：`v0.8.193`–`v0.8.196` 四段日期按 `git log -1 --format=%ad` 改成真实日期
+  （11-08 / 11-09）；`v0.8.192` 段与 `v0.8.188` 段对"187 段改了没有"互相打脸 —— 统一为"已在 0.8.192 就
+  地改正"；`v0.8.193` 段的"§1–§22 全部关闭"改成"§1/§4/§5 是裁决或例行、§14 已修复 6/7，不算未关闭
+  条目；§2–§22 的缺陷类条目全部关闭"（`docs/tech-debt.md` 顶部同步加了这条口径）；`AGENTS.md` 的
+  File Map 补上 P2 的 5 个 lib 模块 + `subagent-params`；"`buildSessionTree()` 让子会话无法变成 root"
+  写反了 —— 真正的防线是 `listSessions()` 只扫顶层 `*.jsonl`；"disk 永不改 status 的唯一例外"补上它的
+  三个前提（transcript 自己说 detached / 磁盘终态 / childIndex 对得上）
+- **门禁**：`npm test` 1172 → **1191/1191**（新增 19：ceiling 盒生命周期 6 + 接线守卫 9 + 树模型预算 4）；
+  `tsc` / `eslint` 干净。`smoke:ui` / `test:api` 本轮**未执行**（本机有在服务的实例，构建不在本地做），
+  基线仍是 74/74（`--many` 77/77）与 103/103
+
+## v0.8.196 — 2026-11-09
 
 P2 治理层第三件：**审计行**（每个 `subagent` 调用留一行"这次 launch 被允许了什么"）+ **可见性**
 （ceiling 的状态进 `get_state`，`tech-debt §23` 第 1 条前半与第 8 条由此关闭）。
@@ -33,7 +118,7 @@ get_state.subagentCeiling → {"mode":"dry-run","status":"dry-run","allowedTools
 - **`tech-debt §23`**：第 1 条前半（`get_state` 可见性）与第 8 条（审计行）已完成；仍**未关闭**
   （还差面板提示、项目信任接线、默认值落 settings、MCP 死角等）
 
-## v0.8.195 — 2026-11-07
+## v0.8.195 — 2026-11-09
 
 P2 治理层第二件：**capability ceiling 的机制**（默认 `dry-run`，行为不变）。
 
@@ -66,7 +151,7 @@ P2 治理层第二件：**capability ceiling 的机制**（默认 `dry-run`，�
   `console.warn`，然后什么都不限制；切默认之前必须让它在 `get_state` 与面板上**看得见**。
   把 fail-open 藏起来之后默认打开，比不打开更糟
 
-## v0.8.194 — 2026-11-07
+## v0.8.194 — 2026-11-09
 
 P2 治理层第一件：**面板终于能看见层级**。之前 `mergeSnapshotRuns()` 用 `collectLeafNodes()` 丢弃容器，
 于是 `workflow` / `step` 在面板里完全消失——用户看到一排平行的 agent，不知道谁属于哪个 workflow，
@@ -76,9 +161,12 @@ P2 治理层第一件：**面板终于能看见层级**。之前 `mergeSnapshotR
   三种。容器行没有 agent 芯片、没有控制按钮（按钮只属于能寻址的叶子），右侧显示
   `2 running · 1 failed · 3 children`；`rollup` **只数叶子**（与 `summarizeSubagentSnapshot()` 用
   `collectLeafNodes()` 是同一口径，别让面板行数和 chip 计数打架）
-- **没有快照时逐字节等价于今天的平铺**：这是硬要求，否则钻取与既有 smoke 会红
-- **`+N not shown` 现在按层报**：某个容器的子节点被深度/行数预算钳掉时，在同一层最后一个兄弟之后打一行
-  诚实行（`None.` 用在空段：缺席 ≠ 没有）
+- **没有快照时逐字节等价于今天的平铺**：这是硬要求，否则钻取与既有 smoke 会红。
+  *（更正于 0.8.197）* 本版同时给平铺路径加了"空段打 `None.`"，于是这句当场就不成立了；0.8.197
+  把平铺路径恢复成只渲染非空段（`None.` 一并删除——树路径没有 Active / Completed 分段，它无处可去）
+- **`+N not shown` 的两种位置**：*（更正于 0.8.197，原文写成"按层报、在同一层最后一个兄弟之后"）*
+  快照自己承认丢弃的条数分不出层，所以只打**一条**诚实行、追加在整棵树末尾（`depth: 0`）；
+  "按层"的数字挂在**未展开容器行**的 `hidden` 上（`maxDepth` 到顶时它后面没有子行，注脚就跟着它）
 - **阈值集中在 `lib/render-limits.ts`**（深度 3 / 行数 120 / 缩进 12px / 文案 64 字符，各带取值理由），
   组件里不再有字面量
 - **补齐生产接线**：子 agent 实现时把这条列为"唯一缺口"（`ChatWindow` → `MessageList` →
@@ -91,7 +179,7 @@ P2 治理层第一件：**面板终于能看见层级**。之前 `mergeSnapshotR
   `text="+2 not shown" hidden=4 lastSibling=3`
 - **验证方式**：build / smoke / test:api 全在克隆里（端口 31234 / 31299），本机 30141 未触碰
 
-## v0.8.193 — 2026-11-07
+## v0.8.193 — 2026-11-08
 
 清账版：把 `tech-debt.md` §21 的三处覆盖缺口与第三轮审计剩下的低危项一次收掉。**债务清单到此为空。**
 
@@ -117,7 +205,7 @@ P2 治理层第一件：**面板终于能看见层级**。之前 `mergeSnapshotR
   `omitted`，会静默丢。改成 `max(载荷声明, 被我们钳掉的条数)`，22 lane 无 `omitted` → `+2 not shown`
 - **门禁**：`npm test` 1088 → **1109/1109**、`smoke:ui` **71/71**、`test:api` **103/103**（三者本轮都实测，
   在克隆里跑；本机 30141 未触碰）
-- **债务清单**：§1–§22 **全部关闭**，§21 是最后一条。13 次变异验证逐条记在 `report-H3.md` §2
+- **债务清单**：§1/§4/§5 是**裁决或例行**（没有「修好」这回事）、§14 已修复 **6/7**，它们不算未关闭条目；**§2–§22 里缺陷类条目全部关闭**，§21 是最后一条。14 次变异验证逐条记在 `report-H3.md` §2（该报告表里是 14 行，原文「13 次」少记 1）
 
 ## v0.8.192 — 2026-11-07
 
@@ -148,7 +236,7 @@ P2 治理层第一件：**面板终于能看见层级**。之前 `mergeSnapshotR
 - **状态表从 4 份手写收敛到 1 份**：`lib/subagent-widget.ts` 的 `NODE_STATES` 曾是第四份手写列表
   （当时与上游逐字一致所以看不出问题；一旦漂移，上游新终态会被 `mergeSnapshotRuns()` 静默映射回 `running`）
 - **`parseControlCapabilities` 遇 `actions` 非数组会抛 TypeError**：降级为 `available:false`
-- **文档**：`v0.8.187` 段仍写「12 条（4 高 4 中 4 低）」，真值是 **2/3/7**（0.8.188 段纠正过、旧段没改）；
+- **文档**：`v0.8.187` 段当时写「12 条（4 高 4 中 4 低）」，真值是 **2/3/7**（该段已在**本次发布**里就地改正并留了更正说明，`v0.8.188` 段的注释指向的正是这次更正——两处说法以本句为准）；
   `v0.8.189`→`190` 的 `npm test` 数字断点（920 → 1015，+95 无人记账）已补齐说明
 - **门禁**：`npm test` 1074 → **1088/1088**、`smoke:ui` **71/71**、`test:api` **103/103**
   ——后两者本轮**真的执行了**（在克隆里：`git clone --shared` + 软链 `node_modules`，端口 31234 / 31299），

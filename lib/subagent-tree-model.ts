@@ -9,7 +9,7 @@
  * （`SubagentSnapshot`，唯一知道容器层级的来源）折成**一个扁平的显示行数组**，
  * 面板只负责按顺序渲染。纯函数、无 React、无 IO，`npm test` 直接加载。
  *
- * 三条纪律，改这个文件前先读：
+ * 四条纪律，改这个文件前先读：
  *
  * 1. **没有快照就必须与今天一个字节都不差**：退化成"每个 run 一行、depth 0、
  *    kind `run`"，顺序 = 传入 `runs` 的顺序。面板的平铺 DOM（drill-down 的 smoke
@@ -19,6 +19,11 @@
  *    会互相打架（审计 R6-F6 的教训：同一件事两份口径，总有一份是错的）。
  * 3. **任何输入都不能抛、也不能挂**：畸形快照退化成平铺；环状的 `children`
  *    （节点自己当自己的祖先）按"已到深度上限"处理，遍历靠 ancestry 集合止步。
+ *    **每一条遍历都要有预算**，包括 rollup 的叶子计数（`LeafBudget`）：它的旧版本
+ *    对每个容器从头递归一遍，深度 ≥ ~4k 时内部爆栈被 `catch` 吞掉 → 整棵树静默消失，
+ *    262k 节点要 334 ms（审计 R8-F3）。预算耗尽时 rollup 只报直接子节点数，不报假的 `0 running`。
+ * 4. **平铺路径上不"顺手"补 UI**：`None.` 之类的空态不属于这个模块该决定的事，但一旦面板把它
+ *    加进平铺分支，"无快照逐字节等价" 这句就变成假的了（0.8.194 真发生过，0.8.197 改回来）。
  */
 
 import {
@@ -199,9 +204,39 @@ interface Budget {
   overflow: boolean;
   visits: number;
   maxVisits: number;
+  /**
+   * 叶子计数（rollup）的预算。**同一个上限**，但**另一个计数器**：一个容器
+   * "里面有几条"没有算完，不能让渲染少画一行（那会把一个数字问题变成一次静默丢行）。
+   */
+  leaf: LeafBudget;
   /** React key 去重（畸形快照可以重复 id）。 */
   keys: Set<string>;
 }
+
+/**
+ * rollup 的预算 + 备忘录。
+ *
+ * 为什么要它：`countLeaves()` 以前对**每个**容器都从头递归一遍整棵子树，既没有访问
+ * 上限也没有深度上限 —— 一棵 262k 节点的灌水快照会占住主线程 334 ms，而深度 ≥ ~4k
+ * 的链会内部 `RangeError` 被 `catch` 吞掉、整棵树静默退化成平铺（审计 R8-F3）。
+ *
+ * 现在：共享一个 `remaining` 计数，且每个节点只算一次（`memo`），所以总工作量是
+ * O(节点数)、**有界**，递归深度也 ≤ `remaining`。解析器真正能产出的快照（20 run ×
+ * 8 × 8 × 8 ≈ 11.7k 节点上限，实测样本 ≈ 180）远达不到这个预算。
+ */
+interface LeafBudget {
+  remaining: number;
+  /** 节点 → 子树叶子计数；`null` = 已判定为超预算（不再反复尝试）。 */
+  memo: Map<SubagentSnapshotNode, RollupCounts | null>;
+}
+
+/**
+ * rollup 递归的**深度**上限。与访问预算独立：`maxVisits` 是可以被调用方放大的
+ * （`maxRows * 8`），而爆栈只跟递归深度有关。解析器最多只能产出 3 层
+ * （`SUBAGENT_TREE_MAX_DEPTH` / 扩展的 caps），256 已是它的 85 倍；更深的输入只可能是
+ * 畸形载荷，此时"数不清"（`null`）比"爆栈后被 catch 吞掉、整棵树消失"诚实。
+ */
+const LEAF_DEPTH_LIMIT = 256;
 
 function uniqueKey(budget: Budget, base: string): string {
   if (!budget.keys.has(base)) {
@@ -223,33 +258,81 @@ function push(budget: Budget, row: SubagentTreeRow): void {
   }
 }
 
-/** 叶子计数（`collectLeafNodes()` 的同一条口径：有子节点就是容器，不算 agent）。 */
-function countLeaves(
-  nodes: readonly SubagentSnapshotNode[],
-  rollup: RollupCounts,
-  ancestry: Set<SubagentSnapshotNode>,
-): void {
-  for (const node of nodes) {
-    if (!node || typeof node !== "object") continue;
-    if (ancestry.has(node)) continue;
-    const children = nodeChildren(node);
-    if (children.length === 0) {
-      const bucket = bucketOf(node.state);
-      if (bucket) rollup[bucket] += 1;
-      continue;
-    }
-    ancestry.add(node);
-    countLeaves(children, rollup, ancestry);
-    ancestry.delete(node);
-  }
+/**
+ * 子树叶子计数之和。容器**不是** agent，只有叶子进桶 —— 与 `collectLeafNodes()`
+ * （顶部 chip 的同一份数字）一条口径。
+ */
+function addCounts(target: RollupCounts, source: RollupCounts): void {
+  target.running += source.running;
+  target.failed += source.failed;
+  target.queued += source.queued;
+  target.complete += source.complete;
 }
 
-/** 容器行的 rollup：整棵子树（不受 `maxDepth` / `maxRows` 影响 —— "里面有几条"要如实）。 */
-function rollupOf(node: SubagentSnapshotNode): RollupCounts {
+/**
+ * `node` 的**子树**叶子计数。`null` = 预算耗尽，这份数字不可知。
+ *
+ * 每个节点只算一次（`budget.memo`）：旧实现对**每个**容器从头递归一遍，是 O(n·depth)，
+ * 灌水快照上 334 ms + 深度 ≥ ~4k 时内部爆栈（审计 R8-F3）。现在总工作量有界，
+ * 递归深度也 ≤ 剩余的 `remaining`。
+ *
+ * 环：入口把 `node` 自己放进 `ancestry`，指回祖先的边被跳过（与渲染遍历同一条规则）。
+ * DAG/环下备忘的计数只可能是**偏小**的下限；`hidden` 的统计不读 rollup，所以诚实性
+ * 不依赖这里。
+ */
+function countSubtree(
+  node: SubagentSnapshotNode,
+  budget: LeafBudget,
+  ancestry: Set<SubagentSnapshotNode>,
+  depth = 0,
+): RollupCounts | null {
+  const cached = budget.memo.get(node);
+  if (cached !== undefined) return cached;
+  if (depth > LEAF_DEPTH_LIMIT) {
+    budget.memo.set(node, null);
+    return null;
+  }
   const children = nodeChildren(node);
-  const rollup: RollupCounts = { ...ZERO_ROLLUP, children: children.length };
-  countLeaves(children, rollup, new Set([node]));
-  return rollup;
+  const total: RollupCounts = { ...ZERO_ROLLUP, children: children.length };
+  for (const child of children) {
+    if (!child || typeof child !== "object") continue;
+    if (ancestry.has(child)) continue;
+    if (budget.remaining <= 0) {
+      budget.memo.set(node, null);
+      return null;
+    }
+    budget.remaining -= 1;
+    let sub: RollupCounts | null;
+    if (nodeChildren(child).length === 0) {
+      sub = { ...ZERO_ROLLUP };
+      const bucket = bucketOf(child.state);
+      if (bucket) sub[bucket] = 1;
+    } else {
+      ancestry.add(child);
+      sub = countSubtree(child, budget, ancestry, depth + 1);
+      ancestry.delete(child);
+    }
+    if (!sub) {
+      budget.memo.set(node, null);
+      return null;
+    }
+    budget.memo.set(child, sub);
+    addCounts(total, sub);
+  }
+  budget.memo.set(node, total);
+  return total;
+}
+
+/**
+ * 容器行的 rollup：整棵子树（不受 `maxDepth` / `maxRows` 影响 —— "里面有几条"要如实）。
+ *
+ * 预算耗尽时只保留 `children`（直接子节点数**永远精确**，它不靠递归），各状态桶
+ * 一律不报 —— 宁可少一行 chip，也不印一个假的 `0 running`。
+ */
+function rollupOf(node: SubagentSnapshotNode, budget: LeafBudget): RollupCounts {
+  const total = countSubtree(node, budget, new Set([node]));
+  if (total) return total;
+  return { ...ZERO_ROLLUP, children: nodeChildren(node).length };
 }
 
 function synthesizeRun(node: SubagentSnapshotNode): SubagentRun {
@@ -320,6 +403,7 @@ function buildTree(
   maxRows: number,
 ): BuildSubagentRowsResult {
   const index = indexRuns(runs);
+  const maxVisits = Math.max(256, maxRows * 8);
   const budget: Budget = {
     rows: [],
     maxRows,
@@ -331,7 +415,9 @@ function buildTree(
     // 远达不到这个数。真碰上更大的（解析器封顶 20×(1+8+64+512) 时可能），我们
     // 早就已经越过了 `maxRows`、本就一行也不画了 —— 此时失去的只是「到底丢了几条」
     // 的**精确值**，诚实行退化成“至少还有一条”（下限而不是虚报）。
-    maxVisits: Math.max(256, maxRows * 8),
+    maxVisits,
+    // rollup 的预算用**同一个上限**，但是独立计数器（见 `LeafBudget`）。
+    leaf: { remaining: maxVisits, memo: new Map() },
     keys: new Set(),
   };
   /** 我们已经报出去的隐藏条数（顶层 `omitted` + 尾部钳制 + 未知下限）。 */
@@ -362,7 +448,7 @@ function buildTree(
         continue;
       }
 
-      const rollup = rollupOf(node);
+      const rollup = rollupOf(node, budget.leaf);
       // 深度到顶：不当容器展开，直接收口成一个带 `hidden` 的容器行。
       if (depth >= maxDepth) {
         push(budget, {

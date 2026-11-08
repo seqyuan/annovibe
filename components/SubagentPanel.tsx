@@ -216,8 +216,17 @@ export function SubagentPanel({
         </div>
       ) : (
         <>
-          <RunSection title={`Active (${activeRows.length})`} rows={activeRows} {...shared} />
-          <RunSection title={`Completed (${doneRows.length})`} rows={doneRows} compact={activeRows.length > 0} {...shared} />
+          {/* 无快照 = 0.8.193 之前的那个列表，**逐字节等价**（smoke 的 drill-down 与
+              用户熟悉的形态都钉它）。所以空段仍然整段不渲染：0.8.194 曾在这里无条件
+              渲染两段、空的那段打 `None.`，于是这句 "逐字节等价" 当场就不成立了
+              （审计 R8-F8 / C7）。`None.` 本身没有地方可去（树路径不分 Active /
+              Completed，容器行的 rollup 已经把“几条在跑 / 几条失败”讲完），于是删掉。 */}
+          {activeRows.length > 0 && (
+            <RunSection title={`Active (${activeRows.length})`} rows={activeRows} {...shared} />
+          )}
+          {doneRows.length > 0 && (
+            <RunSection title={`Completed (${doneRows.length})`} rows={doneRows} compact={activeRows.length > 0} {...shared} />
+          )}
         </>
       )}
     </div>
@@ -242,11 +251,7 @@ function RunSection({ title, rows, compact, ...shared }: {
       <div style={{ fontSize: 11, fontWeight: 600, color: "var(--text-dim)", marginBottom: 8, textTransform: "uppercase", letterSpacing: "0.05em" }}>
         {title}
       </div>
-      {/* 缺席 ≠ 没有：空段落要明写 `None.`。以前整段不渲染，于是「没有」与「读不到」
-          在面板上长得一模一样（本项目在 board-render 已经裁过的同一条规则）。 */}
-      {rows.length === 0
-        ? <div data-testid="subagent-empty-section" style={{ fontSize: 11, color: "var(--text-dim)", fontStyle: "italic" }}>None.</div>
-        : rows.map((row) => <SubagentRow key={row.key} row={row} {...shared} />)}
+      {rows.map((row) => <SubagentRow key={row.key} row={row} {...shared} />)}
     </div>
   );
 }

@@ -47,10 +47,22 @@ export type SubagentAuditDecision = "allowed";
  * `denied` is not here on purpose: "a child was denied / asked for more than the
  * ceiling allows" is recorded by the parent session's transcript (the tool
  * error), not by us.
+ *
+ * `not-synced` is the "enforcement was intended, nothing is registered **right
+ * now**" bucket. It exists because pi's `reload()` is "shut the runner down, then
+ * start a new one for the same session" and reuses the same box: between those two
+ * events the box holds a *usable* runtime (pi-subagents is installed and new
+ * enough) but no registration — `status: "registered"` at that moment is a
+ * sentence about the past, and writing it as `enforced` turned a fail-**open**
+ * window into an audit line that says "the child was constrained". `dry-run` was
+ * the other candidate and it is a lie in the opposite direction (it says we chose
+ * not to enforce); `unavailable` is reserved for "this runtime cannot enforce at
+ * all" — a reader must not be sent to reinstall a package that is fine.
  */
 export type SubagentAuditPolicy =
   | "enforced"
   | "dry-run"
+  | "not-synced"
   | "too-old"
   | "unavailable"
   | "failed"
@@ -98,6 +110,13 @@ export interface SubagentCeilingView {
   mode: "off" | "dry-run" | "enforce";
   /** `idle` = enforce mode whose first sync has not produced a runtime yet. */
   status: "registered" | "dry-run" | "off" | "unavailable" | "too-old" | "failed" | "idle";
+  /**
+   * The **only** direct evidence that a registration is in force right now
+   * (`handle !== null` in the box). `status` describes what the runtime *can* do and
+   * survives a `dispose()`; `applied` does not. Required on purpose: a view built
+   * without it would silently fall back to "enforced".
+   */
+  applied: boolean;
   allowedTools: readonly string[];
   version?: string;
 }
@@ -113,6 +132,16 @@ export interface BuildSubagentAuditInput {
   now?: Date;
 }
 
+/**
+ * The sentinel for "no child identifier".
+ *
+ * Parentheses are **not** in `IDENTIFIER_PATTERN`'s allowed set, so sanitization can
+ * never *produce* this string — which is what makes it a usable filter: a real agent
+ * name can never collide with it (`jq 'select(.agent=="(unnamed)")'` matches exactly
+ * the rows where the model named no child). {@link sanitizeAgentName} recognises the
+ * sentinel itself for that reason: without it, feeding the constant back in produced
+ * `unnamed`, and a reader filtering on the constant silently missed every normal row.
+ */
 export const UNNAMED_AGENT = "(unnamed)";
 /** pi-subagents accepts only these characters in an agent / tool name. */
 const IDENTIFIER_PATTERN = /[^A-Za-z0-9_.:-]+/gu;
@@ -154,6 +183,9 @@ function truncateBytes(value: string, maxBytes: number): string {
  */
 export function sanitizeAgentName(raw: unknown): string {
   if (typeof raw !== "string") return UNNAMED_AGENT;
+  // `firstAgentName()` hands us the sentinel for a nameless call; it must survive the
+  // identifier filter (see {@link UNNAMED_AGENT} for why it is that exact string).
+  if (raw === UNNAMED_AGENT) return UNNAMED_AGENT;
   const replaced = raw.replace(IDENTIFIER_PATTERN, "_").replace(/^_+|_+$/gu, "");
   if (!replaced) return UNNAMED_AGENT;
   return truncateBytes(replaced, MAX_AGENT_BYTES);
@@ -230,10 +262,9 @@ export function subagentPolicyFromCeiling(
   // its status is `idle` — the mode, not the status, is the truth here.
   if (ceiling.mode === "dry-run") return "dry-run";
   switch (ceiling.status) {
-    case "registered":
-      return "enforced";
-    case "dry-run":
-      return "dry-run";
+    // The runtime's own verdicts win: they name a cause the reader can act on
+    // (reinstall / upgrade / look at the loader error). In all of them no handle
+    // exists either, so they are consistent with `applied === false`.
     case "too-old":
       return "too-old";
     case "failed":
@@ -242,12 +273,15 @@ export function subagentPolicyFromCeiling(
       return "unavailable";
     case "off":
       return "off";
+    case "dry-run":
+      return "dry-run";
+    case "registered":
     case "idle":
     default:
-      // Enforce mode, but nothing has been registered yet. "Not yet" is not
-      // "enforced", and the audit reader's next question is precisely that, so the
-      // honest answer in this closed set is that the ceiling did not apply.
-      return "unavailable";
+      // Enforce mode with a usable runtime. `registered` alone is **not** evidence:
+      // the runtime object outlives `dispose()` (session_shutdown → reload), so the
+      // handle is what decides. "Nothing applied" is not "enforced".
+      return ceiling.applied ? "enforced" : "not-synced";
   }
 }
 

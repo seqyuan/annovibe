@@ -11,7 +11,7 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
-Current baseline (`0.8.196`, `main` == `origin/main`): `npm test` **1172**,
+Current baseline (`0.8.197`, `main` == `origin/main`): `npm test` **1191**,
 `npm run test:api` **103**, `npm run smoke:ui` **74** (**77** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
 `docs/NEXT-SESSION-HANDOFF.md` in the same commit.
@@ -153,8 +153,20 @@ lib/
   subagent-control-commands.ts  the six `subagent_*` commands: validate → capability → RPC (422 before 501)
   subagent-control-projection.ts  pure projection of RPC replies (path redaction, whitelist, caps)
   subagent-control.ts client half: capability gating, row-action matrix, optimistic stop/interrupt overlay
-  subagent-status-poll.ts client refresh pacing: debounce, one in flight, **fail ⇒ stop** (no auto retry)
+  subagent-status-poll.ts client refresh pacing: debounce, one in flight, **fail ⇒ stop** (no auto retry;
+                      the bounded revival of 0.8.192 — `agent_settled` / drawer reopen / one probe after ≥30 s — is
+                      **one** extra attempt each, never a loop)
   subagent-memo-key.ts  memo keys for the subagent run list (stable identity across reloads)
+  subagent-tree-model.ts  panel hierarchy rows from (runs, snapshot): containers, depth, honest `+N not shown`;
+                      every traversal is budgeted, including the rollup, and it degrades to a flat list, never throws
+  subagent-ceiling-model.ts  the pure half of the capability ceiling: dedupe+sort the allow-list, `ceilingChanged()`,
+                      `ceilingModeFromEnv()` (unset = dry-run, unknown = off + one warning)
+  subagent-ceiling-runtime.ts  the ONLY module that imports `pi-subagents/capability-ceiling`: version floor
+                      (`0.83.1`), dual-form loader (jiti vs webpack), every failure returns a status
+  subagent-ceiling-extension.ts  the inline extension + the box: session_start/before_agent_start sync,
+                      `session_shutdown` releases the handle (**not** death — see the section below), count-only snapshot
+  subagent-audit.ts   one JSONL line per `subagent` launch: `policy` from the ceiling box, **payload never read or written**
+  subagent-params.ts  `parseSubagentIntParam()` — the query-param grammar shared by the subagent routes
   types.ts            shared TypeScript types
   normalize.ts        normalizeToolCalls() — field name mismatch between file format and our types
   path-security.ts    isPathWithinRoots() / isExistingPathWithinRoots() (realpath)
@@ -410,8 +422,13 @@ assume `content[i]` is a block. `MessageErrorBoundary` wraps each row so one bad
 - `SessionInfo.origin` (`lib/session-origin.ts`) answers `root / fork / subagent /
   unknown` from the **path shape**; the header's `parentSession` only breaks the
   two-segment tie, because the same machine has child sessions with and without
-  it. `buildSessionTree()` draws an edge only for `origin === "fork"`, so the day
-  a nested scan starts returning children they cannot silently become roots.
+  it. `buildSessionTree()` draws an edge only for `origin === "fork"`, which
+  keeps a child from getting a *fake fork edge* — it does **not** keep it off the
+  root level: measured, a session with `origin: "subagent"` renders as a
+  **top-level node** with no children. The line that actually holds is the next
+  one — `listSessions()` only scans top-level `*.jsonl`. If a nested scan is ever
+  added, children will appear at the root level as `unknown` / `subagent`; that is
+  the mechanism to guard, not `buildSessionTree()`.
 - Children stay **out of the sidebar**: `listSessions` still scans only
   top-level `*.jsonl`, and `lib/file-access.ts` roots do not include
   `~/.pi/agent/sessions` (adding it would make `auth.json` / `models.json`
@@ -444,6 +461,16 @@ from the artifact meta — measured on a real session, a row still displayed as
 polling every three seconds for the privilege. Every other row keeps the
 transcript's status; the disk only fills gaps.
 
+That exception has **three** premises, all inside `overlayDiskRun()` in `lib/subagent-run.ts`
+(they were only in code comments until 0.8.197 — do not widen any of them):
+
+1. **the transcript itself says detached** (`run.detached === true` / `exitCode === -2`);
+   the disk side is never allowed to license itself;
+2. **the disk status is terminal** (`completed` / `failed`) — a `running` meta changes nothing;
+3. **the child index lines up** with the run's own `results[]`; with more than one child and no
+   unambiguous match, `pickDiskChild()` declines to guess rather than adopting the wrong lane's
+   outcome (0.8.192: the detached check now scans **all** `results[]`, not just `results[0]`).
+
 ### `PI_*_JSON:` extension widgets are protocols, not display text
 `pi-subagents` uses `setWidget("subagent-async", ["PI_SUBAGENT_ASYNC_JSON:{…}"])` in RPC mode as a bounded
 host-inspection payload; its documented sibling `subagent-inspect` says hosts **must not render** it. Never
@@ -461,8 +488,15 @@ builds the ceiling from the live loadout (`getActiveToolNames()`, dedupe + sort,
 `lib/subagent-ceiling-extension.ts` keeps one registration in pi-subagents' in-process registry in sync on
 `session_start` / `before_agent_start` / `session_shutdown`, and the mode switch is
 `ANNOVIBE_SUBAGENT_CEILING` = `off` | `dry-run` (**default**) | `enforce`. Dry-run computes and logs one line
-and registers nothing, so shipping it changes no behaviour; the empty allow-list is meaningful (`[]` = “the
-child gets nothing”, `undefined` = “no restriction”), and an unknown env value stays **off** with one warning.
+and registers nothing, so shipping it changes no behaviour; the empty allow-list is meaningful (`[]` ≠
+`undefined` — omitting the field would mean “no restriction”, which is the bug this feature exists to
+prevent), and an unknown env value stays **off** with one warning.
+What `[]` *does* downstream is measured, not guessed: pi-subagents launches an agent with no skills with
+`tools: []`, and **throws** for an agent that needs lazy skills (`… excludes required tool 'read' for lazy
+skill loading.`). Fail-closed and correct — but the honest description is “a launch that fails with a message
+that never mentions the parent's tool menu”, **not** “the child silently gets no tools” (`docs/tech-debt.md`
+§23 item 5). The reachable shape is “the parent kept `subagent` but turned `read` off”: with `allowedTools: []`
+the parent cannot even emit the call.
 
 Two traps, both measured rather than guessed:
 
@@ -483,9 +517,25 @@ line's `allowedTools` array describe different moments — they may legitimately
 Do not "fix" that by freezing the value at startup: a frozen ceiling keeps a tool the user has since disabled.
 
 The ceiling's own visibility is `get_state.subagentCeiling` (`subagentCeilingSnapshot()`): `null` = not wired,
-otherwise `{ mode, status, allowedTools: <count>, reason? }` — count-only, path-free, and read from the box's
-in-memory snapshot so a polled `get_state` triggers **no** RPC, import or fs. Its status and the audit line's
-`policy` come from one table (`subagentPolicyFromCeiling`), so “enforced” cannot mean two things.
+otherwise `{ mode, status, allowedTools: <count>, applied, reason? }` — count-only, path-free, and read from
+the box's in-memory snapshot so a polled `get_state` triggers **no** RPC, import or fs. Its status and the
+audit line's `policy` come from one table (`subagentPolicyFromCeiling`), so “enforced” cannot mean two things.
+
+**`applied` is the only evidence that a registration exists right now** — not `status`. The runtime object
+outlives `dispose()`, so `status` keeps saying `registered` after the handle is gone. Two consequences that
+must not be re-broken:
+
+- **`dispose()` is not death.** pi's `session.reload()` is exactly “emit `session_shutdown`, build a new
+  runner for the same session, emit `session_start`” and it reuses these factories, hence the same box. So
+  `dispose()` only releases the handle (and bumps an `epoch` so an *in-flight* `sync()` cannot register into
+  a runner that is already gone); the next `session_start` registers again. Pinning the box dead left the
+  reloaded session with no ceiling for the rest of its life.
+- **`enforce` without a registration is `not-synced`**, a closed-set value in `SubagentAuditPolicy`, not
+  `enforced` and not `unavailable`. `enforced` there would describe a fail-**open** window as a constraint;
+  `unavailable` would send a reader to reinstall a package that is fine. The reload window can therefore no
+  longer claim `policy: "enforced"` with an empty `allowedTools`; a genuinely empty parent loadout can, and
+  that line is true — and unreachable, because without tools the `subagent` call itself cannot be emitted.
+
 The panel-side warning (“子 agent 能力受限 / 未生效”) is still open — see `docs/tech-debt.md` §23.
 
 One audit line per `subagent` call, `~/.pi/agent/subagent-audit.jsonl` (`lib/subagent-audit.ts`, best-effort
@@ -497,6 +547,11 @@ authoritative record of “what the child actually did” is the **child session
 routes already read. `args.task` / `args.prompt` / `args.message` are never read — not even their length — and
 `taskCount`/`action` come from `typeof`/`Array.length` alone. The write is queued with `setImmediate` from
 `tool_execution_start` (every tool call is a hot path) and skipped entirely when the mode is `off`.
+One spelling for “no child name”: `UNNAMED_AGENT = "(unnamed)"`, used by both the builder and the
+`audit_disabled` marker. `sanitizeAgentName()` returns it unchanged, because parentheses are outside
+pi-subagents' identifier set — sanitization can never *produce* it, so `jq 'select(.agent=="(unnamed)")'`
+matches exactly the nameless rows instead of missing all of them (the pre-0.8.197 split produced `unnamed`
+for normal rows and `(unnamed)` for the marker).
 
 ### Model runtime (pi 1.4, introduced in 0.84)
 `ModelRuntime` replaces `AuthStorage` / `ModelRegistry.create(authStorage)`:

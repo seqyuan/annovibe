@@ -1260,8 +1260,11 @@ export class AgentSessionWrapper {
         this.applyRuntimePrompts();
         // Tool loadout changed → the child ceiling changed. Fire-and-forget: the
         // next `before_agent_start` sync is the safety net, and a ceiling problem
-        // must not fail this command.
-        void this.subagentCeiling?.sync();
+        // must not fail this command. The `.catch()` is not decoration: `sync()`
+        // swallows its own errors today, but if that ever regresses, an unhandled
+        // rejection is an `uncaughtException` (Node ≥ 15) — same shape as the
+        // `updateSessionMeta(...).catch()` one line down.
+        void this.subagentCeiling?.sync().catch(() => {});
         // Sidecar update is best-effort — failure must not block tool activation
         updateSessionMeta(this.sessionId, { lastToolNames: this.inner.getActiveToolNames() }).catch(() => {});
         return null;

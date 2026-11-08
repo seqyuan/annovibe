@@ -40,6 +40,14 @@
 > §17–§22 已全部关闭，保留是给"后来者以为它还没修"的人一个明确的终点；
 > **本文当前唯一的未关闭条目是 §23**（capability ceiling 切 enforce 的前置）——新债直接加在这里，
 > 写完删旧条目，别另开文件。
+>
+> **"§2–§22 的缺陷类条目全部关闭"这个说法要分清三类条目**（0.8.197 统一口径；在此之前
+> `CHANGELOG` 的 0.8.193 段写过"§1–§22 全部关闭"，与本文自相矛盾）：
+> - **裁决类**：§1（禁止为行数拆分）是 2026-11-01 的**决定**，只有触发条件没有"修好"；
+> - **例行类**：§4（bundled devDependencies 的季度人工 `npm audit --include=dev`）是一项常做常有的巡检；
+> - **常驻观察/未做产品决定**：§5（models.dev 价格目录，"已明确不做"）、§14（已修复 **6/7**，剩下的一条等触发）。
+>
+> 这三类**不算未关闭条目**；把它们算进来会让人以为还有五个缺陷要修。
 
 ---
 
@@ -887,6 +895,12 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
      共用一张表（`subagentPolicyFromCeiling()`），`reason` 只允许闭集短码（load 失败的错误消息含绝对路径，
      已被 `sanitizeCeilingReason()` 吃掉）。读的是盒子内存快照，`get_state` 被轮询也不触发 RPC / import / fs。
      测试：`lib/subagent-audit.test.mjs`（dry-run / registered / loader 坏掉三态 + 路径不泄漏）。
+   - **前半的补丁（✅ 2026-11-09，v0.8.197）**：`status` 原来从 `runtime.status` 反推，而运行时对象活得比
+     `dispose()` 久 —— pi 的 `reload()` 就是 `session_shutdown` + 同一个 box 的 `session_start`，于是
+     reload 之后**永不重新注册**而 `get_state` 继续报 `registered`、审计行写 `enforced`（R8-F1）。
+     现在 `dispose()` 只释放 handle（在途 `sync()` 由 `epoch` 拦住），`session_start` 重新注册；
+     快照多一个 `applied`（`handle !== null` 是唯一证据），`enforce` + 未注册 = 闭集新值 `not-synced`。
+     测试：`lib/subagent-ceiling-extension.test.mjs` + `lib/subagent-wiring-guards.test.mjs`。
    - **后半（⬜ 未做）**：(b) 在子 agent 面板给一个「子 agent 能力受限 / 未生效」的提示。没有它，
      等于把 fail-open 藏起来（用户不会去翻 `get_state` 的 JSON）。
 2. **项目信任接线**：`denyExtensions: true` 会同时砍掉扩展与 `mcp:` 选择器，需要先有
@@ -897,6 +911,10 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
    搬进 `npm test`（只依赖已装的 pi-subagents，缺包 skip）。
 5. **空 ceiling 的用户可见后果**：父会话把工具全关时，pi-subagents 的 `requireReadTool` 会让某些 agent
    **启动失败**（而不是"子 agent 没工具"）——fail-closed 但文案需要提示。
+   *（2026-11-09 更新）* 行为已按上游真函数实测：`[]` + 无 skills → 正常启动（`tools: []`）；
+   `[]` + `requireReadTool` → **抛** `Capability ceiling from annovibe excludes required tool 'read' …`。
+   真正可达的形状是"父保留 `subagent` 但关掉 `read`"。代码注释、测试名与 `AGENTS.md` 已改成事实
+   （v0.8.197）；**面板/报错里的提示仍未做**，所以本条继续记账。
 6. **MCP 死角**：`mcp:` 选择器**不受** `allowedTools` 约束，只有 `denyExtensions` 能拦。
    也就是 enforce 之后"父关掉的 MCP 工具子也开不了"仍不成立。
 7. **文档**：`AGENTS.md` 补机制/默认值/`0.83.1` 版本门槛/`jiti` 不能用 `new Function` 这两条。

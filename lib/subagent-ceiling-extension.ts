@@ -13,6 +13,21 @@
  *                        handler's own sync lost a race).
  *   session_shutdown   → release the registration.
  *
+ * ## `dispose()` is not death
+ *
+ * pi's `session.reload()` is literally "emit `session_shutdown`, build a new runner
+ * for the **same** session, emit `session_start`", and it reuses the extension
+ * factories — hence this same box. So `dispose()` may only release the handle; a
+ * later `sync()` has to be able to register again. Pinning the box dead here would
+ * leave the reloaded session with **no** ceiling for the rest of its life while
+ * the runtime object still reported `status: "registered"` — a fail-open window
+ * whose audit line said `policy: "enforced"` (audit R8-F1).
+ *
+ * What `dispose()` does have to stop is an **in-flight** `sync()`: one that is
+ * awaiting the module loader when the shutdown arrives must not register a handle
+ * for a runner that is already gone. That is what `epoch` is for — not a terminal
+ * flag (see `sync()`).
+ *
  * Why the session id is captured in two events: `session_start` is the documented
  * place to read it, but a session that is created *inside* a run (fork, resume,
  * reload) can have its extension runtime started before the manager carries an id.
@@ -84,7 +99,13 @@ export function createSubagentCeilingBox(options: SubagentCeilingBoxOptions): Su
   let handle: SubagentCeilingHandle | null = null;
   let runtime: SubagentCeilingRuntime | null = null;
   let runtimePromise: Promise<SubagentCeilingRuntime> | null = null;
-  let disposed = false;
+  /**
+   * Bumped by `dispose()`. A `sync()` that is awaiting the module loader when the
+   * shutdown arrives captures it and bails on the other side — the only thing
+   * `dispose()` has to be terminal about (a freshly started `sync()` must still be
+   * able to register; see the module comment).
+   */
+  let epoch = 0;
   let lastLine = "";
 
   /** One line per state change — never per turn, and never the raw payload. */
@@ -107,7 +128,8 @@ export function createSubagentCeilingBox(options: SubagentCeilingBoxOptions): Su
   };
 
   const sync = async (): Promise<void> => {
-    if (disposed || mode === "off") return;
+    if (mode === "off") return;
+    const startedEpoch = epoch;
     try {
       const next = buildSubagentCeiling(options.getActiveToolNames());
       if (!ceilingChanged(applied, next)) return;
@@ -125,7 +147,10 @@ export function createSubagentCeilingBox(options: SubagentCeilingBoxOptions): Su
       if (!sessionId) return;
 
       const resolved = await resolveRuntime();
-      if (disposed) return;
+      // A `dispose()` (session shutdown, or a wrapper teardown) happened while the
+      // loader was in flight: registering now would attach a ceiling to a runner
+      // that no longer exists. The next `session_start` starts a fresh sync.
+      if (epoch !== startedEpoch) return;
       if (!resolved.register) {
         applied = next;
         logOnce(
@@ -167,14 +192,16 @@ export function createSubagentCeilingBox(options: SubagentCeilingBoxOptions): Su
     },
     sync,
     dispose() {
-      if (disposed) return;
-      disposed = true;
+      epoch += 1;
       try {
         handle?.dispose();
       } catch {
         // Registry already gone (process teardown): nothing to release.
       }
       handle = null;
+      // Also drop the memo so the next `sync()` re-registers instead of concluding
+      // "nothing changed": nothing is registered any more, so the render of
+      // `ceilingChanged()` against a stale `applied` would be a lie.
       applied = null;
     },
     snapshot() {
@@ -193,11 +220,13 @@ export function createSubagentCeilingBox(options: SubagentCeilingBoxOptions): Su
 /** The `get_state` shape: count-only, path-free, no free text. */
 export interface SubagentCeilingState {
   mode: SubagentCeilingMode;
-  status: SubagentCeilingStatus;
+  status: SubagentCeilingStatus | "not-synced";
   /** **A count, not the list** — `get_state` is a status line, not an inventory. */
   allowedTools: number;
   /** Closed-set short code (never a message): see {@link sanitizeCeilingReason}. */
   reason?: string;
+  /** True while a registration is actually in pi-subagents' registry, right now. */
+  applied: boolean;
 }
 
 const CEILING_REASON_CODES = new Set([
@@ -244,13 +273,17 @@ export function subagentCeilingSnapshot(box: SubagentCeilingBox | null): Subagen
     view = box.snapshot();
   } catch {
     // A status reader must never be the thing that breaks a polled endpoint.
-    return { mode: "off", status: "failed", allowedTools: 0, reason: "unknown" };
+    return { mode: "off", status: "failed", allowedTools: 0, reason: "unknown", applied: false };
   }
   const policy: SubagentAuditPolicy = subagentPolicyFromCeiling(view);
   return {
     mode: view.mode,
+    // `status: "registered"` used to be derived from the runtime alone, which keeps
+    // saying "registered" after `dispose()`. The handle (`applied`) is the evidence,
+    // so enforce-without-a-handle reads `not-synced` — never `registered`.
     status: policy === "enforced" ? "registered" : policy,
     allowedTools: view.allowedTools.length,
+    applied: view.applied,
     ...(view.reason ? { reason: sanitizeCeilingReason(view.reason) } : {}),
   };
 }
@@ -263,6 +296,9 @@ export function registerSubagentCeilingExtension(box: SubagentCeilingBox) {
   return (pi: ExtensionAPI): void => {
     pi.on("session_start", async (_event, ctx) => {
       box.attachSessionId(ctx.sessionManager.getSessionId());
+      // This is also the **re-arm** after a `session_shutdown` that came from
+      // `session.reload()`: `dispose()` released the handle, so this sync registers
+      // again (see the module comment — do not make this a no-op).
       await box.sync();
     });
 

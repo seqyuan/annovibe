@@ -1,15 +1,15 @@
 # AnnoVibe 工作交接
 
-> 当前基线（2026-11-03）
+> 当前基线（2026-11-09）
 >
-> - AnnoVibe `0.8.196`（`v0.8.196` 已打 tag 并发布）
+> - AnnoVibe `0.8.197`（`v0.8.197` 已打 tag 并发布）
 >   ——`main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`；React 19
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1172** / `node scripts/audit-prod.mjs`（通过，1 条
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1191** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）
-> - `npm test` **1172/1172**、`npm run test:api` **103/103**、浏览器冒烟 **74/74**（`--many 300` 时 **77/77**）。
+> - `npm test` **1191/1191**、`npm run test:api` **103/103**、浏览器冒烟 **74/74**（`--many 300` 时 **77/77**）。
 >   `test:api` 的 103 是**推算值**（97 + 30e–30j 六条无条件断言），这六条**从未执行过**：
 >   本机有在服务的实例，构建与浏览器验证都在克隆里做（见 `docs/tech-debt.md` §22）。
 >   断言数以脚本实际输出为准；增删断言时同一 commit 改本文与 `docs/prompts/00-context-primer.md`
@@ -64,7 +64,8 @@
 
 1. `AGENTS.md` —— 架构、陷阱、发版规则
 2. `docs/prompts/00-context-primer.md` —— 每个新 session 开场读一次
-3. `docs/tech-debt.md` —— 当前债务。§1–§22 **全部关闭**；**§23 未关闭**（capability ceiling 切 `enforce` 前的 8 项前置，默认仍是 `dry-run`）
+3. `docs/tech-debt.md` —— 当前债务。**§23 是唯一未关闭的缺陷类条目**（capability ceiling 切 `enforce`
+   前的 8 项前置，默认仍是 `dry-run`）；§1/§4/§5 是裁决或例行项、§14 已修复 6/7，它们不算未关闭条目
 4. `docs/adr/0001`–`0005` —— 文件/请求边界、项目信任、SSE 与上下文载荷、API 凭据、Host 白名单
 
 ## 已完成的大块内容（作为地图，不要再重做）

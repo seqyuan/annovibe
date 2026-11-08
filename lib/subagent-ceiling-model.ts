@@ -44,10 +44,24 @@ export const SUBAGENT_CEILING_MODE_ENV = "ANNOVIBE_SUBAGENT_CEILING";
  * Normalize the parent's live tool loadout into a ceiling: dedupe + sort.
  *
  * The empty array is meaningful, not "unset": a parent with every tool disabled
- * must produce `allowedTools: []`, which pi-subagents reads as "the child gets
- * nothing". Returning `undefined` (or omitting the field) would mean "no
- * restriction" and hand the child the full default loadout — the exact bug this
- * feature exists to prevent.
+ * must produce `allowedTools: []`. Returning `undefined` (or omitting the field)
+ * would mean "no restriction" and hand the child the full default loadout — the
+ * exact bug this feature exists to prevent.
+ *
+ * What `[]` actually does downstream (measured against `pi-subagents@0.84.0`'s
+ * `resolvePiLaunchToolPlan()`, audit R8-F4) is **not** "the child silently gets no
+ * tools":
+ *
+ * - agent with no skills            → launches fine with `tools: []`;
+ * - agent that needs lazy skills    → the launch **throws**
+ *   `Capability ceiling … excludes required tool 'read' for lazy skill loading.`
+ *
+ * So the worst case is a failed launch whose message never mentions the parent's
+ * tool menu. That is fail-closed and therefore correct, but do not describe it as
+ * "the child gets nothing" — the reachable shape is really "the parent kept
+ * `subagent` but turned `read` off" (`allowedTools: []` needs *every* tool off, and
+ * then the `subagent` call itself cannot be made). Listed in `docs/tech-debt.md`
+ * §23 item 5.
  */
 export function buildSubagentCeiling(activeToolNames: readonly string[]): SubagentCeiling {
   return {
