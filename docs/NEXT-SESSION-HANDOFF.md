@@ -64,7 +64,7 @@
 
 1. `AGENTS.md` —— 架构、陷阱、发版规则
 2. `docs/prompts/00-context-primer.md` —— 每个新 session 开场读一次
-3. `docs/tech-debt.md` —— 当前债务。§1–§22 **全部关闭**（§21 于 0.8.193 关闭：api-auth 断言只测默认分支、route 参数校验与 memo 零单测；§22 于 0.8.192 关闭）
+3. `docs/tech-debt.md` —— 当前债务。§1–§22 **全部关闭**；**§23 未关闭**（capability ceiling 切 `enforce` 前的 8 项前置，默认仍是 `dry-run`）
 4. `docs/adr/0001`–`0005` —— 文件/请求边界、项目信任、SSE 与上下文载荷、API 凭据、Host 白名单
 
 ## 已完成的大块内容（作为地图，不要再重做）
