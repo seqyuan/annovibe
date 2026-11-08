@@ -11,7 +11,7 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
-Current baseline (`0.8.197`, `main` == `origin/main`): `npm test` **1191**,
+Current baseline (`0.8.198`, `main` == `origin/main`): `npm test` **1191**,
 `npm run test:api` **103**, `npm run smoke:ui` **74** (**77** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
 `docs/NEXT-SESSION-HANDOFF.md` in the same commit.
@@ -462,7 +462,7 @@ polling every three seconds for the privilege. Every other row keeps the
 transcript's status; the disk only fills gaps.
 
 That exception has **three** premises, all inside `overlayDiskRun()` in `lib/subagent-run.ts`
-(they were only in code comments until 0.8.197 — do not widen any of them):
+(they were only in code comments until 0.8.198 — do not widen any of them):
 
 1. **the transcript itself says detached** (`run.detached === true` / `exitCode === -2`);
    the disk side is never allowed to license itself;
@@ -550,7 +550,7 @@ routes already read. `args.task` / `args.prompt` / `args.message` are never read
 One spelling for “no child name”: `UNNAMED_AGENT = "(unnamed)"`, used by both the builder and the
 `audit_disabled` marker. `sanitizeAgentName()` returns it unchanged, because parentheses are outside
 pi-subagents' identifier set — sanitization can never *produce* it, so `jq 'select(.agent=="(unnamed)")'`
-matches exactly the nameless rows instead of missing all of them (the pre-0.8.197 split produced `unnamed`
+matches exactly the nameless rows instead of missing all of them (the pre-0.8.198 split produced `unnamed`
 for normal rows and `(unnamed)` for the marker).
 
 ### Model runtime (pi 1.4, introduced in 0.84)
