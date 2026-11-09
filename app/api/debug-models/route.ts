@@ -3,6 +3,7 @@ import { debugModelFailure } from "@/lib/api-error-message";
 import { getModels, getProviders } from "@earendil-works/pi-ai/compat";
 import { readFileSync, existsSync } from "fs";
 import { join } from "path";
+import { isPlainRecord, parseModelsJsonContent } from "@/lib/models-config-json";
 
 export const dynamic = "force-dynamic";
 
@@ -50,8 +51,12 @@ async function buildDebugModels(): Promise<DebugModelsData> {
   const configuredProviders: string[] = [];
   try {
     if (existsSync(modelsJsonPath)) {
-      const raw = JSON.parse(readFileSync(modelsJsonPath, "utf-8"));
-      configuredProviders.push(...Object.keys(raw.providers ?? {}));
+      // 与 `GET /api/models-config` 同一口径：否则带注释的文件在这里读成「一个 provider 都没配」，
+      // 于是调试输出会把所有内置模型当成「该过滤掉的」，诊断反而跑偏。
+      const parsed = parseModelsJsonContent(readFileSync(modelsJsonPath, "utf-8"));
+      if (parsed.ok && isPlainRecord(parsed.data.providers)) {
+        configuredProviders.push(...Object.keys(parsed.data.providers));
+      }
     }
   } catch {}
   const configuredSet = new Set(configuredProviders.map(normalizeProvider));

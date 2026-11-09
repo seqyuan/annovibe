@@ -7,6 +7,7 @@ import { ModelRuntime, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { apiErrorResponse } from "@/lib/api-error";
 import { errorDetail, publicModelTestError } from "@/lib/api-error-message";
 import { isSecretConfigured, storedModelSecrets, storedProviderSecrets } from "@/lib/models-config-secrets";
+import { parseModelsJsonContent } from "@/lib/models-config-json";
 
 export const dynamic = "force-dynamic";
 
@@ -24,7 +25,10 @@ function readModelsJsonFile(): Record<string, unknown> {
   try {
     const path = join(getAgentDir(), "models.json");
     if (!existsSync(path)) return { providers: {} };
-    return JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    // 与 `GET /api/models-config` 同一个口径（BOM / `//` 注释 / 尾逗号），否则一份 pi 能读的
+    // 文件在这里会读成「磁盘上没有凭据」→ 测试 / 探测恒定 401。见 `lib/models-config-json.ts`。
+    const parsed = parseModelsJsonContent(readFileSync(path, "utf8"));
+    return parsed.ok && isRecord(parsed.data) ? parsed.data : { providers: {} };
   } catch {
     return { providers: {} };
   }

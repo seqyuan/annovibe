@@ -108,6 +108,8 @@ interface ModelsConfigResponse extends ModelsJson {
   headersConfiguredProvider?: Record<string, boolean>;
   /** models.json 解析失败时的提示文案（服务端 PUT 会直接拒绝写盘）。 */
   configError?: string;
+  /** 文件里含 `//` 注释 / 尾逗号：保存会写回标准 JSON，这些会丢（pi 本身允许）。 */
+  configNotice?: string;
 }
 
 /**
@@ -126,6 +128,11 @@ async function fetchModelsConfig(): Promise<{
   apiKeyConfigured: Record<string, boolean>;
   headersConfiguredProvider: Record<string, boolean>;
   configError: string | null;
+  /**
+   * 文件里有 `//` 注释 / 尾逗号（pi 允许，本编辑器写回标准 JSON 时会去掉）。
+   * 与 `configError` 的区别：这个只是提醒，保存是允许的。
+   */
+  configNotice: string | null;
   /** 并发版本号（`X-Models-Config-Revision`）；拿不到就是 `null`（下次保存不带 = 无条件写）。 */
   revision: string | null;
 }> {
@@ -135,18 +142,21 @@ async function fetchModelsConfig(): Promise<{
   const apiKeyConfigured = data.apiKeyConfigured ?? {};
   const headersConfiguredProvider = data.headersConfiguredProvider ?? {};
   const configError = typeof data.configError === "string" && data.configError ? data.configError : null;
+  const configNotice = typeof data.configNotice === "string" && data.configNotice ? data.configNotice : null;
   const config: ModelsJson = { ...data, providers: data.providers ?? {} };
   // UI 专用键不能留在 config 里（否则会被原样 PUT 回磁盘）。
   delete (config as ModelsConfigResponse).apiKeyConfigured;
   delete (config as ModelsConfigResponse).headersConfigured;
   delete (config as ModelsConfigResponse).headersConfiguredProvider;
   delete (config as ModelsConfigResponse).configError;
+  delete (config as ModelsConfigResponse).configNotice;
   // configError 单独返回：解析失败时编辑器显示空配置，但必须让用户知道「保存会被拒绝」。
   return {
     config,
     apiKeyConfigured,
     headersConfiguredProvider,
     configError,
+    configNotice,
     revision: res.headers.get("X-Models-Config-Revision"),
   };
 }
@@ -1823,6 +1833,11 @@ export function ModelsConfig({
   // models.json 解析失败时服务端回 200 + 空配置 + 这条文案；PUT 会被 500 拒绝。
   const [configError, setConfigError] = useState<string | null>(null);
   /**
+   * 文件里有 `//` 注释 / 尾逗号时的提醒（pi 允许，但保存会写回标准 JSON）。
+   * 只在载入时置位；保存成功后清掉 —— 刚写进去的那份文件是标准 JSON。
+   */
+  const [configNotice, setConfigNotice] = useState<string | null>(null);
+  /**
    * 重命名后「新名 → 磁盘上的旧名」。
    *
    * 凭据写-only 之后，浏览器手里没有 key，保存时只能靠名字取回磁盘原值；而重命名恰恰让
@@ -1891,6 +1906,7 @@ export function ModelsConfig({
     apiKeyConfigured: Record<string, boolean>;
     headersConfiguredProvider: Record<string, boolean>;
     configError: string | null;
+    configNotice?: string | null;
     revision: string | null;
   }) => {
     savedSnapshotRef.current = stableJson(loaded.config);
@@ -1900,6 +1916,7 @@ export function ModelsConfig({
     setApiKeyConfigured(loaded.apiKeyConfigured);
     setHeadersConfiguredProvider(loaded.headersConfiguredProvider);
     setConfigError(loaded.configError);
+    setConfigNotice(loaded.configNotice ?? null);
     // 重新载入 = 新的磁盘基线：之前的别名与墓碑都不再成立。
     setApiKeyFrom(null);
     setModelIdFrom(new Map());
@@ -1923,6 +1940,7 @@ export function ModelsConfig({
         setHeadersConfiguredProvider({});
         setHeaderRemovals([]);
         setConfigError("无法读取 models.json，请检查服务端日志");
+        setConfigNotice(null);
       })
       .finally(() => setLoading(false));
     loadOAuthProviders();
@@ -2264,6 +2282,8 @@ export function ModelsConfig({
         baselineConfigRef.current = readBack.config;
         setRevision(res.headers.get("X-Models-Config-Revision") ?? readBack.revision);
         setConfigError(null);
+        // 刚写回去的是 `JSON.stringify()` 的结果：注释与尾逗号已经不在文件里了。
+        setConfigNotice(null);
         setApiKeyConfigured(readBack.configured);
         setHeadersConfiguredProvider(readBack.configuredHeaders);
         // 状态跟随**回读**（磁盘真实形状），不是本地 payload：服务端 sanitize 会补齐 cost 四键、
@@ -2347,7 +2367,19 @@ export function ModelsConfig({
     const check = validateModelsConfigFields(config.providers);
     return check.ok ? [] : check.issues;
   }, [config]);
-  const saveBlocked = fieldIssues.length > 0;
+  /**
+   * Save 禁用的原因，`null` = 可以保存。
+   *
+   * `configError` 排第一：`models.json` 读不出来时服务端 `PUT` 会直接拒绝写盘（别覆盖一份
+   * 还能手工抢救的文件），让用户点进去只会撞一个必然失败的请求。顶部横幅有整句提示，
+   * footer 这里是同一份原因的精简版。
+   */
+  const saveBlockedReason = configError
+    ?? (fieldIssues.length > 0
+      ? `${fieldIssues[0].path}：${fieldIssues[0].message}`
+        + (fieldIssues.length > 1 ? `（共 ${fieldIssues.length} 处）` : "")
+      : null);
+  const saveBlocked = saveBlockedReason !== null;
   const activeOAuth = oauthProviders.filter((p) => p.loggedIn);
   const activeApiKey = apiKeyProviders.filter((p) => p.configured);
   // 树的凭据点：三个数据源（models.json 的 apiKey、`/api/auth/all-providers`、
@@ -2459,6 +2491,20 @@ export function ModelsConfig({
           </div>
         )}
 
+        {/* 注释 / 尾逗号：pi 能读，但本编辑器按标准 JSON 写回 —— 提醒，不阻止保存 */}
+        {configNotice && (
+          <div
+            role="status"
+            style={{
+              flexShrink: 0, padding: "6px 12px", fontSize: 12, lineHeight: "18px",
+              background: "var(--bg-panel)", borderBottom: "1px solid var(--border)",
+              color: "var(--text-muted)",
+            }}
+          >
+            {configNotice}
+          </div>
+        )}
+
         {/* Body */}
         <div className="models-config-body" style={{ flex: 1, display: "flex", overflow: "hidden" }}>
 
@@ -2493,10 +2539,7 @@ export function ModelsConfig({
           {saveError ? (
             <span style={{ fontSize: 12, color: "#f87171", flex: 1 }}>{saveError}</span>
           ) : saveBlocked ? (
-            <span style={{ fontSize: 12, color: "#f87171", flex: 1 }}>
-              {fieldIssues[0].path}：{fieldIssues[0].message}
-              {fieldIssues.length > 1 ? `（共 ${fieldIssues.length} 处）` : ""}
-            </span>
+            <span style={{ fontSize: 12, color: "#f87171", flex: 1 }}>{saveBlockedReason}</span>
           ) : saveNotice ? (
             <span style={{ fontSize: 12, color: "var(--text-muted)", flex: 1 }}>{saveNotice}</span>
           ) : null}

@@ -63,6 +63,7 @@ const UI_ONLY_KEYS = [
   "headersConfigured",
   "headersConfiguredProvider",
   "configError",
+  "configNotice",
 ] as const;
 
 function stripUiOnlyKeys(config: JsonObject): JsonObject {

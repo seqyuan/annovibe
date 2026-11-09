@@ -1513,6 +1513,49 @@ try {
     await menuPage.waitForTimeout(500);
   }
 
+  // 7) `configError`（models.json 读不出来）必须在客户端就止住保存：服务端 PUT 会直接拒绝
+  //    写盘，让用户点进去只会撞一个必然失败的请求。这一条只有渲染后的页面看得见 ——
+  //    `test:api` 22k 只断言服务端的 500，按钮状态与 footer 文案在浏览器里。
+  await menuPage.unroute(MODELS_CONFIG_API);
+  await menuPage.route(MODELS_CONFIG_API, async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    const json = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...json,
+        configError: "models.json 解析失败：当前按空配置显示，保存会被拒绝（请先修复文件语法）",
+      },
+    });
+  });
+  await menuPage.reload({ waitUntil: "load" });
+  await menuPage.waitForSelector(MODEL_SEAT, { timeout: 30000 });
+  await menuPage.waitForTimeout(1200);
+  await menuPage.locator('button[title="Settings"]').first().click();
+  await menuPage.waitForTimeout(1000);
+  let errorBlocked = "Models tab not found";
+  let errorSaveEnabled = true;
+  let errorFooter = "";
+  const errorTab = menuPage.getByText("Models", { exact: true });
+  if ((await errorTab.count()) > 0) {
+    await errorTab.first().click();
+    await menuPage.waitForTimeout(1200);
+    const errorSave = menuPage.getByRole("button", { name: /^(Save|Saved|Saving…)$/ }).last();
+    errorSaveEnabled = (await errorSave.count()) > 0 ? await errorSave.isEnabled() : true;
+    errorFooter = await menuPage.evaluate(() => {
+      const footer = document.querySelector(".models-config-footer");
+      return footer ? footer.textContent ?? "" : "";
+    });
+    errorBlocked = `enabled=${errorSaveEnabled} footer=${errorFooter.slice(0, 80)}`;
+    await menuPage.screenshot({ path: `${SHOTS}/52-save-blocked-by-config-error.png` });
+  }
+  check(
+    "an unreadable models.json disables Save and says why in the footer",
+    errorSaveEnabled === false && /解析失败/.test(errorFooter),
+    errorBlocked,
+  );
+
   check("no page errors in the mocked model-menu checks", menuErrors.length === 0, menuErrors.slice(0, 2).join("; "));
   await menuPage.close();
 
@@ -1691,15 +1734,16 @@ try {
 }
 
 // 38 base (= 71 − 33 listed below; the base is the remainder, not a hand count)
-// + 12 model-menu/headers/baseline/Save-state checks + 2 fork/branch checks
+// + 13 model-menu/headers/baseline/Save-state checks (12 + the configError gate)
+// + 2 fork/branch checks
 // + 2 prompt checks + 2 deferred-media checks + 2 session-title checks
 // + 3 project-trust checks + 1 composer-textarea check + 6 subagent drill-down
 // checks + 3 subagent control checks + 2 subagent ceiling-hint checks
-// + 3 subagent tree checks = 76;
-// `--many` adds 3 paging checks (77).
+// + 3 subagent tree checks = 77;
+// `--many` adds 3 paging checks (80).
 // NOTE: this arithmetic is documentation only. `expectedChecks` below is the
 // enforced number, and it is a strict equality — so an extra check fails the run.
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 79 : 76;
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 80 : 77;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);

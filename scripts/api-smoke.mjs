@@ -11,7 +11,7 @@
  */
 import bcrypt from "bcryptjs";
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import http from "node:http";
 import { tmpdir } from "node:os";
@@ -1573,6 +1573,124 @@ try {
       && modelsConfigBytes() === bytesBeforeDraft,
     `${emptyProvider.status} issue=${emptyProviderIssue?.path}/${emptyProviderIssue?.message ?? ""} untouched=${emptyProviderUntouched} oauth=${oauthWithoutBaseUrl.status} oauthPath=${oauthIssue?.path ?? "-"}`,
   );
+
+  // --- 22j/22k: 读盘口径与 pi 一致（BOM / `//` 注释 / 尾逗号 / 空文件） ---
+  // 这三样 pi 的加载器都接受（`JSON.parse(stripJsonComments(stripBom(content)))`），而裸
+  // `JSON.parse()` 会把它们判成「解析失败」：面板列不出 provider，PUT 恒定 500 —— 文件没坏，
+  // 但设置页永久存不了。22j 断言「读得出来 + 存得回去」，22k 断言空文件可修、半截文件拒写。
+  // 两条都会改 fixture 的 models.json，所以每条都先备份、最后按字节还原。
+  const originalModelsBytes = modelsConfigBytes();
+  try {
+    const commented = `\uFEFF{\n  // 手写注释：pi 允许\n  "providers": {\n`
+      + `    "alpha": { "api": "openai-completions", "baseUrl": "https://example.invalid/v1",`
+      + ` "models": [{ "id": "alpha-fast" },] },\n  },\n}\n`;
+    writeFileSync(modelsJsonPath, commented, "utf8");
+    const jsoncGet = await withCookie("/api/models-config");
+    const jsoncBody = jsonOf(jsoncGet);
+    const jsoncNotice = String(jsoncBody.configNotice ?? "");
+    const jsoncReadable = jsoncGet.status === 200
+      && Boolean(jsoncBody.providers?.alpha)
+      && jsoncBody.configError === undefined
+      && jsoncNotice.includes("注释");
+    // 原样 PUT 回去（编辑器就是这么做的）：带 revision，必须 200，且落盘是标准 JSON。
+    const jsoncPut = await withCookie(
+      "/api/models-config",
+      { "content-type": "application/json", "x-models-config-revision": jsoncGet.headers["x-models-config-revision"] ?? "" },
+      "PUT",
+      { providers: jsoncBody.providers, configNotice: jsoncBody.configNotice },
+    );
+    const jsoncDisk = modelsConfigBytes();
+    let jsoncDiskParses = true;
+    try { JSON.parse(jsoncDisk); } catch { jsoncDiskParses = false; }
+    check(
+      "22j a commented + BOM + trailing-comma file reads and saves (pi's own reading) and lands as plain JSON",
+      jsoncReadable && jsoncPut.status === 200 && jsoncDiskParses
+        && JSON.parse(jsoncDisk).providers?.alpha?.models?.[0]?.id === "alpha-fast"
+        // 注释没了（`//` 在 `"https://…"` 里还有，所以只能找注释正文）
+        && !jsoncDisk.includes("手写注释"),
+      `read=${jsoncReadable} notice=${jsoncNotice ? "yes" : "no"} put=${jsoncPut.status} plain=${jsoncDiskParses} ${jsoncPut.text.slice(0, 80)}`,
+    );
+
+    // 空文件：比 pi 更宽的一处（pi 报 parse error），一次保存就能写回合法 JSON。
+    writeFileSync(modelsJsonPath, "", "utf8");
+    const blankGet = await withCookie("/api/models-config");
+    const blankBody = jsonOf(blankGet);
+    const blankPut = await withCookie(
+      "/api/models-config",
+      { "content-type": "application/json" },
+      "PUT",
+      { providers: { alpha: { api: "openai-completions", baseUrl: "https://example.invalid/v1", models: [{ id: "alpha-fast" }] } } },
+    );
+    let blankRepaired = false;
+    try { blankRepaired = JSON.parse(modelsConfigBytes()).providers?.alpha?.models?.[0]?.id === "alpha-fast"; } catch { blankRepaired = false; }
+    // 半截文件：可能还能手工抢救 → GET 宽容提示、PUT 拒绝（500）且磁盘字节不变。
+    const truncated = '{"providers": {"alpha": {"baseUrl": "https://exam';
+    writeFileSync(modelsJsonPath, truncated, "utf8");
+    const truncatedGet = await withCookie("/api/models-config");
+    const truncatedGetBody = jsonOf(truncatedGet);
+    const truncatedPut = await withCookie(
+      "/api/models-config",
+      { "content-type": "application/json" },
+      "PUT",
+      { providers: { alpha: { api: "openai-completions", models: [{ id: "alpha-fast" }] } } },
+    );
+    check(
+      "22k an empty file is repairable, a truncated one is refused (500, actionable, bytes untouched)",
+      blankGet.status === 200 && blankBody.configError === undefined && blankPut.status === 200 && blankRepaired
+        && truncatedGet.status === 200 && typeof truncatedGetBody.configError === "string"
+        && truncatedPut.status === 500 && String(jsonOf(truncatedPut).error ?? "").includes("修复文件语法")
+        && modelsConfigBytes() === truncated,
+      `blank=${blankGet.status}/${blankPut.status} repaired=${blankRepaired} truncated=${truncatedGet.status}/${truncatedPut.status} untouched=${modelsConfigBytes() === truncated}`,
+    );
+  } finally {
+    writeFileSync(modelsJsonPath, originalModelsBytes, "utf8");
+  }
+
+  // --- 22l: 符号链接要「写穿」，失效链接要拒绝（不能把链接换成普通文件） ---
+  // 原子写是「临时文件 + rename」，rename 落在链接路径上会把链接本身替换掉，而链接目标
+  // 保持旧内容 —— 面板一切正常，用户的 dotfiles 那份永远停在旧版本，且没有任何报错。
+  // 这条用例是那个行为的分界：链接必须**还是链接**，目标必须**真的更新**。
+  try {
+    const linkTarget = join(agentDir, "dotfiles-models.json");
+    writeFileSync(linkTarget, originalModelsBytes, "utf8");
+    rmSync(modelsJsonPath, { force: true });
+    symlinkSync(linkTarget, modelsJsonPath);
+    const linkedGet = await withCookie("/api/models-config");
+    const linkedPayload = jsonOf(linkedGet);
+    const linkedPut = await withCookie(
+      "/api/models-config",
+      { "content-type": "application/json" },
+      "PUT",
+      {
+        providers: {
+          ...(linkedPayload.providers ?? {}),
+          symlinked: { api: "openai-completions", baseUrl: "https://example.invalid/v1", models: [{ id: "m" }] },
+        },
+      },
+    );
+    const stillLink = lstatSync(modelsJsonPath).isSymbolicLink();
+    const targetNow = JSON.parse(readFileSync(linkTarget, "utf8"));
+    // 失效链接：目标删掉之后 GET 必须说清楚，PUT 必须拒绝，且链接不能被普通文件顶掉。
+    rmSync(linkTarget, { force: true });
+    const danglingGet = await withCookie("/api/models-config");
+    const danglingPut = await withCookie(
+      "/api/models-config",
+      { "content-type": "application/json" },
+      "PUT",
+      { providers: { alpha: { api: "openai-completions", models: [{ id: "alpha-fast" }] } } },
+    );
+    const linkSurvivedDangling = lstatSync(modelsJsonPath).isSymbolicLink();
+    check(
+      "22l a symlinked models.json is written through (link survives, target updates) and a dangling link is refused",
+      linkedPut.status === 200 && stillLink && targetNow.providers?.symlinked?.models?.[0]?.id === "m"
+        && danglingGet.status === 200 && String(jsonOf(danglingGet).configError ?? "").includes("符号链接")
+        && danglingPut.status === 500 && linkSurvivedDangling,
+      `put=${linkedPut.status} link=${stillLink} target=${Boolean(targetNow.providers?.symlinked)} dangling=${danglingGet.status}/${danglingPut.status} survived=${linkSurvivedDangling}`,
+    );
+    rmSync(modelsJsonPath, { force: true });
+  } finally {
+    writeFileSync(modelsJsonPath, originalModelsBytes, "utf8");
+  }
 
   // 25a/25b: 并发栅栏（`X-Models-Config-Revision`）。GET 给版本号，PUT 带上它就必须与磁盘一致；
   // 不带 = 无条件写（老客户端 / 脚本零影响）。冲突时磁盘字节一个都不动。
