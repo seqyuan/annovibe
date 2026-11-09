@@ -50,7 +50,7 @@ npm run test:api                   # 103 项凭据/写边界/分页/fork/branch/
 scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 79 项（含分页）
 ```
 
-断言数以脚本实际输出为准（上面的 1220 / 103 / 76 / 79 是当前基线值：`npm test` 实测，
+断言数以脚本实际输出为准（上面的 1234 / 103 / 76 / 79 是当前基线值：`npm test` 实测，
 `smoke:ui` / `test:api` 在 0.8.197 未重跑——本机有服务的实例，见 `docs/tech-debt.md` §22）。脚本里增删断言时，
 同一 commit 更新本节与 `docs/NEXT-SESSION-HANDOFF.md` 的数字。
 
