@@ -1,8 +1,8 @@
 # AnnoVibe 技术债务清单
 
-> **基线**：`0.8.190` + 控制面热修（`main` == `origin/main`），门禁 `npm test` **1073** /
-> `npm run test:api` **103**（推算值，30e–30j 未执行，见 §22）/ `npm run smoke:ui` **71**
-> （`--many 300` 时 **74**）。数字的唯一真源是 `AGENTS.md` 与 `docs/NEXT-SESSION-HANDOFF.md`；
+> **基线**：`0.8.202`（`main` == `origin/main`），门禁 `npm test` **1263** /
+> `npm run test:api` **106** / `npm run smoke:ui` **77**（`--many 300` 时 **80**），三项均为实测。
+> 数字的唯一真源是 `AGENTS.md` 与 `docs/NEXT-SESSION-HANDOFF.md`；
 > 这里再写一份只是为了「从本文开工」时不必跳文件，三处不一致时以那两处为准。
 > **来源**：`docs/plans/2026-10-31-project-review-recommendations.md` §8 的审稿裁决（R0–R6）。
 >
@@ -37,9 +37,12 @@
 22. ~~子 agent 控制面：两处「等构建 / 等真机」~~ ✅ 已关闭（0.8.192）
 23. ~~capability ceiling：切 enforce 前必须做的 8 件事~~ ✅ 已关闭（0.8.200）
 24. ~~切 `enforce` 之前：预设里缺协作工具~~ ✅ 已解决（0.8.201，改的是 ceiling 构造而不是预设）
+25. [models.json 的跨进程写者互斥（同进程已由同步临界区保证）](#25-modelsjson-的跨进程写者互斥)
+26. [保存 models.json 会丢掉手写的注释与格式（接受，已提示）](#26-保存-modelsjson-会丢掉手写的注释与格式)
 
 > §17–§23 已全部关闭，保留是给"后来者以为它还没修"的人一个明确的终点。
-> **本文当前没有未关闭条目**——新债从 §25 起，写完删旧条目。
+> **当前未关闭的只有 §25（跨进程写者互斥，trigger-based）与 §26（注释丢失，接受风险 + 已提示）**。
+> 两者都是 0.8.202 那轮 models.json 审稿的产物，其余条目仍然只有「裁决 / 例行 / 已明确不做」三类。
 > §24 的解法记在 `docs/plans/2026-11-09-enforce-impact-assessment.md`：改的是 ceiling 的**构造**
 > （能委派的父额外许可子 agent 的五个协作工具），不是预设；复测 **0/31** 个子会话会失去用过的工具。
 > 第 23 条第 6 条（"`mcp:` 是死角"）经实测**不成立**。
@@ -1046,3 +1049,69 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
 
 **复测**（同一个脚本、同一批 31 个子会话）：`children that would lose at least one tool: 0/31`
 （修前 5/31）。测试：`lib/subagent-ceiling-model.test.mjs` 的两条新用例（能委派 / 不能委派 / 空 loadout）。
+
+---
+
+## 25. models.json 的跨进程写者互斥
+
+**现状（0.8.202 收窄过一次）**：`PUT /api/models-config` 的管线是
+`lib/models-config-write.ts` 的**一个同步函数**（`writeModelsConfigSync()`），所以**同进程内**
+的并发已经不存在竞态：路由唯一的 `await` 是 `req.json()`，之后「读盘 → 比对 revision → merge →
+写盘」一口气跑完。两个标签页各自 GET 到同一个 revision 再先后保存时，第二个读到的是第一个落盘后的
+字节 → `409 MODELS_CONFIG_CONFLICT`，不会静默覆盖。这条由
+`lib/models-config-write.test.mjs` 的「two saves from the same base revision」直接钉住。
+
+**仍未堵住的是跨进程**：两个 `next start` / 一个 dev server + 一个生产实例共享同一个
+`~/.pi/agent` 时，两侧的临界区可以真正并行 —— 双方都通过 revision 比对，后 `rename` 的胜出
+（文件本身不会损坏：临时文件 + rename 是原子的；丢的是一次编辑）。
+
+> **对 §15 与 2026-11-10 审稿的一处修正（记录当时的判断，避免后来者照着错的推论证）**：
+> §15 的「接受风险」只说了 compare 与 rename 之间的毫秒窗口，这是准的；但那轮审稿里我另外写过
+> 「两个标签页都带同一个合法 revision → 双方都通过 → 后写的静默覆盖」，**这句是错的**（前提是
+> 两侧的 read 都发生在两个 write 之前，而同进程内不可能）。真实的 lost update 需要**两个进程**。
+
+**触发条件（什么时候做）**：①同一台机器上出现第二个进程写同一个 agentDir（dev + 生产并存、
+两台 annovibe 共用挂载卷）；②收到过一次「我的保存被别处的保存悄悄吃掉」的真实反馈；
+③IM 网关或其他 sidecar 开始写 models.json。
+
+**方案**（照 deepseek-harness `packages/util/atomic-write` 的形状，不抄代码）：写盘前用 `wx`
+创建 `<models.json>.lock`，把「读盘 → 比对 revision → merge → 写盘」整段放进锁内；锁内记录
+`pid`，持有者进程已消失（信号探活）时接管；`EPERM`/`EEXIST` 有界重试后放弃并回滚。
+
+**验收**：
+
+- `lib/models-config-write.test.mjs` 新增「锁被别人持有时写入等待并最终成功」「持锁进程消失后
+  接管」「进程崩溃留下的锁不会永久阻塞」三条（用子进程或注入的假 pid）；
+- `npm run test:api` 新增一条：并发两个 PUT（同一 revision）→ 一个 200、一个 409，磁盘字节等于
+  200 那一侧的结果；
+- 崩溃路径：`kill -9` 一个持锁进程后，下一次 PUT 仍能成功（残留 `.lock` 被接管）；
+- 回退：删掉锁的调用即恢复 0.8.202 的行为，其余断言不变。
+
+**出处**：2026-11-10 的 models.json 损坏面审稿（与 §10/§13/§15 同一片代码）；对照
+`pi-web/lib/models-config-store.ts`（只有读闸门，没有锁）与
+`deepseek-harness/packages/boot/config-editor`（`withFileLock` + 写后 reconcile 失败回滚）。
+
+---
+
+## 26. 保存 models.json 会丢掉手写的注释与格式
+
+**现状（0.8.202，刻意接受）**：读盘口径已与 pi 一致（BOM / `//` 注释 / 尾逗号都能读，
+`lib/models-config-json.ts`），但写回是 `JSON.stringify(..., 2)`，所以**保存一次之后**注释、
+尾逗号、键顺序、自定义缩进都没了。pi 不需要它们（它的加载器会把它们去掉），但手写文件的人在意。
+
+补偿是**明说**而不是装作没发生：`GET /api/models-config` 在文件含注释/尾逗号时回一个
+`configNotice`（UI-only 键，见 `UI_ONLY_KEYS`），编辑器在顶部显示一行
+「保存时会写回标准 JSON，这些会被去掉」。保留注释需要 JSONC 往返编辑器（注释挂在节点上而不是
+文件里），成本与收益不成比例 —— deepseek-harness 之所以能保留，是因为它的配置是 YAML 并且用
+`yaml` 的 document API 原地改，不是整份重新序列化。
+
+**触发条件**：第一次收到「我的注释没了」的反馈，且当事人表示重排 diff 带来了实际麻烦。
+
+**方案（若触发）**：不改序列化器；在写盘前把注释/格式落一份 `<models.json>.bak`
+（一次性，覆盖写，保留上一次），或者给「只读打开」加一个分支：文件含注释时按钮变成
+「以标准 JSON 保存（注释会丢）」的二次确认。
+
+**验收**：`configNotice` 的浏览器断言（`npm run smoke:ui`）仍在；新增一条
+`test:api` 断言 `.bak` 的内容等于保存前的原始字节（若走备份方案）。
+
+**出处**：同上；`docs/tech-debt.md` §10 的「抄结构不要抄代码」同一条方法论。

@@ -11,8 +11,8 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
-Current baseline (`0.8.201`, `main` == `origin/main`): `npm test` **1236**,
-`npm run test:api` **103**, `npm run smoke:ui` **76** (**79** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+Current baseline (`0.8.202`, `main` == `origin/main`): `npm test` **1263**,
+`npm run test:api` **106**, `npm run smoke:ui` **77** (**80** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
 `docs/NEXT-SESSION-HANDOFF.md` in the same commit.
 
@@ -601,6 +601,43 @@ One spelling for “no child name”: `UNNAMED_AGENT = "(unnamed)"`, used by bot
 pi-subagents' identifier set — sanitization can never *produce* it, so `jq 'select(.agent=="(unnamed)")'`
 matches exactly the nameless rows instead of missing all of them (the pre-0.8.198 split produced `unnamed`
 for normal rows and `(unnamed)` for the marker).
+
+### `models.json`: pi's reading, one synchronous write
+
+Three modules own the file, and each one exists because the naive version was wrong:
+
+- **`lib/models-config-json.ts` — the reading.** pi's loader is
+  `JSON.parse(stripJsonComments(stripBom(content)))`, so pi **accepts** a BOM, `//` comments and
+  trailing commas. A plain `JSON.parse()` in our routes made those files read as empty: the panel
+  listed no provider and `PUT` refused forever (no corruption — a dead end). Being stricter than
+  pi is therefore a defect, and every reader must share this one: the editor route,
+  `models-config/test|discover` (credential backfill — an unreadable file meant "no key on disk",
+  so the Test button answered 401), `/api/models` (an unreadable file meant "no provider configured",
+  so the whole built-in catalog was listed and the user's own `contextWindow` / `thinkingLevelMap`
+  were ignored) and `/api/debug-models`. Readers that only need the content call
+  `readModelsJsonBestEffort()` (`lib/models-config-write.ts`) — do not re-copy a `readModelsJsonFile()`
+  into a new route, which is exactly how the `/api/models` copy was missed the first time. A blank file reads as
+  `{ providers: {} }` — pi itself errors on it, but nothing is recoverable from empty bytes and
+  refusing to write would lock the panel out; a truncated file is still refused. Saving writes plain
+  JSON, so comments are dropped — that is what `GET`'s `configNotice` exists to say out loud
+  (a UI-only key: it is in `UI_ONLY_KEYS` and is deleted on read).
+- **`lib/models-config-target.ts` — the write target.** The atomic write is temp + rename, and a
+  `rename` onto a **symlink** replaces the link with a plain file while the link's target keeps the
+  old bytes: normal-looking saves, a dotfiles repo that silently stops updating. Resolve the link
+  and rename onto its target. A **dangling** link is refused (500 with its own message) — `existsSync()`
+  is false for it, so "file missing, write freely" would quietly eat the user's link.
+- **`lib/models-config-write.ts` — the pipeline, as one synchronous function.**
+  `① shape → ② read → ③ refuse on read failure → ④ revision → ⑤ fields → ⑥ merge credentials →
+  ⑦ sanitize + write`. It is synchronous **on purpose**: the revision fence works because two
+  concurrent PUTs cannot interleave between the read and the write (Node is single-threaded and the
+  route's only `await` is `req.json()`, before the call). One `await` added inside would make the
+  fence decorative — `lib/models-config-write.test.mjs` pins "two saves from the same base revision:
+  the second one conflicts instead of silently winning". Cross-process (two servers on one
+  `~/.pi/agent`) is still unguarded: `docs/tech-debt.md` §25.
+
+`X-Models-Config-Revision` stays a **header** (a body field would land on disk through
+"GET response PUT back verbatim"), and a missing header still means an unconditional write, so
+scripts and old clients are unaffected.
 
 ### Model runtime (pi 1.4, introduced in 0.84)
 `ModelRuntime` replaces `AuthStorage` / `ModelRegistry.create(authStorage)`:
