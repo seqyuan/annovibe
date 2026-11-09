@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { completeSimple, type AssistantMessage } from "@earendil-works/pi-ai/compat";
@@ -7,7 +7,7 @@ import { ModelRuntime, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { apiErrorResponse } from "@/lib/api-error";
 import { errorDetail, publicModelTestError } from "@/lib/api-error-message";
 import { isSecretConfigured, storedModelSecrets, storedProviderSecrets } from "@/lib/models-config-secrets";
-import { parseModelsJsonContent } from "@/lib/models-config-json";
+import { readModelsJsonBestEffort } from "@/lib/models-config-write";
 
 export const dynamic = "force-dynamic";
 
@@ -18,17 +18,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * 读真实的 `~/.pi/agent/models.json`（与 `app/api/models-config/route.ts` 的
- * `readModelsJson()` 同源；这里只需要内容，读不出来一律按空配置处理）。
+ * 读真实的 `~/.pi/agent/models.json`：共用 `readModelsJsonBestEffort()`（口径唯一真源）。
+ * 读不出来一律按空配置 —— 这里不做判断，只是把磁盘上的凭据回填进本次测试。
  */
 function readModelsJsonFile(): Record<string, unknown> {
   try {
-    const path = join(getAgentDir(), "models.json");
-    if (!existsSync(path)) return { providers: {} };
-    // 与 `GET /api/models-config` 同一个口径（BOM / `//` 注释 / 尾逗号），否则一份 pi 能读的
-    // 文件在这里会读成「磁盘上没有凭据」→ 测试 / 探测恒定 401。见 `lib/models-config-json.ts`。
-    const parsed = parseModelsJsonContent(readFileSync(path, "utf8"));
-    return parsed.ok && isRecord(parsed.data) ? parsed.data : { providers: {} };
+    return readModelsJsonBestEffort(join(getAgentDir(), "models.json"));
   } catch {
     return { providers: {} };
   }

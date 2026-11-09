@@ -1537,6 +1537,7 @@ try {
   let errorBlocked = "Models tab not found";
   let errorSaveEnabled = true;
   let errorFooter = "";
+  let errorReloadable = false;
   const errorTab = menuPage.getByText("Models", { exact: true });
   if ((await errorTab.count()) > 0) {
     await errorTab.first().click();
@@ -1547,12 +1548,18 @@ try {
       const footer = document.querySelector(".models-config-footer");
       return footer ? footer.textContent ?? "" : "";
     });
-    errorBlocked = `enabled=${errorSaveEnabled} footer=${errorFooter.slice(0, 80)}`;
+    // 横幅里那个「重新载入」是这条死路的唯一出口（外面修好文件后不必关掉面板）：
+    // 它存在才说明横幅不是一块死文案。
+    errorReloadable = await menuPage.evaluate(() => {
+      const alert = document.querySelector('.models-config-root [role="alert"]');
+      return Boolean(alert && [...alert.querySelectorAll("button")].some((el) => el.textContent?.includes("重新载入")));
+    });
+    errorBlocked = `enabled=${errorSaveEnabled} reloadable=${errorReloadable} footer=${errorFooter.slice(0, 80)}`;
     await menuPage.screenshot({ path: `${SHOTS}/52-save-blocked-by-config-error.png` });
   }
   check(
-    "an unreadable models.json disables Save and says why in the footer",
-    errorSaveEnabled === false && /解析失败/.test(errorFooter),
+    "an unreadable models.json disables Save, says why, and offers a reload",
+    errorSaveEnabled === false && /解析失败/.test(errorFooter) && errorReloadable,
     errorBlocked,
   );
 

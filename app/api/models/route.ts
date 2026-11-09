@@ -1,4 +1,4 @@
-import { readFileSync, existsSync } from "fs";
+import { existsSync } from "fs";
 import { join, resolve } from "path";
 import { NextResponse } from "next/server";
 import { ModelRuntime, SettingsManager, getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -19,6 +19,7 @@ import { resolveModelScope } from "@/lib/model-scope";
 import { fallbackThinkingLevelsFor } from "@/lib/thinking-levels";
 import { isProjectCwdAllowed } from "@/lib/file-access";
 import { getProjectTrustStatus } from "@/lib/project-trust";
+import { readModelsJsonBestEffort } from "@/lib/models-config-write";
 
 export const dynamic = "force-dynamic";
 
@@ -148,7 +149,11 @@ async function loadModels(cwd?: string): Promise<ModelsData> {
     const modelsJsonPath = join(agentDir, "models.json");
     try {
       if (existsSync(modelsJsonPath)) {
-        const raw = JSON.parse(readFileSync(modelsJsonPath, "utf-8"));
+        // 与 `GET /api/models-config` 同一读盘口径（BOM / `//` 注释 / 尾逗号）。
+        // 裸 `JSON.parse()` 会把 pi 能加载的文件看成「一个 provider 都没配」：这里退回
+        // 不过滤整个内置目录，而 `readUserConfiguredModels()` 会连用户手写的
+        // contextWindow / thinkingLevelMap 一起忽略。见 `lib/models-config-write.ts`。
+        const raw = readModelsJsonBestEffort(modelsJsonPath);
         const providers = raw.providers ?? {};
         configuredProviders = Object.keys(providers);
         for (const [providerName, providerConfig] of Object.entries(providers)) {
@@ -354,7 +359,7 @@ function readUserConfiguredModels(): Map<string, ModelListItem> {
     const agentDir = getAgentDir();
     const modelsJsonPath = join(agentDir, "models.json");
     if (!existsSync(modelsJsonPath)) return map;
-    const raw = JSON.parse(readFileSync(modelsJsonPath, "utf-8"));
+    const raw = readModelsJsonBestEffort(modelsJsonPath);
     const providers = raw.providers ?? {};
     for (const [providerName, providerConfig] of Object.entries(providers)) {
       const models = (providerConfig as Record<string, unknown>).models as Array<Record<string, unknown>> | undefined;

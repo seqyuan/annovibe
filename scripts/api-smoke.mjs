@@ -1650,6 +1650,7 @@ try {
   // 原子写是「临时文件 + rename」，rename 落在链接路径上会把链接本身替换掉，而链接目标
   // 保持旧内容 —— 面板一切正常，用户的 dotfiles 那份永远停在旧版本，且没有任何报错。
   // 这条用例是那个行为的分界：链接必须**还是链接**，目标必须**真的更新**。
+  let symlinkState = "not started";
   try {
     const linkTarget = join(agentDir, "dotfiles-models.json");
     writeFileSync(linkTarget, originalModelsBytes, "utf8");
@@ -1680,15 +1681,26 @@ try {
       { providers: { alpha: { api: "openai-completions", models: [{ id: "alpha-fast" }] } } },
     );
     const linkSurvivedDangling = lstatSync(modelsJsonPath).isSymbolicLink();
+    symlinkState = `put=${linkedPut.status} link=${stillLink} target=${Boolean(targetNow.providers?.symlinked)} dangling=${danglingGet.status}/${danglingPut.status} survived=${linkSurvivedDangling}`;
     check(
       "22l a symlinked models.json is written through (link survives, target updates) and a dangling link is refused",
       linkedPut.status === 200 && stillLink && targetNow.providers?.symlinked?.models?.[0]?.id === "m"
         && danglingGet.status === 200 && String(jsonOf(danglingGet).configError ?? "").includes("符号链接")
         && danglingPut.status === 500 && linkSurvivedDangling,
-      `put=${linkedPut.status} link=${stillLink} target=${Boolean(targetNow.providers?.symlinked)} dangling=${danglingGet.status}/${danglingPut.status} survived=${linkSurvivedDangling}`,
+      symlinkState,
     );
-    rmSync(modelsJsonPath, { force: true });
+  } catch (error) {
+    // 这条用例要用 `symlinkSync`：不支持的挂载（Windows 无权限、部分网络卷）会 EPERM。
+    // 那是**异常**而不是断言失败，不接住就会从 try 里逃出去、把后面 24a/25a/25b 等几十条
+    // 一起变哑（一条根因看起来像「22 之后全挂了」）。降级成一条 FAIL，其余照跑。
+    check(
+      "22l a symlinked models.json is written through (link survives, target updates) and a dangling link is refused",
+      false,
+      `threw: ${error instanceof Error ? error.message : String(error)}${symlinkState === "not started" ? "" : ` | ${symlinkState}`}`,
+    );
   } finally {
+    // 先删**链接本身**（`rmSync` 不跟随链接），再写回原始字节：否则 link 还指着刚被删掉的目标。
+    rmSync(modelsJsonPath, { force: true });
     writeFileSync(modelsJsonPath, originalModelsBytes, "utf8");
   }
 

@@ -2326,6 +2326,21 @@ export function ModelsConfig({
     }
   }, [config, keyConfiguredFor, apiKeyFrom, modelIdFrom, apiKeyRemoved, revision, headersConfiguredProvider, headerRemovals, embedded, onClose, onSaved, readBackSavedConfig, applyLoadedConfig]);
 
+  /**
+   * 「重新载入」：`configError`（文件读不出来）是唯一一种只能靠外部动作解决的保存阻塞。
+   * 用户在编辑器里修好 `models.json` 之后，这里重新取一份 —— 失败时保留旧状态并提示，
+   * 绝不把「读不出来」悄悄换成一份空配置（那正是 `parseError` 分支要防的事）。
+   */
+  const handleReload = useCallback(async () => {
+    try {
+      applyLoadedConfig(await fetchModelsConfig());
+      setSaveError(null);
+      setSaveNotice(null);
+    } catch {
+      setSaveError("重新载入失败，请检查服务端日志");
+    }
+  }, [applyLoadedConfig]);
+
   /** 有未保存改动时取消要先确认；embedded 模式只回滚编辑器，不把整个 SettingsDialog 关掉。 */
   const handleCancel = useCallback(() => {
     const dirty = stableJson(config) !== savedSnapshotRef.current
@@ -2477,17 +2492,28 @@ export function ModelsConfig({
           <button onClick={handleCancel} style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: 20, lineHeight: 1, padding: "2px 6px" }}>×</button>
         </div>}
 
-        {/* models.json 损坏：编辑照常，但保存会被服务端拒绝，必须提前说 */}
+        {/* models.json 读不出来：编辑照常，但保存会被服务端拒绝，必须提前说 */}
         {configError && (
           <div
             role="alert"
             style={{
               flexShrink: 0, padding: "6px 12px", fontSize: 12, lineHeight: "18px",
               background: "rgba(239,68,68,0.08)", borderBottom: "1px solid rgba(239,68,68,0.25)",
-              color: "#ef4444",
+              color: "#ef4444", display: "flex", alignItems: "center", gap: 10,
             }}
           >
-            {configError}
+            <span style={{ flex: 1 }}>{configError}</span>
+            {/* 用户在外面把文件修好（补语法 / 删掉失效链接）后不必关掉整个设置面板 */}
+            <button
+              onClick={handleReload}
+              style={{
+                flexShrink: 0, padding: "2px 10px", background: "none",
+                border: "1px solid rgba(239,68,68,0.4)", borderRadius: 5,
+                color: "#ef4444", cursor: "pointer", fontSize: 12,
+              }}
+            >
+              重新载入
+            </button>
           </div>
         )}
 

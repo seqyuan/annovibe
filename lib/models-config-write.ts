@@ -27,7 +27,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { writePrivateFileAtomicSync } from "./atomic-file.ts";
 import { modelsConfigRevision } from "./models-config-revision.ts";
-import { modelsJsonFeatures, parseModelsJsonContent, type ModelsJsonFeatures } from "./models-config-json.ts";
+import { isPlainRecord, modelsJsonFeatures, parseModelsJsonContent, type ModelsJsonFeatures } from "./models-config-json.ts";
 import { isDanglingLink, resolveModelsJsonTarget } from "./models-config-target.ts";
 import { sanitizeModelsConfig } from "./models-config-sanitize.ts";
 import { mergeModelsConfigSecrets } from "./models-config-secrets.ts";
@@ -87,14 +87,39 @@ export function readModelsJson(path: string): ModelsJsonSnapshot {
   return { data: parsed.data, raw, failure: null, features: modelsJsonFeatures(raw) };
 }
 
-/** 归一化（`sanitizeModelsConfig`）后原子写盘；符号链接写穿，链接本身保留。 */
-export function writeModelsJson(path: string, data: Record<string, unknown>): void {
+/**
+ * 「尽力而为」的读盘：读不出来一律按空配置（`{ providers: {} }`）。
+ *
+ * 供**只需要内容**的读者共用：`models-config/test|discover` 的凭据回填、`/api/models` 的
+ * 已配置 provider / 用户模型清单、`/api/debug-models`。这些地方一个都不写盘，所以
+ * `readModelsJson()` 的失败分类对它们没有意义 —— 有意义的是**口径一致**：带 `//` 注释或
+ * BOM 的文件 pi 能加载，任何一处退回裸 `JSON.parse()` 就会把「pi 明明读得到」的 provider
+ * 看成「没配置」，症状分别是测试恒定 401（凭据回填读不到）、模型选择器把整份内置目录都列出来
+ * 且用户手写的 contextWindow / thinkingLevelMap 被忽略。
+ * 与 `readModelsJson()` 共用同一个解析器，这条口径只有一处真源。
+ */
+export function readModelsJsonBestEffort(path: string): Record<string, unknown> {
+  const snapshot = readModelsJson(path);
+  return snapshot.failure === null && isPlainRecord(snapshot.data) ? snapshot.data : { providers: {} };
+}
+
+/**
+ * 归一化（`sanitizeModelsConfig`）后原子写盘；符号链接写穿，链接本身保留。
+ *
+ * 失效链接返回结果而不是 throw：它是**用户能修**的状态（修好链接 / 删掉它），必须带着
+ * 那句文案出去。真正的基础设施错误（EACCES 之类）仍然 throw —— 那不是用户能操作的。
+ */
+export function writeModelsJson(
+  path: string,
+  data: Record<string, unknown>,
+): { ok: true } | { ok: false; reason: "dangling-link" } {
   // 失效链接在 `writeModelsConfigSync` 的 ③ 已经拒过了；这里再解析一次是防那一瞬之后链接刚坏掉。
   const target = resolveModelsJsonTarget(path);
-  if (!target.ok) throw new Error(MODELS_JSON_FAILURE_MESSAGE[target.reason]);
+  if (!target.ok) return { ok: false, reason: target.reason };
   const dir = dirname(target.path);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
   writePrivateFileAtomicSync(target.path, JSON.stringify(sanitizeModelsConfig(data), null, 2));
+  return { ok: true };
 }
 
 export type ModelsConfigWriteResult =
@@ -164,8 +189,11 @@ export function writeModelsConfigSync(input: ModelsConfigWriteInput): ModelsConf
   // 重命名 provider 由 `apiKeyFrom: { 新名: 旧名 }` 传递（浏览器侧只能算出映射，拿不到值）。
   const merged = mergeModelsConfigSecrets(body, disk.data);
 
-  // ⑦ 写盘（sanitize → 原子写）。
-  writeModelsJson(path, merged);
+  // ⑦ 写盘（sanitize → 原子写）。链接在这一瞬坏掉也要给出同一句可操作的文案。
+  const written = writeModelsJson(path, merged);
+  if (!written.ok) {
+    return { ok: false, status: 500, message: `${MODELS_JSON_FAILURE_MESSAGE[written.reason]}（未写盘）` };
+  }
   // 回写新的 revision：读的是刚写下去的字节，所以它一定与磁盘一致（含 sanitize 的收敛结果）。
   return { ok: true, revision: modelsConfigRevision(readFileSync(path, "utf8")) };
 }

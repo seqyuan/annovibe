@@ -1,27 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
-import { existsSync, readFileSync } from "fs";
 import { join } from "path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { convertToPiModels, createDiscoveryBudget, discoveryAddressBlockReason, enrichModelsWithRemoteMetadata, fetchModelsFromBaseUrl, isSupportedBaseUrl, normalizeBaseUrl } from "@/lib/model-discovery";
 import { apiErrorResponse } from "@/lib/api-error";
 import { resolveConfigValue } from "@/lib/model-config-value";
 import { storedProviderSecrets } from "@/lib/models-config-secrets";
-import { isPlainRecord, parseModelsJsonContent } from "@/lib/models-config-json";
+import { readModelsJsonBestEffort } from "@/lib/models-config-write";
 
 export const dynamic = "force-dynamic";
 
 /**
- * 读真实的 `~/.pi/agent/models.json`（与 `app/api/models-config/route.ts` 的
- * `readModelsJson()` 同源；读不出来一律按空配置处理 —— discover 只需尽力而为）。
+ * 读真实的 `~/.pi/agent/models.json`：共用 `readModelsJsonBestEffort()`（口径唯一真源）。
+ * 读不出来一律按空配置 —— discover 只需尽力而为。
  */
 function readModelsJsonFile(): Record<string, unknown> {
   try {
-    const path = join(getAgentDir(), "models.json");
-    if (!existsSync(path)) return { providers: {} };
-    // 与 `GET /api/models-config` 同一个口径（BOM / `//` 注释 / 尾逗号），否则一份 pi 能读的
-    // 文件在这里会读成「磁盘上没有凭据」→ 测试 / 探测恒定 401。见 `lib/models-config-json.ts`。
-    const parsed = parseModelsJsonContent(readFileSync(path, "utf8"));
-    return parsed.ok && isPlainRecord(parsed.data) ? parsed.data : { providers: {} };
+    return readModelsJsonBestEffort(join(getAgentDir(), "models.json"));
   } catch {
     return { providers: {} };
   }
