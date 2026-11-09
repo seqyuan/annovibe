@@ -1,4 +1,31 @@
 # Changelog
+## v0.8.201 — 2026-11-09
+
+修掉切 `enforce` 的那个实测阻塞项 —— 而且**改的不是预设，是 ceiling 的构造**。
+
+先做了影响评估（`docs/plans/2026-11-09-enforce-impact-assessment.md`）：按本机 31 个真实子会话的
+toolCall 统计，**5 个（16%）会失去它们实际用过的工具** —— `contact_supervisor`（2 个用过）与
+`watchdog_diff`（3 个），因为 ceiling 按"父的 active tools"构造，而 Annovibe 的 `PRESET_AGENT` 里
+没有这两个扩展工具。用已安装的 `resolvePiLaunchToolPlan()` 复算确认：
+`removedTools: contact_supervisor, watchdog_diff`。
+
+- **语义修正**：ceiling 是**许可清单**，不是**供给清单**。父没有理由持有子 agent 的**上行通道**，
+  把"父没有"当成"子不许"，等于把管道当成了能力。现在 `buildSubagentCeiling()` 分两支：
+  父的 loadout 里有 `subagent`（能委派）→ `allowedTools` 额外包含
+  `SUBAGENT_CHILD_COORDINATION_TOOLS`（`contact_supervisor` / `intercom` / `bg_wait` /
+  `structured_output` / `watchdog_diff`）；没有 `subagent` → 与之前完全一致。**`[]` 仍然是 `[]`**
+  —— "父没有工具"是断言，不是缺席
+- **为什么不动预设**：把 `contact_supervisor` 塞进 `PRESET_AGENT` 会给**父**一个它不需要的工具。
+  改 ceiling 更小、更窄、语义更准
+- **复测**（同一脚本、同一批 31 个子会话）：`children that would lose at least one tool: 0/31`
+  （修前 5/31）
+- **两处产物**：`docs/plans/2026-11-09-enforce-impact-assessment.md`（测量方法、结果表、
+  以及三条测量局限——"用过什么"是下界、父的历史 tool set 大多没记录、`PRESET_WORKBENCH` 老会话同理）；
+  `tech-debt §24` 加 24.1 验收记录
+- **门禁**：`npm test` 1234 → **1236/1236**、`smoke:ui` **76/76**（`--many` 79/79）、`test:api` **103/103**
+- **默认值仍未变**：还是 `dry-run`。现在切 `enforce` 已经没有已知的"会拿走子 agent 真用过的东西"
+  —— 但那剩下的是个**策略决定**（要不要在没有观测到问题的情况下开启强制），不是工程前置
+
 ## v0.8.200 — 2026-11-09
 
 `tech-debt §23` 收尾：项目信任接进 `denyExtensions`、核实"`mcp:` 死角"**并不存在**、空 ceiling 的后果

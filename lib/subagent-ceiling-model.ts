@@ -165,12 +165,48 @@ export const SUBAGENT_CEILING_MODE_ENV = "ANNOVIBE_SUBAGENT_CEILING";
  * then the `subagent` call itself cannot be made). Listed in `docs/tech-debt.md`
  * §23 item 5.
  */
+/**
+ * Tools pi-subagents gives a **child** for its own plumbing, not capabilities the
+ * parent chose to enable.
+ *
+ * `contact_supervisor` / `intercom` / `bg_wait` / `structured_output` are the child's
+ * upward channels (the package registers them at runtime through the native supervisor
+ * channel), and `watchdog_diff` is what a watchdog child reads the repo with. A ceiling
+ * built from the parent's *active* tools would strip all five — the parent has no reason
+ * to hold a child's upward channel — and the measured consequence on this machine was 5
+ * of 31 real child sessions losing a tool they had actually used
+ * (`docs/plans/2026-11-09-enforce-impact-assessment.md`).
+ *
+ * Being in `allowedTools` **permits**; it does not provision. A name the agent did not
+ * declare, or that no extension registers, changes nothing.
+ */
+/** The delegation tool: its presence is what makes a child possible at all. */
+const DELEGATION_TOOL_NAME = "subagent";
+
+export const SUBAGENT_CHILD_COORDINATION_TOOLS: readonly string[] = Object.freeze([
+  "contact_supervisor",
+  "intercom",
+  "bg_wait",
+  "structured_output",
+  "watchdog_diff",
+]);
+
 export function buildSubagentCeiling(
   activeToolNames: readonly string[],
   options: BuildSubagentCeilingOptions,
 ): SubagentCeiling {
   return {
-    allowedTools: [...new Set(activeToolNames)].sort(),
+    // Parent's loadout, plus the child's own coordination tools **when this parent can
+    // delegate at all**. The ceiling is a permission list, so permitting plumbing the
+    // parent never needed is correct — but "the parent has no tools" must still mean
+    // "the child gets nothing" (`[]` is a claim, not an absence). A parent without
+    // `subagent` cannot launch a child, so that case keeps the empty list unchanged.
+    allowedTools: [
+      ...new Set([
+        ...activeToolNames,
+        ...(activeToolNames.includes(DELEGATION_TOOL_NAME) ? SUBAGENT_CHILD_COORDINATION_TOOLS : []),
+      ]),
+    ].sort(),
     // Only a **positive** trust answer opens extensions. `undefined` (no answer),
     // `{}` and a reader that returned something else all mean "not trusted" —
     // `denyExtensions` is the restrictive direction, so unknown is never `false`.

@@ -19,7 +19,7 @@
 
 ## 当前基线（2026-11-09）
 
-- AnnoVibe `0.8.200`（`package.json`；`v0.8.200` 已打 tag 并发布）
+- AnnoVibe `0.8.201`（`package.json`；`v0.8.201` 已打 tag 并发布）
   ——`main` == `origin/main`；最近 14 版（0.8.173–0.8.186）的净收益与三条事故教训见
   `docs/NEXT-SESSION-HANDOFF.md` 顶部
 - pi SDK `1.4.0`、next `16.4.3`、React 19
@@ -28,7 +28,7 @@
 ```bash
 node_modules/.bin/tsc --noEmit     # 3–5s
 npm run lint                       # 0 warning（不接受新增警告）
-npm test                           # 1234 个用例，全部是 lib/**/*.test.mjs
+npm test                           # 1236 个用例，全部是 lib/**/*.test.mjs
 node scripts/audit-prod.mjs        # 生产审计门禁：通过（1 条 minimatch allowlist：传递依赖无 fix）
 ```
 
@@ -50,7 +50,7 @@ npm run test:api                   # 103 项凭据/写边界/分页/fork/branch/
 scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 79 项（含分页）
 ```
 
-断言数以脚本实际输出为准（上面的 1234 / 103 / 76 / 79 是当前基线值：`npm test` 实测，
+断言数以脚本实际输出为准（上面的 1236 / 103 / 76 / 79 是当前基线值：`npm test` 实测，
 `smoke:ui` / `test:api` 在 0.8.197 未重跑——本机有服务的实例，见 `docs/tech-debt.md` §22）。脚本里增删断言时，
 同一 commit 更新本节与 `docs/NEXT-SESSION-HANDOFF.md` 的数字。
 

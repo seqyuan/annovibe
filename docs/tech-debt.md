@@ -36,12 +36,13 @@
 21. ~~子 agent 观察层：三处覆盖缺口~~ ✅ 已关闭（0.8.193）
 22. ~~子 agent 控制面：两处「等构建 / 等真机」~~ ✅ 已关闭（0.8.192）
 23. ~~capability ceiling：切 enforce 前必须做的 8 件事~~ ✅ 已关闭（0.8.200）
-24. [切 `enforce` 之前：预设里缺协作工具](#24-把-ceiling-切到-enforce-之前预设里缺协作工具实测阻塞项) ← **未关闭**
+24. ~~切 `enforce` 之前：预设里缺协作工具~~ ✅ 已解决（0.8.201，改的是 ceiling 构造而不是预设）
 
 > §17–§23 已全部关闭，保留是给"后来者以为它还没修"的人一个明确的终点。
-> **唯一未关闭的条目是 §24**（切 `enforce` 之前要在预设里补上协作工具——实测 31 个子会话里有 5 个
-> 会因此失去它们真的用过的 `contact_supervisor` / `watchdog_diff`）。新债从 §25 起，写完删旧条目。
-> 第 23 条已全部关闭；其中第 6 条（"`mcp:` 是死角"）经实测**不成立**。
+> **本文当前没有未关闭条目**——新债从 §25 起，写完删旧条目。
+> §24 的解法记在 `docs/plans/2026-11-09-enforce-impact-assessment.md`：改的是 ceiling 的**构造**
+> （能委派的父额外许可子 agent 的五个协作工具），不是预设；复测 **0/31** 个子会话会失去用过的工具。
+> 第 23 条第 6 条（"`mcp:` 是死角"）经实测**不成立**。
 >
 > **"§2–§22 的缺陷类条目全部关闭"这个说法要分清三类条目**（0.8.197 统一口径；在此之前
 > `CHANGELOG` 的 0.8.193 段写过"§1–§22 全部关闭"，与本文自相矛盾）：
@@ -1011,7 +1012,7 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
 `A dynamic import callback was not specified.`，导致**静默 fail-open**——子 agent 照旧拿到 bash）。
 
 
-## 24. 把 ceiling 切到 `enforce` 之前：预设里缺协作工具（实测阻塞项）
+## 24. ~~把 ceiling 切到 `enforce` 之前：预设里缺协作工具~~ ✅ 已解决（0.8.201）
 
 **现状**：`docs/plans/2026-11-09-enforce-impact-assessment.md` 实测：本机 31 个真实子会话里
 **5 个（16%）会失去它们实际用过的工具**——`contact_supervisor`（2 个用过）与 `watchdog_diff`（3 个）。
@@ -1031,3 +1032,17 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
 **出处**：2026-11-09 影响评估（`docs/plans/2026-11-09-enforce-impact-assessment.md`），
 数据源为本机 31 个真实子会话的 toolCall 统计 + 已安装 `pi-subagents@0.84.0` 的
 `resolvePiLaunchToolPlan()`。
+
+
+### 24.1 验收记录（0.8.201）
+
+**改的是 ceiling 的构造，不是预设。** `buildSubagentCeiling()` 现在分两支：
+父的 loadout 里有 `subagent` → `allowedTools` = 父的工具 ∪ `SUBAGENT_CHILD_COORDINATION_TOOLS`
+（`contact_supervisor` / `intercom` / `bg_wait` / `structured_output` / `watchdog_diff`）；
+没有 `subagent` → 与之前完全一致。**`[]` 仍然是 `[]`**（"父没有工具"是断言，不是缺席）。
+
+**为什么不动预设**：把 `contact_supervisor` 加进 `PRESET_AGENT` 会给**父**一个它不需要的工具；
+而 ceiling 是**许可清单**，许可子 agent 的上行通道不需要父自己持有它。语义正确 -> 改动更小 -> 影响面更窄。
+
+**复测**（同一个脚本、同一批 31 个子会话）：`children that would lose at least one tool: 0/31`
+（修前 5/31）。测试：`lib/subagent-ceiling-model.test.mjs` 的两条新用例（能委派 / 不能委派 / 空 loadout）。
