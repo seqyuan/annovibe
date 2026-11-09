@@ -1,4 +1,51 @@
 # Changelog
+## v0.8.202 — 2026-11-10
+
+一次针对「在设置里改模型配置会不会把 `models.json` 写坏」的审稿与修复。结论是**写不坏**
+（原子写、schema 闸门、凭据写-only 都在），但存在四条「文件没坏、人却被卡住或悄悄丢东西」的
+缺陷，全部修掉，并各自留下能变红的断言。
+
+- **读盘口径原来比 pi 严**（新增 `lib/models-config-json.ts`）：pi 的加载器是
+  `JSON.parse(stripJsonComments(stripBom(content)))` —— 它**接受** BOM、`//` 注释与尾逗号；
+  我们用的是裸 `JSON.parse()`。于是 pi 能正常加载的文件，在设置页里读成空配置、`PUT` 恒定 500：
+  provider 全列不出来，保存也永远失败。不是损坏，但是死路。现在按 pi 的口径读，差分测试直接
+  import SDK 的 `dist/utils/json.js` 做逐字比对（上游正则一改就红）。**空文件**读成
+  `{providers:{}}`（pi 自己报 parse error，但空字节里没有可抢救的信息，"永久拒绝写"只会把面板锁死），
+  半截文件仍然拒绝、磁盘字节不动。四个读者全部同源：编辑器路由、`models-config/test|discover`
+  的凭据回填（读不出来 = "磁盘上没有 key" → 测试按钮恒定 401）、`/api/models`（读不出来 =
+  "一个 provider 都没配" → 整个内置目录不被过滤、用户手写的 `contextWindow` 被忽略）、
+  `/api/debug-models`；只读内容的四处共用 `readModelsJsonBestEffort()`
+- **符号链接会被换成普通文件**（新增 `lib/models-config-target.ts`）：原子写是 temp + rename，
+  rename 落在**链接**上会把链接本身替换掉、目标保持旧内容 —— 面板一切正常，dotfiles 那份永远停在
+  旧版本，且没有任何报错（已复现）。现在写盘前解析真实路径写穿，链接保留；**失效链接拒绝**写
+  （`existsSync()` 对它为 false，「文件还没建、随便写」会悄悄吃掉用户的链接）
+- **失败不再一句话打天下**：`解析失败 / 读不出来 / 失效链接` 三类文案分开（对着一个失效链接说
+  「请修复语法」只会把人引向错误的修法），`PUT` 的 500 加 `expose`，客户端的 `saveBlocked` 也认
+  这条 `configError` —— 否则用户点 Save 只是撞一个必然失败的请求。横幅里补了「重新载入」：
+  在外面把文件修好之后不必关掉整个设置面板
+- **写盘管线收成一个同步函数**（新增 `lib/models-config-write.ts`）：
+  `① 形状 → ② 读盘 → ③ 读失败即拒 → ④ revision → ⑤ 字段 → ⑥ merge 凭据 → ⑦ sanitize+写盘`。
+  revision 栅栏之所以有效，不是乐观，而是因为这段**没有 `await`**（Node 单线程 + 路由唯一挂起点是
+  `req.json()`）：第二个 PUT 的读盘发生在第一个写完之后 → `409`，而不是"两票都通过、后写的静默
+  覆盖"。这条前提以前没有任何东西守着，现在由 `lib/models-config-write.test.mjs` 的
+  「两个保存同一基线：第二个冲突」直接钉住 —— 往管线里插一个 `await` 会让它翻面
+- **注释会丢，但不再静默**：写回是 `JSON.stringify()`，所以手写的 `// 注释` / 尾逗号在保存后消失。
+  `GET` 新增 UI-only 键 `configNotice`（已登记 `UI_ONLY_KEYS`，不落盘，端到端有断言），
+  编辑器在顶部说明「保存时会写回标准 JSON，这些会被去掉」
+- **独立 reviewer 审出四条 P2，全部采纳**：`/api/models` 这个漏掉的第五个读者（真问题，见上）；
+  `lib/models-config-target.test.mjs` 原用例只判不写、"链接还是链接"必然为真（空转）→ 改成真写一次
+  并断言目标内容更新（反向对照：把 `target.path` 改回 `path` → 恰好这一条变红）；
+  失效链接的 `throw` 在写盘瞬间落到通用 500（文案丢失）→ 改成返回 result；
+  `api-smoke` 22l 在不支持符号链接的挂载上会 EPERM 而让后面几十条变哑 → 降级成一条 FAIL
+- **门禁**（在克隆里 fresh build 后实测，本机 dev 实例未被 `next build` 污染）：
+  `npm test` 1236 → **1263/1263**、`test:api` 103 → **106/106**（22j 注释文件往返 + 22k 空文件可修 /
+  半截拒写 + 22l 链接写穿与失效拒绝，并顺带确认从未执行过的 30e–30j 通过）、
+  `smoke:ui` 76 → **77/77**（`--many` 80；新增"models.json 读不出来时 Save 被禁用、footer 说原因、
+  横幅里有重新载入"）；`tsc` / `lint` 零警告
+- **两条新债**：§25 跨进程写者互斥（同进程已由同步临界区保证；两个进程共享一个 `~/.pi/agent`
+  仍是 check-then-act，含对 §15/审稿里那句错推论的修正记录）、§26 保存会丢注释与格式（刻意接受
+  + `configNotice` 的补偿）
+
 ## v0.8.201 — 2026-11-09
 
 修掉切 `enforce` 的那个实测阻塞项 —— 而且**改的不是预设，是 ceiling 的构造**。
