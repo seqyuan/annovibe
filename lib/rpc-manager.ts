@@ -29,7 +29,7 @@ import { randomUUID } from "crypto";
 import { getPiSubagentsStatus } from "./subagents";
 import { PRESET_FULL, SUBAGENT_TOOL_NAME } from "./tool-presets";
 import { getSessionMeta, setSessionMeta, updateSessionMeta } from "./session-meta-store";
-import { projectTrustReloadOptions } from "./project-trust";
+import { getProjectTrustStatus, projectTrustReloadOptions } from "./project-trust";
 import { bumpSessionIndex, bumpProjectIndex, bumpSessionIndexBySessionId } from "./session-index-watch";
 import { injectImChannelPrompt } from "./im/system-prompt";
 import { parseWorkbenchKernelState, buildKernelStateSummary } from "./workbench-kernel-state";
@@ -2034,6 +2034,10 @@ export async function startRpcSession(
     const subagentCeiling = createSubagentCeilingBox({
       agentDir,
       getActiveToolNames: () => ceilingSource?.getActiveToolNames() ?? [],
+      // 项目信任 = 子 agent 能不能继承项目本地扩展 / `mcp:` 选择器。不信任（含读失败，
+      // 由盒子归为 untrusted 并记 `trust-unreadable`）就 `denyExtensions: true`。
+      // 闭包读的是 `lib/project-trust.ts` 的既有 API，盒子本身不 import SDK。
+      resolveProjectTrusted: () => getProjectTrustStatus(cwd, agentDir).trusted,
     });
     const services = await createAgentSessionServices({
       cwd,

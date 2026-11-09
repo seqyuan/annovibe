@@ -828,6 +828,21 @@ export interface SubagentCeilingHint {
 
 /** 文案前缀，单独导出是为了让测试与面板不会各写一份。 */
 export const SUBAGENT_CEILING_HINT_PREFIX = "子 agent 能力上限：";
+/**
+ * Appended when an enforced ceiling excludes `read`: agents that load skills lazily
+ * fail to launch rather than starting with fewer tools, so the user has to be told
+ * *before* the launch, not after the error.
+ */
+export const SUBAGENT_CEILING_READ_EXCLUDED = "（父会话未开 read：需要读取 skill 的子 agent 会启动失败）";
+
+/**
+ * `denyExtensions: true` 时接在后面的一句（项目未信任 → 子 agent 不继承扩展 / `mcp:`）。
+ *
+ * 只描述**已被注册的 ceiling**里那个字段：语义是“pi-subagents 收到 `denyExtensions: true`”，
+ * 不是“这些扩展已经停了”（扩展根本没被加载 ≠ 被拦）。这也是它只出现在 `enforce +
+ * registered` 那一支的原因：另外两种状态里没有任何注册可描述。
+ */
+export const SUBAGENT_CEILING_EXTENSIONS_CLOSED = "（项目未信任：扩展与 MCP 对子 agent 关闭）";
 
 /**
  * 「上限到底生效了没有」一句话。
@@ -868,8 +883,22 @@ export function describeCeilingHint(
   }
   // mode === "enforce"：只有这一支可能真的在约束子 agent。
   switch (view.status) {
-    case "registered":
-      return { text: `${prefix}已强制 · ${view.allowedTools} 个工具`, tone: "ok" };
+    case "registered": {
+      // `denyExtensions` 只在**真的注册了**这一支后面补一句：dry-run 什么都没注册、
+      // not-synced 也没有 handle，那两处说“扩展已关闭”都是谎话（它们已经各自有一句说明）。
+      const extensions = view.denyExtensions ? SUBAGENT_CEILING_EXTENSIONS_CLOSED : "";
+      // `read` 是特例：排除它时 pi-subagents 会让**需要懒加载 skill 的 agent 直接 launch 失败**
+      // （`… excludes required tool 'read' for lazy skill loading.`）。计数为 0 不是同一个信号
+      // —— 空清单只对带 skill 的 agent 才是致命的 —— 所以这里按 `allowsRead` 单独说一句，
+      // 而且必须在**失败发生之前**说（tech-debt §23 第 5 条）。
+      if (view.allowsRead === false) { // tri-state: only a definite `false` warns
+        return {
+          text: `${prefix}已强制 · ${view.allowedTools} 个工具${extensions}${SUBAGENT_CEILING_READ_EXCLUDED}`,
+          tone: "warn",
+        };
+      }
+      return { text: `${prefix}已强制 · ${view.allowedTools} 个工具${extensions}`, tone: "ok" };
+    }
     case "not-synced":
       // enforce 已开、但此刻在 pi-subagents 的注册表里没有任何 handle：
       // 子 agent 还是拿到全部工具。这是**唯一**必须用 warn 说的 fail-open 窗口。

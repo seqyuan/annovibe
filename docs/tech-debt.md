@@ -35,12 +35,12 @@
 20. ~~子 agent 观察层：三条已知限制~~ ✅ 已关闭（0.8.189）
 21. ~~子 agent 观察层：三处覆盖缺口~~ ✅ 已关闭（0.8.193）
 22. ~~子 agent 控制面：两处「等构建 / 等真机」~~ ✅ 已关闭（0.8.192）
-23. [capability ceiling：切 enforce 前必须做的 8 件事](#23-子-agent-capability-ceiling切到-enforce-之前必须做的-8-件事) ← **未关闭**
+23. ~~capability ceiling：切 enforce 前必须做的 8 件事~~ ✅ 已关闭（0.8.200）
 
-> §17–§22 已全部关闭，保留是给"后来者以为它还没修"的人一个明确的终点；
-> **本文当前唯一的未关闭条目是 §23**（capability ceiling 切 enforce 的前置）——新债直接加在这里，
-> 写完删旧条目，别另开文件。§23 的 8 条里 1(a)/1(b)/3/4/7/8 已完成，剩下的触发条件是
-> **项目信任接线**（第 2 条）、**空 ceiling 的 UI 文案**（第 5 条）、**MCP 死角**（第 6 条）。
+> §17–§23 已全部关闭，保留是给"后来者以为它还没修"的人一个明确的终点。
+> **本文当前没有未关闭条目**——新债直接加在这里（§24 起），写完删旧条目，别另开文件。
+> 切 capability ceiling 到 `enforce` 现在是一个**策略决定**（默认值在 `annovibe-settings.json`），
+> 不再有前置清单；第 6 条（"`mcp:` 是死角"）经实测**不成立**，见该条。
 >
 > **"§2–§22 的缺陷类条目全部关闭"这个说法要分清三类条目**（0.8.197 统一口径；在此之前
 > `CHANGELOG` 的 0.8.193 段写过"§1–§22 全部关闭"，与本文自相矛盾）：
@@ -880,7 +880,7 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
 
 **出处**：2026-11-07 审计 R4 §5「无法验证」与 R5 N1；本轮补验。
 
-## 23. 子 agent capability ceiling：切到 `enforce` 之前必须做的 8 件事
+## 23. ~~子 agent capability ceiling：切到 `enforce` 之前必须做的 8 件事~~ ✅ 已全部关闭（0.8.200）
 
 **现状**：`v0.8.195` 落地了 ceiling 的**机制**，默认 `dry-run`（只计算 + 打一行日志，不注册，
 行为与之前完全一致）。`enforce` 由 `ANNOVIBE_SUBAGENT_CEILING=enforce` 显式开启，已实测生效：
@@ -916,8 +916,30 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
        `unavailable` / `failed` = warn + 闭集短码，`null` / 畸形 / 自相矛盾的组合 = 不画且不抛。
      - 浏览器：`/smoke` 两个 props 驱动区块（`subagent-ceiling-dryrun` / `subagent-ceiling-notsynced`）+
        `npm run smoke:ui` 两条断言（74 → **76**，`--many` 77 → **79**）。
-2. **项目信任接线**：`denyExtensions: true` 会同时砍掉扩展与 `mcp:` 选择器，需要先有
-   `ProjectTrustStore` 的决策源；在此之前 `denyExtensions` 恒 `false`。
+2. **项目信任接线** ✅ **已完成（2026-11-09，P2-5）**：`denyExtensions` 现在由项目信任喂。
+   - **模型层**：`buildSubagentCeiling(activeToolNames, { projectTrusted })` →
+     `denyExtensions: projectTrusted === true ? false : true`。`options` 是**必填参数**（不是可选带默认值）：
+     这是一个安全开关，"调用方忘了传"不该有一个静默的安全默认值。语义上只有**肯定**的信任答案能打开
+     扩展；`undefined` / `{}` / 非布尔一律取限制性方向（`true`）。模块仍然纯净（没有 fs / SDK /
+     `ProjectTrustStore` import），信任是入参。
+   - **决策源**：`createSubagentCeilingBox({ resolveProjectTrusted })`，闭包在 `lib/rpc-manager.ts` 里是
+     `() => getProjectTrustStatus(cwd, agentDir).trusted`（`lib/project-trust.ts` 的既有 API，与
+     `ProjectTrustBanner` 同一份 `ProjectTrustStore`）。**建盒子时读一次**：信任变化本来就会销毁该 cwd 的
+     idle wrapper，逐回合读只会给 `before_agent_start` 加一次 fs 访问。
+   - **fail-closed 两种形态**：没有 reader（盒子被别处建出来）= 未信任；reader 抛错 = 未信任 +
+     `reason: "trust-unreadable"`（新增闭集短码，不含路径、不含消息）。两种都不会静默。
+   - **可见性**：`box.snapshot()` / `get_state.subagentCeiling` / `subagent_capabilities.ceiling` 都多一个
+     `denyExtensions: boolean`（wire 投影只认字面 `true`，老服务端不发 = 不声称关闭）；审计行只有在
+     `true` 时多一栏 `denyExtensions`（排在 `truncatedTools` 之后、`piSubagents` 之前，`false` 不占 512 字节
+     预算）。面板那句提示只在 `enforce + registered` 后面补「（项目未信任：扩展与 MCP 对子 agent 关闭）」——
+     `dry-run` / `not-synced` / 不可用三态里没有任何注册可描述，说了就是拿字段冒充事实。
+   - **行为不变**：默认 `dry-run` 仍然 0 次注册，这一条只让 dry-run 的日志行与快照能看出 `denyExtensions`。
+   - 测试：`lib/subagent-ceiling-model.test.mjs`（trusted/untrusted/未答/非布尔）、
+     `lib/subagent-ceiling-extension.test.mjs`（注册项的 `denyExtensions`、reader 抛错 → `true` +
+     `trust-unreadable`、没接 reader 也 fail-closed、**只读一次**、dry-run 0 注册）、
+     `lib/subagent-audit.test.mjs`（只有 `true` 占一栏 + 字段顺序）、
+     `lib/subagent-control.test.mjs`（四种状态的文案）、`lib/subagent-wiring-guards.test.mjs`
+     （`rpc-manager` 真的喂了 `getProjectTrustStatus(cwd, …)`；盒子自己不 import `project-trust`）。
 3. **默认值落点** ✅ **已完成（2026-11-09，P2-4）**：`lib/annovibe-settings.ts` 多一个
    `subagentCeiling: "off" | "dry-run" | "enforce"`（默认 `dry-run`，写进 `annovibe-settings.json`），
    normalize 时做闭集校验：非法值 → `dry-run` + **一次** `console.warn`（绝不抛，绝不升级成 `enforce`）。
@@ -937,14 +959,35 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
    工具，并带一条**反向对照**（不传 ceiling → 工具全留、`capabilityAudit` 为 `undefined`）。
    这条是"不依赖 Next 构建"的契约：它是 ceiling 的唯一真实生效点，探针结论搬进门禁之前，
    一次上游重命名就能让子 agent 静默拿回 `bash` 而所有门禁全绿。pi-subagents 未安装时 **skip**（不 fail）。
-5. **空 ceiling 的用户可见后果**：父会话把工具全关时，pi-subagents 的 `requireReadTool` 会让某些 agent
-   **启动失败**（而不是"子 agent 没工具"）——fail-closed 但文案需要提示。
+5. **空 ceiling 的用户可见后果** ✅ **已完成（2026-11-09）**：父会话把工具全关时，
+   pi-subagents 的 `requireReadTool` 会让某些 agent **启动失败**（而不是"子 agent 没工具"）。
+   现在服务端快照多一个 `allowsRead`（**三态**：`true` / `false` / 缺字段=未知），
+   `describeCeilingHint()` 在 `enforce + registered + allowsRead === false` 时追加
+   「父会话未开 read：需要读取 skill 的子 agent 会启动失败」并升为 **warn** —— 在失败发生**之前**说。
+   缺字段**不**当作 `false`（那会把"服务器没说"变成"子 agent 一定失败"）。原记录：
    *（2026-11-09 更新）* 行为已按上游真函数实测：`[]` + 无 skills → 正常启动（`tools: []`）；
    `[]` + `requireReadTool` → **抛** `Capability ceiling from annovibe excludes required tool 'read' …`。
    真正可达的形状是"父保留 `subagent` 但关掉 `read`"。代码注释、测试名与 `AGENTS.md` 已改成事实
    （v0.8.197）；**面板/报错里的提示仍未做**，所以本条继续记账。
-6. **MCP 死角**：`mcp:` 选择器**不受** `allowedTools` 约束，只有 `denyExtensions` 能拦。
-   也就是 enforce 之后"父关掉的 MCP 工具子也开不了"仍不成立。
+6. **MCP 死角** ✅ **已核实不成立（2026-11-09，P2-5）**。原条目说"`mcp:` 选择器**不受**
+   `allowedTools` 约束，只有 `denyExtensions` 能拦"，**实测是错的**。已安装的 `pi-subagents@0.84.0`
+   (`src/runs/shared/child-tool-plan.js`) 用同一个 `allowedToolSet` 过滤 MCP 选择：
+   `effectiveMcpSelections = resolvedMcpSelections.filter(s => !allowedToolSet || allowedToolSet.has(s.name)
+   || isLegacyUnderscoreMcpToolAllowed(...))`，`effectiveMcpTools` 再并进 `effectiveToolAllowlist`。
+   四组实测（`lib/subagent-ceiling-contract.test.mjs` 已作为门禁，pi-subagents 缺失时 skip）：
+   - `allowedTools: ["read"]` + `mcp__demo__query` → `effectiveMcpTools: []`，`removedTools` 含
+     `mcp__demo__query`（**子 agent 拿不到**）；
+   - `allowedTools: ["read","mcp__demo__query"]` → 保留；
+   - 无 ceiling → 保留、无 `capabilityAudit`（反向对照）；
+   - `denyExtensions: true` → 清空 + `extensionsDenied: true` / `removedExtensionCount: 3`
+     （1 个 tool-path 扩展 + `extensions[]` + `subagentOnlyExtensions[]`）。
+   真正超出 `allowedTools` 能力的是**另一条机制**：子 agent 的**环境扩展**（例如 MCP adapter）可以自己
+   注册 MCP server —— 那不是选择器过滤的漏洞，正是第 2 条 `denyExtensions` 存在的理由。
+   唯一残留是一个上游过宽分支（实测，未进门禁）：`isLegacyUnderscoreMcpToolAllowed` 是 #1685 之前的
+   下划线拼写兼容 —— `allowedTools: ["demo_server_query"]` 会放行 `demo-server_query`。它不是逃生口
+   （那个下划线名字必须**已经**在 ceiling 里），且有 `resolvedMcpNames.has(...)` 去歧义守卫；但它是
+   一次"名字不同、服务器也不同"的过准。`mcp__*`（pi 内置 MCP）路径上这个别名根本不会触发
+   （`builtinMcp` 时 `legacyMcpNameCounts` 是空 Map）。要不要关掉它属于上游行为，不在本仓库改。
 7. **文档**：`AGENTS.md` 补机制/默认值/`0.83.1` 版本门槛/`jiti` 不能用 `new Function` 这两条。
    ✅ 已完成（2026-11-08，AGENTS.md「The capability ceiling is dry-run, and its audit line is one line」）。
 8. **会话 meta 落审计行** ✅ **已完成（2026-11-08）**：一行 launch 决策落 `~/.pi/agent/subagent-audit.jsonl`
@@ -957,10 +1000,11 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
 **触发条件**：任何人想把 `ANNOVIBE_SUBAGENT_CEILING` 默认改成 `enforce`；或 `pi-subagents` 升级到
 `< 0.83.1` 的旧版本（此时 ceiling 只拦前台 launch）。
 
-**验收**：上述 1(a)、1(b)、3、4、7、8 已完成（"loader 坏掉时 `get_state` 能看出来"的测试也已落地：
-`lib/subagent-audit.test.mjs`）。切默认前还差 **2**（项目信任接线，`denyExtensions` 恒 `false`）、
-**5**（空 ceiling 的**用户可见文案**：行为已按上游真函数实测，"启动失败"这件事面板/报错里还没说）、
-**6**（`mcp:` 选择器不受 `allowedTools` 约束）。所以本条目**保持未关闭**。
+**验收：8 条全部关闭（0.8.200）**。第 6 条是**核实后不成立**——`mcp:` 选择器确实被 `allowedTools`
+过滤（用已安装的 `resolvePiLaunchToolPlan()` 四组实测，落在 `lib/subagent-ceiling-contract.test.mjs`），
+不是"实现了"；第 5 条用 `allowsRead` **三态** + `describeCeilingHint()` 的 warn 文案在**失败之前**说清
+（缺字段不当作 `false`，否则"服务器没说"会变成"子 agent 一定失败"）。
+切默认到 `enforce` 现在是一个**策略决定**，不再缺前置。
 
 **出处**：2026-11-07 P2-2 实现报告 §6 与探针 E 组（jiti 里 `new Function("return import(...)")` 直接抛
 `A dynamic import callback was not specified.`，导致**静默 fail-open**——子 agent 照旧拿到 bash）。

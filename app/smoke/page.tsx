@@ -1004,12 +1004,16 @@ const SMOKE_CEILING_DRY_RUN: SubagentCeilingSnapshotWire = {
   mode: "dry-run",
   status: "dry-run",
   allowedTools: 3,
+  // 新增字段，用来区分“扩展对子 agent 仍是开的”；这里取普通（已信任）情况，
+  // 浏览器侧不因它多出一句文案。
+  denyExtensions: false,
 };
 
 const SMOKE_CEILING_NOT_SYNCED: SubagentCeilingSnapshotWire = {
   mode: "enforce",
   status: "not-synced",
   allowedTools: 0,
+  denyExtensions: false,
 };
 
 // ── 层级视图夹具（容器行 / 缩进 / `+N not shown`）──────────────────────────

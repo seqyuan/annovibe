@@ -1,4 +1,30 @@
 # Changelog
+## v0.8.200 — 2026-11-09
+
+`tech-debt §23` 收尾：项目信任接进 `denyExtensions`、核实"`mcp:` 死角"**并不存在**、空 ceiling 的后果
+在失败之前说清。**债务清单到此再次为空**，而把 ceiling 切到 `enforce` 从"缺前置"变成了一个纯粹的策略决定。
+
+- **`denyExtensions` 接项目信任**：`buildSubagentCeiling(tools, { projectTrusted })` —— `options` 是**必填**
+  （安全开关不该有"忘了传"的静默默认值），只有**肯定**的信任答案能打开扩展；盒子在建盒子时用
+  `lib/project-trust.ts` 读**一次**，读不到 / 抛错 → 未信任 + 闭集短码 `trust-unreadable`。
+  真机实测：空项目（没有需要信任的资源）`denyExtensions: false`（没什么可拒），
+  有 `.agents/skills/` 但未信任的项目 `denyExtensions: true` —— 两者都出现在 `get_state.subagentCeiling`
+  与 `subagent_capabilities.ceiling` 里
+- **"`mcp:` 是死角"经实测不成立**：上一轮报告说 `mcp:` 选择器不受 `allowedTools` 约束。
+  用已安装的 `pi-subagents@0.84.0` 的 `resolvePiLaunchToolPlan()` 四组实测：`allowedTools: ["read"]` 下
+  `effectiveMcpTools: []` 且 `removedTools` 点名那个 MCP 工具；列进 ceiling 就保留；无 ceiling 的对照
+  也保留。**上一轮的结论是错的，这轮用测试把它钉成了事实**（`lib/subagent-ceiling-contract.test.mjs`
+  的 `mcp: selectors are filtered by allowedTools`）。真正超出 `allowedTools` 的只有**环境扩展注册的
+  MCP server**，那正是 `denyExtensions` 的职责
+- **空 ceiling 的后果前置到 UI**：快照多一个 `allowsRead`（**三态**：`true` / `false` / 缺字段=未知）。
+  `enforce + registered + allowsRead === false` 时提示追加「父会话未开 read：需要读取 skill 的子 agent
+  会启动失败」并升为 **warn** —— 在失败发生**之前**说，而不是让用户对着
+  `… excludes required tool 'read' for lazy skill loading.` 猜。缺字段**不**当作 `false`
+  （那会把"服务器没说"变成"子 agent 一定失败"）
+- **门禁**：`npm test` 1220 → **1234/1234**（0 skip）、`smoke:ui` **76/76**（`--many` 79/79）、
+  `test:api` **103/103**
+- **`tech-debt`**：§23 八条全部关闭（第 6 条是"核实后不成立"）。新债从 §24 起
+
 ## v0.8.199 — 2026-11-09
 
 `tech-debt §23` 的三项：**"上限没生效"现在在 UI 上看得见**、默认值进 settings、以及一条不依赖构建的契约测试。

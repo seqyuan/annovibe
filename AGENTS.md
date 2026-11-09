@@ -11,7 +11,7 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
-Current baseline (`0.8.199`, `main` == `origin/main`): `npm test` **1220**,
+Current baseline (`0.8.200`, `main` == `origin/main`): `npm test` **1234**,
 `npm run test:api` **103**, `npm run smoke:ui` **76** (**79** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
 `docs/NEXT-SESSION-HANDOFF.md` in the same commit.
@@ -487,8 +487,9 @@ before their `subResult` is written.
 
 ### The capability ceiling is dry-run, and its audit line is one line
 “Whatever the parent turned off, a child must not be able to turn back on.” `lib/subagent-ceiling-model.ts`
-builds the ceiling from the live loadout (`getActiveToolNames()`, dedupe + sort, `denyExtensions: false`),
-`lib/subagent-ceiling-extension.ts` keeps one registration in pi-subagents' in-process registry in sync on
+builds the ceiling from the live loadout (`getActiveToolNames()`, dedupe + sort) plus one **explicit** input,
+`denyExtensions`, which comes from project trust (below), and `lib/subagent-ceiling-extension.ts` keeps one
+registration in pi-subagents' in-process registry in sync on
 `session_start` / `before_agent_start` / `session_shutdown`, and the mode switch is
 `ANNOVIBE_SUBAGENT_CEILING` = `off` | `dry-run` (**default**) | `enforce`. Dry-run computes and logs one line
 and registers nothing, so shipping it changes no behaviour; the empty allow-list is meaningful (`[]` ≠
@@ -527,6 +528,29 @@ removes **all three**; no ceiling ⇒ every tool kept and **no** `capabilityAudi
 control — without it the first two would pass against a function that ignores the field entirely. It needs no
 Next build and skips (never fails) where pi-subagents is not installed. This is the one assertion that can
 notice an upstream rename; everything else on our side only proves what we *asked for*.
+
+**`mcp:` selectors are covered by `allowedTools` — measured, not assumed.** The old debt entry claimed the
+opposite (“only `denyExtensions` can stop them”); `0.84.0`'s `child-tool-plan.js` filters `effectiveMcpSelections`
+through the same `allowedToolSet`, so `allowedTools: ["read"]` drops `mcp__demo__query` and names it in
+`removedTools` (three more cases — kept-when-listed, no-ceiling control, `denyExtensions` — are in that same
+test file). What `allowedTools` genuinely cannot reach is an MCP server an **ambient extension** registers for
+the child; that is `denyExtensions`' job, i.e. the trust wiring below, not a selector hole.
+
+**`denyExtensions` is project trust, read once per box.** `buildSubagentCeiling(tools, { projectTrusted })`
+takes the boolean as a **required** argument (a security switch must not have a silent default) and only a
+positive answer opens extensions — `undefined` / `{}` / non-boolean all mean “not trusted”. The box receives
+it as `resolveProjectTrusted`, wired in `lib/rpc-manager.ts` to
+`getProjectTrustStatus(cwd, agentDir).trusted` (`lib/project-trust.ts`, the same `ProjectTrustStore` as the
+banner), so the box never imports the SDK and `npm test` never reads a real trust file. Read **once at box
+creation**: a trust change already destroys that cwd's idle wrappers, so per-turn reads would only add fs
+work to `before_agent_start`. Fail-closed in both shapes and never silent: no reader wired ⇒ untrusted;
+reader throws ⇒ untrusted **plus** `reason: "trust-unreadable"` (closed-set code, no message, no path).
+`denyExtensions` is visible in `box.snapshot()` / `get_state.subagentCeiling` /
+`subagent_capabilities.ceiling` (the wire projection only accepts a literal `true` — an older server that
+omits it must not be read as claiming “extensions closed”), and the audit line carries the field only when
+it is `true`. The panel appends 「（项目未信任：扩展与 MCP 对子 agent 关闭）」 **only** on
+`enforce + registered`: in `dry-run` / `not-synced` / unavailable nothing is registered, so that sentence
+would be a field pretending to be a fact. Dry-run still registers nothing, so this changes no behaviour.
 
 **The count moves during a session, and that is correct.** Measured on a live session: `get_state`
 reported `allowedTools: 19` before the first turn and `8` after it, because the ceiling is rebuilt from the

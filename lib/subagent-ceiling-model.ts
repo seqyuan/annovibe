@@ -62,6 +62,12 @@ export const SUBAGENT_CEILING_REASON_CODES = [
   "not-configured",
   "unknown-version",
   "below-min-version",
+  /**
+   * The project-trust decision could not be read (the store threw / the reader did).
+   * Fail-closed: such a project is treated as **untrusted**, so `denyExtensions`
+   * goes `true` and children inherit no extensions / no `mcp:` selectors.
+   */
+  "trust-unreadable",
   "unknown",
 ] as const;
 
@@ -75,6 +81,23 @@ export interface SubagentCeilingSnapshotWire {
   status: SubagentCeilingStatusValue;
   /** A count, never the list — a status line is not an inventory. */
   allowedTools: number;
+  /**
+   * The ceiling's registered `denyExtensions` value: `true` = children get no
+   * extensions and no `mcp:` selectors (the project is not trusted).
+   *
+   * Derived from project trust at box creation (`lib/project-trust.ts`), so a
+   * reader can tell "extensions stay available to children" from "they do not"
+   * without reading `get_state`'s JSON. It says nothing about *enforcement* — that
+   * is `mode` + `status` (and `applied` on the server side); in `dry-run` nothing is
+   * registered, so this value describes what *would* be declared.
+   */
+  denyExtensions: boolean;
+  /**
+   * Whether the ceiling still lets a child `read`. `undefined` on a server that
+   * predates the field — callers must treat "unknown" as "do not claim anything"
+   * rather than as `false` (a false claim here says "children will fail to launch").
+   */
+  allowsRead?: boolean;
   /** Closed-set short code (see {@link SUBAGENT_CEILING_REASON_CODES}). */
   reason?: string;
 }
@@ -83,16 +106,33 @@ export interface SubagentCeiling {
   /**
    * Every tool name the parent currently has active. pi-subagents intersects this
    * with the agent's declared `tools`, so the child can only ever get a subset.
+   *
+   * Measured against `pi-subagents@0.84.0`: it also filters the **`mcp:` selectors**
+   * (`effectiveMcpSelections` / `effectiveMcpTools`) by this same set, so
+   * "`mcp:` is only reachable through `denyExtensions`" was **not** true — see
+   * `lib/subagent-ceiling-contract.test.mjs`.
    */
   allowedTools: string[];
   /**
-   * Not wired yet: `true` would strip every extension (and every `mcp:` selector,
-   * which `allowedTools` deliberately does not cover) from child launches.
-   * Flipping it needs the project-trust decision plumbed through first — a child
-   * silently losing its extensions is a bigger behavioural change than losing a
-   * tool, so it stays `false` until that wiring exists.
+   * `true` strips every extension **and** every `mcp:` selector from child
+   * launches. Fed by project trust: `lib/project-trust.ts` says whether the cwd has
+   * trust-requiring resources the user accepted, and a project that is *not*
+   * trusted must not have its extensions executed by a child either.
    */
   denyExtensions: boolean;
+}
+
+/**
+ * Inputs that are **not** derived from the parent's tool loadout.
+ *
+ * `projectTrusted` is an explicit input on purpose: this module stays pure (no fs,
+ * no SDK, no `ProjectTrustStore` import), so the caller — `createSubagentCeilingBox()`
+ * — reads trust once and hands the boolean down. `trust-unreadable` never reaches
+ * here: the caller degrades that to `false` (untrusted) and records the reason.
+ */
+export interface BuildSubagentCeilingOptions {
+  /** `true` only when the project trust store positively says the cwd is trusted. */
+  projectTrusted?: boolean;
 }
 
 /**
@@ -125,10 +165,18 @@ export const SUBAGENT_CEILING_MODE_ENV = "ANNOVIBE_SUBAGENT_CEILING";
  * then the `subagent` call itself cannot be made). Listed in `docs/tech-debt.md`
  * §23 item 5.
  */
-export function buildSubagentCeiling(activeToolNames: readonly string[]): SubagentCeiling {
+export function buildSubagentCeiling(
+  activeToolNames: readonly string[],
+  options: BuildSubagentCeilingOptions,
+): SubagentCeiling {
   return {
     allowedTools: [...new Set(activeToolNames)].sort(),
-    denyExtensions: false,
+    // Only a **positive** trust answer opens extensions. `undefined` (no answer),
+    // `{}` and a reader that returned something else all mean "not trusted" —
+    // `denyExtensions` is the restrictive direction, so unknown is never `false`.
+    // The optional chain is for a JS caller that omitted the argument entirely: a
+    // missing input is also “no answer”, not a crash.
+    denyExtensions: options?.projectTrusted === true ? false : true,
   };
 }
 
@@ -305,6 +353,13 @@ export function parseSubagentCeilingSnapshot(raw: unknown): SubagentCeilingSnaps
     mode: mode as SubagentCeilingMode,
     status: status as SubagentCeilingStatusValue,
     allowedTools: count,
+    // Only a literal `true` claims "extensions are denied". An older server that does
+    // not send the field must not be read as claiming it; the hint's whole job is to
+    // avoid sentences we cannot back.
+    denyExtensions: record.denyExtensions === true,
+    // Tri-state on purpose: an older server omits it, and `false` would be a claim
+    // ("read is excluded") we cannot back.
+    ...(typeof record.allowsRead === "boolean" ? { allowsRead: record.allowsRead } : {}),
     ...(reason ? { reason } : {}),
   };
 }

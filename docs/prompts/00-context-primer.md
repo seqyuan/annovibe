@@ -19,7 +19,7 @@
 
 ## 当前基线（2026-11-09）
 
-- AnnoVibe `0.8.199`（`package.json`；`v0.8.199` 已打 tag 并发布）
+- AnnoVibe `0.8.200`（`package.json`；`v0.8.200` 已打 tag 并发布）
   ——`main` == `origin/main`；最近 14 版（0.8.173–0.8.186）的净收益与三条事故教训见
   `docs/NEXT-SESSION-HANDOFF.md` 顶部
 - pi SDK `1.4.0`、next `16.4.3`、React 19
@@ -28,7 +28,7 @@
 ```bash
 node_modules/.bin/tsc --noEmit     # 3–5s
 npm run lint                       # 0 warning（不接受新增警告）
-npm test                           # 1220 个用例，全部是 lib/**/*.test.mjs
+npm test                           # 1234 个用例，全部是 lib/**/*.test.mjs
 node scripts/audit-prod.mjs        # 生产审计门禁：通过（1 条 minimatch allowlist：传递依赖无 fix）
 ```
 

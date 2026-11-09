@@ -62,6 +62,16 @@ export interface SubagentCeilingBoxOptions {
   getActiveToolNames: () => readonly string[];
   /** Agent dir holding pi-subagents; defaults to `getPiSubagentsStatus()`'s own default. */
   agentDir?: string;
+  /**
+   * Project-trust reader, called **once** when the box is created.
+   *
+   * Injected rather than imported so this module keeps zero SDK/fs footprint (it is
+   * loaded directly by `npm test`): `lib/rpc-manager.ts` passes
+   * `() => getProjectTrustStatus(cwd, agentDir).trusted` (`lib/project-trust.ts`).
+   *
+   * Absent, or throwing, means **untrusted** — see {@link projectTrustForCeiling}.
+   */
+  resolveProjectTrusted?: () => boolean;
   /** Seams for the probe / tests (mode override, fake package status, fake loader). */
   deps?: Omit<CeilingRuntimeDeps, "sessionId">;
 }
@@ -73,8 +83,44 @@ export interface SubagentCeilingSnapshot {
   version?: string;
   reason?: string;
   allowedTools: string[];
+  /** The value the ceiling carries for `enforce`: `true` = no extensions / `mcp:`. */
+  denyExtensions: boolean;
   /** True once a ceiling is actually registered with pi-subagents. */
   applied: boolean;
+}
+
+/** The project-trust decision a box is built on. Derived once, never per turn. */
+export interface ProjectTrustForCeiling {
+  trusted: boolean;
+  denyExtensions: boolean;
+  /** Closed-set code, only present when the decision could not be read at all. */
+  reason?: "trust-unreadable";
+}
+
+/**
+ * Turn "can this project's extensions run?" into the ceiling's `denyExtensions`.
+ *
+ * Fail-closed in both failure shapes, and neither is silent:
+ *
+ * - **no reader wired** → untrusted (`denyExtensions: true`). A box built without a
+ *   trust source has no business letting a child inherit project-local extensions;
+ *   the production wiring (`lib/rpc-manager.ts`) always passes one, and
+ *   `lib/subagent-wiring-guards.test.mjs` pins that.
+ * - **reader throws** → untrusted **and** `reason: "trust-unreadable"`, so
+ *   `get_state.subagentCeiling` / the panel line can say *why* extensions are off
+ *   instead of looking like a deliberate setting.
+ *
+ * A non-boolean answer is not trusted either (`=== true` — only a positive answer
+ * opens the door).
+ */
+export function projectTrustForCeiling(read: (() => boolean) | undefined): ProjectTrustForCeiling {
+  if (!read) return { trusted: false, denyExtensions: true };
+  try {
+    const trusted = read() === true;
+    return { trusted, denyExtensions: !trusted };
+  } catch {
+    return { trusted: false, denyExtensions: true, reason: "trust-unreadable" };
+  }
 }
 
 export interface SubagentCeilingBox {
@@ -115,6 +161,12 @@ export function createSubagentCeilingBox(options: SubagentCeilingBoxOptions): Su
   }
 
   let sessionId: string | null = null;
+  /**
+   * Read **once**, at creation: the box is rebuilt per wrapper start, and a trust
+   * change already destroys idle wrappers (`rpc-manager`), so re-reading per turn
+   * would only add an fs hit to every `before_agent_start`.
+   */
+  const trust = projectTrustForCeiling(options.resolveProjectTrusted);
   let applied: SubagentCeiling | null = null;
   let handle: SubagentCeilingHandle | null = null;
   let runtime: SubagentCeilingRuntime | null = null;
@@ -151,13 +203,13 @@ export function createSubagentCeilingBox(options: SubagentCeilingBoxOptions): Su
     if (mode === "off") return;
     const startedEpoch = epoch;
     try {
-      const next = buildSubagentCeiling(options.getActiveToolNames());
+      const next = buildSubagentCeiling(options.getActiveToolNames(), { projectTrusted: trust.trusted });
       if (!ceilingChanged(applied, next)) return;
 
       if (mode === "dry-run") {
         applied = next;
         logOnce(
-          `[annovibe] subagent ceiling dry-run: mode=dry-run count=${next.allowedTools.length} allowedTools=${next.allowedTools.join(",") || "(none)"}`,
+          `[annovibe] subagent ceiling dry-run: mode=dry-run count=${next.allowedTools.length} denyExtensions=${next.denyExtensions} allowedTools=${next.allowedTools.join(",") || "(none)"}`,
         );
         return;
       }
@@ -229,8 +281,14 @@ export function createSubagentCeilingBox(options: SubagentCeilingBoxOptions): Su
         mode,
         status: runtime?.status ?? (mode === "off" ? "off" : "idle"),
         version: runtime?.version,
-        reason: runtime?.reason,
+        // A trust-read failure is a fact about this box, not about the runtime: it has
+        // to survive the runtime failing to resolve (otherwise the only reader that
+        // explains *why* extensions are denied goes blank).
+        reason: runtime?.reason ?? trust.reason,
         allowedTools: applied?.allowedTools ?? [],
+        // Before the first sync (and in `off` mode) this is what the ceiling *would*
+        // declare — the answer comes from trust, not from `applied`.
+        denyExtensions: applied?.denyExtensions ?? trust.denyExtensions,
         applied: handle !== null,
       };
     },
@@ -243,6 +301,18 @@ export interface SubagentCeilingState {
   status: SubagentCeilingStatus | "not-synced";
   /** **A count, not the list** — `get_state` is a status line, not an inventory. */
   allowedTools: number;
+  /**
+   * Whether the ceiling still lets a child `read`.
+   *
+   * `read` is not an ordinary tool: pi-subagents throws at launch for an agent that
+   * loads skills lazily when the ceiling excludes it (`… excludes required tool
+   * 'read' for lazy skill loading.`). A count of zero is *not* the same signal — an
+   * empty allow-list fails only for skill-bearing agents — so the UI needs this
+   * one bit to warn before the launch fails instead of after.
+   */
+  allowsRead: boolean;
+  /** `true` = extensions and `mcp:` selectors are declared closed for children (untrusted project). */
+  denyExtensions: boolean;
   /** Closed-set short code (never a message): see {@link sanitizeCeilingReason}. */
   reason?: string;
   /** True while a registration is actually in pi-subagents' registry, right now. */
@@ -284,7 +354,16 @@ export function subagentCeilingSnapshot(box: SubagentCeilingBox | null): Subagen
     view = box.snapshot();
   } catch {
     // A status reader must never be the thing that breaks a polled endpoint.
-    return { mode: "off", status: "failed", allowedTools: 0, reason: "unknown", applied: false };
+    // `denyExtensions: false` here is "we claim nothing", not "extensions are open".
+    return {
+      mode: "off",
+      status: "failed",
+      allowedTools: 0,
+      allowsRead: false,
+      denyExtensions: false,
+      reason: "unknown",
+      applied: false,
+    };
   }
   const policy: SubagentAuditPolicy = subagentPolicyFromCeiling(view);
   return {
@@ -294,6 +373,8 @@ export function subagentCeilingSnapshot(box: SubagentCeilingBox | null): Subagen
     // so enforce-without-a-handle reads `not-synced` — never `registered`.
     status: policy === "enforced" ? "registered" : policy,
     allowedTools: view.allowedTools.length,
+    allowsRead: view.allowedTools.includes("read"),
+    denyExtensions: view.denyExtensions === true,
     applied: view.applied,
     ...(view.reason ? { reason: sanitizeCeilingReason(view.reason) } : {}),
   };

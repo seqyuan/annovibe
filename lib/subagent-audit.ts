@@ -95,6 +95,13 @@ export interface SubagentAuditEntry {
   allowedTools: string[];
   /** True when `allowedTools` (or `action`-relevant detail) was cut to fit one line. */
   truncatedTools?: boolean;
+  /**
+   * Present only when the launch declared `denyExtensions: true` (untrusted project),
+   * i.e. the child got no extensions and no `mcp:` selectors. Absent is the ordinary
+   * case and must not be read as "extensions were allowed" — that is what `policy`
+   * says; this field records the one *restriction* on the line.
+   */
+  denyExtensions?: boolean;
   /** Installed pi-subagents version, when the ceiling runtime resolved one. */
   piSubagents?: string;
   /** Closed-set marker; there is no free text on this line. */
@@ -118,6 +125,8 @@ export interface SubagentCeilingView {
    */
   applied: boolean;
   allowedTools: readonly string[];
+  /** The ceiling's own `denyExtensions` (project-trust derived). Absent = not claimed. */
+  denyExtensions?: boolean;
   version?: string;
 }
 
@@ -296,6 +305,7 @@ interface EntryParts {
   policy: SubagentAuditPolicy;
   allowedTools: string[];
   truncatedTools?: boolean;
+  denyExtensions?: boolean;
   piSubagents?: string;
   detail?: SubagentAuditDetail;
 }
@@ -318,6 +328,7 @@ function composeEntry(parts: EntryParts): SubagentAuditEntry {
     allowedTools: parts.allowedTools,
   };
   if (parts.truncatedTools) entry.truncatedTools = true;
+  if (parts.denyExtensions) entry.denyExtensions = true;
   if (parts.piSubagents) entry.piSubagents = parts.piSubagents;
   if (parts.detail) entry.detail = parts.detail;
   return entry;
@@ -342,6 +353,7 @@ export function buildSubagentAuditEntry(input: BuildSubagentAuditInput): Subagen
     // The ceiling has more tools than one line may carry: say so rather than
     // letting 40 look like the whole loadout.
     truncatedTools: tools.length > MAX_AUDIT_TOOLS ? true : undefined,
+    denyExtensions: view?.denyExtensions === true ? true : undefined,
     piSubagents: view?.version ? truncateBytes(view.version, 32) : undefined,
   });
 }
