@@ -3,6 +3,10 @@
 > 日期：2026-11-10 · 基线：`0.8.206`（`main == origin/main`，`npm test` 1264 / `test:api` 106 / `smoke:ui` 80，`--many` 83）
 > 状态：**计划，未开工**。四个工作包按 A → B → C → D 顺序，各自可独立发版。
 >
+> 两份深入设计稿（本文件 §4 / §5 的展开，契约、状态机、失败分类、待决策都在那边）：
+> - `docs/plans/2026-11-10-workbench-status-design.md`（工作台状态条）
+> - `docs/plans/2026-11-10-automation-design.md`（定时任务）
+>
 > 对照对象（本机快照，均在 `/Volumes/process/tmp/agents/`）：
 > `CodePilot`（`1ae6d76d`）· `deepseek-harness`（`ce7073d512`）· `hello-halo`（`476291ca`）· `wisp-science`（`ce24643a`）。
 > 文中每条外部事实都带 `文件:行号`，供复核；**凡是四家里读到的、我们没实测过的，一律当参考实现，不当结论**。
