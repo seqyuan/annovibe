@@ -1,4 +1,26 @@
 # Changelog
+## v0.8.208 — 2026-11-11
+
+侧栏里多一条**工作台状态条**：不打开任何面板就知道「机器在忙什么、有没有东西要你动手」。
+它是**一行**可展开的三行明细，不是一个新页面、也不是仪表盘。
+
+- **纯函数**：`lib/workbench-status.ts`（`summarizeCollapsed` / `summarizeExpanded`，零导入、
+  不碰 fs/网络/React，10 条单测）。`warn` 只表示**需要人动手**：项目未信任、上次运行失败/超时/中断、
+  计划已过期未触发、IM 网关异常。未知 / 未配置 / 未启用一律 `muted`（0.8.203 的 `enforced` 教训）
+- **一个端点**：`GET /api/workbench/status?cwd=` 只吐闭集枚举 + 时间戳，**不返回** prompt / cwd /
+  sessionId / 任何路径（`api-smoke` 15v 把这句话变成断言）；5s 进程内缓存；拿不到就是
+  `projectTrust: "unknown"`，不是 500；`imGateway` 用既有的 `running | stopped | stale`
+- **节奏**：`hooks/useWorkbenchStatus.ts` —— 挂载 1 次探针，`automation === null` 时**零轮询**；
+  有任务时折叠 30s / 展开 10s；`document.hidden` 暂停；失败即挂起（不自动重试），只有两个有界复活入口
+  （点击 / cwd 变化）。`setTimeout` 链 + 单飞 + 代次作废，不订阅任何 SSE
+- **侧栏零新请求**：runtime 行用 `SessionSidebar` 已有的 `runningSessionIds`；
+  设计里原来的「上下文 42%」被**删掉**——它需要把 `ChatWindow` 的 `get_state` 快照提升到
+  `AppShell`，为一行数字重构状态归属不划算。`AppShell` 只多传一个 `updateAvailable`
+- **门禁**：`npm test` **1282/1282**（+10）；`test:api` **108/108**（+2：无 cookie 401、有 cookie 200）；
+  冲烟 **83/83**（`--many 300` 时 **86/86**）—— 新增「折叠一行 / 展开三行 / reload 后仍记得」与
+  反向断言「**稳定之后 30 秒零新请求**」（不是「总共 1 个」：探针是允许的，要防的是轮询）
+- **设计稿**：`docs/plans/2026-11-10-workbench-status-design-v2.md`（v1 作废）
+
 ## v0.8.207 — 2026-11-11
 
 斜杠菜单补上**打字过滤**。0.8.205/0.8.206 只让 44 行列表「滚得到、走得动」，列表本身**不可缩小**：

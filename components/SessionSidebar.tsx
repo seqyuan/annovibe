@@ -13,6 +13,7 @@ import {
 } from "@/lib/session-sidebar-model";
 import { SessionTreeItem } from "@/components/SessionTreeItem";
 import { SidebarProjectSwitcher } from "@/components/SidebarProjectSwitcher";
+import { WorkbenchStatusStrip } from "@/components/WorkbenchStatusStrip";
 import { ConversationSearch } from "./ConversationSearch";
 import { ProjectFolderPicker } from "./ProjectFolderPicker";
 import { APP_NAME } from "@/lib/brand";
@@ -31,6 +32,8 @@ interface Props {
   onSessionDeleted?: (sessionId: string) => void;
   selectedCwd?: string | null;
   onCwdChange?: (cwd: string | null) => void;
+  /** 工作台状态条的唯一外部输入：`AppShell` 的 `versionStatus.updateAvailable`。 */
+  updateAvailable?: boolean;
 }
 
 type FolderPickerMode = "project" | "agent";
@@ -201,7 +204,7 @@ function AnnoVibeTitle() {
   );
 }
 
-export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSession, initialSessionId, onInitialRestoreDone, restoreSessionId, onRestoreSessionDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange }: Props) {
+export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSession, initialSessionId, onInitialRestoreDone, restoreSessionId, onRestoreSessionDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, updateAvailable = false }: Props) {
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
   const [sessionsByCwd, setSessionsByCwd] = useState<Record<string, ProjectSessionsState>>({});
   const [runningSessionIds, setRunningSessionIds] = useState<Set<string>>(() => new Set());
@@ -1064,6 +1067,15 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         homeDir={homeDir}
         onChooseProject={chooseProject}
         onTogglePinned={(cwd, pinned) => void toggleProjectPinned(cwd, pinned)}
+      />
+
+      {/* 工作台状态条：折叠时一行，展开是三行明细。它自己拿节奏（`useWorkbenchStatus`），
+          这里的 fetch 一条都不往侧栏提。 */}
+      <WorkbenchStatusStrip
+        cwd={effectiveCwd}
+        updateAvailable={updateAvailable === true}
+        selectedSessionId={selectedSessionId}
+        runningSessionIds={runningSessionIds}
       />
 
       <div

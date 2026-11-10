@@ -541,6 +541,7 @@ export function AppShell() {
         onSessionDeleted={handleSessionDeleted}
         selectedCwd={selectedSession?.cwd ?? newSessionCwd ?? activeCwd ?? null}
         onCwdChange={handleCwdChange}
+        updateAvailable={versionStatus?.updateAvailable === true}
       />
       <div style={{ padding: "8px", flexShrink: 0 }}>
         <button

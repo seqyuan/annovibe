@@ -158,6 +158,13 @@ try {
     if (r.url().includes("/api/")) apiCalls.push(`${r.method()} ${r.url()}`);
   });
 
+  // 工作台状态条（§5 节奏）：从**第一次导航**就开始数，末尾那条“折叠 ⇒ 不轮询”
+  // 的断言因此看到的是整轮流量，而不是某个时点之后的切片。
+  let workbenchRequests = 0;
+  page.on("request", (r) => {
+    if (r.url().includes("/api/workbench/status")) workbenchRequests += 1;
+  });
+
   await page.goto(BASE, { waitUntil: "load" });
   await page.waitForSelector(MODEL_SEAT, { timeout: 30000 });
   await page.waitForTimeout(1500);
@@ -1905,6 +1912,65 @@ try {
     await page.screenshot({ path: `${SHOTS}/51-subagent-drilldown.png` });
     page.off("request", recordSubagent);
   }
+
+  // --- workbench status strip (docs/plans/2026-11-10-workbench-status-design-v2.md) ---
+  // 折叠一行、展开三行、折叠状态持久化；折叠 + 无自动化任务时**只有探针**（§5 表）。
+  // 第二条断言的是“稳定之后没有新请求”，不是“总共只有 1 个”：探针是允许的，
+  // 而那 1 个发生在页面挂载时 —— 数总数会把“探针 + 后来的轮询”混成一个数。
+  {
+    const WORKBENCH_SESSION_ID = "5eed0000-0000-4000-8000-00000000b1a4";
+    const strip = page.locator("[data-workbench-strip]").first();
+    const collapsedAttr = async () => strip.getAttribute("data-workbench-collapsed");
+
+    await page.goto(`${BASE}/?session=${WORKBENCH_SESSION_ID}`, { waitUntil: "load" });
+    // 干净起点：折叠标记是持久记忆，上一次运行可能把它留成展开态。
+    await page.evaluate(() => localStorage.removeItem("annovibe:workbench-strip-collapsed"));
+    await page.reload({ waitUntil: "load" });
+    const mountPoll = await pollUntil(() => page.locator("[data-workbench-strip]").count(), (count) => count > 0, 30000, 300);
+    await page.waitForTimeout(500);
+    const startedCollapsed = (await collapsedAttr()) === "true";
+
+    // 整行可点：点一次就是展开（契约 §5：折叠行是展开入口）。
+    await strip.click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const expandedLines = await page.locator("[data-workbench-line]").count();
+    const expandedRegion = await page.locator('[role="region"][aria-label="工作台状态"]').count();
+    const expandedAttr = (await collapsedAttr()) === "false";
+
+    await page.reload({ waitUntil: "load" });
+    await pollUntil(() => page.locator("[data-workbench-strip]").count(), (count) => count > 0, 30000, 300);
+    await page.waitForTimeout(600);
+    const rememberedExpanded = (await collapsedAttr()) === "false";
+
+    // 收回起状态，避免影响下面的“折叠无轮询”检查。
+    await strip.click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const collapsedAgain = (await collapsedAttr()) === "true";
+
+    check(
+      "workbench strip renders, expands and remembers",
+      mountPoll.value > 0
+        && startedCollapsed
+        && expandedLines >= 1
+        && expandedRegion > 0
+        && expandedAttr
+        && rememberedExpanded
+        && collapsedAgain,
+      `mount=${mountPoll.value} collapsed=${startedCollapsed} lines=${expandedLines} region=${expandedRegion} expanded=${expandedAttr} remembered=${rememberedExpanded} recollapsed=${collapsedAgain}`,
+    );
+
+    // 折叠 + `automation === null`（C 阶段前的常态）：探针之后**0 轮询**。
+    // 先等页面彻底稳定（挂载探针 + 可能的 reload 后的那一次）再取基线，
+    // 然后整整 30 秒 —— 那是一个 30 s 折叠轮询周期，任何排错都会在这里露头。
+    await page.waitForTimeout(4000);
+    const baseline = workbenchRequests;
+    await page.waitForTimeout(30000);
+    check(
+      "collapsed strip issues no polling",
+      workbenchRequests - baseline === 0,
+      `baseline=${baseline} after=${workbenchRequests}`,
+    );
+  }
 } finally {
   await browser.close();
 }
@@ -1915,11 +1981,12 @@ try {
 // + 2 prompt checks + 2 deferred-media checks + 2 session-title checks
 // + 3 project-trust checks + 1 composer-textarea check + 6 subagent drill-down
 // checks + 3 subagent control checks + 2 subagent ceiling-hint checks
-// + 3 subagent tree checks + 1 slash-filter check = 78;
-// `--many` adds 3 paging checks (81).
+// + 3 subagent tree checks + 1 slash-filter check = 81;
+// + 2 workbench strip checks (folded = probe only, no polling) = 83;
+// `--many` adds 3 paging checks (86).
 // NOTE: this arithmetic is documentation only. `expectedChecks` below is the
 // enforced number, and it is a strict equality — so an extra check fails the run.
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 84 : 81;
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 86 : 83;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);

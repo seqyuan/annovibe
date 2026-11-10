@@ -800,6 +800,28 @@ try {
     }/${modelsBBody.defaultModel?.modelId ?? "?"}[${keysB.join(",")}]`,
   );
 
+  // --- 15u/15v: workbench status probe (data minimisation as an assertion) ---
+  // 侧栏状态条的端点：`session` 类（只要 cookie），且**只**吐闭集枚举 + 一个时间戳。
+  // 这条与 `/api/automations` GET 相反 —— 那个端点是要返回 prompt 的（plan-v2 F17），
+  // 所以"不包含 prompt"只适用于本端点，不要当成全局规矩。
+  const workbenchAnonymous = await noAuth("/api/workbench/status");
+  check(
+    "15u GET /api/workbench/status without a cookie -> 401",
+    workbenchAnonymous.status === 401,
+    String(workbenchAnonymous.status),
+  );
+
+  const workbenchAuthed = await withCookie(`/api/workbench/status?cwd=${encodeURIComponent(cwd)}`);
+  const workbenchBody = String(workbenchAuthed.text ?? "");
+  check(
+    "15v GET /api/workbench/status?cwd=<fixture> -> 200 without prompt/cwd/sessionId",
+    workbenchAuthed.status === 200
+      && !workbenchBody.includes("\"prompt\"")
+      && !workbenchBody.includes("\"cwd\"")
+      && !workbenchBody.includes("\"sessionId\""),
+    `${workbenchAuthed.status} ${workbenchBody.slice(0, 120)}`,
+  );
+
   // --- fork contract: two consecutive forks of the same session (R1) ---
   // Pins the *observable* contract: both forks must point their `parentSession`
   // at the original file. `send("fork")` also calls `this.destroy()`, but that

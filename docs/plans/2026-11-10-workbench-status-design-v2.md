@@ -45,15 +45,18 @@ export interface WorkbenchAutomationInput {
 
 /** 环境侧：来自同一个端点。 */
 export interface WorkbenchEnvironmentInput {
-  /** null = 未知（无 cwd / 读不到信任文件）→ muted，不是 warn */
-  projectTrusted: boolean | null;
+  /**
+   * `not-required` = 项目没有任何需要信任的资源（`getProjectTrustStatus().requiresTrust === false`）；
+   * `unknown` = 没给 cwd 或读信任文件抛错 → muted，**不是** warn。
+   * 只有 `untrusted` 需要人动手。
+   */
+  projectTrust: "trusted" | "untrusted" | "not-required" | "unknown";
   imGateway: "running" | "stopped" | "stale";
 }
 
 /** 运行侧：全部来自侧栏已有数据（零新请求）。 */
 export interface WorkbenchRuntimeInput {
   selectedSessionId: string | null;
-  selectedSessionRunning: boolean;
   runningSessionCount: number;   // runningSessionIds.size
 }
 
@@ -85,16 +88,22 @@ export function summarizeExpanded(input: WorkbenchInput): WorkbenchLine[];
 3. `automation.overdue === true` → `tone = "warn"`，短语"上次 09:00 未触发"（时间按 `nextRunAt` 的本地 `HH:MM` 格式化，不是写死 09:00）。
 4. `automation.lockHolder === "other"` → `muted`（不是 warn：用户无事可做），短语"另一实例在运行任务"。
 5. 无异常时，`automation.nextRunAt !== null` → "下一个 09:00"。
-6. `runningSessionCount > 0` → "N 个会话在运行"，`tone = "ok"`；`=== 0` 且 `selectedSessionId !== null` → "空闲"。
-7. `projectTrusted === false` → `warn` + "项目未信任"；`=== null` → `muted` + "信任状态未知"。
+6. `runningSessionCount > 0` → "N 个会话在运行"，`tone = "ok"`；`=== 0` 且 `selectedSessionId !== null` → "空闲"（`muted`）。
+   两者都没有 → 不产出 runtime 短语。
+   注："空闲" 不是废话——它是折叠行的**展开入口**；没有它，一个干净的侧栏就无法点开看环境行。
+   `selectedSessionRunning` 不进契约：每个会话行自己的运行标示已经在侧栏树里了（`SessionTreeItem` 的 `isRunning`）。
+7. `projectTrust === "untrusted"` → `warn` + "项目未信任"；`=== "unknown"` → `muted` + "信任状态未知"。
+   `trusted` / `not-required` 不产出任何短语（“项目没有需要信任的资源”不值得占一行）。
 8. 短语最多 3 个，按 `automation → runtime → environment` 取；超出截断（DOM 侧 `text-overflow` 兜底）。
 
 ### 2.2 展开行规则（每条一个断言）
 
 9. 顺序恒为 `automation, runtime, environment`；空数据行不出现。
 10. `runtime.selectedSessionId === null` → `runtime.value = "未选择会话"`，`muted`。
-11. `environment` 全绿（`projectTrusted !== false`、`imGateway === "running"`、`!updateAvailable`）→ **不产出** environment 行。
-12. `imGateway === "stale"` → `warn` + "IM 网关异常"（状态文件说在跑，进程已死）；`"stopped"` → `muted` + "IM 网关未启动"。
+11. `environment` 全绿（`projectTrust ∈ {trusted, not-required}`、`imGateway !== "stale"`、`!updateAvailable`）→ **不产出** environment 行。
+    反向同理：没用过 IM 网关的人（`stopped`）也不应该看到一行。
+12. `imGateway === "stale"` → `warn` + "IM 网关异常"（状态文件说在跑，进程已死）；
+    `"stopped"` 与 `"running"` **都不产出短语/行**（`stopped` = 从未启用或主动停止，不是故障）。
 13. `updateAvailable === true` → `muted` + "有可用更新"（不是故障，不占 warn）。
 14. `automation.total > 0` → `value = "<active> 个启用 / <total> 个任务"`，`href = "/automations"`（D 阶段前 `href` 缺省，不渲染箭头）。
 
@@ -133,7 +142,7 @@ AppShell                                   │ useWorkbenchStatus({cwd, visible}
   "automation": { "total": 3, "active": 2, "nextRunAt": "2026-11-11T01:00:00.000Z",
                   "lastStatus": "ok", "lastErrorCode": null, "overdue": false,
                   "lockHolder": "self" } | null,
-  "environment": { "projectTrusted": true, "imGateway": "running" },
+  "environment": { "projectTrust": "trusted", "imGateway": "running" },
   "generatedAt": "2026-11-10T16:00:00.000Z"
 }
 ```
@@ -142,8 +151,10 @@ AppShell                                   │ useWorkbenchStatus({cwd, visible}
 
 - **不返回**：任务名、prompt、任务 cwd、会话 id、任何路径。`~/.pi/agent` 是"本应用可读、无脱敏出口"的目录（`lib/subagent-audit.ts` 的既有口径）。
 - `?cwd=` 可选；给了就必须过 `isProjectCwdAllowed()`（`lib/file-access.ts:154`，async），否则 `projectTrusted: null`。**不给任何错误细节**（400 也用 `apiErrorResponse`）。
-- `projectTrusted` 读 `getProjectTrustStatus(cwd, agentDir).trusted`（`lib/project-trust.ts`，与项目信任横幅同一个源）。读抛错 → `null`，不 500。
-- `imGateway` 用 `evaluateImGatewayStatus()` 的 `tone`（`lib/im/gateway-status.ts`），**不要**自己发明 `"unknown"`。
+- `projectTrust` 读 `getProjectTrustStatus(cwd).trusted` + `.requiresTrust`（`lib/project-trust.ts:25`，与项目信任横幅同一个源）：
+  `requiresTrust === false` → `"not-required"`；`requiresTrust && trusted` → `"trusted"`；`requiresTrust && !trusted` → `"untrusted"`。
+  没给 cwd 或读抛错 → `"unknown"`，**不** 500。
+- `imGateway` 用 `evaluateImGatewayStatus(readGatewayState()).tone`（`lib/im/gateway-status.ts:22`；参考 `app/api/im/gateway-status/route.ts` 的现成写法），**不要**自己发明 `"unknown"`。
 - 5s 进程内缓存，key = `cwd`（同 `lib/models-cache.ts` 的思路；一台机器可能开多个标签页）。
 - 授权**只**靠 `proxy.ts` + `classifyApiPath()` 兜底，路由里不许发明第二套边界。
 - 端点里**不**做任何模型目录/凭据读取（v1 的 `modelCredentialMissing` 已删除，理由见文件头表格第 5 条）。

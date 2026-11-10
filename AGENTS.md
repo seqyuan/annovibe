@@ -11,8 +11,8 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
-Current baseline (`0.8.207`, `main` == `origin/main`): `npm test` **1272**,
-`npm run test:api` **106**, `npm run smoke:ui` **81** (**84** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+Current baseline (`0.8.208`, `main` == `origin/main`): `npm test` **1282**,
+`npm run test:api` **108**, `npm run smoke:ui` **83** (**86** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
 `docs/NEXT-SESSION-HANDOFF.md` in the same commit.
 
@@ -761,6 +761,31 @@ Four boundaries keep a 50 MB / 5000-entry session usable; they are easy to break
   `UNSTABLE_TAIL_BLOCKS` left unfrozen — `isSafeFrozenPrefix` is only a fence/`$$` helper.
 - Cold open of a `limit` window uses reverse JSONL skeleton + body read (`lib/session-tail.ts`);
   `scripts/bench-session-open.mjs` / `npm run bench:session-open` guards retained bytes.
+
+### The workbench status strip has its own rhythm (it does not join the session poll)
+
+`components/WorkbenchStatusStrip.tsx` + `hooks/useWorkbenchStatus.ts` put one line of project state in the
+sidebar. Three boundaries, each bought with a real regression:
+
+- **It never joins the session list's refresh path.** 0.8.141/142's 3600-request storm came from a callback
+  identity in an effect; the strip's data comes from its own endpoint (`GET /api/workbench/status`) with its own
+  single-flight timer chain, and its `fetch` never lives in `SessionSidebar`.
+- **It never subscribes to SSE.** `subagent_activity` / `subagent_child_status` are ~1/s transient events that
+  deliberately skip the replay ring (`lib/subagent-streaming-guards.test.mjs` pins that). A permanent consumer
+  would make a “light” channel expensive.
+- **Nothing is lifted out of `useAgentSession`.** The runtime line reads `runningSessionIds`, which `SessionSidebar`
+  already holds (`lib/running-session-feed.ts`); the context-percent field was **deleted** from the design rather
+  than lifting the `get_state` snapshot from `ChatWindow` into `AppShell`. If a future field needs a cross-component
+  state move, that is a separate refactor, not a status line.
+
+Rhythm (`docs/plans/2026-11-10-workbench-status-design-v2.md` §5): one probe on mount, **then zero polling while
+`automation === null`**; 30 s collapsed / 10 s expanded otherwise; paused while `document.hidden`; failure ⇒
+`suspended` with two bounded revivals (a click, a cwd change). “Zero requests” is explicitly *not* the contract —
+a probe is what tells you there is nothing to poll. The smoke assertion is therefore “after settling, no new
+requests for 30 s”.
+`warn` means “a human must act” (untrusted project / failed-or-overdue task / stale IM gateway). Unknown, not
+configured and not-enabled are always `muted` — the 0.8.203 lesson (`enforce` reported as `enforced` while nothing
+was registered) applies to every status word in this codebase.
 
 ### Browser smoke test
 `npm run smoke:ui` (`scripts/ui-smoke.mjs`, Playwright + a production build) covers the composer
