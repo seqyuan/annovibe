@@ -11,8 +11,8 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
-Current baseline (`0.8.205`, `main` == `origin/main`): `npm test` **1264**,
-`npm run test:api` **106**, `npm run smoke:ui` **78** (**81** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+Current baseline (`0.8.206`, `main` == `origin/main`): `npm test` **1264**,
+`npm run test:api` **106**, `npm run smoke:ui` **80** (**83** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
 `docs/NEXT-SESSION-HANDOFF.md` in the same commit.
 
@@ -757,7 +757,10 @@ container renders its own row with no agent chip and no control buttons, its lan
 `data-subagent-depth` 1 under a container at 0, and a truncated layer prints `+N not shown` after its
 last sibling. Two more cover the capability-ceiling hint: a `dry-run` snapshot must say「未强制」with
 `data-tone="muted"`, and an `enforce` + `not-synced` snapshot must be `warn` and must **not** contain
-「已强制」. Note the arithmetic at the end of the script is a comment only —
+「已强制」. Three cover the **slash menu**: its list sits in a capped `.slash-dropdown-scroll`
+(desktop used to grow past the top of the window and mobile clipped, both without a scrollbar),
+the keyboard walk highlights row 0 on ArrowDown / the last row on End **and scrolls it into view**
+while Escape never inserts, and Enter on the highlighted row inserts the command. Note the arithmetic at the end of the script is a comment only —
 `expectedChecks` (76 / 79 with `--many`) is the enforced number.
 Those `/smoke` checks exist because 0.8.173–0.176 shipped two defects — a `belowEditor` widget stuck
 above the composer and a umask-masked file mode — that no unit test or DOM-text assertion could see;

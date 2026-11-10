@@ -1,4 +1,29 @@
 # Changelog
+## v0.8.206 — 2026-11-10
+
+斜杠菜单补上**键盘导航**。它一直只能用鼠标点：菜单是按钮打开的，而 `Up/Down + Enter` 从未实现
+（`@` 文件菜单早就有）。技能一多，键盘用户只能靠滚轮一个个找。
+
+- **键位**：`↓/↑` 在整个列表上循环（**跨过 Native / Prompt Shortcuts / Skills & Commands 三个分节**，
+  因为分节只是标题，不是独立的可导航区）；`Home/End` 跳首/尾；`Enter` 激活当前项；`Escape` 关闭并
+  把焦点交还触发按钮
+- **打开时不高亮**（`slashActiveIndex = -1`）：焦点在触发按钮上，此时 `Enter` 的语义是「关掉菜单」，
+  不能变成「悄悄插入第一行」。第一次按箭头才开始走列表（从 `-1` 出发，`↓` 落到第 0 项、`↑` 落到末项）
+- **高亮与滚动联动**：`data-slash-index` + `data-active` 标出当前行，`useEffect` 用
+  `scrollIntoView({ block: "nearest" })` 把它拉进 0.8.205 那个固定高度的滚动区（`End` 实测
+  `scrollTop` 0 → 1925，末行在视口内）
+- **鼠标与键盘共用一条激活路径**：新增 `runSlashEntry()`，`/compact` 正在压缩时「停止压缩」的分支
+  只写一次，不会因为两条入口而漂移；`onMouseEnter` 改为设置 active index（不再手改 inline
+  background），所以悬停和键盘高亮不会同时出现两行
+- **a11y**：触发按钮补 `aria-haspopup="menu"` / `aria-expanded`
+- **闸门**：`ui-smoke` 新增两条——`slash menu keyboard walk highlights, scrolls and never inserts on
+  Escape`（打开时无高亮 / `↓` 落到 0 / `End` 落到末行且在滚动区内 / `Escape` 关闭且输入框内容
+  不变）与 `slash menu Enter inserts the highlighted command`。冒烟 **80/80**（`--many` **83/83**）
+- 门禁：`tsc`、lint（0 warning）、`npm test` 1264/1264。渲染页实测（独立 worktree + 生产构建 +
+  40 个假技能）：打开时 0 高亮、`Enter` 关菜单且输入框仍为空；`↓`→`/compact`、`↓↓`→第 3 项、`↑` 回退；
+  `End`→末行（`/skill:gzh-design`）并滚动到可见；`Enter` 插入 `/skill:gzh-design` 并关菜单；
+  `Escape` 关菜单且焦点回到 `/` 按钮；零 page error
+
 ## v0.8.205 — 2026-11-10
 
 斜杠菜单装不下时**滚不动**：技能/命令一多，列表要么顶出屏幕，要么被裁掉，而且两种情况下都

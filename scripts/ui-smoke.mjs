@@ -425,6 +425,72 @@ try {
     await page.waitForTimeout(200);
   }
   check("slash menu list has a capped, scrollable container", slashScrollOk, slashScrollOk ? "" : slashScrollDetail);
+
+  // Keyboard walk (0.8.206): the menu opens from a button, so the handler lives on the
+  // wrapper and sees the trigger's keydowns. Nothing may be highlighted on open (a
+  // stray Enter must not fire the first row), arrows walk, End jumps to the last row
+  // *and scrolls it into view*, Escape never inserts.
+  let slashKeysOk = false;
+  let slashKeysDetail = "slash trigger not found";
+  const activeRowIndex = () => page.evaluate(() => {
+    const rows = [...document.querySelectorAll("[data-slash-index]" )];
+    const active = document.querySelector('[data-slash-index][data-active="true"]');
+    return rows.indexOf(active);
+  });
+  if ((await slashTrigger.count()) > 0) {
+    await slashTrigger.click();
+    await page.waitForTimeout(250);
+    const openIndex = await activeRowIndex();
+    await page.keyboard.press("ArrowDown");
+    await page.waitForTimeout(200);
+    const firstIndex = await activeRowIndex();
+    await page.keyboard.press("End");
+    await page.waitForTimeout(300);
+    const lastIndex = await activeRowIndex();
+    const rowCount = await page.locator("[data-slash-index]").count();
+    const lastInView = await page.evaluate(() => {
+      const row = document.querySelector('[data-slash-index][data-active="true"]');
+      const pane = document.querySelector(".slash-dropdown-scroll");
+      if (!row || !pane) return false;
+      const a = row.getBoundingClientRect(), b = pane.getBoundingClientRect();
+      return a.top >= b.top - 1 && a.bottom <= b.bottom + 1;
+    });
+    const valueBeforeEscape = await page.locator("textarea").first().inputValue();
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(250);
+    const closed = (await page.locator(".slash-dropdown-scroll").count()) === 0;
+    const valueAfterEscape = await page.locator("textarea").first().inputValue();
+    slashKeysOk = openIndex === -1
+      && firstIndex === 0
+      && lastIndex === rowCount - 1
+      && rowCount > 0
+      && lastInView
+      && closed
+      && valueAfterEscape === valueBeforeEscape;
+    slashKeysDetail = `open=${openIndex} down=${firstIndex} end=${lastIndex}/${rowCount - 1} inView=${lastInView} closed=${closed} value="${valueAfterEscape}"`;
+  }
+  check("slash menu keyboard walk highlights, scrolls and never inserts on Escape", slashKeysOk, slashKeysOk ? "" : slashKeysDetail);
+
+  // Enter on the highlighted row is the real activation path.
+  let slashEnterOk = false;
+  let slashEnterDetail = "slash trigger not found";
+  if ((await slashTrigger.count()) > 0) {
+    await page.locator("textarea").first().fill("");
+    await slashTrigger.click();
+    await page.waitForTimeout(250);
+    await page.keyboard.press("ArrowDown");
+    await page.waitForTimeout(150);
+    const highlighted = await page.locator('[data-slash-index][data-active="true"]').first().innerText().catch(() => "");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(300);
+    const value = await page.locator("textarea").first().inputValue();
+    const closed = (await page.locator(".slash-dropdown-scroll").count()) === 0;
+    slashEnterOk = closed && value.trim().startsWith("/");
+    slashEnterDetail = `closed=${closed} value="${value.trim()}" row="${highlighted.replace(/\n/g, " ").slice(0, 30)}"`;
+    await page.locator("textarea").first().fill("");
+  }
+  check("slash menu Enter inserts the highlighted command", slashEnterOk, slashEnterOk ? "" : slashEnterDetail);
+
   let shellOk = false;
   let shellDetail = "composer textarea not found";
   if (composerReady) {
@@ -1788,7 +1854,7 @@ try {
 // `--many` adds 3 paging checks (80).
 // NOTE: this arithmetic is documentation only. `expectedChecks` below is the
 // enforced number, and it is a strict equality — so an extra check fails the run.
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 81 : 78;
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 83 : 80;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);

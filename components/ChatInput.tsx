@@ -375,6 +375,8 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const [modelMenuPane, setModelMenuPane] = useState<"root" | "model" | "effort">("root");
   const [modelDropdownRect, setModelDropdownRect] = useState<{ top: number; left: number; width: number } | null>(null);
   const [slashDropdownOpen, setSlashDropdownOpen] = useState(false);
+  /** -1 = nothing highlighted yet (the menu opens by click; arrows start the walk). */
+  const [slashActiveIndex, setSlashActiveIndex] = useState(-1);
   const [atQuery, setAtQuery] = useState<AtQueryMatch | null>(null);
   const [atMenuOpen, setAtMenuOpen] = useState(false);
   const [atActiveIndex, setAtActiveIndex] = useState(0);
@@ -468,6 +470,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const dropdownRef = useRef<HTMLDivElement>(null);
   const modelDropdownPanelRef = useRef<HTMLDivElement>(null);
   const slashDropdownRef = useRef<HTMLDivElement>(null);
+  const slashTriggerRef = useRef<HTMLButtonElement>(null);
   const atMenuRef = useRef<HTMLDivElement>(null);
   const memoryDropdownRef = useRef<HTMLDivElement>(null);
   const toolDropdownRef = useRef<HTMLDivElement>(null);
@@ -688,6 +691,11 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // Dormant skills stay discoverable but sort after active commands.
     return items.sort((a, b) => Number(a.dormant === true) - Number(b.dormant === true));
   })();
+  // One flat list in render order: the sections are just headers, so ArrowUp/Down can
+  // walk the whole menu. `slashOffset*` map a row back to its index in this array.
+  const slashEntries: SlashMenuItem[] = [...nativeSlashItems, ...shortcutSlashItems, ...dynamicSlashItems];
+  const slashOffsetShortcut = nativeSlashItems.length;
+  const slashOffsetDynamic = nativeSlashItems.length + shortcutSlashItems.length;
 
   const atMatches = useMemo(() => {
     if (!atQuery || !cwd) return [] as FileIndexEntry[];
@@ -863,6 +871,65 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     }
     insertTextAtCursor(command);
   }, [insertTextAtCursor, value]);
+
+  /**
+   * One activation path for mouse and keyboard. `/compact` while a compaction is
+   * running means "abort", not "insert" — that branch lives here so the two input
+   * paths cannot drift.
+   */
+  const runSlashEntry = (command: string) => {
+    setSlashDropdownOpen(false);
+    setSlashActiveIndex(-1);
+    if (command === "/compact" && isCompacting) {
+      onAbortCompaction?.();
+      return;
+    }
+    handleInsertSlashCommand(command);
+  };
+
+  /**
+   * Keyboard navigation for the slash menu. It opens from a button (not by typing
+   * `/`), so the focused element is the trigger: the handler sits on the wrapper and
+   * sees its keydowns. Nothing is highlighted until the first Arrow key, so a plain
+   * Enter on the trigger still means "close the menu" and never fires the first row.
+   */
+  const handleSlashKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!slashDropdownOpen) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (slashEntries.length === 0) return;
+      event.preventDefault();
+      setSlashActiveIndex((index) => (event.key === "ArrowDown"
+        ? (index + 1) % slashEntries.length
+        : (index - 1 + slashEntries.length) % slashEntries.length));
+      return;
+    }
+    if (event.key === "Home" || event.key === "End") {
+      if (slashEntries.length === 0) return;
+      event.preventDefault();
+      setSlashActiveIndex(event.key === "Home" ? 0 : slashEntries.length - 1);
+      return;
+    }
+    if (event.key === "Enter") {
+      if (slashActiveIndex < 0 || slashActiveIndex >= slashEntries.length) return;
+      event.preventDefault();
+      runSlashEntry(slashEntries[slashActiveIndex].command);
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      setSlashDropdownOpen(false);
+      setSlashActiveIndex(-1);
+      slashTriggerRef.current?.focus();
+    }
+  };
+
+  // Keep the highlighted row inside the capped scroll area (the panel is a fixed-height
+  // flex column since 0.8.205, so a long skills list scrolls instead of overflowing).
+  useEffect(() => {
+    if (!slashDropdownOpen || slashActiveIndex < 0) return;
+    const row = slashDropdownRef.current?.querySelector<HTMLElement>(`[data-slash-index="${slashActiveIndex}"]`);
+    row?.scrollIntoView({ block: "nearest" });
+  }, [slashDropdownOpen, slashActiveIndex]);
 
   const handleSend = useCallback(() => {
     const msg = value.trim();
@@ -1625,10 +1692,14 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
               </svg>
             </button>
-            <div ref={slashDropdownRef} style={{ position: "relative" }}>
+            <div ref={slashDropdownRef} style={{ position: "relative" }} onKeyDown={handleSlashKeyDown}>
                 <button
+                ref={slashTriggerRef}
+                aria-haspopup="menu"
+                aria-expanded={slashDropdownOpen}
                 onClick={() => {
                   if (isStreaming) return;
+                  setSlashActiveIndex(-1);
                   setSlashDropdownOpen((v) => !v);
                   setMemoryDropdownOpen(false);
                   setModelDropdownOpen(false);
@@ -1769,32 +1840,26 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                       >
                         Native
                       </div>
-                      {nativeSlashItems.map((item) => (
+                      {nativeSlashItems.map((item, index) => (
                         <button
                           key={item.command}
-                          onClick={() => {
-                            setSlashDropdownOpen(false);
-                            if (item.command === "/compact" && isCompacting) {
-                              onAbortCompaction?.();
-                              return;
-                            }
-                            handleInsertSlashCommand(item.command);
-                          }}
+                          data-slash-index={index}
+                          data-active={slashActiveIndex === index ? "true" : undefined}
+                          onClick={() => runSlashEntry(item.command)}
                           style={{
                             display: "flex",
                             alignItems: "center",
                             gap: isMobile ? 6 : 8,
                             width: "100%",
                             padding: mobileCompactButtonPadding,
-                            background: "none",
+                            background: slashActiveIndex === index ? "var(--bg-hover)" : "none",
                             border: "none",
                             color: item.command === "/compact" && isCompacting ? "#ef4444" : "var(--text-muted)",
                             cursor: "pointer",
                             fontSize: isMobile ? 11 : 12,
                             textAlign: "left",
                           }}
-                          onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
-                          onMouseLeave={(e) => { e.currentTarget.style.background = "none"; }}
+                          onMouseEnter={() => setSlashActiveIndex(index)}
                         >
                           <span style={{ width: 18, flexShrink: 0, display: "flex", justifyContent: "center", color: item.command === "/compact" && isCompacting ? "#ef4444" : "var(--text-dim)" }}>
                             {item.command === "/compact" && isCompacting ? (
@@ -1838,28 +1903,26 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                       >
                         Prompt Shortcuts
                       </div>
-                      {shortcutSlashItems.map((item) => (
+                      {shortcutSlashItems.map((item, index) => (
                         <button
                           key={item.command}
-                          onClick={() => {
-                            setSlashDropdownOpen(false);
-                            handleInsertSlashCommand(item.command);
-                          }}
+                          data-slash-index={slashOffsetShortcut + index}
+                          data-active={slashActiveIndex === slashOffsetShortcut + index ? "true" : undefined}
+                          onClick={() => runSlashEntry(item.command)}
                           style={{
                             display: "flex",
                             alignItems: "center",
                             gap: 8,
                             width: "100%",
                             padding: mobileCompactButtonPadding,
-                            background: "none",
+                            background: slashActiveIndex === slashOffsetShortcut + index ? "var(--bg-hover)" : "none",
                             border: "none",
                             color: "var(--text-muted)",
                             cursor: "pointer",
                             fontSize: isMobile ? 11 : 12,
                             textAlign: "left",
                           }}
-                          onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
-                          onMouseLeave={(e) => { e.currentTarget.style.background = "none"; }}
+                          onMouseEnter={() => setSlashActiveIndex(slashOffsetShortcut + index)}
                         >
                           <span style={{ width: 18, flexShrink: 0, display: "flex", justifyContent: "center", color: "var(--text-dim)", fontFamily: "var(--font-mono)", fontSize: 13 }}>
                             /
@@ -1888,28 +1951,26 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                       >
                         Skills &amp; Commands
                       </div>
-                      {dynamicSlashItems.map((item) => (
+                      {dynamicSlashItems.map((item, index) => (
                         <button
                           key={item.command}
-                          onClick={() => {
-                            setSlashDropdownOpen(false);
-                            handleInsertSlashCommand(item.command);
-                          }}
+                          data-slash-index={slashOffsetDynamic + index}
+                          data-active={slashActiveIndex === slashOffsetDynamic + index ? "true" : undefined}
+                          onClick={() => runSlashEntry(item.command)}
                           style={{
                             display: "flex",
                             alignItems: "center",
                             gap: 8,
                             width: "100%",
                             padding: mobileCompactButtonPadding,
-                            background: "none",
+                            background: slashActiveIndex === slashOffsetDynamic + index ? "var(--bg-hover)" : "none",
                             border: "none",
                             color: "var(--text-muted)",
                             cursor: "pointer",
                             fontSize: isMobile ? 11 : 12,
                             textAlign: "left",
                           }}
-                          onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
-                          onMouseLeave={(e) => { e.currentTarget.style.background = "none"; }}
+                          onMouseEnter={() => setSlashActiveIndex(slashOffsetDynamic + index)}
                         >
                           <span style={{ width: 18, flexShrink: 0, display: "flex", justifyContent: "center", color: "var(--text-dim)", fontFamily: "var(--font-mono)", fontSize: 13 }}>
                             {item.source === "skill" ? "✦" : item.source === "extension" ? "⌘" : "/"}
