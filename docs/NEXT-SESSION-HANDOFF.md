@@ -1,18 +1,31 @@
 # AnnoVibe 工作交接
 
-> 当前基线（2026-11-10）
+> 当前基线（2026-11-11）
 >
-> - AnnoVibe `0.8.206`（`v0.8.205` 已发布，含 0.8.204 的生成式 UI 常开；0.8.206 斜杠菜单键盘导航本地待发）
->   ——`main` == `origin/main`
+> - AnnoVibe `0.8.207`（工作包 A：斜杠菜单打字过滤）—— `main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`；React 19
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1264** / `node scripts/audit-prod.mjs`（通过，1 条
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1272** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）
-> - `npm test` **1264/1264**、`npm run test:api` **106/106**、浏览器冒烟 **80/80**（`--many 300` 时 **83/83**）。
+> - `npm test` **1272/1272**、`npm run test:api` **106/106**、浏览器冒烟 **81/81**（`--many 300` 时 **84/84**）。
 >   三项是 0.8.202 的**实测值**（旧稿里 103 是推算值、30e–30j 从未执行；这次在克隆里构建后实跑，
 >   顺带确认 30e–30j 通过）：本机有在服务的实例，构建与浏览器验证都在克隆里做（见 `docs/tech-debt.md` §22）。
 >   断言数以脚本实际输出为准；增删断言时同一 commit 改本文与 `docs/prompts/00-context-primer.md`
+
+## 本轮（0.8.207）：工作台与自动化的**契约重写** + 工作包 A
+
+两份 v1 设计稿（`2026-11-10-workbench-automation-plan.md` / `-workbench-status-design.md`）
+经代码级审核后有 **6 处硬错误 + 7 处契约冲突 + 9 处设计缺口**（签各写错、并发门会自锁、
+「0 请求」不可达、侧栏拿不到宣称「已有」的三个数据源）。已产出 v2 三份，**v1 不要再照着实现**：
+
+- `docs/plans/2026-11-10-workbench-automation-plan-v2.md`（审核结论 + A/B/C/D 执行卡 + 门禁总数）
+- `docs/plans/2026-11-10-workbench-status-design-v2.md`（状态条契约：删 `contextPercent`、改「1 次探针后 0 轮询」）
+- `docs/plans/2026-11-10-automation-design-v2.md`（`state` 状态机 + 封闭集 errorCode + `instrumentation.ts` 启动）
+
+已落地：**A 斜杠菜单打字过滤**（`lib/slash-menu-filter.ts` + ChatInput + 1 条 smoke）。
+下一步按 v2 的顺序：B 状态条 → D 技能徐章 → C 定时任务（C 要先做五项实测，
+再改 `rpc-manager`）。
 
 ## 最近的净收益（0.8.173–0.8.185，细节见 `CHANGELOG.md`，每条都有对应测试）
 

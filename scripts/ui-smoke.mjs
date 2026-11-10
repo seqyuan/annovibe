@@ -491,6 +491,71 @@ try {
   }
   check("slash menu Enter inserts the highlighted command", slashEnterOk, slashEnterOk ? "" : slashEnterDetail);
 
+  // Type-to-filter: the filter box sits at the top of the panel, narrows every section
+  // (an empty section drops its header too) and its keydowns reach the same wrapper
+  // handler. Enter on the highlighted filtered row must insert *that* row — the offsets
+  // are recomputed from the filtered lengths, which is the whole point here.
+  //
+  // **Never hard-code a command name.** The smoke server runs on a throwaway
+  // PI_CODING_AGENT_DIR (`/tmp/ui-test`), so the skill list is whatever is installed in
+  // *this* environment — a check pinned to `/skill:gzh-design` passes on a dev box and
+  // fails on CI. The query is derived from the longest command actually rendered.
+  let slashFilterOk = false;
+  let slashFilterDetail = "slash trigger not found";
+  if ((await slashTrigger.count()) > 0) {
+    await page.locator("textarea").first().fill("");
+    await slashTrigger.click();
+    await page.waitForTimeout(250);
+    // Rows render the command after an icon span; some sections use "/" as the icon
+    // glyph, so row text can start with a lone slash on its own line. Take the first
+    // slash-token of two or more chars anywhere in the row.
+    const commandOf = (text) => (String(text).match(/(\/[A-Za-z0-9_:-]{2,})/) || [])[1] || "";
+    const beforeTexts = await page.locator("[data-slash-index]").allInnerTexts();
+    const beforeRows = beforeTexts.length;
+    const commands = beforeTexts.map(commandOf).filter(Boolean);
+    const slashFilter = page.locator("[data-slash-filter]").first();
+    if ((await slashFilter.count()) === 0) {
+      slashFilterDetail = "no [data-slash-filter] input";
+    } else if (commands.length < 2) {
+      slashFilterDetail = `need >=2 rows to prove narrowing, saw ${beforeRows}`;
+    } else {
+      // The longest command is the most distinctive query: it narrows to itself.
+      const longest = commands.slice().sort((a, b) => b.length - a.length)[0];
+      const query = longest.replace(/^\/+/, "");
+      await slashFilter.fill(query);
+      await page.waitForTimeout(250);
+      const afterTexts = await page.locator("[data-slash-index]").allInnerTexts();
+      const afterRows = afterTexts.length;
+      // The row ArrowDown will highlight is row 0 — assert against *that* command, not
+      // against the query, because another row may share the query as a prefix.
+      const firstCommand = commandOf(afterTexts[0]);
+      const allMatch = afterTexts.length > 0
+        && afterTexts.every((text) => text.toLowerCase().includes(query.toLowerCase()));
+      // 0.8.206 semantics: nothing is highlighted until the first Arrow key.
+      await page.keyboard.press("ArrowDown");
+      await page.waitForTimeout(150);
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(300);
+      const closed = (await page.locator(".slash-dropdown-scroll").count()) === 0;
+      const value = (await page.locator("textarea").first().inputValue()).trim();
+      slashFilterOk = afterRows < beforeRows
+        && afterRows >= 1
+        && allMatch
+        && Boolean(firstCommand)
+        && closed
+        && value.startsWith(firstCommand);
+      slashFilterDetail = `rows ${beforeRows}->${afterRows} q="${query}" match=${allMatch} closed=${closed} value="${value}" expected="${firstCommand}"`;
+    }
+    // Escape clears the query first and only then closes — loop so a failed flow does
+    // not leave an open panel swallowing the shell-mode typing below.
+    for (let attempt = 0; attempt < 3 && (await page.locator(".slash-dropdown-scroll").count()) > 0; attempt += 1) {
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(150);
+    }
+    await page.locator("textarea").first().fill("");
+  }
+  check("slash filter narrows the list and Enter inserts the filtered row", slashFilterOk, slashFilterOk ? "" : slashFilterDetail);
+
   let shellOk = false;
   let shellDetail = "composer textarea not found";
   if (composerReady) {
@@ -1850,11 +1915,11 @@ try {
 // + 2 prompt checks + 2 deferred-media checks + 2 session-title checks
 // + 3 project-trust checks + 1 composer-textarea check + 6 subagent drill-down
 // checks + 3 subagent control checks + 2 subagent ceiling-hint checks
-// + 3 subagent tree checks = 77;
-// `--many` adds 3 paging checks (80).
+// + 3 subagent tree checks + 1 slash-filter check = 78;
+// `--many` adds 3 paging checks (81).
 // NOTE: this arithmetic is documentation only. `expectedChecks` below is the
 // enforced number, and it is a strict equality — so an extra check fails the run.
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 83 : 80;
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 84 : 81;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);

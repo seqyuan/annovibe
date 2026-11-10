@@ -10,6 +10,7 @@ import { ComposerModelMenu } from "@/components/ComposerModelMenu";
 import type { ComposerThinkingLevel } from "@/lib/thinking-levels";
 import type { ModelEntry } from "@/lib/models-types";
 import { ComposerOverflowMenu } from "@/components/ComposerOverflowMenu";
+import { filterSlashSection } from "@/lib/slash-menu-filter";
 import {
   extractAtQuery,
   filterFileEntries,
@@ -377,6 +378,8 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const [slashDropdownOpen, setSlashDropdownOpen] = useState(false);
   /** -1 = nothing highlighted yet (the menu opens by click; arrows start the walk). */
   const [slashActiveIndex, setSlashActiveIndex] = useState(-1);
+  /** Type-to-filter text for the slash menu. Empty means "show everything". */
+  const [slashQuery, setSlashQuery] = useState("");
   const [atQuery, setAtQuery] = useState<AtQueryMatch | null>(null);
   const [atMenuOpen, setAtMenuOpen] = useState(false);
   const [atActiveIndex, setAtActiveIndex] = useState(0);
@@ -691,11 +694,18 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // Dormant skills stay discoverable but sort after active commands.
     return items.sort((a, b) => Number(a.dormant === true) - Number(b.dormant === true));
   })();
+  // Each section is filtered **on its own**: a global sort of the flattened list would
+  // pull `/compact` into the middle of the skill list and destroy the section semantics.
+  // The flat list and both offsets must be derived from the filtered sections, or a row
+  // index points at a command that is no longer drawn (Enter would insert the wrong one).
+  const filteredNative = filterSlashSection(nativeSlashItems, slashQuery);
+  const filteredShortcut = filterSlashSection(shortcutSlashItems, slashQuery);
+  const filteredDynamic = filterSlashSection(dynamicSlashItems, slashQuery);
   // One flat list in render order: the sections are just headers, so ArrowUp/Down can
   // walk the whole menu. `slashOffset*` map a row back to its index in this array.
-  const slashEntries: SlashMenuItem[] = [...nativeSlashItems, ...shortcutSlashItems, ...dynamicSlashItems];
-  const slashOffsetShortcut = nativeSlashItems.length;
-  const slashOffsetDynamic = nativeSlashItems.length + shortcutSlashItems.length;
+  const slashEntries: SlashMenuItem[] = [...filteredNative, ...filteredShortcut, ...filteredDynamic];
+  const slashOffsetShortcut = filteredNative.length;
+  const slashOffsetDynamic = filteredNative.length + filteredShortcut.length;
 
   const atMatches = useMemo(() => {
     if (!atQuery || !cwd) return [] as FileIndexEntry[];
@@ -910,6 +920,9 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       return;
     }
     if (event.key === "Enter") {
+      // The filter input lives inside this wrapper, so its keydown bubbles up here. A
+      // Chinese IME uses Enter to commit the composition — that must not insert a row.
+      if (event.nativeEvent.isComposing) return;
       if (slashActiveIndex < 0 || slashActiveIndex >= slashEntries.length) return;
       event.preventDefault();
       runSlashEntry(slashEntries[slashActiveIndex].command);
@@ -917,6 +930,12 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     }
     if (event.key === "Escape") {
       event.preventDefault();
+      // First Escape with a filter narrows nothing but the query; the next one closes.
+      if (slashQuery) {
+        setSlashQuery("");
+        setSlashActiveIndex(-1);
+        return;
+      }
       setSlashDropdownOpen(false);
       setSlashActiveIndex(-1);
       slashTriggerRef.current?.focus();
@@ -1700,6 +1719,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 onClick={() => {
                   if (isStreaming) return;
                   setSlashActiveIndex(-1);
+                  setSlashQuery("");
                   setSlashDropdownOpen((v) => !v);
                   setMemoryDropdownOpen(false);
                   setModelDropdownOpen(false);
@@ -1781,6 +1801,35 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                     overflow: "hidden",
                   }}
                 >
+                  <div style={{ padding: "6px 6px 0", flexShrink: 0 }}>
+                    <input
+                      autoFocus
+                      type="search"
+                      role="searchbox"
+                      aria-label="过滤命令"
+                      data-slash-filter
+                      value={slashQuery}
+                      placeholder="过滤命令"
+                      onChange={(event) => {
+                        setSlashQuery(event.target.value);
+                        // The highlighted index refers to the list that was drawn; a new
+                        // query redraws it, so nothing may stay highlighted.
+                        setSlashActiveIndex(-1);
+                      }}
+                      style={{
+                        fontSize: 12,
+                        padding: "6px 8px",
+                        margin: "0 0 6px",
+                        border: "1px solid var(--border)",
+                        background: "var(--bg)",
+                        color: "var(--text)",
+                        borderRadius: 6,
+                        outline: "none",
+                        width: "100%",
+                        boxSizing: "border-box",
+                      }}
+                    />
+                  </div>
                   <div
                     style={{
                       padding: "6px 10px 4px",
@@ -1826,7 +1875,16 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                     className="slash-dropdown-scroll"
                     style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", overflowX: "hidden", overscrollBehavior: "contain" }}
                   >
-                  {nativeSlashItems.length > 0 && (
+                  {slashEntries.length === 0 && (
+                    <div
+                      className="slash-empty"
+                      data-slash-empty
+                      style={{ padding: "7px 10px", fontSize: 11, color: "var(--text-dim)" }}
+                    >
+                      无匹配命令
+                    </div>
+                  )}
+                  {filteredNative.length > 0 && (
                     <>
                       <div
                         style={{
@@ -1840,7 +1898,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                       >
                         Native
                       </div>
-                      {nativeSlashItems.map((item, index) => (
+                      {filteredNative.map((item, index) => (
                         <button
                           key={item.command}
                           data-slash-index={index}
@@ -1887,23 +1945,23 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                       ))}
                     </>
                   )}
-                  {shortcutSlashItems.length > 0 && (
+                  {filteredShortcut.length > 0 && (
                     <>
                       <div
                         style={{
-                          marginTop: nativeSlashItems.length > 0 ? 2 : 0,
+                          marginTop: filteredNative.length > 0 ? 2 : 0,
                           padding: "6px 10px 4px",
                           fontSize: 10,
                           fontWeight: 600,
                           color: "var(--text-dim)",
                           textTransform: "uppercase",
                           letterSpacing: "0.07em",
-                          borderTop: nativeSlashItems.length > 0 ? "1px solid var(--border)" : "none",
+                          borderTop: filteredNative.length > 0 ? "1px solid var(--border)" : "none",
                         }}
                       >
                         Prompt Shortcuts
                       </div>
-                      {shortcutSlashItems.map((item, index) => (
+                      {filteredShortcut.map((item, index) => (
                         <button
                           key={item.command}
                           data-slash-index={slashOffsetShortcut + index}
@@ -1935,7 +1993,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                       ))}
                     </>
                   )}
-                  {dynamicSlashItems.length > 0 && (
+                  {filteredDynamic.length > 0 && (
                     <>
                       <div
                         style={{
@@ -1951,7 +2009,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                       >
                         Skills &amp; Commands
                       </div>
-                      {dynamicSlashItems.map((item, index) => (
+                      {filteredDynamic.map((item, index) => (
                         <button
                           key={item.command}
                           data-slash-index={slashOffsetDynamic + index}

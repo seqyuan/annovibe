@@ -11,8 +11,8 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
-Current baseline (`0.8.206`, `main` == `origin/main`): `npm test` **1264**,
-`npm run test:api` **106**, `npm run smoke:ui` **80** (**83** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+Current baseline (`0.8.207`, `main` == `origin/main`): `npm test` **1272**,
+`npm run test:api` **106**, `npm run smoke:ui` **81** (**84** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
 `docs/NEXT-SESSION-HANDOFF.md` in the same commit.
 
@@ -304,6 +304,24 @@ The no-query response is capped at 5000 entries with `truncated: true`; ChatInpu
 closes.
 - Keep the `atQueryKeyRef` guard: ArrowUp/Down keyup calls `syncAtCursor`, which must not reset the active index when
   the query text did not change.
+
+### Slash menu: the row index is derived from the filtered list
+`components/ChatInput.tsx` renders the menu as three fixed sections (native / prompt shortcuts /
+skills+extensions) whose rows carry `data-slash-index`. `filterSlashSection()`
+(`lib/slash-menu-filter.ts`) filters and stably orders **one section at a time** — a global sort of
+the flattened list would pull `/compact` into the middle of the skill list. Two invariants:
+
+- `slashEntries`, `slashOffsetShortcut` and `slashOffsetDynamic` are all computed from the
+  **filtered** section lengths, and an empty section drops its header too. Any one of them left on
+  the unfiltered array makes `data-slash-index` disagree with `slashEntries[slashActiveIndex]`, so
+  `Enter` inserts a command the user cannot see (the front-end version of the `entryIds` alignment bug).
+- the filter input lives **inside** the wrapper that owns `handleSlashKeyDown`, so its keydowns
+  bubble there; the `Enter` branch must keep the `event.nativeEvent.isComposing` guard, or a Chinese
+  IME's composition-confirm Enter inserts a row instead of the text being typed.
+
+The menu opens from a button (typing `/` in the textarea does not open it) — `!` shell mode, the `@`
+file menu and prompt-history arrows each own their own boundary (`atQueryKeyRef`); the filter box
+keeps the new surface inside one component.
 
 ### Shell mode (`!` / `!!`)
 `ChatInput` treats a non-empty value starting with `!` as a shell command when there are no attachments. `!cmd` adds

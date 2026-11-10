@@ -1,4 +1,27 @@
 # Changelog
+## v0.8.207 — 2026-11-11
+
+斜杠菜单补上**打字过滤**。0.8.205/0.8.206 只让 44 行列表「滚得到、走得动」，列表本身**不可缩小**：
+装了 40 个技能时，要找一个命令仍然只能在静态长列表里翻。现在菜单顶部多了一个过滤框，
+边打边缩，`↑↓`/`Home/End`/`Enter` 全部作用在**过滤后的**列表上。
+
+- **纯函数**：新增 `lib/slash-menu-filter.ts`（`normalizeSlashQuery` / `rankSlashItem` /
+  `filterSlashSection`）。排序是**节内**的（名字前缀 > 名字子串 > 仅描述命中 > 同分保持原序），
+  节之间的顺序仍由调用方保持 —— 否则 `/compact` 会被排进技能列表中间，分节语义消失
+- **索引从过滤后的数组重算**：`slashEntries` 与 `slashOffsetShortcut` / `slashOffsetDynamic`
+  全部改用过滤后的长度；空的一节连标题一起不渲染。任何一处留在未过滤数组上，
+  `data-slash-index` 就会和 `slashEntries[slashActiveIndex]` 不一致，`Enter` 会插入一行用户
+  看不见的命令（`entryIds` 对齐错误的手前端版本）
+- **空态**：三组都空时显示「无匹配命令」（`data-slash-empty`），不是一片空白
+- **Escape 两段语义**：有查询 → 只清查询；无查询 → 关菜单并把焦点交还触发按钮（0.8.206 语义不变）
+- **IME 守卫**：过滤框在 wrapper 内，keydown 冒泡到 `handleSlashKeyDown`；`Enter` 分支加了
+  `event.nativeEvent.isComposing` 判断，中文输入法的上屏 Enter 不会误插入命令
+- **门禁**：`npm test` **1272/1272**（+8 纯函数断言）；`ui-smoke` 新增一条
+  `slash filter narrows the list and Enter inserts the filtered row`，冒烟 **81/81**
+  （`--many 300` 时 **84/84**）。该条**不写死任何命令名**：冒烟跑在一次性 agent dir 上，
+  技能列表取决于当前环境，查询串取自实际渲染出的最长命令；`Enter` 后断言的是被高亮那一行
+- **设计稿**：`docs/plans/2026-11-10-workbench-automation-plan-v2.md` §4-A（v1 的排序规则会打乱分节，已作废）
+
 ## v0.8.206 — 2026-11-10
 
 斜杠菜单补上**键盘导航**。它一直只能用鼠标点：菜单是按钮打开的，而 `Up/Down + Enter` 从未实现
