@@ -387,6 +387,44 @@ try {
   const ta = page.locator("textarea").first();
   const composerReady = (await ta.count()) > 0;
   check("composer textarea is available", composerReady, composerReady ? "" : "no textarea in the composer");
+
+  // The slash menu lists every skill / prompt template / extension command, so it is
+  // unbounded. 0.8.205: the panel used to be a content-sized box with `overflow: hidden`
+  // and no height cap — desktop pushed the tail off the top of the window (it opens
+  // upward), mobile clipped it, and neither could scroll. Pin the structure that fixes it:
+  // a capped flex column plus a real scroll container.
+  let slashScrollOk = false;
+  let slashScrollDetail = "slash trigger not found";
+  const slashTrigger = page.locator('button[title="插入斜杠命令"]').first();
+  if ((await slashTrigger.count()) > 0) {
+    await slashTrigger.click();
+    await page.waitForTimeout(300);
+    const pane = page.locator(".slash-dropdown-scroll").first();
+    if ((await pane.count()) === 0) {
+      slashScrollDetail = "no .slash-dropdown-scroll container";
+    } else {
+      const shape = await pane.evaluate((node) => {
+        const style = getComputedStyle(node);
+        const panel = node.parentElement;
+        return {
+          overflowY: style.overflowY,
+          minHeight: style.minHeight,
+          maxHeight: panel ? getComputedStyle(panel).maxHeight : "none",
+          panelOverflow: panel ? getComputedStyle(panel).overflow : "",
+        };
+      });
+      slashScrollOk = shape.overflowY === "auto"
+        && shape.maxHeight !== "none"
+        && shape.panelOverflow === "hidden"
+        && shape.minHeight === "0px";
+      slashScrollDetail = JSON.stringify(shape);
+    }
+    // close it again: an open dropdown would swallow the shell-mode typing below
+    // (clicking the textarea is intercepted by the panel — toggle the trigger instead)
+    await slashTrigger.click();
+    await page.waitForTimeout(200);
+  }
+  check("slash menu list has a capped, scrollable container", slashScrollOk, slashScrollOk ? "" : slashScrollDetail);
   let shellOk = false;
   let shellDetail = "composer textarea not found";
   if (composerReady) {
@@ -1750,7 +1788,7 @@ try {
 // `--many` adds 3 paging checks (80).
 // NOTE: this arithmetic is documentation only. `expectedChecks` below is the
 // enforced number, and it is a strict equality — so an extra check fails the run.
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 80 : 77;
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 81 : 78;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);

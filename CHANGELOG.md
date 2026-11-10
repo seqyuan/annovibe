@@ -1,4 +1,32 @@
 # Changelog
+## v0.8.205 — 2026-11-10
+
+斜杠菜单装不下时**滚不动**：技能/命令一多，列表要么顶出屏幕，要么被裁掉，而且两种情况下都
+没有滚动条。
+
+- **根因**：下拉框是**内容撑高**的盒子，却写了 `overflow: hidden` —— 那个属性对它不生效，也不
+  产生尺寸约束；桌面弹层向上展开（`bottom: calc(100% + 6px)`），超过视口高度的部分直接跑到屏幕外，
+  根本无法到达；移动端 `mobileSheetStyle` 有 `maxHeight: min(60dvh, 420px)`，所以超出的部分被
+  **裁掉**，同样没有滚动条。加上这个菜单没有任何键盘导航（`@` 文件菜单早就有 Up/Down），长列表只能
+  看到前几项
+- **修复**：弹层改为 `display:flex; flex-direction:column` 且加上高度上限
+  （桌面 `min(55vh, 420px)`、移动 `min(60dvh, 420px)`），列表放进 `.slash-dropdown-scroll`
+  （`flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain`）。
+  `Commands` 标题与 compact 错误/提示横幅留在滚动区外，所以错误信息不会被滚走；
+  `overscroll-behavior: contain` 避免到顶/到底时把页面一起带着滚
+- **顺带修掉的第二个量出来的问题**：技能描述是 `white-space: nowrap`，绝对定位的弹层按
+  shrink-to-fit 取 max-content 宽度当最小值——实测 **3842px**（视口 1400），也就是菜单绝大部分在
+  屏幕外。加 `maxWidth: min(380px, calc(100vw - 24px))` 后实测 **378px**，描述省略号按预期生效
+- **闸门**：`scripts/ui-smoke.mjs` 新增一条 `slash menu list has a capped, scrollable container`
+  ——断言 `.slash-dropdown-scroll` 存在、`overflow-y: auto`、父层 `max-height` 不为 `none` 且
+  `overflow: hidden`、滚动区 `min-height: 0`。旧代码里这个类名根本不存在，所以这条在修复前必红。
+  冒烟 **78/78**（`--many` **81/81**）
+- 门禁：`tsc`、lint（0 warning）、`npm test` 1264/1264。渲染页实测（本机 30141 有在服务的实例，
+  验证在**独立 worktree + 自己的生产构建**里做，并用 40 个假技能把列表撑到 44 项）：
+  桌面 1400×800 —— 弹层 378×393、`scrollHeight` 2318 > `clientHeight` 393、滚轮 `scrollTop` 0→300、
+  面板完整在视口内、滚到底后最后一项可见可点；移动 390×844 —— 弹层 372×393、面板 top 442 / bottom 835
+  在视口内、滚轮 0→250、`many-skill-40` 可达；两边零 page error
+
 ## v0.8.204 — 2026-11-10
 
 生成式 UI 改为**始终开启**：顶部栏的切换钮、设置里的「Generative UI」页和 `generativeUI` 设置项全部删除。

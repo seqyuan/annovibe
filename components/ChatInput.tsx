@@ -1687,11 +1687,26 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                       left: 0,
                       zIndex: 100,
                       minWidth: 320,
+                      // Skill descriptions are `white-space: nowrap`, and a shrink-to-fit
+                      // absolutely-positioned box takes their max-content width as its
+                      // minimum — measured 3842px with the real skill set, i.e. most of the
+                      // menu sat outside the window. Cap the width; the description span
+                      // already has `min-width: 0` + ellipsis to truncate inside it.
+                      maxWidth: "min(380px, calc(100vw - 24px))",
                       background: "var(--bg)",
                       border: "1px solid var(--border)",
                       borderRadius: 8,
                       boxShadow: "0 -4px 16px rgba(0,0,0,0.10)",
                     }),
+                    // The list is unbounded (every installed skill, prompt template and
+                    // extension command lands here). Without a height cap the panel grew
+                    // past the top of the viewport on desktop (it opens upward) and was
+                    // clipped on mobile, and neither case could scroll: `overflow: hidden`
+                    // on a content-sized box hides nothing and offers no scrollbar.
+                    // Cap the box and let the inner `.slash-dropdown-scroll` scroll.
+                    display: "flex",
+                    flexDirection: "column",
+                    maxHeight: isMobile ? "min(60dvh, 420px)" : "min(55vh, 420px)",
                     overflow: "hidden",
                   }}
                 >
@@ -1736,6 +1751,10 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                       {compactInfo}
                     </div>
                   )}
+                  <div
+                    className="slash-dropdown-scroll"
+                    style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", overflowX: "hidden", overscrollBehavior: "contain" }}
+                  >
                   {nativeSlashItems.length > 0 && (
                     <>
                       <div
@@ -1915,6 +1934,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                       ))}
                     </>
                   )}
+                  </div>
                 </div>
               )}
             </div>
