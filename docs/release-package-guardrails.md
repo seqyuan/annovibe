@@ -1,6 +1,6 @@
 # Release Package Guardrails
 
-- npm package should keep a source-minimized layout: publish production `.next` artifacts, `bin/`, default markdown files, `public/`, `next.config.ts`, and `package.json`.
+- npm package should keep a source-minimized layout: publish production `.next` artifacts, `bin/`, default markdown files, `public/`, `next.config.mjs`, and `package.json`. The config is `.mjs`, not `.ts`: a `.ts` config is transpiled by SWC at startup, and the native SWC binding needs glibc >= 2.30 (see `AGENTS.md`).
 - Do not publish `app/`, `components/`, `hooks/`, `docs/`, `scripts/`, `node_modules`, dev `.next` output, source maps, or trace files.
 - Keep build-only frontend libraries in `devDependencies`. This includes CodeMirror packages, markdown/rendering packages, Streamdown/Shiki/Mermaid, document viewers, ANSI rendering, and similar browser/build-time packages already bundled into production `.next` chunks.
 - Runtime `dependencies` should stay limited to packages required after install by the CLI/server runtime.

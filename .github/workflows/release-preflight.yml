@@ -95,29 +95,41 @@ jobs:
       - name: Build
         run: npm run build
 
-      # Hosts where the native SWC binding cannot load (glibc < 2.29) fall back to
-      # @next/swc-wasm-nodejs, which ignores `module: { type: "commonjs" }` and emits
-      # ESM for next.config.ts. Anything CommonJS-only in that file (__dirname) then
-      # kills startup on those hosts. NEXT_TEST_WASM=1 forces the wasm binding here.
-      - name: WASM Config Load
+      # `next start` must not need SWC at all. The shipped config is
+      # next.config.mjs (plain import()), because a next.config.ts is transpiled by
+      # SWC at startup and the native binding needs glibc >= 2.30 — hosts below that
+      # fell back to @next/swc-wasm-nodejs, which is downloaded from the registry on
+      # first start (offline hosts could not boot). This preload makes every SWC
+      # binding throw, so the boot below is the host-compatibility gate.
+      - name: Config Load Without SWC
         run: |
-          rm -f /tmp/wasm-config.log
-          NEXT_TEST_WASM=1 npx next start -p 31297 -H 127.0.0.1 > /tmp/wasm-config.log 2>&1 &
-          echo $! > /tmp/wasm-config.pid
+          cat > /tmp/forbid-swc.cjs <<'PRELOAD'
+          const Module = require("node:module");
+          const load = Module._load;
+          Module._load = function (request) {
+            if (/^@next[\/\\]swc|(^|[\/\\])build[\/\\]swc$/.test(request)) {
+              throw new Error("SWC is unavailable on this host: " + request);
+            }
+            return load.apply(this, arguments);
+          };
+          PRELOAD
+          rm -f /tmp/no-swc-start.log
+          node -r /tmp/forbid-swc.cjs node_modules/next/dist/bin/next start -p 31297 -H 127.0.0.1 > /tmp/no-swc-start.log 2>&1 &
+          echo $! > /tmp/no-swc-start.pid
           ready=0
           for _ in $(seq 1 60); do
             if curl -sf -m 2 http://127.0.0.1:31297/api/auth/status > /dev/null; then ready=1; break; fi
             sleep 1
           done
-          kill "$(cat /tmp/wasm-config.pid)" 2>/dev/null || true
+          kill "$(cat /tmp/no-swc-start.pid)" 2>/dev/null || true
           if [ "$ready" != "1" ]; then
-            echo "server did not start under the WASM SWC binding" >&2
-            cat /tmp/wasm-config.log >&2
+            echo "server did not start with SWC unloadable (next.config.mjs must not need it)" >&2
+            cat /tmp/no-swc-start.log >&2
             exit 1
           fi
-          if grep -q "Failed to load next.config" /tmp/wasm-config.log; then
-            echo "next.config.ts failed to load under the WASM SWC binding" >&2
-            cat /tmp/wasm-config.log >&2
+          if grep -Eq "next\\.config\\.ts|Attempted to load|GLIBC_2\\.|Failed to load next.config" /tmp/no-swc-start.log; then
+            echo "startup still reached SWC; the config must stay next.config.mjs" >&2
+            cat /tmp/no-swc-start.log >&2
             exit 1
           fi
 

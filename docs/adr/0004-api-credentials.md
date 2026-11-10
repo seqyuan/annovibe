@@ -75,7 +75,7 @@ Supporting rules:
   exactly how a new root is added.
 - No-password mode (`auth.enabled === false`) remains open to the LAN by
   design; Host/Origin checks still apply.
-- **CSP is deliberately CSP-lite.** `next.config.ts` sets only
+- **CSP is deliberately CSP-lite.** `next.config.mjs` sets only
   `base-uri`/`object-src`/`frame-ancestors`/`form-action`. Widgets are
   `srcdoc` iframes that inherit the parent document's CSP, their own meta CSP
   needs inline scripts plus four CDNs, and Next injects an inline

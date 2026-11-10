@@ -1,4 +1,35 @@
 # Changelog
+## v0.8.203 — 2026-11-10
+
+用户报告 `GLIBC_2.29 not found`。根因不在我们的代码，而在 `next` 16.4.3 自带的原生 SWC 二进制——
+现在把它从启动路径上彻底移除了。
+
+- **根因（实测，不是推测）**：`@next/swc-linux-x64-gnu@16.4.3` 的 `strings` 里引用了
+  `GLIBC_2.28/2.29/2.30`，即要求 **glibc ≥ 2.30**；低于此值 `require` 抛
+  `version 'GLIBC_2.29' not found`，Next 回退到 `@next/swc-wasm-nodejs`，而 next 的 `files`
+  **不发布** `wasm/`——它是在首次启动时从 registry 现下 ~30MB。离线/内网主机因此根本起不来，
+  能联网的也要为一次配置转译付 30MB 和一屏 `Attempted to load @next/swc-*` 告警。
+- **运行期为什么需要 SWC**：只因为 `next start` 要读 `next.config.ts`
+  （`server/config.js` 只对 `.ts` 配置走 `build/next-config-ts/transpile-config.js` → `loadBindings()`；
+  `.next` 是预构建的，除配置外运行期不再需要 SWC）。
+- **修复**：`next.config.ts` → **`next.config.mjs`**（原生 ESM，Next 对所有非 `.ts` 配置走裸
+  `import()`）。启动不再探 SWC、不再下载、不再告警，任意 glibc / 离线主机都能起。`tsconfig` 用
+  `checkJs` + `allowJs` 继续对配置文件做类型检查（`@type {import("next").NextConfig}`），
+  `resolveAppVersion` 的可注入设计保持不变。
+- **门禁（防止改名回退）**：`lib/next-config-version.test.mjs` 重写为 8 条——用 `-r` 预载让
+  `@next/swc*` 与 `build/swc` 一律抛错后，仍要求 **Next 自己的** `loadConfig()` 成功且
+  `configFileName === "next.config.mjs"`；另加两条断言：仓库里不得再出现 `next.config.ts`、
+  `package.json` 的 `files` 必须发 `.mjs`。旧的两条 SWC 转译用例删除（它们测的正是被移除的路径）。
+- **CI**：`WASM Config Load` 改为 `Config Load Without SWC`——同一个预载下真实 `next start`
+  必须就绪，且日志里不得出现 `next.config.ts` / `Attempted to load` / `GLIBC_2.`。
+  `lib/smoke-gate.test.mjs` 的 CI 形状断言同步（仍 3 处启动，1 处必须是 `forbid-swc.cjs`）。
+- **文档**：`AGENTS.md` 的「loader-agnostic」一节改写为「发出去的是 `.mjs`，永远不要改回 `.ts`」，
+  含 glibc 实测数字、WASM 下载这一环与两条断言；`README.md` / `docs/release-package-guardrails.md` /
+  `docs/adr/0004` 的路径同步。
+- 门禁：`tsc`、lint（0 warning）、`npm test` **1264**（+1）、`pack:check`（888 文件 / 8172.9 KiB，
+  包里只有 `next.config.mjs`）；本地实测 `node -r forbid-swc.cjs next start` 就绪、
+  `✓ Running next.config.mjs took 16ms`、安全响应头齐备。
+
 ## v0.8.202 — 2026-11-10
 
 一次针对「在设置里改模型配置会不会把 `models.json` 写坏」的审稿与修复。结论是**写不坏**

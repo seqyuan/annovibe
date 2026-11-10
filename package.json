@@ -1,6 +1,6 @@
 {
   "name": "@seqyuan/annovibe",
-  "version": "0.8.202",
+  "version": "0.8.203",
   "description": "AI-native bioinformatics workspace by Annoroad",
   "license": "MIT",
   "bin": {
@@ -20,7 +20,7 @@
     "lib/default-soul.md",
     "lib/visualization-harness.md",
     "public",
-    "next.config.ts",
+    "next.config.mjs",
     "package.json"
   ],
   "scripts": {

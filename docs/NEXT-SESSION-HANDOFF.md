@@ -2,15 +2,15 @@
 
 > 当前基线（2026-11-10）
 >
-> - AnnoVibe `0.8.202`（`v0.8.202` 已打 tag 并发布）
+> - AnnoVibe `0.8.203`（`v0.8.203` 待打 tag / 推送；发版前先确认）
 >   ——`main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`；React 19
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1236** / `node scripts/audit-prod.mjs`（通过，1 条
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1264** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）
-> - `npm test` **1263/1263**、`npm run test:api` **106/106**、浏览器冒烟 **77/77**（`--many 300` 时 **80/80**）。
->   三项都是 0.8.202 的**实测值**（旧稿里 103 是推算值、30e–30j 从未执行；这次在克隆里构建后实跑，
+> - `npm test` **1264/1264**、`npm run test:api` **106/106**、浏览器冒烟 **77/77**（`--many 300` 时 **80/80**）。
+>   三项是 0.8.202 的**实测值**（旧稿里 103 是推算值、30e–30j 从未执行；这次在克隆里构建后实跑，
 >   顺带确认 30e–30j 通过）：本机有在服务的实例，构建与浏览器验证都在克隆里做（见 `docs/tech-debt.md` §22）。
 >   断言数以脚本实际输出为准；增删断言时同一 commit 改本文与 `docs/prompts/00-context-primer.md`
 

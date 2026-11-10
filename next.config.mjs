@@ -1,37 +1,49 @@
-import type { NextConfig } from "next";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 /**
+ * Annovibe's Next config — plain ESM, deliberately.
+ *
+ * Next routes *only* `next.config.ts` through SWC (`next/dist/server/config.js`
+ * → `build/next-config-ts/transpile-config.js` → `loadBindings()`). The native
+ * SWC binary shipped with `next` (`@next/swc-linux-x64-gnu`) needs glibc >=
+ * 2.30: below that the require throws `version 'GLIBC_2.29' not found` and Next
+ * falls back to `@next/swc-wasm-nodejs`, which the next package does **not**
+ * publish (`files` has no `wasm/`) — it is downloaded from the registry on the
+ * first start. An offline host could therefore not start at all, and even an
+ * online one paid a 30 MB download plus a wall of load-failure warnings for
+ * one config transpile.
+ *
+ * A `.mjs` config is loaded with a plain `import()` on every host: no SWC, no
+ * binding probe, no network. **Never rename this file back to `.ts`** — that
+ * single rename re-introduces the glibc dependency
+ * (`lib/next-config-version.test.mjs` fails if a `next.config.ts` reappears).
+ *
+ * Everything here must survive being started from an arbitrary working
+ * directory (the npm package runs from `$(npm root -g)`), so the package is
+ * located through `import.meta.url`; `__dirname` / `__filename` /
+ * `process.cwd()` are banned outside comments by the same test.
+ */
+
+/**
  * The version Next inlines as `NEXT_PUBLIC_APP_VERSION`.
  *
- * This file is evaluated in one of two module systems depending on the Node
- * version, the Next version and the CLI flags: Next transpiles it to CommonJS
- * with SWC by default, while `--experimental-next-config-strip-types` (and any
- * future default) imports it as native ESM. The CommonJS-only globals must not
- * be referenced here; `import.meta.url` is the one base that is correct in
- * both (SWC rewrites it to `pathToFileURL(__filename)` for the CJS leg).
- *
- * SWC's WASM binding is a third case: it ignores
- * `module: { type: "commonjs" }` and emits ESM even on the default path. Hosts
- * where the native binding cannot load (glibc < 2.29, no musl build) take that
- * branch, so a CommonJS-only global here is fatal on startup there.
- *
  * Pure + injectable so `lib/next-config-version.test.mjs` can cover it.
+ *
+ * @param {Record<string, string | undefined>} env
+ * @param {(path: string) => string} readFile
+ * @param {readonly string[]} packageJsonPaths
+ * @param {string} [fallback]
+ * @returns {string}
  */
-export function resolveAppVersion(
-  env: Record<string, string | undefined>,
-  readFile: (path: string) => string,
-  packageJsonPaths: readonly string[],
-  fallback = "0.0.0",
-): string {
+export function resolveAppVersion(env, readFile, packageJsonPaths, fallback = "0.0.0") {
   for (const value of [env.NEXT_PUBLIC_APP_VERSION, env.npm_package_version]) {
     const trimmed = value?.trim();
     if (trimmed) return trimmed;
   }
   for (const path of packageJsonPaths) {
     try {
-      const version = (JSON.parse(readFile(path)) as { version?: unknown } | null)?.version;
+      const version = JSON.parse(readFile(path))?.version;
       if (typeof version === "string" && version.trim()) return version.trim();
     } catch {
       // Unreadable or not JSON — try the next candidate.
@@ -44,9 +56,10 @@ const version = resolveAppVersion(process.env, (path) => readFileSync(path, "utf
   fileURLToPath(new URL("./package.json", import.meta.url)),
 ]);
 
-const nextConfig: NextConfig = {
+/** @type {import("next").NextConfig} */
+const nextConfig = {
   serverExternalPackages: ["@earendil-works/pi-coding-agent", "@earendil-works/pi-ai"],
-  allowedDevOrigins: ['192.168.*.*'],
+  allowedDevOrigins: ["192.168.*.*"],
   env: {
     NEXT_PUBLIC_APP_VERSION: version,
   },

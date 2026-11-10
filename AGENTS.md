@@ -11,7 +11,7 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
-Current baseline (`0.8.202`, `main` == `origin/main`): `npm test` **1263**,
+Current baseline (`0.8.203`, `main` == `origin/main`): `npm test` **1264**,
 `npm run test:api` **106**, `npm run smoke:ui` **77** (**80** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
 `docs/NEXT-SESSION-HANDOFF.md` in the same commit.
@@ -661,17 +661,26 @@ API unchanged — see `docs/component-split-plan.md` for what moved and what is 
 `hooks/useExtensionUi.ts` is the reference example (one `handleEvent()` entry point,
 stable callbacks destructured so React dependency arrays stay honest).
 
-### `next.config.ts` must stay loader-agnostic
-Next evaluates `next.config.ts` in one of three ways: SWC-transpiled to CommonJS
-(the default), native ESM (`--experimental-next-config-strip-types`), or — on hosts
-where the native SWC binding cannot load, e.g. glibc < 2.29 — the **WASM** binding,
-which ignores `module: { type: "commonjs" }` and emits ESM even on the default path.
-Never use `__dirname`, `__filename`, or `process.cwd()` in that file; locate
-`package.json` through `import.meta.url` (SWC rewrites it to
-`pathToFileURL(__filename)` for the CJS leg).
-`lib/next-config-version.test.mjs` exercises the real config through both loaders
-and rejects those globals outside comments; CI also boots the app once with
-`NEXT_TEST_WASM=1`.
+### The shipped Next config is `.mjs` — never `.ts`
+Next transpiles `next.config.ts` with SWC **at startup** (`next/dist/server/config.js` →
+`build/next-config-ts/transpile-config.js` → `loadBindings()`), and on a prebuilt app that is the only
+reason SWC is ever loaded. The native binding shipped with `next` 16.4.3
+(`@next/swc-linux-x64-gnu`) requires **glibc ≥ 2.30** — `strings` on the `.node` shows it referencing
+`GLIBC_2.28/2.29/2.30` — so `next start` on an older host failed to load it and fell back to
+`@next/swc-wasm-nodejs`, which the next package does **not** publish (`files` has no `wasm/`): it was
+downloaded from the registry on the first start. Hosts without registry access could not start at all,
+and the rest paid ~30 MB plus a wall of `Attempted to load @next/swc-wasm-nodejs` /
+`version 'GLIBC_2.29' not found` warnings for one config transpile. 0.8.155 only made that fallback
+survivable; 0.8.203 removed it.
+
+`next.config.mjs` is loaded by a plain `import()` on every host, so `next start` never touches SWC.
+Do **not** rename it back — a `.ts` config re-introduces the glibc dependency wholesale.
+`lib/next-config-version.test.mjs` fails if `next.config.ts` reappears or if `package.json` stops
+shipping the `.mjs`, and it loads the real config through Next's own `loadConfig()` with SWC made
+unloadable (a `-r` preload throws for `@next/swc*` / `build/swc`) — the same trick the CI boot step uses.
+Never use `__dirname`, `__filename`, or `process.cwd()` in the config: a global install starts from an
+arbitrary working directory, so `package.json` is located through `import.meta.url`. The test rejects
+those globals outside comments.
 
 ### Wrapper lifetime ≠ transport lifetime
 The idle timer (10 min), a project-trust change and `DELETE` destroy the `AgentSessionWrapper` while a browser SSE
@@ -834,7 +843,7 @@ works out of the box. `ANNOVIBE_TRUST_PROXY_HEADERS` now gates **only** `X-Forwa
 a third, independent switch (`app/api/auth/login/route.ts`, below).
 
 ### Security headers are CSP-lite on purpose
-`next.config.ts` sets nosniff, `Referrer-Policy: no-referrer`, `X-Frame-Options: SAMEORIGIN`,
+`next.config.mjs` sets nosniff, `Referrer-Policy: no-referrer`, `X-Frame-Options: SAMEORIGIN`,
 a `Permissions-Policy` that disables camera/microphone/geolocation, and only `base-uri` / `object-src` /
 `frame-ancestors` / `form-action` for CSP. Do **not** add `default-src` or `script-src`:
 widgets are `srcdoc` iframes that inherit the parent CSP, their own meta CSP needs inline

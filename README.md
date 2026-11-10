@@ -113,7 +113,7 @@ npm run pack:check
 npm pack --dry-run --json --ignore-scripts
 ```
 
-- npm 包只发布最小运行集：生产 `.next`、`bin/`、默认 markdown、`public/`、`next.config.ts`、`package.json`。
+- npm 包只发布最小运行集：生产 `.next`、`bin/`、默认 markdown、`public/`、`next.config.mjs`、`package.json`。
 - 不发布 `app/`、`components/`、`hooks/`、`docs/`、`scripts/`、`node_modules`、dev `.next`、source map、trace 文件。
 - 前端构建期依赖保持在 `devDependencies`，运行时 `dependencies` 只保留安装后真正需要的包。
 

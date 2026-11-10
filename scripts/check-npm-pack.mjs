@@ -32,7 +32,7 @@ const REQUIRED_FILES = [
   "bin/pi-web.js",
   "lib/default-soul.md",
   "lib/visualization-harness.md",
-  "next.config.ts",
+  "next.config.mjs",
   "package.json",
 ];
 const ALLOWED_RUNTIME_DEPENDENCIES = new Set([
