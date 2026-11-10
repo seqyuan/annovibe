@@ -2,7 +2,7 @@
 
 > 当前基线（2026-11-10）
 >
-> - AnnoVibe `0.8.203`（`v0.8.203` 待打 tag / 推送；发版前先确认）
+> - AnnoVibe `0.8.203`（`v0.8.203` 已打 tag 并由 Actions 发布，registry `latest` 已是 0.8.203）
 >   ——`main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`；React 19
 > - 门禁：`tsc` / lint（0 warning）/ `npm test` **1264** / `node scripts/audit-prod.mjs`（通过，1 条
