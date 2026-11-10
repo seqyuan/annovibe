@@ -2,13 +2,11 @@ import { createAgentSessionFromServices, createAgentSessionServices, getAgentDir
 import { cacheSessionPath, invalidateCachedSessionContext } from "./session-reader";
 import type { AgentSessionLike, ModelLike, ModelRuntimeLike, ToolInfo } from "./pi-types";
 import type { SlashCommandInfo } from "./types";
-import { readAnnoVibeSettings } from "./annovibe-settings";
 import { findAppendedEntry } from "./entry-match";
 import { registerAnnoVibePlotKernelExtension } from "./plot-kernel-extension";
 import { registerAnnoVibeMemoryExtension } from "./memory-extension";
 import {
   isVisualizationHarness,
-  stripWidgetPromptBlocks,
   withWidgetCapabilityPrompt,
 } from "./widget-prompt";
 import { withWidgetGuidelinesForMessage } from "./widget-guidelines";
@@ -1003,7 +1001,6 @@ export class AgentSessionWrapper {
         const model = this.inner.model;
         const contextUsage = this.inner.getContextUsage();
         const systemPrompt = getSessionSystemPrompt(this.inner);
-        const settings = readAnnoVibeSettings();
         const runtimeStatus = this.getRuntimeStatus();
         return {
           sessionId: this.inner.sessionId,
@@ -1032,7 +1029,7 @@ export class AgentSessionWrapper {
           contextUsage: contextUsage
             ? { percent: contextUsage.percent, contextWindow: contextUsage.contextWindow, tokens: contextUsage.tokens }
             : null,
-          systemPrompt: settings.generativeUI ? systemPrompt : stripWidgetPromptBlocks(systemPrompt),
+          systemPrompt,
           thinkingLevel: this.inner.thinkingLevel ?? "off",
           extensionStatuses: [...this.extensionStatuses.entries()].map(([key, text]) => ({ key, text })),
           extensionWidgets: [...this.extensionWidgets.entries()].map(([key, widget]) => ({
@@ -2109,7 +2106,6 @@ export async function startRpcSession(
     // One composer for every turn: pi's rendered prompt in, Annovibe's out.
     let kernelCache: { mtime: number; summary: string } | null = null;
     const composePrompt = (piBasePrompt: string): string => {
-      const settings = readAnnoVibeSettings();
       // Derive "no tools" from the live loadout, not from the startup snapshot:
       // `set_tools` can turn tools on/off mid-session and pi's prompt is the
       // only place the tool list/skills section comes from.
@@ -2121,11 +2117,11 @@ export async function startRpcSession(
         piSystemPrompt: toolsDisabled ? "" : piBasePrompt,
       });
       const plotMode = hasPlotModeTool(activeToolNames);
-      let prompt = settings.generativeUI
-        ? applyPlotModePrompt(withWidgetCapabilityPrompt(base), plotMode)
-        : applyPlotModePrompt(base, plotMode);
+      // Generative UI is always on (0.8.204): the widget capability + per-message
+      // guidelines are part of every composed prompt, with no setting to skip them.
+      let prompt = applyPlotModePrompt(withWidgetCapabilityPrompt(base), plotMode);
 
-      if (settings.generativeUI && promptBox.message) {
+      if (promptBox.message) {
         prompt = withWidgetGuidelinesForMessage(
           prompt,
           promptBox.message,

@@ -30,7 +30,6 @@ interface AssistantBlockViewProps {
   streamingDuration?: number;
   toolCallDurations?: Map<string, number>;
   onSendMessage?: (content: string) => void;
-  renderVisualCodeBlocks?: boolean;
   cwd?: string;
   activeFilePath?: string | null;
   agentRunning?: boolean;
@@ -47,7 +46,6 @@ export function AssistantBlockView({
   streamingDuration,
   toolCallDurations,
   onSendMessage,
-  renderVisualCodeBlocks,
   cwd,
   activeFilePath,
   agentRunning,
@@ -64,7 +62,6 @@ export function AssistantBlockView({
         block={block}
         isStreaming={isStreaming}
         onSendMessage={onSendMessage}
-        renderVisualCodeBlocks={renderVisualCodeBlocks}
         cwd={cwd}
         activeFilePath={activeFilePath}
         agentRunning={agentRunning}
@@ -106,7 +103,6 @@ function TextBlock({
   block,
   isStreaming,
   onSendMessage,
-  renderVisualCodeBlocks,
   cwd,
   activeFilePath,
   agentRunning,
@@ -118,7 +114,6 @@ function TextBlock({
   block: TextContent;
   isStreaming?: boolean;
   onSendMessage?: (content: string) => void;
-  renderVisualCodeBlocks?: boolean;
   cwd?: string;
   activeFilePath?: string | null;
   agentRunning?: boolean;
@@ -151,7 +146,6 @@ function TextBlock({
               text={text}
               isStreaming={isStreaming}
               onSendMessage={onSendMessage}
-              renderVisualCodeBlocks={renderVisualCodeBlocks}
               cwd={cwd}
               activeFilePath={activeFilePath}
               agentRunning={agentRunning}
@@ -171,7 +165,6 @@ function TextBlock({
         text={displayText}
         isStreaming={isStreaming}
         onSendMessage={onSendMessage}
-        renderVisualCodeBlocks={renderVisualCodeBlocks}
         cwd={cwd}
         activeFilePath={activeFilePath}
         agentRunning={agentRunning}
@@ -192,7 +185,6 @@ function TextBlock({
             text={segment.content}
             isStreaming={isStreaming}
             onSendMessage={onSendMessage}
-            renderVisualCodeBlocks={renderVisualCodeBlocks}
             cwd={cwd}
             activeFilePath={activeFilePath}
             agentRunning={agentRunning}
@@ -220,7 +212,6 @@ function TextBlockMarkdown({
   text,
   isStreaming,
   onSendMessage,
-  renderVisualCodeBlocks,
   cwd,
   activeFilePath,
   agentRunning,
@@ -232,7 +223,6 @@ function TextBlockMarkdown({
   text: string;
   isStreaming?: boolean;
   onSendMessage?: (content: string) => void;
-  renderVisualCodeBlocks?: boolean;
   cwd?: string;
   activeFilePath?: string | null;
   agentRunning?: boolean;
@@ -249,7 +239,10 @@ function TextBlockMarkdown({
         content={text}
         cwd={cwd}
         onWidgetSendMessage={onSendMessage}
-        renderVisualCodeBlocks={renderVisualCodeBlocks}
+        // Chat transcripts always preview SVG/HTML visual code blocks as widgets
+        // (0.8.204: there is no switch). The file viewer does not pass this flag, so
+        // raw source in a file tab still renders as source.
+        renderVisualCodeBlocks
         isStreaming={isStreaming}
         renderer="streamdown"
         activeFilePath={activeFilePath}

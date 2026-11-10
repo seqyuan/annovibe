@@ -30,7 +30,6 @@ import type { ExternalAppType, SerializedExternalApp } from "@/lib/external-app-
 import type { ChatInputHandle } from "./ChatInput";
 
 interface AppSettings {
-  generativeUI: boolean;
   forkEnabled: boolean;
   forkSuggestEnabled: boolean;
   forkSuggestTokens: number;
@@ -104,7 +103,7 @@ export function AppShell() {
   const [modelsRefreshKey, setModelsRefreshKey] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("projects");
-  const [settings, setSettings] = useState<AppSettings>({ generativeUI: true, forkEnabled: false, forkSuggestEnabled: true, forkSuggestTokens: 180_000, forkAutoTokens: 400_000, forkMinMessages: 20 });
+  const [settings, setSettings] = useState<AppSettings>({ forkEnabled: false, forkSuggestEnabled: true, forkSuggestTokens: 180_000, forkAutoTokens: 400_000, forkMinMessages: 20 });
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
   // Resizable panels
@@ -230,7 +229,6 @@ export function AppShell() {
       if (!res.ok) return;
       const data = (await res.json()) as { settings?: Partial<AppSettings> } | null;
       setSettings((cur) => ({
-        generativeUI: typeof data?.settings?.generativeUI === "boolean" ? data.settings.generativeUI : cur.generativeUI,
         forkEnabled: typeof data?.settings?.forkEnabled === "boolean" ? data.settings.forkEnabled : cur.forkEnabled,
         forkSuggestEnabled: typeof data?.settings?.forkSuggestEnabled === "boolean" ? data.settings.forkSuggestEnabled : cur.forkSuggestEnabled,
         forkSuggestTokens: typeof data?.settings?.forkSuggestTokens === "number" ? data.settings.forkSuggestTokens : cur.forkSuggestTokens,
@@ -245,24 +243,6 @@ export function AppShell() {
   useEffect(() => {
     void reloadAppSettings();
   }, [reloadAppSettings]);
-
-  const handleGenerativeUIToggle = useCallback(() => {
-    const next = !settings.generativeUI;
-    setSettings((cur) => ({ ...cur, generativeUI: next }));
-    fetch("/api/settings", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ settings: { generativeUI: next } }),
-    })
-      .then((res) => res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`)))
-      .then((data: { settings?: Partial<AppSettings> }) => {
-        setSettings((cur) => ({
-          ...cur,
-          ...(typeof data.settings?.generativeUI === "boolean" ? { generativeUI: data.settings.generativeUI } : {}),
-        }));
-      })
-      .catch(() => setSettings((cur) => ({ ...cur, generativeUI: !cur.generativeUI })));
-  }, [settings.generativeUI]);
 
   // Session stats (tokens) — populated by ChatWindow, displayed in top bar
   const [sessionStats, setSessionStats] = useState<{ tokens: { input: number; output: number; cacheRead: number; cacheWrite: number } } | null>(null);
@@ -668,8 +648,6 @@ export function AppShell() {
           sessionStats={sessionStats}
           contextUsage={contextUsage}
           systemPrompt={sessionSystemPrompt}
-          generativeUI={settings.generativeUI}
-          onGenerativeUIToggle={handleGenerativeUIToggle}
           isDark={isDark}
           onToggleTheme={toggleTheme}
           rightPanelOpen={rightPanelOpen}
@@ -691,7 +669,6 @@ export function AppShell() {
               onBranchDataChange={handleBranchDataChange}
               onSessionStatsChange={handleSessionStatsChange}
               onContextUsageChange={handleContextUsageChange}
-              generativeUI={settings.generativeUI}
               forkSettings={{
                 enabled: settings.forkEnabled,
                 suggestEnabled: settings.forkSuggestEnabled,
@@ -839,9 +816,7 @@ export function AppShell() {
     {settingsOpen && (
       <SettingsDialog
         cwd={settingsCwd}
-        generativeUI={settings.generativeUI}
         initialTab={settingsInitialTab}
-        onGenerativeUIToggle={handleGenerativeUIToggle}
         onModelsChanged={() => setModelsRefreshKey((k) => k + 1)}
         onProjectSelect={handleProjectSelect}
         onProjectsChanged={() => setRefreshKey((k) => k + 1)}

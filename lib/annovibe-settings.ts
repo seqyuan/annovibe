@@ -4,7 +4,13 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { SUBAGENT_CEILING_MODES, type SubagentCeilingMode } from "./subagent-ceiling-model.ts";
 
 export interface AnnoVibeSettings {
-  generativeUI: boolean;
+  /**
+   * Generative UI (widget prompt + `show-widget` rendering) has no switch since
+   * 0.8.204: it is always on. A legacy `generativeUI: false` left on disk is
+   * simply dropped by `normalizeSettings()` — a retired field must not be able to
+   * turn the capability back off, and re-adding the key silently would be a
+   * hidden opt-out nobody can see in the UI.
+   */
   plotIdleTimeoutMs: number;
   /** Periodic-fork guard: auto-fork when context grows too large. */
   forkEnabled: boolean;
@@ -37,7 +43,6 @@ export interface AnnoVibeSettings {
 export const DEFAULT_PLOT_IDLE_TIMEOUT_MS = 48 * 60 * 60 * 1000;
 
 const DEFAULT_SETTINGS: AnnoVibeSettings = {
-  generativeUI: true,
   plotIdleTimeoutMs: DEFAULT_PLOT_IDLE_TIMEOUT_MS,
   forkEnabled: false,
   forkSuggestEnabled: true,
@@ -73,9 +78,6 @@ function normalizeSettings(raw: unknown): AnnoVibeSettings {
   // through Settings → Sessions (which writes the version marker).
   const forkSettingsMigrated = data.forkSettingsVersion === FORK_SETTINGS_VERSION;
   return {
-    generativeUI: typeof data.generativeUI === "boolean"
-      ? data.generativeUI
-      : DEFAULT_SETTINGS.generativeUI,
     plotIdleTimeoutMs,
     forkEnabled: forkSettingsMigrated && typeof data.forkEnabled === "boolean"
       ? data.forkEnabled

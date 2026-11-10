@@ -43,10 +43,6 @@ Required rules:
 17. Do not convert Markdown outlines into Mermaid by default. Render them as a \`show-widget\` diagram unless Mermaid/source text is explicitly requested.
 </widget-capability>`;
 
-const WIDGET_BLOCK_PATTERN = /\n?\s*<widget-capability>[\s\S]*?<\/widget-capability>\s*/g;
-const HARNESS_BLOCK_PATTERN = /\n?\s*<visualization_harness>[\s\S]*?<\/visualization_harness>\s*/g;
-const GUIDELINES_BLOCK_PATTERN = /\n?\s*<widget-guidelines\b[^>]*>[\s\S]*?<\/widget-guidelines>\s*/g;
-
 export function isVisualizationHarness(content: string): boolean {
   const normalized = content.toLowerCase();
   return normalized.includes("show-widget")
@@ -59,15 +55,6 @@ export function hasVisualizationIntent(message: string): boolean {
   const normalized = message.toLowerCase();
   return /\b(chart|plot|graph|visuali[sz]e|diagram|flowchart|timeline|dashboard|prototype|mockup|wireframe|heatmap|scatter|histogram|tree map|treemap|svg|icon|logo|infographic|comparison|hierarchy|interactive ui|generative ui)\b/.test(normalized)
     || /图表|画图|绘图|可视化|流程图|架构图|时序图|原型图|交互式|仪表盘|看板|热图|散点图|折线图|柱状图|饼图|雷达图|网络图|桑基图|甘特图|图标|标志|logo|信息图|对比|层级|单细胞.*流程/.test(message);
-}
-
-export function stripWidgetPromptBlocks(systemPrompt: string): string {
-  return systemPrompt
-    .replace(WIDGET_BLOCK_PATTERN, "\n")
-    .replace(HARNESS_BLOCK_PATTERN, "\n")
-    .replace(GUIDELINES_BLOCK_PATTERN, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
 }
 
 export function withWidgetCapabilityPrompt(systemPrompt: string): string {

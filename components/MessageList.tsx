@@ -37,7 +37,6 @@ interface Props {
   agentErrorDetail?: string | null;
   isNew: boolean;
   isMobile: boolean;
-  generativeUI: boolean;
   effectiveFilePath: string | null;
   modelNames: Record<string, string>;
   toolResultsMap: Map<string, ToolResultMessage>;
@@ -114,7 +113,6 @@ export function MessageList({
   agentErrorDetail,
   isNew,
   isMobile,
-  generativeUI,
   effectiveFilePath,
   modelNames,
   toolResultsMap,
@@ -256,7 +254,6 @@ export function MessageList({
                     onSendMessage={onSendMessage}
                     showTimestamp={showTimestamp}
                     prevTimestamp={idx > 0 ? (messages[idx - 1] as AgentMessage & { timestamp?: number }).timestamp : undefined}
-                    renderVisualCodeBlocks={!!generativeUI}
                     cwd={data?.info?.cwd ?? session?.cwd ?? newSessionCwd ?? undefined}
                     onOpenImage={onOpenImage}
                     activeFilePath={effectiveFilePath}
@@ -298,7 +295,7 @@ export function MessageList({
 
             {streamState.isStreaming && streamState.streamingMessage && (
               <MessageErrorBoundary resetKey="streaming" role="assistant" sessionId={data?.sessionId ?? session?.id ?? null}>
-              <MessageView sessionId={data?.sessionId ?? session?.id ?? null} message={streamState.streamingMessage as AgentMessage} isStreaming toolResults={toolResultsMap} modelNames={modelNames} onSendMessage={onSendMessage} renderVisualCodeBlocks={!!generativeUI} cwd={data?.info?.cwd ?? session?.cwd ?? newSessionCwd ?? undefined} activeFilePath={effectiveFilePath} agentRunning={agentRunning} onApplyToFile={onApplyToFile} onRunCode={onRunCode} onOpenFileAtLine={onOpenFileAtLine} onAcceptDiff={onAcceptDiff} />
+              <MessageView sessionId={data?.sessionId ?? session?.id ?? null} message={streamState.streamingMessage as AgentMessage} isStreaming toolResults={toolResultsMap} modelNames={modelNames} onSendMessage={onSendMessage} cwd={data?.info?.cwd ?? session?.cwd ?? newSessionCwd ?? undefined} activeFilePath={effectiveFilePath} agentRunning={agentRunning} onApplyToFile={onApplyToFile} onRunCode={onRunCode} onOpenFileAtLine={onOpenFileAtLine} onAcceptDiff={onAcceptDiff} />
               </MessageErrorBoundary>
             )}
 

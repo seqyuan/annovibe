@@ -1407,7 +1407,6 @@ export default function SmokePage() {
             message={SVG_VISUAL_MESSAGE}
             modelNames={{ "smoke:gpt-5": "Smoke GPT-5" }}
             cwd={SMOKE_CWD}
-            renderVisualCodeBlocks
           />
         </SmokePanel>
 
@@ -1434,7 +1433,6 @@ export default function SmokePage() {
             toolResults={messageViewResults}
             modelNames={{ "smoke:gpt-5": "Smoke GPT-5" }}
             cwd={SMOKE_CWD}
-            renderVisualCodeBlocks
           />
         </SmokePanel>
 

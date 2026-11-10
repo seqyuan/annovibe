@@ -45,7 +45,6 @@ interface Props {
   onBranchDataChange?: (tree: SessionTreeNode[], activeLeafId: string | null, onLeafChange: (leafId: string | null) => void) => void;
   onSessionStatsChange?: (stats: { tokens: { input: number; output: number; cacheRead: number; cacheWrite: number } } | null) => void;
   onContextUsageChange?: (usage: { percent: number | null; contextWindow: number; tokens: number | null } | null) => void;
-  generativeUI?: boolean;
   forkSettings?: {
     enabled: boolean;
     suggestEnabled?: boolean;
@@ -176,7 +175,7 @@ function VersionBadge({ status }: { status: VersionStatus | null }) {
   );
 }
 
-export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked, modelsRefreshKey, chatInputRef, onBranchDataChange, onSessionStatsChange, onContextUsageChange, generativeUI, forkSettings, activeFilePath, onOpenFileAtLine, onOpenModelsSettings }: Props) {
+export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked, modelsRefreshKey, chatInputRef, onBranchDataChange, onSessionStatsChange, onContextUsageChange, forkSettings, activeFilePath, onOpenFileAtLine, onOpenModelsSettings }: Props) {
   // File context state (P2: active file as chat context)
   const [fileContextDismissed, setFileContextDismissed] = useState(false);
   const effectiveFilePath = activeFilePath && !fileContextDismissed ? activeFilePath : null;
@@ -785,7 +784,6 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
         agentErrorDetail={agentErrorDetail}
         isNew={isNew}
         isMobile={isMobile}
-        generativeUI={!!generativeUI}
         effectiveFilePath={effectiveFilePath}
         modelNames={modelNames}
         toolResultsMap={toolResultsMap}

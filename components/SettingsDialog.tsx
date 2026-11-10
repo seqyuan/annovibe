@@ -9,13 +9,11 @@ import { TOTPConfig } from "./TOTPConfig";
 import { PluginsConfig } from "./PluginsConfig";
 import { SessionsConfig } from "./SessionsConfig";
 
-export type SettingsTab = "projects" | "models" | "skills" | "plugins" | "authenticator" | "generative-ui" | "kernels" | "sessions";
+export type SettingsTab = "projects" | "models" | "skills" | "plugins" | "authenticator" | "kernels" | "sessions";
 
 interface SettingsDialogProps {
   cwd: string | null;
-  generativeUI: boolean;
   initialTab?: SettingsTab;
-  onGenerativeUIToggle: () => void;
   onClose: () => void;
   onModelsChanged?: () => void;
   onProjectSelect?: (cwd: string, options?: { closeDialog?: boolean }) => void;
@@ -29,48 +27,6 @@ interface TabItem {
   description: string;
   disabled?: boolean;
   icon: React.ReactNode;
-}
-
-function Toggle({
-  checked,
-  onChange,
-}: {
-  checked: boolean;
-  onChange: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onChange}
-      aria-pressed={checked}
-      style={{
-        width: 44,
-        height: 24,
-        borderRadius: 999,
-        border: "none",
-        padding: 0,
-        cursor: "pointer",
-        background: checked ? "var(--accent)" : "var(--border)",
-        position: "relative",
-        transition: "background 0.18s",
-        flexShrink: 0,
-      }}
-    >
-      <span
-        style={{
-          position: "absolute",
-          top: 3,
-          left: checked ? 23 : 3,
-          width: 18,
-          height: 18,
-          borderRadius: "50%",
-          background: "var(--bg)",
-          boxShadow: "0 1px 4px rgba(0,0,0,0.22)",
-          transition: "left 0.18s cubic-bezier(.4,0,.2,1)",
-        }}
-      />
-    </button>
-  );
 }
 
 function SettingsIcon() {
@@ -127,17 +83,6 @@ function tabIcon(id: SettingsTab) {
       </svg>
     );
   }
-  if (id === "generative-ui") {
-    return (
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <rect x="3" y="3" width="7" height="7" rx="1.5" />
-        <rect x="14" y="3" width="7" height="7" rx="1.5" />
-        <rect x="3" y="14" width="7" height="7" rx="1.5" />
-        <path d="M16 17h5" />
-        <path d="M18.5 14.5v5" />
-      </svg>
-    );
-  }
   if (id === "sessions") {
     return (
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -159,9 +104,7 @@ function tabIcon(id: SettingsTab) {
 
 export function SettingsDialog({
   cwd,
-  generativeUI,
   initialTab = "projects",
-  onGenerativeUIToggle,
   onClose,
   onModelsChanged,
   onProjectSelect,
@@ -188,7 +131,6 @@ export function SettingsDialog({
     { id: "authenticator", label: "Authenticator", description: "Two-factor authentication", icon: tabIcon("authenticator") },
     { id: "skills", label: "Skills", description: cwd ? "Project and global skills" : "Select a project first", disabled: !cwd, icon: tabIcon("skills") },
     { id: "plugins", label: "Plugins", description: cwd ? "Global and project packages" : "Global packages", icon: tabIcon("plugins") },
-    { id: "generative-ui", label: "Generative UI", description: generativeUI ? "Enabled" : "Disabled", icon: tabIcon("generative-ui") },
     { id: "sessions", label: "Sessions", description: "Auto-fork thresholds", icon: tabIcon("sessions") },
     { id: "kernels", label: "Kernels", description: cwd ? "Project R / Python kernels" : "Global R / Python kernels", icon: tabIcon("kernels") },
   ];
@@ -289,35 +231,6 @@ export function SettingsDialog({
             {activeTab === "authenticator" && <TOTPConfig />}
             {activeTab === "skills" && cwd && <SkillsConfig cwd={cwd} embedded onClose={onClose} />}
             {activeTab === "plugins" && <PluginsConfig cwd={cwd} embedded />}
-            {activeTab === "generative-ui" && (
-              <div style={{ height: "100%", overflowY: "auto", padding: 20 }}>
-                <div style={{ maxWidth: 720, display: "flex", flexDirection: "column", gap: 18 }}>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 18, padding: 16, border: "1px solid var(--border)", borderRadius: 8, background: "var(--bg-panel)" }}>
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 14, fontWeight: 700, color: "var(--text)", lineHeight: 1.35 }}>Generative UI</div>
-                      <div style={{ marginTop: 5, fontSize: 12, color: "var(--text-muted)", lineHeight: 1.55 }}>
-                        Render structured widgets and safe visual code blocks directly in chat when the assistant produces UI content.
-                      </div>
-                    </div>
-                    <Toggle checked={generativeUI} onChange={onGenerativeUIToggle} />
-                  </div>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 12 }}>
-                    <div style={{ padding: 14, border: "1px solid var(--border)", borderRadius: 8 }}>
-                      <div style={{ fontSize: 12, fontWeight: 700, color: "var(--text)", marginBottom: 5 }}>When enabled</div>
-                      <div style={{ fontSize: 12, color: "var(--text-muted)", lineHeight: 1.6 }}>
-                        The agent prompt favors compact visual artifacts for icons, forms, dashboards, and small interactive UI when useful.
-                      </div>
-                    </div>
-                    <div style={{ padding: 14, border: "1px solid var(--border)", borderRadius: 8 }}>
-                      <div style={{ fontSize: 12, fontWeight: 700, color: "var(--text)", marginBottom: 5 }}>Fallback rendering</div>
-                      <div style={{ fontSize: 12, color: "var(--text-muted)", lineHeight: 1.6 }}>
-                        Assistant SVG and safe HTML code blocks can be previewed instead of appearing only as source text.
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
             {activeTab === "kernels" && <PlotKernelsConfig cwd={cwd} />}
             {activeTab === "sessions" && <SessionsConfig onForkSettingsChanged={onForkSettingsChanged} />}
           </div>

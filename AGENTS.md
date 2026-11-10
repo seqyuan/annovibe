@@ -11,7 +11,7 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
-Current baseline (`0.8.203`, `main` == `origin/main`): `npm test` **1264**,
+Current baseline (`0.8.204`, `main` == `origin/main`): `npm test` **1264**,
 `npm run test:api` **106**, `npm run smoke:ui` **77** (**80** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
 `docs/NEXT-SESSION-HANDOFF.md` in the same commit.
@@ -914,6 +914,16 @@ cache the startup prompt. Two traps:
   section stale and the model emits native tool-call markup as plain text.
 - creating the session with a narrow `tools` allowlist also narrows the prompt tool snippets
   permanently; create with the default set and narrow via `setActiveToolsByName()`.
+
+### Generative UI has no switch
+`<widget-capability>` + per-message `<widget-guidelines>` go into **every** composed prompt, and chat
+transcripts always preview SVG/HTML visual code blocks as widgets (0.8.204 removed the toggle, the
+Settings → Generative UI tab and the `generativeUI` setting). Do not reintroduce a "turn the widgets off"
+path quietly: `normalizeSettings()` drops a legacy `generativeUI: false` from `annovibe-settings.json`
+instead of honoring it, `lib/widget-prompt.ts` no longer has a `stripWidgetPromptBlocks()`, and the
+`renderVisualCodeBlocks` prop that survives in `MarkdownRenderer` is **plumbing, not a setting** — the chat
+leaf (`TextBlockMarkdown`) passes it unconditionally, the file viewer deliberately never does (a `.svg`
+file tab must show source, not a live widget).
 
 ### Prompt admission and queue visibility
 `send("prompt")` may return only after pi's synchronous validation + extension preflight accept the submission

@@ -46,8 +46,6 @@ interface Props {
   contextUsage: ContextUsage | null;
   /** 可选：当前系统提示原文，只给顶层栏的上下文面板做字符数粗估。 */
   systemPrompt?: string | null;
-  generativeUI: boolean;
-  onGenerativeUIToggle: () => void;
   isDark: boolean;
   onToggleTheme: (origin: { x: number; y: number }) => void;
   rightPanelOpen: boolean;
@@ -78,8 +76,6 @@ export function AppToolbar({
   sessionStats,
   contextUsage,
   systemPrompt,
-  generativeUI,
-  onGenerativeUIToggle,
   isDark,
   onToggleTheme,
   rightPanelOpen,
@@ -200,37 +196,6 @@ export function AppToolbar({
           {showChat && (sessionStats || contextUsage) && (
             <TopBarSessionStats sessionStats={sessionStats} contextUsage={contextUsage} systemPrompt={systemPrompt} />
           )}
-          <button
-            type="button"
-            className="topbar-icon-button topbar-generate-ui-toggle"
-            onClick={onGenerativeUIToggle}
-            title={`生成式 UI: ${generativeUI ? "on" : "off"}`}
-            aria-label={`生成式 UI: ${generativeUI ? "on" : "off"}`}
-            style={{
-              display: "flex", alignItems: "center", justifyContent: "center",
-              width: 32, height: 28, padding: 0,
-              background: generativeUI ? "var(--bg-selected)" : "var(--bg-panel)",
-              border: `1px solid ${generativeUI ? "rgba(37,99,235,0.45)" : "var(--border)"}`,
-              borderRadius: 7,
-              color: generativeUI ? "var(--accent)" : "var(--text-muted)",
-              cursor: "pointer",
-              flexShrink: 0,
-              transition: "color 0.12s, background 0.12s",
-            }}
-            onMouseEnter={(e) => { e.currentTarget.style.color = generativeUI ? "var(--accent)" : "var(--text)"; e.currentTarget.style.background = "var(--bg-hover)"; }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.color = generativeUI ? "var(--accent)" : "var(--text-muted)";
-              e.currentTarget.style.background = generativeUI ? "var(--bg-selected)" : "var(--bg-panel)";
-            }}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="3" y="3" width="7" height="7" rx="1.5" />
-              <rect x="14" y="3" width="7" height="7" rx="1.5" />
-              <rect x="3" y="14" width="7" height="7" rx="1.5" />
-              <path d="M16 17h5" />
-              <path d="M18.5 14.5v5" />
-            </svg>
-          </button>
           <button
             className="topbar-icon-button topbar-theme-toggle"
             onClick={(e) => {

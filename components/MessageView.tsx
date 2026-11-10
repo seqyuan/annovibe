@@ -62,7 +62,6 @@ export interface MessageViewProps {
   onSendMessage?: (content: string) => void;
   showTimestamp?: boolean;
   prevTimestamp?: number;
-  renderVisualCodeBlocks?: boolean;
   cwd?: string;
   activeFilePath?: string | null;
   agentRunning?: boolean;
@@ -124,7 +123,6 @@ function MessageViewImpl({
   onSendMessage,
   showTimestamp,
   prevTimestamp,
-  renderVisualCodeBlocks,
   cwd,
   onOpenImage,
   activeFilePath,
@@ -166,7 +164,6 @@ function MessageViewImpl({
         onSendMessage={onSendMessage}
         showTimestamp={showTimestamp}
         prevTimestamp={prevTimestamp}
-        renderVisualCodeBlocks={renderVisualCodeBlocks}
         cwd={cwd}
         activeFilePath={activeFilePath}
         agentRunning={agentRunning}
@@ -442,7 +439,6 @@ function AssistantMessageView({
   onSendMessage,
   showTimestamp,
   prevTimestamp,
-  renderVisualCodeBlocks,
   cwd,
   activeFilePath,
   agentRunning,
@@ -461,7 +457,6 @@ function AssistantMessageView({
   onSendMessage?: (content: string) => void;
   showTimestamp?: boolean;
   prevTimestamp?: number;
-  renderVisualCodeBlocks?: boolean;
   cwd?: string;
   activeFilePath?: string | null;
   agentRunning?: boolean;
@@ -616,7 +611,6 @@ function AssistantMessageView({
             isStreaming={isStreaming}
             toolCallDurations={toolCallDurations}
             onSendMessage={onSendMessage}
-            renderVisualCodeBlocks={renderVisualCodeBlocks}
             cwd={cwd}
             activeFilePath={activeFilePath}
             agentRunning={agentRunning}
@@ -844,7 +838,6 @@ export function areMessageViewPropsEqual(a: MessageViewProps, b: MessageViewProp
     && a.prevAssistantEntryId === b.prevAssistantEntryId
     && a.showTimestamp === b.showTimestamp
     && a.prevTimestamp === b.prevTimestamp
-    && a.renderVisualCodeBlocks === b.renderVisualCodeBlocks
     && a.cwd === b.cwd
     && a.activeFilePath === b.activeFilePath
     && a.agentRunning === b.agentRunning

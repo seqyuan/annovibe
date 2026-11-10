@@ -1,4 +1,31 @@
 # Changelog
+## v0.8.204 — 2026-11-10
+
+生成式 UI 改为**始终开启**：顶部栏的切换钮、设置里的「Generative UI」页和 `generativeUI` 设置项全部删除。
+
+- **设置项退场**：`AnnoVibeSettings.generativeUI` 删除（`lib/annovibe-settings.ts`）；旧文件里的
+  `generativeUI: false` 由 `normalizeSettings()` 直接丢弃——一个已经退场的字段不能继续当隐形开关，
+  也不能在下次写盘时被悄悄保留。`PUT /api/settings` 不再接受该字段
+- **提示词恒带 widget 能力**：`lib/rpc-manager.ts` 的每轮组装不再看 `settings.generativeUI`，
+  `<widget-capability>` 与按消息的 `<widget-guidelines>` 恒生效；`get_state.systemPrompt` 也不再有
+  「关掉时剥掉 widget 段」的分支，`lib/widget-prompt.ts` 的 `stripWidgetPromptBlocks()` 随之删除
+  （它只为那个分支存在）
+- **渲染路径恒开**：`MessageList` / `MessageView` / `MessageViewBlocks` 不再逐层传
+  `renderVisualCodeBlocks`，聊天叶子（`TextBlockMarkdown`）无条件传 `true`。`MarkdownRenderer` 保留该
+  prop 作为**管线选择而非设置**：文件查看器（`codeBlockViewer: "file"`）不传它，所以 `.svg` 文件标签
+  仍然显示源码而不是活 widget
+- **UI 删除**：`AppToolbar` 的切换按钮（`topbar-generate-ui-toggle`）、`SettingsDialog` 的
+  `generative-ui` 页与 `Toggle` 组件、`AppShell` 的 `handleGenerativeUIToggle` 与其三处透传、
+  `ChatWindow` 的 `generativeUI` prop 全部移除；`/smoke` 页两处传参同步
+- **文档**：`AGENTS.md` 新增「Generative UI has no switch」——包括「`renderVisualCodeBlocks` 是管线不是
+  设置」、「文件查看器不得传它」、「退场字段必须被丢弃」三条，避免下次被当作 bug 修回去
+- 门禁：`tsc`、lint（0 warning）、`npm test` 1264/1264（数量不变：无用例钉过这个开关，这也正是它
+  能安全删除的原因）。浏览器验证在**独立 worktree + 自己的生产构建**里做（本机 30141 有在服务的实例）：
+  `smoke:ui` **77/77**；另用渲染页确认三件事——顶部栏不再有 `.topbar-generate-ui-toggle`（主题按钮仍在，
+  证明工具栏确实渲染过）、设置对话框里没有 "Generative UI" 页、`/smoke` 的 `svg-visual-code` 面板
+  仍产出 `iframe[title="svg preview"]` 且不显示 `<svg` 源码（这正是 `renderVisualCodeBlocks` 那条
+  链路的活证据，也是「别把 prop 删成 false」的自动反证）
+
 ## v0.8.203 — 2026-11-10
 
 用户报告 `GLIBC_2.29 not found`。根因不在我们的代码，而在 `next` 16.4.3 自带的原生 SWC 二进制——
