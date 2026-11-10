@@ -2,7 +2,8 @@
 
 > 当前基线（2026-11-10）
 >
-> - AnnoVibe `0.8.205`（`v0.8.203` 已发布；0.8.204/0.8.205 本地待发）
+> - AnnoVibe `0.8.205`（`v0.8.205` 已打 tag 并由 Actions 发布；该 tag 同时包含 0.8.204 的
+>   生成式 UI 常开与 0.8.205 的斜杠菜单滚动，0.8.204 未单独发布）
 >   ——`main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`；React 19
 > - 门禁：`tsc` / lint（0 warning）/ `npm test` **1264** / `node scripts/audit-prod.mjs`（通过，1 条
