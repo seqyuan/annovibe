@@ -8,7 +8,8 @@
  * subagentCeiling）都会把任务表牵连进去 —— 读到旧副本就整表回滚，读不到就整表消失。
  * 所以这里是独立文件 + 独立读写函数，`next build`、`saveSettings` 都不碰它（实测见 §12.0 #4）。
  *
- * 这一层只做存取，**不做判断**：
+ * 这一层只做存取（两个例外：空文件读成空表；`state` 的兜底是 **fail-closed** 的 `paused`，
+ * 见下面的 `normalizeTask()` 与 `docs/tech-debt.md` §30），**不做判断**：
  * - 非法 `schedule`（未知 type、越界、太快）**原样读回**，跑不跑由 runner 用
  *   `isValidSchedule()` 决定（§3 规则 3：静默失败比不跑更糟）。
  * - 未知字段**原样保留**（前向兼容：一个新版本写的字段不能被旧版本的一次保存抹掉）。
@@ -148,6 +149,19 @@ function normalizeRun(raw: unknown): AutomationRunRecord {
  * `schedule` 的类型是给调用方的承诺，不是读盘的假设：`isValidSchedule()` 之前它可能是任何
  * 东西（§3 规则 5），写回时按原值写回，绝不「顺手修好」。
  */
+/** 每个任务只警告一次：`readAutomationStore()` 每 15 秒跑一次，刷屏等于没警告。 */
+const warnedUnknownState = new Set<string>();
+const MAX_STATE_WARNINGS = 50;
+
+function warnUnknownStateOnce(id: string, rawState: unknown): void {
+  if (warnedUnknownState.has(id) || warnedUnknownState.size >= MAX_STATE_WARNINGS) return;
+  warnedUnknownState.add(id);
+  const shown = typeof rawState === "string" ? rawState.slice(0, 20) : typeof rawState;
+  console.warn(
+    `[annovibe] automation task ${id || "(no id)"}: unrecognized state ${JSON.stringify(shown)} → treated as "paused"`,
+  );
+}
+
 function normalizeTask(raw: unknown, index: number): AutomationTask {
   if (!isRecord(raw)) {
     throw new AutomationStoreError(`automations.json 的第 ${index + 1} 个任务不是对象`);
@@ -160,7 +174,19 @@ function normalizeTask(raw: unknown, index: number): AutomationTask {
     prompt: stringOr(raw.prompt, ""),
     schedule: (raw.schedule ?? undefined) as Schedule,
     tools: raw.tools === "full" ? "full" : "read-only",
-    state: typeof raw.state === "string" && STATE_SET.has(raw.state) ? (raw.state as AutomationState) : "active",
+    // **fail-closed**：认不得的 `state` 一律当 `paused`，不是 `active`。
+    // 无人值守的执行是唯一不可逆的面 —— 一个拼错的字段（或将来被改名）不该让任务继续跑，
+    // 而应该让它停下来等人看（`paused` 在状态条上显示为"0 个启用"）。
+    // 曾经的兜底是 `active`：在临时 agent dir 里种一条漏了 `state` 的任务，`selectDueTasks()`
+    // 会立刻把它选中，与显式 `active` 的那条无从区分（实测）。
+    state: (() => {
+      const fallback = typeof raw.state === "string" && STATE_SET.has(raw.state)
+        ? (raw.state as AutomationState)
+        : ("paused" as const);
+      // 只在**真的改写**时警告：`paused` 是合法值，不该被当成坏数据。
+      if (fallback !== raw.state) warnUnknownStateOnce(stringOr(raw.id, ""), raw.state);
+      return fallback;
+    })(),
     sessionId: stringOrNull(raw.sessionId),
     nextRunAt: stringOrNull(raw.nextRunAt),
     lastRunAt: stringOrNull(raw.lastRunAt),

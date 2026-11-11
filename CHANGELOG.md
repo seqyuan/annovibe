@@ -1,4 +1,30 @@
 # Changelog
+## v0.8.217 — 2026-11-11
+
+关闭 `docs/tech-debt.md` **§30**：**状态字段坏掉的任务现在会停下来等人看，而不是继续跑。**
+
+发版说明里要有这一行，因为它是**行为变更**：手写 `automations.json` 时漏了 `state`（或写成 `Active`
+这种大小写错）的任务，以前会被兜底成 `active` 而**照常无人值守执行**，现在读成 `paused`。
+
+- **为什么改**：无人值守的执行是唯一不可逆的面。`normalizeTask()` 里"坏数据 ⇒ 更危险"的兜底只有这一处
+  —— 其他字段都已经是 fail-closed 或中性（`tools` → `read-only`、非法 `schedule` → 不跑、
+  `nextRunAt` → `null` 不选、坏 `id` → 不启动）
+- **不静默改写**：兜底命中时打一条 warn（`unrecognized state "Active" → treated as "paused"`），
+  每个任务一次、上限 50 条 —— `readAutomationStore()` 每 15 秒跑一回，不去重就是刷屏
+- **补救路径是通的**：任务仍在 `GET /api/automations` 里列出、状态条显示「0 个启用 / N 个任务」、
+  `POST …/run` 回 `409 TASK_NOT_ACTIVE`；`PATCH {"state":"active"}` 或手改文件即可启用
+- **落盘一致性**：读出来是 `paused`，下一次写盘就落 `paused`（不会伪造 `updatedAt`）。
+  改前会把同一个坏字段**固化**成"会跑"，那是更糟的方向
+- **门禁**：`npm test` **1347/1347**（+1，一条断言同时覆盖三种 `state` 与 `selectDueTasks` 的选取）；
+  `test:api` **114/114**；冲烟 **86/86**（`--many 300` 时 **89/89**）
+- **真机验证**：同一个 `nextRunAt`（10 分钟前）下种三条任务，25 秒后
+  「缺 `state`」「`state: "Active"`」两条仍是 `paused` 且 `lastStatus` 为空，显式 `active` 的那条结算成 `ok`
+  —— 那一次也顺带跑通了**完整成功路径**（`recentRuns[0] = {status:"ok", durationMs:22267}`、
+  审计一行且不含 prompt、会话里 `system/user/assistant` 齐全）
+- **审核顺带指出两条轻微 fail-open（未改，记在 §30）**：`consecutiveFailures` 兜底 `0`
+  （坏计数器会让"连续 10 次失败自动 disabled"归零重算）、`createdBy` 兜底 `"hand"`（逃掉工具创建配额）。
+  方向都是"削弱安全网"，不是"放开执行面"
+
 ## v0.8.216 — 2026-11-11
 
 定时任务创建的会话在侧栏有了**数据标记**（不只是名字里的 `⏱`）。名字前缀是可被重命名的，一改就没了；

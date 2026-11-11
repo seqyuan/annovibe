@@ -42,7 +42,7 @@
 27. ~~`prompt-admission` 探针自 pi 1.4 起永久挂起~~ ✅ 已修复（0.8.214）
 28. ~~`tools: "full"` 复用旧会话时继承只读 loadout~~ ✅ 已修复（0.8.212）
 29. ["Off" preset 仍暴露能力工具](#29-off-preset-仍暴露能力工具)
-30. [`normalizeTask` 的 `state` 兜底是 `active`（fail-open）](#30-normalizetask-的-state-兜底是-activefail-open)
+30. ~~`normalizeTask` 的 `state` 兜底是 `active`（fail-open）~~ ✅ 已修复（0.8.217）
 
 > §17–§23 已全部关闭，保留是给"后来者以为它还没修"的人一个明确的终点。
 > **当前未关闭的只有 §25（跨进程写者互斥，trigger-based）、§26（注释丢失，接受风险 + 已提示）、
@@ -1152,7 +1152,7 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
 
 ## 28. ~~`tools: "full"` 复用旧会话时继承只读 loadout~~ ✅ 已修复（0.8.212）
 29. ["Off" preset 仍暴露能力工具](#29-off-preset-仍暴露能力工具)
-30. [`normalizeTask` 的 `state` 兜底是 `active`（fail-open）](#30-normalizetask-的-state-兜底是-activefail-open)
+30. ~~`normalizeTask` 的 `state` 兜底是 `active`（fail-open）~~ ✅ 已修复（0.8.217）
 
 **现状（已修复，0.8.212）**：旧实现在这里返回 `null` 表示"不传 `toolNames`，沿用项目 preset"。
 但会话第一次是用 `read-only` 建的时候，`startRpcSession()` 会从 session meta 继承上一次的 loadout，
@@ -1209,7 +1209,7 @@ runner 拿到 wrapper 后**无论新建还是复用**都 `send({ type: "set_tool
 **出处**：`docs/plans/2026-11-11-automation-create-tool.md` 的审核记录（审核子 agent 指出，
 它同时确认这不是本次新增的类别）。
 
-## 30. `normalizeTask` 的 `state` 兜底是 `active`（fail-open）
+## 30. ~~`normalizeTask` 的 `state` 兜底是 `active`（fail-open）~~ ✅ 已修复（0.8.217）
 
 **现状**：`lib/automation-store.ts` 的 `normalizeTask()` 在 `state` 缺失或非法时兜底成 `"active"`。
 手写 JSON 里一个拼错的 `state`（或将来任何让该字段写歪的改动）会让任务变成**可无人值守运行**的，
@@ -1220,5 +1220,19 @@ runner 拿到 wrapper 后**无论新建还是复用**都 `send({ type: "set_tool
 **验收**：兜底改成 `"paused"`（fail-closed），并补一条断言："`state` 缺失的任务读出来是 `paused`
 且 `selectDueTasks()` 不会选中它"。注意这条会改变既有行为，发版说明里要写一行
 （"状态字段坏掉的任务现在会停下来等人看，而不是继续跑"）。
+
+**已修（0.8.217）**：兜底改成 `"paused"`，并在**真的改写**时打一条 warn（每任务一次，`readAutomationStore()`
+每 15 秒跑一回，刷屏等于没警告；上限 50 条）。断言写在 `lib/automation-store.test.mjs`：
+「缺 `state`」「`state: "Active"`（大小写错）」读成 `paused`，显式 `active` 不动，
+且 `selectDueTasks()` 只选中显式的那一条 —— 后半不是前半的复述，它单独钉住"§30 的症状是**跑了起来**"。
+真机验证：同一个 `nextRunAt`（10 分钟前）下种三条任务，25 秒后 `t-missing` / `t-corrupt` 仍是
+`paused` 且 `lastStatus` 为空，`t-active` 结算成 `ok`（那一次还顺带跑通了完整成功路径：
+`recentRuns[0] = {status:"ok", durationMs:22267}`，审计行一行、无 prompt）。
+
+**顺带发现两条轻微 fail-open（未改，方向都是"削弱安全网"而不是"放开执行面"）**：
+- `consecutiveFailures` 兜底 `0` ⇒ 一个坏掉的计数器把"连续 10 次失败自动 disabled"归零重算，
+  让一个一直在失败的任务多跑最多 10 轮。要改就得先定"计数器坏了怎么办"，那是语义变更。
+- `createdBy` 兜底 `"hand"` ⇒ 逃掉「每会话 ≤3 / 全局 ≤20」的工具创建配额。
+  它由工具自己写，只有手写坏值才命中。
 
 **出处**：`docs/plans/2026-11-11-automation-create-tool.md` 的审核记录。

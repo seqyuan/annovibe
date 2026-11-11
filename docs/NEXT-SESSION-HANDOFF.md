@@ -2,13 +2,13 @@
 
 > 当前基线（2026-11-11）
 >
-> - AnnoVibe `0.8.216`（A + B + D + C1–C5 + §27 + 创建工具 + **任务会话的时钟标记**）—— `main` == `origin/main`
+> - AnnoVibe `0.8.217`（… + 时钟标记 + **§30 收尾**：坏掉的 `state` 不再让任务继续跑）—— `main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`；React 19
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1346** / `node scripts/audit-prod.mjs`（通过，1 条
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1347** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）
-> - `npm test` **1346/1346**、`npm run test:api` **114/114**、浏览器冒烟 **86/86**（`--many 300` 时 **89/89**）。
+> - `npm test` **1347/1347**、`npm run test:api` **114/114**、浏览器冒烟 **86/86**（`--many 300` 时 **89/89**）。
 >   三项是 0.8.202 的**实测值**（旧稿里 103 是推算值、30e–30j 从未执行；这次在克隆里构建后实跑，
 >   顺带确认 30e–30j 通过）：本机有在服务的实例，构建与浏览器验证都在克隆里做（见 `docs/tech-debt.md` §22）。
 >   断言数以脚本实际输出为准；增删断言时同一 commit 改本文与 `docs/prompts/00-context-primer.md`
@@ -88,8 +88,14 @@ total / active / nextRunAt / lastStatus / lastErrorCode / **overdue（服务端�
 而批量 meta 映射有进程内缓存、只有 App 自己的写才失效 ⇒ 列表端点报 `createdBy: null`、
 单会话端点却正常（都实测过）。修法是 fixture 末尾一次 `/api/sessions?force=1` 强制重扫。
 
-**下一步**：① §25/§26 两条旧账；② 审核留的两条新观察（§29 "Off preset 仍暴露能力工具"、
-§30 `normalizeTask` 的 `state` 兜底 fail-open —— 后者是行为变更，建议单独一版）。
+**§30 已关闭（0.8.217）**：`normalizeTask` 的 `state` 兜底从 `active` 改成 **`paused`**（fail-closed），
+并在**真的改写**时打一条 warn（每任务一次）。真机：同一 `nextRunAt` 下三条任务，
+「缺 state」「state 写成 `Active`」两条保持 `paused` 且 `lastStatus` 为空，显式 `active` 的那条结算成 `ok`
+（顺带跑通了完整成功路径：`recentRuns[0] = {status:"ok", durationMs:22267}`，审计一行无 prompt）。
+审核顺带指出还有两处轻微 fail-open（`consecutiveFailures` 兜底 0、`createdBy` 兜底 `hand`），
+方向都是"削弱安全网"不是"放开执行面"，记在 §30 里未改。
+
+**下一步**：① §25/§26 两条旧账；② §29（"Off preset 仍暴露能力工具"，收法二选一、不许只改一边）。
 
 ## 最近的净收益（0.8.173–0.8.185，细节见 `CHANGELOG.md`，每条都有对应测试）
 
