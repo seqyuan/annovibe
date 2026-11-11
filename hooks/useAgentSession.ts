@@ -79,6 +79,13 @@ import {
   type MemoryToolName,
   type ToolPreset,
 } from "@/lib/tool-presets";
+// 能力工具的门禁：`automation_create` 只在 runner 开着时存在（同一个开关，§2.2）。
+//
+// 注意它的实际效力在**服务端注册**那一侧：`process.env` 在浏览器里是空的（Next 只内联
+// `NEXT_PUBLIC_*`），所以这里算出来的几乎总是 `true`。`setActiveToolsByName()` 对未注册的名字
+// 是“忽略”，于是多传一个名字无害；反过来（门禁在这里为 false、服务端已注册）才是有害的方向，
+// 而那种情况不会发生。
+import { automationToolsEnabled } from "@/lib/automation-tool-gate";
 
 export interface SessionData {
   sessionId: string;
@@ -518,7 +525,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const displayModel = isNew ? newSessionModel : currentModel;
 
   const getPromptToolNames = useCallback(() => (
-    mergePresetAndMemoryTools(toolPreset, memoryTools)
+    mergePresetAndMemoryTools(toolPreset, memoryTools, { automation: automationToolsEnabled() })
   ), [memoryTools, toolPreset]);
 
   const buildDocumentAppendix = useCallback((documents?: AttachedDocument[]) => {
@@ -1858,7 +1865,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   const handleToolPresetChange = useCallback(async (preset: ToolPreset) => {
     setToolPresetState(preset);
-    const toolNames = mergePresetAndMemoryTools(preset, memoryTools);
+    const toolNames = mergePresetAndMemoryTools(preset, memoryTools, { automation: automationToolsEnabled() });
     const sid = sessionIdRef.current;
     if (!sid) return;
     try {
@@ -1870,7 +1877,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   const handleMemoryToolsChange = useCallback(async (tools: MemoryToolName[]) => {
     setMemoryToolsState(tools);
-    const toolNames = mergePresetAndMemoryTools(toolPreset, tools);
+    const toolNames = mergePresetAndMemoryTools(toolPreset, tools, { automation: automationToolsEnabled() });
     const sid = sessionIdRef.current;
     if (!sid) return;
     try {

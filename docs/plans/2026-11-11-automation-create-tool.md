@@ -1,6 +1,6 @@
 # 定时任务：模型可调用的创建工具（F12 二期）
 
-> 日期：2026-11-11 · 基线：`0.8.214` · 状态：**契约（待实现）**
+> 日期：2026-11-11 · 基线：`0.8.214` · 状态：**已实现（0.8.215）**
 > 关联：`docs/plans/2026-11-10-automation-design-v2.md`（§8 F12 的"下一期"）、
 > `docs/plans/2026-11-10-workbench-automation-plan-v2.md` §1-F12。
 >
@@ -60,6 +60,15 @@ export const AUTOMATION_TOOL_NAMES = ["automation_create"] as const;
 **为什么连带 runner 开关**：runner 关掉时创建任务等于生产一个永远不会跑的空壳。
 `scripts/api-smoke.mjs` 正是用 `ANNOVIBE_AUTOMATION_RUNNER=0` 起服务器的（保证 15z 的 `running` 任务
 不被自愈收成 `interrupted`），所以这一条同时让 `test:api` 保持确定性 —— 那边不会意外看到这个工具。
+
+### 2.2b 能力工具的**激活**由客户端合并，与 memory 工具同一口径
+
+实测（0.8.215，克隆里起服务）：`runner` 开着时 `get_tools` 里**有** `automation_create`（16 个工具，
+比关掉时多一个，`description` 里带 `PAUSED`），但 `active: false` —— 因为
+`POST /api/agent/new` 不带 `toolNames` 时走到 `DEFAULT_ACTIVE_TOOL_NAMES = PRESET_FULL`，
+而能力工具的激活是**客户端**在 `mergePresetAndMemoryTools()` 里合并的。`retain`/`recall`/`reflect`
+在这次改动之前就是这个待遇（同一台服务器上它们也是 `active: false`），所以这是既有口径，不是本包的偏差。
+含义：**UI 会话拿得到，纯 API 会话拿不到**（工具已注册、未激活）。要改这一点得先改 memory 工具的口径。
 
 ### 2.3 工具在 prompt 里长什么样
 
@@ -123,6 +132,9 @@ parameters: Type.Object({
 - 工具：只读（read / grep / find / ls）
 - 状态：paused —— 在侧栏状态条或 `GET /api/automations` 里确认后，由人把它改成 `active` 才会运行。
 ```
+
+拒绝文案的实现比模板多一个闭集码后缀（`未创建：<原因>（CODE）`）—— 它对调试有用，且仍在 `content` 里，
+没有塞 `details`。**以实现为准。**
 
 `details` 里给 `{ schema: "annovibe.automation.create.v1", taskId, nextRunAt, state: "paused" }` —— 供
 `lib/subagent-widget.ts` 那类分类器与将来的 UI 用；**不含 prompt**。

@@ -2,13 +2,13 @@
 
 > 当前基线（2026-11-11）
 >
-> - AnnoVibe `0.8.214`（A + B + D + C1–C5 + §27 修复：C 那条线全部收尾）—— `main` == `origin/main`
+> - AnnoVibe `0.8.215`（A + B + D + C1–C5 + §27 + **模型可调用的创建工具**）—— `main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`；React 19
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1331** / `node scripts/audit-prod.mjs`（通过，1 条
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1343** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）
-> - `npm test` **1331/1331**、`npm run test:api` **113/113**、浏览器冒烟 **85/85**（`--many 300` 时 **88/88**）。
+> - `npm test` **1343/1343**、`npm run test:api` **114/114**、浏览器冒烟 **85/85**（`--many 300` 时 **88/88**）。
 >   三项是 0.8.202 的**实测值**（旧稿里 103 是推算值、30e–30j 从未执行；这次在克隆里构建后实跑，
 >   顺带确认 30e–30j 通过）：本机有在服务的实例，构建与浏览器验证都在克隆里做（见 `docs/tech-debt.md` §22）。
 >   断言数以脚本实际输出为准；增删断言时同一 commit 改本文与 `docs/prompts/00-context-primer.md`
@@ -72,8 +72,18 @@ total / active / nextRunAt / lastStatus / lastErrorCode / **overdue（服务端�
 自 pi 1.4 起永久挂起（假会话不调 `preflightResult()`），已修 + 加 5 s 自限 + 接进 `test:api`（`15aa`，8ms）。
 它"静默坏了半年"的两层原因都补上了：不在 `test:api` 里，且那个服务器没开 `ANNOVIBE_ENABLE_SMOKE`。
 
-**下一步**：① 模型可调用的创建工具（F12 二期，需要先定 guardrail）；
-② 任务会话在侧栏里的 `⏱` 视觉标记；③ §25/§26 两条旧账。
+**模型可调用的创建工具已落地（0.8.215）**：`automation_create`（契约：
+`docs/plans/2026-11-11-automation-create-tool.md`）。三条裁决都实现了 —— 字段白名单（没有 `tools`）、
+**创建即 `paused`**（唯一的启用路径是 PATCH 路由或手改文件）、每会话 ≤3 / 全局 ≤20 + 审计不含 prompt。
+关键实现事实：① 它的名字**没有**进 `PRESET_*`（精确集合比对会让老会话的 preset 推断退回 default），
+走"能力工具"通道；② 门禁在**注册**层（`ANNOVIBE_AUTOMATION_RUNNER=0` 时工具不存在，`15ab` 钉住）；
+③ 工具里的 read-modify-write 先把 `await isProjectCwdAllowed()` 做完再读 store ——
+中间有 `await` 会静默吞掉 runner 的 claim（双跑）或人手的启用。
+实测：runner 开 → `get_tools` 16 个含 `automation_create`（`active: false`，能力工具的激活由客户端合并，
+与 memory 工具同口径）；runner 关 → 15 个且不含它。
+
+**下一步**：① 任务会话在侧栏的 `⏱` 视觉标记；② §25/§26 两条旧账（另：审核留了两条新观察 ——
+"Off preset 仍暴露能力工具"与 `normalizeTask` 的 `state` 兜底是 `active`，都值得单独收）。
 
 ## 最近的净收益（0.8.173–0.8.185，细节见 `CHANGELOG.md`，每条都有对应测试）
 

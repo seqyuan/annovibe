@@ -11,8 +11,8 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
-Current baseline (`0.8.214`, `main` == `origin/main`): `npm test` **1331**,
-`npm run test:api` **113**, `npm run smoke:ui` **85** (**88** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+Current baseline (`0.8.215`, `main` == `origin/main`): `npm test` **1343**,
+`npm run test:api` **114**, `npm run smoke:ui` **85** (**88** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
 `docs/NEXT-SESSION-HANDOFF.md` in the same commit.
 
@@ -799,6 +799,29 @@ Groundwork for the scheduled-task runner (`lib/automation-schedule.ts` / `-store
 - **The tick must never throw, and it must never `destroy()` the wrapper.** A throw inside `setInterval` is an
   `uncaughtException` (one bad task kills the server); `destroy()` fans `session_detached` out to SSE listeners and
   kicks the tab that is watching the task's session. The idle timer already collects it.
+
+### `automation_create` is a capability tool, and `PRESET_FULL` must not learn its name
+The model can *propose* a task (`lib/automation-tool-extension.ts`); it can never enable one. Three rules:
+- **Created `paused`, always, with `tools: "read-only"`.** There is no `state` and no `tools` parameter, and the
+  only paths to `active` are the `PATCH` route (human + cookie) and hand-editing the file. The tool result text
+  says 「**暂停**，需人工启用」 on purpose: a tool result goes straight into the model's context, so an optimistic
+  wording becomes a lie.
+- **Never add its name to `PRESET_*`.** `getPresetFromToolEntries()` compares **exact sets**, so a new name in
+  `PRESET_FULL` makes every *existing* session fail the match and fall through to the `default` branch — the
+  user's tools silently narrow. Capability tools (`AUTOMATION_TOOL_NAMES`, and memory tools before them) are
+  filtered out of the inference and merged into the active set by the client. `lib/tool-presets.test.mjs` pins
+  both halves (inference-blind + merge-only-with-the-flag).
+- **Registration is the gate, not the client.** `registerAnnoVibeAutomationToolExtension()` returns early when
+  `ANNOVIBE_AUTOMATION_RUNNER === "0"`, so the tool does not exist at all. The client-side check is always true
+  in a browser (`process.env` is not inlined for non-`NEXT_PUBLIC_` names) and is harmless only because
+  `setActiveToolsByName()` ignores unknown names. `15ab` asserts the absence; a unit test with a fake `pi`
+  asserts the presence — otherwise a factory that throws (swallowed by `bindExtensions`) or a typo'd tool name
+  would look exactly like "the gate works".
+- **The tool's read-modify-write must not `await` in the middle.** `isProjectCwdAllowed()` is awaited **before**
+  `readAutomationStore()`, never between the read and the write: a write built on a stale snapshot silently
+  swallows a runner `claim` (→ double run), a human's `PATCH {"state":"active"}` (→ "I enabled it, nothing
+  happened"), or resurrects a deleted task. Same fence as `lib/models-config-write.ts` and
+  `lib/automation-runner.ts`.
 
 ### Automation routes: three read-mostly endpoints, no create
 `app/api/automations` (+ `/[id]`, `/[id]/run`) expose the task table; all three are `session` class

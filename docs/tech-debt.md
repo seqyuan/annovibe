@@ -41,9 +41,12 @@
 26. [保存 models.json 会丢掉手写的注释与格式（接受，已提示）](#26-保存-modelsjson-会丢掉手写的注释与格式)
 27. ~~`prompt-admission` 探针自 pi 1.4 起永久挂起~~ ✅ 已修复（0.8.214）
 28. ~~`tools: "full"` 复用旧会话时继承只读 loadout~~ ✅ 已修复（0.8.212）
+29. ["Off" preset 仍暴露能力工具](#29-off-preset-仍暴露能力工具)
+30. [`normalizeTask` 的 `state` 兜底是 `active`（fail-open）](#30-normalizetask-的-state-兜底是-activefail-open)
 
 > §17–§23 已全部关闭，保留是给"后来者以为它还没修"的人一个明确的终点。
-> **当前未关闭的只有 §25（跨进程写者互斥，trigger-based）与 §26（注释丢失，接受风险 + 已提示）**。
+> **当前未关闭的只有 §25（跨进程写者互斥，trigger-based）、§26（注释丢失，接受风险 + 已提示）、
+> §29（Off preset 仍暴露能力工具）与 §30（`normalizeTask` 的 `state` 兜底 fail-open）**。
 > 两者都是 0.8.202 那轮 models.json 审稿的产物，其余条目仍然只有「裁决 / 例行 / 已明确不做」三类。
 > §24 的解法记在 `docs/plans/2026-11-09-enforce-impact-assessment.md`：改的是 ceiling 的**构造**
 > （能委派的父额外许可子 agent 的五个协作工具），不是预设；复测 **0/31** 个子会话会失去用过的工具。
@@ -1148,6 +1151,8 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
 它同时是定时任务那包的直接教训：**假会话必须调用 `preflightResult()`**，否则 `waitForRunSettled` 的单测也会挂。
 
 ## 28. ~~`tools: "full"` 复用旧会话时继承只读 loadout~~ ✅ 已修复（0.8.212）
+29. ["Off" preset 仍暴露能力工具](#29-off-preset-仍暴露能力工具)
+30. [`normalizeTask` 的 `state` 兜底是 `active`（fail-open）](#30-normalizetask-的-state-兜底是-activefail-open)
 
 **现状（已修复，0.8.212）**：旧实现在这里返回 `null` 表示"不传 `toolNames`，沿用项目 preset"。
 但会话第一次是用 `read-only` 建的时候，`startRpcSession()` 会从 session meta 继承上一次的 loadout，
@@ -1187,3 +1192,33 @@ runner 拿到 wrapper 后**无论新建还是复用**都 `send({ type: "set_tool
 要用"实际 loadout"来验证，只能靠 `get_state` 之外的路径 —— 别去读 `session-meta/`。
 
 **出处**：`docs/plans/2026-11-10-automation-design-v2.md` §5.7；C3 真机验证时的实测观察。
+
+## 29. "Off" preset 仍暴露能力工具
+
+**现状**：`ToolPanel` 把 `preset: "none"` 描述成「无工具，纯聊天」，但
+`mergePresetAndMemoryTools("none", memoryTools, { automation: true })` 会返回
+`["retain","recall","reflect","automation_create"]`（memory 工具**在这次改动之前**就已经如此）。
+于是"关掉全部工具"的会话里，模型仍然能写项目记忆、能提出一条将来会被无人值守执行的任务。
+
+**触发条件**：任何用户把工具预设切到 Off 之后与模型对话。
+
+**验收**：两种收法，选一种并就着它改文案 —— ① `mergePresetAndMemoryTools` 在 `preset === "none"` 时
+不并入能力工具（memory 与 automation 一起），并补一条断言；② 保留行为但把 `ToolPanel` 的文案改成
+「无内置工具（记忆与任务提案仍可用）」。**不许**只改一边。
+
+**出处**：`docs/plans/2026-11-11-automation-create-tool.md` 的审核记录（审核子 agent 指出，
+它同时确认这不是本次新增的类别）。
+
+## 30. `normalizeTask` 的 `state` 兜底是 `active`（fail-open）
+
+**现状**：`lib/automation-store.ts` 的 `normalizeTask()` 在 `state` 缺失或非法时兜底成 `"active"`。
+手写 JSON 里一个拼错的 `state`（或将来任何让该字段写歪的改动）会让任务变成**可无人值守运行**的，
+而不是"不跑"。这条兜底就在模型第一条可写路径的旁边。
+
+**触发条件**：`automations.json` 里某条任务的 `state` 字段缺失/拼错/被新版本改名。
+
+**验收**：兜底改成 `"paused"`（fail-closed），并补一条断言："`state` 缺失的任务读出来是 `paused`
+且 `selectDueTasks()` 不会选中它"。注意这条会改变既有行为，发版说明里要写一行
+（"状态字段坏掉的任务现在会停下来等人看，而不是继续跑"）。
+
+**出处**：`docs/plans/2026-11-11-automation-create-tool.md` 的审核记录。

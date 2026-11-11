@@ -5,6 +5,9 @@ import type { SlashCommandInfo } from "./types";
 import { findAppendedEntry } from "./entry-match";
 import { registerAnnoVibePlotKernelExtension } from "./plot-kernel-extension";
 import { registerAnnoVibeMemoryExtension } from "./memory-extension";
+// `automation_create`：模型只能提案、人才能启用。门禁（`ANNOVIBE_AUTOMATION_RUNNER`）在工厂内部，
+// 关掉时它一个工具都不注册 —— 所以这里不需要条件，也不会在 `get_tools` 里留下一个死工具。
+import { registerAnnoVibeAutomationToolExtension } from "./automation-tool-extension";
 import {
   isVisualizationHarness,
   withWidgetCapabilityPrompt,
@@ -2128,6 +2131,7 @@ export async function startRpcSession(
         extensionFactories: [
           registerAnnoVibePlotKernelExtension,
           registerAnnoVibeMemoryExtension,
+          registerAnnoVibeAutomationToolExtension,
           registerAnnovibeSystemPromptExtension(promptBox),
           // 零 prompt footprint：不注册工具、不改 prompt、不写 settings。
           registerSubagentCeilingExtension(subagentCeiling),

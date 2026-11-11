@@ -9,6 +9,21 @@ export const SUBAGENT_TOOL_NAME = "subagent";
 export const MEMORY_TOOL_NAMES = ["retain", "recall", "reflect"] as const;
 export type MemoryToolName = typeof MEMORY_TOOL_NAMES[number];
 
+/**
+ * 「能力工具」：会话启动时合并进 active 集合，但**不参与 preset 推断**。
+ *
+ * 为什么必须对推断不可见：`getPresetFromToolEntries()` 是**精确集合**比对。把
+ * `automation_create` 塞进 `PRESET_FULL`，任何**现有**会话（active 集合里没有这个新名字）
+ * 就匹配不上 `full`，直接落到兜底的 `default` —— 用户什么都没做，工具集被静默收窄。
+ * 所以 `PRESET_*` 四个数组一个都不动，新工具走这条通道（`docs/plans/2026-11-11-automation-create-tool.md` §2.1）。
+ */
+export const AUTOMATION_TOOL_NAMES = ["automation_create"] as const;
+export type AutomationToolName = typeof AUTOMATION_TOOL_NAMES[number];
+
+function isAutomationToolName(name: string): name is AutomationToolName {
+  return AUTOMATION_TOOL_NAMES.includes(name as AutomationToolName);
+}
+
 export const PRESET_NONE: string[] = [];
 export const PRESET_DEFAULT: string[] = ["read", "bash", "edit", "write"];
 export const PRESET_FULL: string[] = ["bash", "read", "edit", "write", "grep", "find", "ls"];
@@ -42,7 +57,11 @@ export function getToolNamesForPreset(preset: ToolPreset): string[] {
 }
 
 export function getPresetFromToolEntries(tools: ToolEntryLike[]): ToolPreset {
-  const activeNames = tools.filter((tool) => tool.active).map((tool) => tool.name);
+  // 能力工具在比对**之前**就被滤掉（两头都滤：memory 工具仍只从 `baseNames` 里滤，那是历史写法）。
+  const activeNames = tools
+    .filter((tool) => tool.active)
+    .map((tool) => tool.name)
+    .filter((name) => !isAutomationToolName(name));
   const baseNames = activeNames.filter((name) => !MEMORY_TOOL_NAMES.includes(name as MemoryToolName));
   const active = sortedKey(activeNames);
   const base = sortedKey(baseNames);
@@ -64,6 +83,18 @@ export function getMemoryToolSelectionFromEntries(tools: ToolEntryLike[]): Memor
   return MEMORY_TOOL_NAMES.filter((name) => tools.some((tool) => tool.active && tool.name === name));
 }
 
-export function mergePresetAndMemoryTools(preset: ToolPreset, memoryTools: MemoryToolName[]): string[] {
-  return uniqueToolNames([...getToolNamesForPreset(preset), ...memoryTools]);
+/**
+ * preset + memory 工具 + 能力工具 → 实际 active 集合。
+ *
+ * 第三参是**可选**的：不传 = 老行为（不带 `automation_create`），所以任何还没接门禁的调用点
+ * 不会因为这次改动凭空多出一个工具。
+ */
+export function mergePresetAndMemoryTools(
+  preset: ToolPreset,
+  memoryTools: MemoryToolName[],
+  options?: { automation?: boolean },
+): string[] {
+  const names = [...getToolNamesForPreset(preset), ...memoryTools];
+  if (options?.automation === true) names.push(...AUTOMATION_TOOL_NAMES);
+  return uniqueToolNames(names);
 }

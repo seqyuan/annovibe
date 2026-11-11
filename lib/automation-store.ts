@@ -28,6 +28,13 @@ export type AutomationState = "active" | "paused" | "disabled";
 export type AutomationLastStatus = "ok" | "failed" | "timeout" | "interrupted" | "running";
 /** `recentRuns` 比 `lastStatus` 多一个 `skipped`：停机超过补跑窗口的槽没有跑过。 */
 export type AutomationRunStatus = "ok" | "failed" | "timeout" | "interrupted" | "skipped";
+/**
+ * 任务是谁建的（闭集）：`tool` = 模型通过 `automation_create` 提案，`cli` = 命令行，
+ * `hand` = 人手写 JSON。老文件 / 手写 JSON **没有**这个字段，读时兜底成 `hand`。
+ *
+ * 它只用于两条工具创建上限的计数（每会话 ≤ 3、全局 ≤ 20），不参与调度。
+ */
+export type AutomationCreatedBy = "tool" | "cli" | "hand";
 
 export interface AutomationRunRecord {
   at: string;
@@ -55,6 +62,10 @@ export interface AutomationTask {
   createdAt: string;
   updatedAt: string;
   recentRuns: AutomationRunRecord[];
+  /** 可选：老文件没有这个键（读时兜底成 `"hand"`，见 `normalizeTask()`）。 */
+  createdBy?: AutomationCreatedBy;
+  /** 只对 `createdBy: "tool"` 有意义：提出创建的那个会话（不是运行占用会话）。 */
+  createdBySessionId?: string | null;
   /** 未知字段必须保留：进程滚动升级时，新旧版本会交替读写同一个文件。 */
   [key: string]: unknown;
 }
@@ -80,6 +91,7 @@ export const MAX_PROMPT_LENGTH = 8000;
 
 const STORE_VERSION = 1;
 const STATE_SET: ReadonlySet<string> = new Set<AutomationState>(["active", "paused", "disabled"]);
+const CREATED_BY_SET: ReadonlySet<string> = new Set<AutomationCreatedBy>(["tool", "cli", "hand"]);
 const LAST_STATUS_SET: ReadonlySet<string> = new Set<AutomationLastStatus>([
   "ok",
   "failed",
@@ -162,6 +174,12 @@ function normalizeTask(raw: unknown, index: number): AutomationTask {
     createdAt: stringOr(raw.createdAt, ""),
     updatedAt: stringOr(raw.updatedAt, ""),
     recentRuns: Array.isArray(raw.recentRuns) ? raw.recentRuns.map(normalizeRun) : [],
+    // 闭集外的值不当它是证据，也不“顺手修好”（同 `schedule` 的口径）：兜底成 `hand` 只影响
+    // 计数（它不占“工具创建”的配额），不会把任务变成别的状态。
+    createdBy: typeof raw.createdBy === "string" && CREATED_BY_SET.has(raw.createdBy)
+      ? (raw.createdBy as AutomationCreatedBy)
+      : "hand",
+    createdBySessionId: stringOrNull(raw.createdBySessionId),
   };
 }
 

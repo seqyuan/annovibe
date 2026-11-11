@@ -1,4 +1,36 @@
 # Changelog
+## v0.8.215 — 2026-11-11
+
+模型可以**提案**一条定时任务了（F12 二期）。这是这条线上第一个给模型写权限的改动，所以
+三条门禁是先定下来再实现的：**字段白名单**（没有 `tools`，一律只读）、**创建即 `paused`**、
+**双层上限 + 审计不含 prompt**。一句话概括：**模型只能提案，人才能启用。**
+
+- **工具**：`automation_create`（`lib/automation-tool-extension.ts` + `pi.registerTool`）。
+  参数只有 `name` / `prompt` / `schedule` / `cwd`；没有 `state`、没有 `tools`。
+  唯一的启用路径仍然是 `PATCH /api/automations/[id]`（人 + cookie）或手改文件。
+  返回文案写「**暂停**，需人工启用」—— 工具结果直接进模型上下文，乐观的措辞会变成谎
+- **`PRESET_FULL` 不许学它的名字**（差点踩到的坑）：`getPresetFromToolEntries()` 用**精确集合**比对，
+  把新名字塞进 `PRESET_FULL` 会让**所有现有会话**的 preset 推断落到兜底的 `default` ——
+  用户什么都没做，工具集被静默收窄。所以走"能力工具"通道：对推断不可见、会话启动时由客户端合并。
+  `lib/tool-presets.test.mjs` 两头都钉（推断不可见 + 带 flag 才合并）
+- **门禁在注册层**：`ANNOVIBE_AUTOMATION_RUNNER=0` 时工具**根本不存在**（`test:api` 的 `15ab` 钉住
+  15 个工具且不含它；关掉时也能顺带保证那条服务器的任务不被自愈翻成 `interrupted`）。
+  另加一条单测用假 `pi` 钉"开着时必须注册一次"—— 工厂抛错会被 `bindExtensions` 的 try/catch 吞掉，
+  名字拼错同样静默，只测"不存在"那半边等于没测
+- **读 → 写之间不许有 `await`**（审核抓到，已修）：工具里先把 `await isProjectCwdAllowed()` 做完再读 store。
+  原来的顺序会在几百毫秒的窗口里静默吞掉 runner 的 `claimTask()`（→ 下个 tick **双跑**）、
+  人手的 `PATCH {"state":"active"}`（→ 点了启用却没生效）、或复活一个刚被 `DELETE` 的任务
+- **审计**：`automation-audit.jsonl` 多一种 `action: "create"` 行（`taskId` 前 8 位、`schedule`、`cwd`、
+  `state: "paused"`），**不含 prompt** —— 任务文件本身就是 prompt 的权威副本
+- **门禁**：`npm test` **1343/1343**（+12：create 8 + presets 4）；`test:api` **114/114**（+1：`15ab`）；
+  冲烟 **85/85**（`--many 300` 时 **88/88`）
+- **真机验证**：runner 开 → `get_tools` **16** 个含 `automation_create`（`description` 里带 `PAUSED`，
+  `active: false` —— 能力工具的激活由客户端合并，与 `retain`/`recall`/`reflect` 同一口径）；
+  runner 关 → **15** 个且不含它
+- **新债**（审核留的两条观察，都记进 `docs/tech-debt.md`）：
+  §29 「Off preset 仍暴露能力工具」（memory 工具在这次改动之前就已经如此，收法二选一，不许只改一边）；
+  §30 `normalizeTask` 的 `state` 兜底是 `active`（fail-open，建议改 `paused`）
+
 ## v0.8.214 — 2026-11-11
 
 关掉 `docs/tech-debt.md` **§27**：`/api/smoke/prompt-admission` 自 pi 1.4 起**永久挂起**

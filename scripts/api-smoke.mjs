@@ -941,6 +941,45 @@ try {
     `${admission.status} ${admissionElapsedMs}ms ${admission.text.slice(0, 140)}`,
   );
 
+  // --- 15ab: `automation_create` is gated on the runner switch (§2.2 of the F12 contract) ---
+  // The tool is *installed* only when `ANNOVIBE_AUTOMATION_RUNNER !== "0"`, and this server
+  // runs with it off (see `startServer()`). The gate therefore has to hold at the
+  // registration layer, not just in the client-side merge: `get_tools` returns the registry,
+  // so a tool registered-but-inactive would still show up here. Both halves are asserted on
+  // the whole body — a name echoed anywhere (`name`, `toolNames`, whatever a later shape
+  // calls it) fails the check.
+  //
+  // A dedicated fixture (same trick as the drill-down block below): starting an RPC session
+  // can append entries to the file, and the other fixtures' assertions must stay untouched.
+  const automationGateSessionId = randomUUID();
+  const automationGateStamp = new Date(Date.now() - 20_000).toISOString();
+  writeSessionFixture(automationGateSessionId, automationGateStamp, [
+    { type: "session", version: 3, id: automationGateSessionId, timestamp: automationGateStamp, cwd },
+    { type: "message", id: randomUUID().slice(0, 8), parentId: null, timestamp: automationGateStamp, message: { role: "user", content: "list your tools" } },
+  ]);
+  const gatedTools = await withCookie(
+    `/api/agent/${automationGateSessionId}`,
+    { "content-type": "application/json" },
+    "POST",
+    { type: "get_tools" },
+  );
+  const gatedToolsBody = String(gatedTools.text ?? "");
+  const gatedToolEntries = (() => {
+    try {
+      const parsed = JSON.parse(gatedToolsBody);
+      return Array.isArray(parsed?.data) ? parsed.data : [];
+    } catch {
+      return [];
+    }
+  })();
+  check(
+    "15ab get_tools with ANNOVIBE_AUTOMATION_RUNNER=0 -> 200 and no automation_create",
+    gatedTools.status === 200
+      && gatedToolEntries.length > 0
+      && !gatedToolsBody.includes("automation_create"),
+    `${gatedTools.status} tools=${gatedToolEntries.length} ${gatedToolsBody.slice(0, 120)}`,
+  );
+
   // --- fork contract: two consecutive forks of the same session (R1) ---
   // Pins the *observable* contract: both forks must point their `parentSession`
   // at the original file. `send("fork")` also calls `this.destroy()`, but that
