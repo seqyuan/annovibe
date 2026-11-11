@@ -56,6 +56,7 @@ import {
   planStart,
   reconcileTask,
   recoverInterrupted,
+  resolveTaskToolNames,
   selectDueTasks,
   settleTask,
   type AutomationLimits,
@@ -63,6 +64,8 @@ import {
   type AutomationRunOutcome,
 } from "./automation-decisions.ts";
 import type { AutomationErrorCode } from "./automation-error.ts";
+// 只借类型：`requestAutomationRun()` 的返回值就是路由层的那个封闭集。
+import type { AutomationRequestErrorCode } from "./automation-routes.ts";
 import { writePrivateFileAtomicSync } from "./atomic-file.ts";
 import { createSession } from "./session-create.ts";
 import { getProjectTrustStatus } from "./project-trust.ts";
@@ -104,12 +107,6 @@ const AUDIT_MAX_BYTES = 1024 * 1024;
 
 const LOCK_VERSION = 1;
 const STORE_VERSION = 1;
-
-/**
- * `read-only` 预设（§5.7）。默认工具集，永远允许：无人值守不写盘、不执行 shell。
- * 名字必须和项目 preset 一致（`components/ToolPanel.tsx`），否则 `set_tools` 会静默过滤掉。
- */
-const READ_ONLY_TOOLS: readonly string[] = ["read", "grep", "find", "ls"];
 
 /** 会话名前缀（DECIDE-1：任务会话进侧栏，靠这个 emoji 一眼认出来）。 */
 const SESSION_NAME_PREFIX = "⏱ ";
@@ -471,30 +468,26 @@ interface RunOutcome {
 }
 
 interface ToolPlan {
-  /** `null` = 不传 `toolNames`，沿用项目 preset（`full` + 已信任）。 */
-  toolNames: string[] | null;
+  /** 本轮**显式**设下去的工具集（`full` 也显式给出，不再用"不传"表达，§28）。 */
+  toolNames: string[];
   downgraded: boolean;
 }
 
 /**
- * 工具集（§5.7，fail-closed）：
- * - `read-only`（默认）→ 永远只有 `read, grep, find, ls`；
- * - `full` **且**项目已信任 → 沿用项目 preset（不传 `toolNames`）；
- * - `full` 但未信任 → 降级为 `read-only` 并记 `downgraded`（**不阻断**这次运行）。
+ * 工具集（§5.7，fail-closed）：判断在 `resolveTaskToolNames()`（纯函数，`npm test` 覆盖），
+ * 这里只做两件 IO 事：读一次项目信任、把结果原样往回交。
  *
  * 信任读取失败按"未信任"处理：无人值守会执行模型给的任何工具调用，写盘是唯一不可逆的风险面，
  * 而"读不出信任状态"不是授权（同 `lib/subagent-ceiling-model.ts` 的口径）。
  */
 function resolveToolPlan(task: AutomationTask): ToolPlan {
-  if (task.tools !== "full") return { toolNames: [...READ_ONLY_TOOLS], downgraded: false };
-  let trusted = false;
+  let projectTrusted = false;
   try {
-    trusted = getProjectTrustStatus(task.cwd).trusted;
+    projectTrusted = getProjectTrustStatus(task.cwd).trusted;
   } catch {
-    trusted = false;
+    projectTrusted = false;
   }
-  if (!trusted) return { toolNames: [...READ_ONLY_TOOLS], downgraded: true };
-  return { toolNames: null, downgraded: false };
+  return resolveTaskToolNames(task, { projectTrusted });
 }
 
 /**
@@ -529,6 +522,7 @@ async function executeRun(
   // ── 2. 工具集
   const toolPlan = resolveToolPlan(task);
   const downgraded = toolPlan.downgraded;
+  const toolNames = [...toolPlan.toolNames];
 
   // ── 3. 会话（§5.4）：没有就建，有就复用；文件没了绝不重建（会静默丢历史）。
   let session: AgentSessionWrapper;
@@ -537,14 +531,14 @@ async function executeRun(
     const created = await createSession({
       cwd: task.cwd,
       sessionName: `${SESSION_NAME_PREFIX}${String(task.name ?? "").trim() || task.id}`,
-      ...(toolPlan.toolNames ? { toolNames: [...toolPlan.toolNames] } : {}),
+      toolNames: [...toolNames],
     });
     session = created.session;
     sessionId = created.sessionId;
   } else {
     const sessionFile = await resolveSessionPath(sessionId);
     if (!sessionFile) return fail("session_missing", sessionId);
-    const started = await startRpcSession(sessionId, sessionFile, task.cwd, toolPlan.toolNames ?? undefined);
+    const started = await startRpcSession(sessionId, sessionFile, task.cwd, [...toolNames]);
     session = started.session;
     sessionId = started.realSessionId || sessionId;
   }
@@ -563,14 +557,15 @@ async function executeRun(
     }
   }
 
-  // ── 4. 收窄工具集。复用的旧会话可能还挂着上一次（或用户手动开的）更宽的工具集；
-  //      收窄失败就不许发 prompt —— 那会把"以为只读"变成"其实能写"。
-  if (toolPlan.toolNames) {
-    try {
-      await session.send({ type: "set_tools", toolNames: [...toolPlan.toolNames] });
-    } catch (error) {
-      return isSessionBusyError(error) ? fail("session_busy", sessionId) : fail("internal", sessionId);
-    }
+  // ── 4. 把工具集**显式**设下去（§5.7 + `docs/tech-debt.md` §28）。
+  //      无论新建还是复用都设一次：复用的旧会话会带着它上一次的 loadout（用 `read-only`
+  //      建过、之后把任务改成 `full`，不设就仍然是只读 —— fail-closed 但反直觉且无提示）。
+  //      `set_tools` 是 idle-gated 的，而这一轮由 runner 独占（prompt 还没发），所以安全。
+  //      设不下去就不许发 prompt：那会把"以为只读"变成"其实能写"。
+  try {
+    await session.send({ type: "set_tools", toolNames: [...toolNames] });
+  } catch (error) {
+    return isSessionBusyError(error) ? fail("session_busy", sessionId) : fail("internal", sessionId);
   }
 
   // ── 5. prompt
@@ -944,4 +939,73 @@ export function getAutomationRunnerSnapshot(): AutomationRunnerSnapshot {
 /** 正在被 automation 占用的会话 id（并发闸门的排除集，E5 / §5.3）。 */
 export function automationSessionIds(): string[] {
   return [...getState().runningSessionIds];
+}
+
+// ============================================================================
+// C4：人工触发一次运行 + 锁状态（端点用）
+// ============================================================================
+
+export interface AutomationRunRequestResult {
+  ok: boolean;
+  code?: AutomationRequestErrorCode;
+}
+
+/** cwd 现在还能不能跑：同步的存在性 + 目录判定（真正的允许根检查仍在 `executeRun()` 里）。 */
+function isUsableDirectory(cwd: unknown): boolean {
+  if (typeof cwd !== "string" || cwd.trim() === "") return false;
+  try {
+    return statSync(cwd).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 当前进程是否持锁（`"other"` 时是另一个活进程持锁）。**每次现读盘**。
+ *
+ * 不返回 `getState().lockHolder`：那份快照只在 `startAutomationRunner()` 里算一次，
+ * 而状态条问的是"此时此刻"——一个从未启动过 runner 的进程（`ANNOVIBE_AUTOMATION_RUNNER=0`、
+ * 写锁失败、或 C5 在另一个入口上）用 "none" 回答才是实话。
+ */
+export function getAutomationLockHolder(): AutomationLockHolder {
+  return lockHolder(readAutomationLock(), process.pid, isProcessAlive);
+}
+
+/**
+ * 「立即运行」：**同步** claim，然后把执行丢到后台（不 `await`，§8）。
+ *
+ * 五条检查都在 claim 之前，每条对应一个真实状态：
+ * 1. 任务不存在 → `TASK_NOT_FOUND`；
+ * 2. `lastStatus === "running"` → `ALREADY_RUNNING`（“一个 task 至多一个 running run”，§2.2）；
+ * 3. `state !== "active"` → `TASK_NOT_ACTIVE`（§2.1：`paused` 永不 claim，`disabled` 只能由人
+ *    改回 `active` 再跑；人工触发不绕过状态机）；
+ * 4. 另一个活进程持锁 → `AUTOMATION_LOCKED`（锁的持有者才有资格启动运行，否则两边各跑一次）；
+ * 5. cwd 不可用 → `CWD_MISSING`（执行层还会再查一次允许根）。
+ *
+ * 然后 claim：**写盘成功才算 claim**（`updateStoreTask()` 是同步 read-modify-write，所以这里
+ * 天然不会与 tick 交错）。写盘抛错就让它冒到路由变成 500 —— 写不进去就是没发生，不是业务错误。
+ * claim 返回 `null` 只剩下一个原因：这一瞬间 tick 抢先 claim 了（状态上面已经校验过），
+ * 所以照旧回 `ALREADY_RUNNING`。
+ *
+ * 启动之后**绝不 await**：一次运行可能跑满 8 分钟，等它会把 HTTP 连接挂住（§8
+ * “run 是‘启动’不是‘等待’”）。`runTask()` 内部自己 try/catch，`.catch()` 是第二道 ——
+ * 浮动的 rejection 在 Node ≥ 15 是 `uncaughtException`。
+ */
+export function requestAutomationRun(taskId: string): AutomationRunRequestResult {
+  const store = readAutomationStore();
+  const task = store.tasks.find((candidate) => candidate && candidate.id === taskId);
+  if (!task) return { ok: false, code: "TASK_NOT_FOUND" };
+  if (task.lastStatus === "running") return { ok: false, code: "ALREADY_RUNNING" };
+  if (task.state !== "active") return { ok: false, code: "TASK_NOT_ACTIVE" };
+  if (getAutomationLockHolder() === "other") return { ok: false, code: "AUTOMATION_LOCKED" };
+  if (!isUsableDirectory(task.cwd)) return { ok: false, code: "CWD_MISSING" };
+
+  const claimed = updateStoreTask(taskId, (current) => claimTask(current, randomUUID(), Date.now()));
+  if (!claimed) return { ok: false, code: "ALREADY_RUNNING" };
+
+  const claimedTask = claimed;
+  void runTask(claimedTask).catch((error: unknown) => {
+    warnOnceForSameMessage(`manual run ${claimedTask.id.slice(0, 8)} crashed: ${errorText(error)}`);
+  });
+  return { ok: true };
 }

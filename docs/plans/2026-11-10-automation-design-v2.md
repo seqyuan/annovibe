@@ -295,12 +295,18 @@ waitForRunSettled(runId: number, timeoutMs: number): Promise<"settled" | "error"
 | `/api/automations` | GET | — | `{ tasks: TaskSummary[] }`（含 `recentRuns` ≤ 20） | 500 |
 | `/api/automations/[id]` | PATCH | `{ state?: "active"\|"paused", name?, schedule?, tools? }` | `{ task }` | 404 `TASK_NOT_FOUND`；400 `INVALID_SCHEDULE` |
 | `/api/automations/[id]` | DELETE | — | `{ success: true }`（**不删**它绑定的会话文件） | 404 |
-| `/api/automations/[id]/run` | POST | — | `{ success: true }`（异步启动） | 409 `ALREADY_RUNNING` / 409 `AUTOMATION_LOCKED` / 400 `CWD_MISSING` |
+| `/api/automations/[id]/run` | POST | — | `{ success: true }`（异步启动） | 409 `ALREADY_RUNNING` / **409 `TASK_NOT_ACTIVE`** / 409 `AUTOMATION_LOCKED` / 400 `CWD_MISSING` / 404 `TASK_NOT_FOUND` |
 | `/api/workbench/status` | GET | `?cwd=` | 见 status-design-v2 §4 | 500 |
 
 - 全部 `session` 类（`lib/api-auth.ts` 兜底），**不得**进 `PUBLIC_PATHS`；同一 commit 补 `lib/api-auth.test.mjs` 4 条分类断言。
 - **没有 `POST /api/automations`**（v2 裁决 F12）：C 阶段只读。创建走 `annovibe` CLI 或手写 JSON；模型可调用的创建工具是**下一个包**，不是 C。
 - `run` 是"启动"不是"等待"（同步等会让一次 8 分钟的运行挂住 HTTP 连接）。
+- **`TASK_NOT_ACTIVE`（409）是 C4 的实现里加的第五个码**：`paused` / `disabled` 的任务确实存在，
+  而 §2.1 说 `paused` 永不 claim —— 用一个「正在运行」的码去描述一个**没在跑**的任务，是让状态词
+  自说自话。若以后要收回，合并进 `ALREADY_RUNNING` 是一行映射。
+- `CWD_MISSING` 有两条通道（已知且刻意）：`run` 路由用同步 `statSync` 判目录在不在（→ 400）；
+  「目录在、但不在允许根内」只能由异步的允许根复查发现，于是走**运行结算**的 `cwd_missing`（计一次失败）。
+  同一个码两种后果，是因为"允许根"是异步 API（`isProjectCwdAllowed`）。
 - 错误一律 `apiErrorResponse(error, { context })`。
 
 ---

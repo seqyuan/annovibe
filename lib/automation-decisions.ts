@@ -9,8 +9,9 @@
  * 依赖链），要么跑得起来也不该被单元测试驱动。所以「能不能 claim」「算不算失败」
  * 「人类在跑时最多几个」「锁是不是自己的」全部挤到这里，可以用一个 `nowMs` 参数直接断言。
  *
- * **零 IO import**：只用两类东西 —— `lib/automation-error.ts`（零 import 的词表）与
- * `lib/automation-schedule.ts` / `lib/automation-store.ts` 里的纯函数与常量。
+ * **零 IO import**：只用三类东西 —— `lib/automation-error.ts`（零 import 的词表）、
+ * `lib/tool-presets.ts`（`PRESET_FULL` 的唯一定义，纯常量）与 `lib/automation-schedule.ts` /
+ * `lib/automation-store.ts` 里的纯函数与常量。
  * `automation-store.ts` 会 `import` `@earendil-works/pi-coding-agent`（拿 `getAgentDir`），
  * 但**模块加载期没有任何副作用**（只有函数体里才读盘），所以这个文件被 import 一百次也
  * 不会碰一下 `~/.pi/agent` —— `lib/automation-decisions.test.mjs` 就是在这一点上跑起来的。
@@ -30,6 +31,41 @@ import {
 } from "./automation-schedule.ts";
 import { appendRecentRun, type AutomationTask } from "./automation-store.ts";
 import { asAutomationErrorCode, countsAsFailure } from "./automation-error.ts";
+import { getToolNamesForPreset } from "./tool-presets.ts";
+
+/**
+ * `read-only` 预设（§5.7）：无人值守的默认工具集。永远允许 —— 不写盘、不执行 shell。
+ *
+ * 名字必须和项目 preset 一致（`lib/tool-presets.ts` / `components/ToolPanel.tsx`），
+ * 否则 `set_tools` 会经 `filterAvailableToolNames()` 把它们静默过滤成空集。
+ */
+export const READ_ONLY_TASK_TOOLS: readonly string[] = ["read", "grep", "find", "ls"];
+
+/**
+ * 「这一次运行该用哪个工具集」（§5.7 + `docs/tech-debt.md` §28）。
+ *
+ * 三条规则，fail-closed：
+ * - `read-only`（默认）→ 四件套；
+ * - `full` **且**项目已信任 → `PRESET_FULL`（**显式**给出，不是"不传就当默认"）；
+ * - `full` 但未信任 → 只读 + `downgraded: true`（**不阻断**这次运行，只留痕）。
+ *
+ * 为什么必须显式给出 `full` 的名字：旧实现在这里返回 `null` 表示"不传 `toolNames`"，于是复用
+ * 一个用 `read-only` 建过的会话时，`startRpcSession()` 会从 session meta 继承上一次的 loadout ——
+ * 用户把任务改成 `full` 之后它依旧只能读，且没有任何提示（tech-debt §28 的实测形态）。
+ * 现在调用方无论新建还是复用都会 `send({ type: "set_tools", toolNames })`，`full` 才真的放宽。
+ *
+ * 纯函数、信任状态由调用方注入：runner 读 `ProjectTrustStore`，这里只做判断，所以
+ * `lib/automation-routes.test.mjs` 不需要碰任何真实信任文件。
+ */
+export function resolveTaskToolNames(
+  task: AutomationTask,
+  opts: { projectTrusted: boolean },
+): { toolNames: string[]; downgraded: boolean } {
+  if (task.tools !== "full") return { toolNames: [...READ_ONLY_TASK_TOOLS], downgraded: false };
+  // 只有字面 `true` 才算信任：`undefined` / `{}` / 读信任文件失败都不是授权。
+  if (opts?.projectTrusted === true) return { toolNames: getToolNamesForPreset("full"), downgraded: false };
+  return { toolNames: [...READ_ONLY_TASK_TOOLS], downgraded: true };
+}
 
 /** 一次运行的四种落点（§2.2）。`skipped` 只出现在 `recentRuns` 里，不是一次运行。 */
 export type AutomationRunOutcome = "ok" | "failed" | "timeout" | "interrupted";

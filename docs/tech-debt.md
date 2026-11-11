@@ -40,7 +40,7 @@
 25. [models.json 的跨进程写者互斥（同进程已由同步临界区保证）](#25-modelsjson-的跨进程写者互斥)
 26. [保存 models.json 会丢掉手写的注释与格式（接受，已提示）](#26-保存-modelsjson-会丢掉手写的注释与格式)
 27. [`prompt-admission` 探针自 pi 1.4 起永久挂起（工具坏掉）](#27-prompt-admission-探针自-pi-14-起永久挂起工具坏掉不是产品-bug)
-28. [`tools: "full"` 复用旧会话时继承只读 loadout](#28-tools-full-复用旧会话时继承只读-loadout)
+28. ~~`tools: "full"` 复用旧会话时继承只读 loadout~~ ✅ 已修复（0.8.212）
 
 > §17–§23 已全部关闭，保留是给"后来者以为它还没修"的人一个明确的终点。
 > **当前未关闭的只有 §25（跨进程写者互斥，trigger-based）、§26（注释丢失，接受风险 + 已提示）
@@ -1137,17 +1137,43 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
 **出处**：`docs/plans/2026-11-10-automation-design-v2.md` §5.5 / §12.0 的 C0-2 实测。
 它同时是定时任务那包的直接教训：**假会话必须调用 `preflightResult()`**，否则 `waitForRunSettled` 的单测也会挂。
 
-## 28. `tools: "full"` 复用旧会话时继承只读 loadout
+## 28. ~~`tools: "full"` 复用旧会话时继承只读 loadout~~ ✅ 已修复（0.8.212）
 
-**现状**：定时任务的 `tools: "full"`（且项目已信任）允许"沿用项目 preset"，实现是不传 `toolNames`。
+**现状（已修复，0.8.212）**：旧实现在这里返回 `null` 表示"不传 `toolNames`，沿用项目 preset"。
 但会话第一次是用 `read-only` 建的时候，`startRpcSession()` 会从 session meta 继承上一次的 loadout，
 于是后续 `full` 运行**仍然只有只读工具**。方向是 fail-closed（安全），但不是用户直觉 ——
 他把任务改成 `full` 之后，任务依旧不能写盘，而且状态里没有任何提示。
 
-**触发条件**：同一任务先用 `read-only` 跑过一次，之后被改成 `full` 且项目已信任。
+**修法（两个函数，两条断言）**：
 
-**验收**：`full` 运行时显式 `send({ type: "set_tools", toolNames: <preset> })`（而不是"不传就当默认"），
-并补一条断言：先 read-only 跑一次、改 full 再跑一次，第二次的 `get_state.activeTools` 必须包含 `write`。
-在 C4 的 PATCH 处理 `tools` 变更时一起做（那时才有"改任务"的路由）。
+- `lib/automation-decisions.ts` 的 `resolveTaskToolNames(task, { projectTrusted })` 是这条规则的**唯一**
+  出处（纯函数）：`read-only` → `read/grep/find/ls`；`full` + 已信任 → `getToolNamesForPreset("full")`
+  （`PRESET_FULL`，**显式**给出）；`full` + 未信任 → 只读 + `downgraded: true`（不阻断，只留痕）。
+- `lib/automation-runner.ts` 的 `executeRun()` **无论新建还是复用**会话，拿到 wrapper 后都
+  `send({ type: "set_tools", toolNames })`。这样 `full` 才真的放宽（不再依赖“继承”），
+  `read-only` 也真的收窄（复用来的旧 loadout 会被覆盖）。`set_tools` 是 idle-gated 的，而这一轮
+  由 runner 独占（prompt 还没发），所以不会撞 `SESSION_BUSY`。
+
+**触发条件**：同一任务先用 `read-only` 跑过一次，之后被改成 `full` 且项目已信任。
+（C4 的 `PATCH /api/automations/[id]` 开始接受 `tools` 变更，这条路径现在真的可达。）
+
+**验收（已满足）**：上面这条断言 —— `lib/automation-routes.test.mjs` 的第六条
+（`resolveTaskToolNames: full needs trust (else read-only + downgraded), and names PRESET_FULL explicitly`）：
+`full` + 已信任返回的数组**就是** `PRESET_FULL` 且包含 `write`，`full` + 未信任/非布尔 `true` 一律
+回只读四件套 + `downgraded: true`；`test.mjs` 的第四条另钉住 `applyTaskPatch` 的 `tools` 落地。
+真机侧的同一条验收（先 read-only 跑一次、改 full 再跑一次，第二次的 `get_state.activeTools`
+必须包含 `write`）就是设计 §11 的手动验收第 4 项（写进 `docs/manual-verify-checklist.md` 的定时任务
+那一节仍待做；本包不改那份清单）。
+
+**已修（0.8.212）**：`resolveTaskToolNames(task, { projectTrusted })` 成为唯一判定，
+runner 拿到 wrapper 后**无论新建还是复用**都 `send({ type: "set_tools", toolNames })` —— 
+`full` 用 `getToolNamesForPreset("full")`（`PRESET_FULL`），`read-only` 用四件套，未信任则降级并留痕。
+验收落在 `lib/automation-routes.test.mjs`（两条：`read-only` → 四件套；`full`±信任 → 放宽/降级）。
+
+**顺带发现（不是缺陷，但别指望用它验收）**：`set_tools` 分支里的
+`updateSessionMeta(..., { lastToolNames })` 对**任务会话是空操作** —— `updateSessionMeta()` 在
+`getSessionMeta()` 没有记录时直接 return，而 `createSession()` 不写 meta 记录。
+所以任务会话的 loadout 只在审计行里有痕迹（`tools: "read-only" | "full"`，记的是**意图**）。
+要用"实际 loadout"来验证，只能靠 `get_state` 之外的路径 —— 别去读 `session-meta/`。
 
 **出处**：`docs/plans/2026-11-10-automation-design-v2.md` §5.7；C3 真机验证时的实测观察。

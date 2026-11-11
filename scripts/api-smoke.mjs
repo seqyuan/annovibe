@@ -158,6 +158,46 @@ writeFileSync(
   JSON.stringify({ defaultProvider: "beta", defaultModel: "beta-slow", enabledModels: ["beta/*"] }, null, 2),
 );
 
+// 15w–15z：定时任务端点的 fixture。两条任务：一条被 `lastStatus: "running"` 占住（15z 的
+// ALREADY_RUNNING），一条空闲（15y 的 PATCH 用）。`nextRunAt: null` 是故意的：即使 runner
+// 意外启动，`selectDueTasks()` 也不会选中它们（§3 规则 3）。
+const runningAutomationTaskId = "0f0a1c2e-0000-4000-8000-000000000001";
+const idleAutomationTaskId = "0f0a1c2e-0000-4000-8000-000000000002";
+{
+  const automationStamp = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  const automationBase = {
+    cwd,
+    prompt: "把昨天的提交与失败用例汇总成三段",
+    schedule: { type: "interval", minutes: 60 },
+    tools: "read-only",
+    state: "active",
+    sessionId: null,
+    nextRunAt: null,
+    lastRunAt: null,
+    lastStatus: null,
+    lastErrorCode: null,
+    consecutiveFailures: 0,
+    createdAt: automationStamp,
+    updatedAt: automationStamp,
+    recentRuns: [],
+  };
+  writeFileSync(
+    join(agentDir, "automations.json"),
+    JSON.stringify(
+      {
+        version: 1,
+        tasks: [
+          { ...automationBase, id: runningAutomationTaskId, name: "运行中的任务", lastStatus: "running", lastRunAt: automationStamp },
+          { ...automationBase, id: idleAutomationTaskId, name: "空闲任务" },
+        ],
+      },
+      null,
+      2,
+    ),
+    { mode: 0o600 },
+  );
+}
+
 // Three minimal legal sessions so the pagination checks have something to page.
 const encodedCwd = `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
 const sessionsDir = join(agentDir, "sessions", encodedCwd);
@@ -364,6 +404,11 @@ function startServer(extraEnv = {}) {
         PORT: String(PORT),
         PI_CODING_AGENT_DIR: agentDir,
         ANNOVIBE_INTERNAL_TOKEN: INTERNAL_TOKEN,
+        // 15w–15z 的 `automations.json` fixture 里有一条 `lastStatus: "running"` 的任务。
+        // runner 一旦启动，启动自愈（窗口 0，§6.1）会立刻把它收成 `interrupted`，15z 就再也
+        // 测不到 ALREADY_RUNNING 了。关掉 tick 不影响被测的东西：`POST …/run` 自己 claim，
+        // 不依赖 scheduler（这也就是“人工触发”与“定时触发”走同一条 claim 路径的含义）。
+        ANNOVIBE_AUTOMATION_RUNNER: "0",
         ...extraEnv,
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -820,6 +865,54 @@ try {
       && !workbenchBody.includes("\"cwd\"")
       && !workbenchBody.includes("\"sessionId\""),
     `${workbenchAuthed.status} ${workbenchBody.slice(0, 120)}`,
+  );
+
+  // --- 15w–15z: automation endpoints (C4) ---
+  // 三条口径：
+  // - 401 / 200 的分界与别的浏览器端点一样（`session` 类，只看 cookie）；
+  // - 15x 同时断言 `prompt` **在**响应里 —— plan-v2 §1-F17：`/api/workbench/status` 的
+  //   “不含 prompt / cwd / sessionId”只适用于那个端点，照抄会把 `/api/automations` 变砖；
+  // - 15z 需要一条“正在运行”的任务：见文件头的 automations.json fixture（那个一次性 agent dir
+  //   里 runner 被 ANNOVIBE_AUTOMATION_RUNNER=0 关掉，否则启动自愈会把它收成 interrupted）。
+  const automationCodeOf = (text) => {
+    try { return JSON.parse(String(text ?? "")).code; } catch { return undefined; }
+  };
+
+  const automationsAnonymous = await noAuth("/api/automations");
+  check(
+    "15w GET /api/automations without a cookie -> 401",
+    automationsAnonymous.status === 401,
+    String(automationsAnonymous.status),
+  );
+
+  const automationsAuthed = await withCookie("/api/automations");
+  const automationsBody = String(automationsAuthed.text ?? "");
+  check(
+    "15x GET /api/automations -> 200 with tasks+prompt and no session file path",
+    automationsAuthed.status === 200
+      && automationsBody.includes("\"tasks\"")
+      && automationsBody.includes("\"prompt\"")
+      && !automationsBody.includes("sessions/"),
+    `${automationsAuthed.status} ${automationsBody.slice(0, 120)}`,
+  );
+
+  const badSchedulePatch = await withCookie(
+    `/api/automations/${idleAutomationTaskId}`,
+    { "content-type": "application/json" },
+    "PATCH",
+    { schedule: { type: "interval", minutes: 1 } },
+  );
+  check(
+    "15y PATCH /api/automations/<seed> with minutes:1 -> 400 INVALID_SCHEDULE",
+    badSchedulePatch.status === 400 && automationCodeOf(badSchedulePatch.text) === "INVALID_SCHEDULE",
+    `${badSchedulePatch.status} code=${automationCodeOf(badSchedulePatch.text)}`,
+  );
+
+  const runRunningTask = await withCookie(`/api/automations/${runningAutomationTaskId}/run`, {}, "POST");
+  check(
+    "15z POST /api/automations/<running>/run -> 409 ALREADY_RUNNING",
+    runRunningTask.status === 409 && automationCodeOf(runRunningTask.text) === "ALREADY_RUNNING",
+    `${runRunningTask.status} code=${automationCodeOf(runRunningTask.text)}`,
   );
 
   // --- fork contract: two consecutive forks of the same session (R1) ---

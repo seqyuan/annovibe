@@ -2,13 +2,13 @@
 
 > 当前基线（2026-11-11）
 >
-> - AnnoVibe `0.8.211`（A 斜杠过滤 + B 状态条 + D 技能徽章 + C1/C2 地基 + C3 runner）—— `main` == `origin/main`
+> - AnnoVibe `0.8.212`（A + B + D + C1–C4：定时任务已能手动运行、列表/暂停/删除有路由）—— `main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`；React 19
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1323** / `node scripts/audit-prod.mjs`（通过，1 条
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1329** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）
-> - `npm test` **1323/1323**、`npm run test:api` **108/108**、浏览器冒烟 **84/84**（`--many 300` 时 **87/87**）。
+> - `npm test` **1329/1329**、`npm run test:api` **112/112**、浏览器冒烟 **84/84**（`--many 300` 时 **87/87**）。
 >   三项是 0.8.202 的**实测值**（旧稿里 103 是推算值、30e–30j 从未执行；这次在克隆里构建后实跑，
 >   顺带确认 30e–30j 通过）：本机有在服务的实例，构建与浏览器验证都在克隆里做（见 `docs/tech-debt.md` §22）。
 >   断言数以脚本实际输出为准；增删断言时同一 commit 改本文与 `docs/prompts/00-context-primer.md`
@@ -52,9 +52,14 @@ build 期不起 runner、`instrumentation.js` 编进 `.next/server/`。
 审核抓到两个真缺陷：自愈的 16 分钟窗口会让「崩溃后快速重启」的任务**永久卡在 running**；
 `reconcileSchedules` 会把恢复刚算出的退避值覆盖成网格槽（退避表因此每次重启都作废）。两处都已修并各留断言。
 
-**剩余：C4（四个路由 + api-auth/api-smoke 断言）→ C5（状态条自动化行 + 手动验收清单）。**
-还有一个已知的产品语义缺口要 C4 处理：`tools: "full"` 复用旧会话时会继承它上一次的只读 loadout
-（fail-closed 方向安全，但不是用户直觉），见 `docs/tech-debt.md` §28。
+**C4 已落地（0.8.212）**：`GET /api/automations`、`PATCH`/`DELETE /api/automations/[id]`、
+`POST /api/automations/[id]/run`，四条 `api-auth` 分类断言（含 `/[id]/run/extra` 防前缀放宽）、
+四条 `api-smoke` 黑盒断言（15w–15z）。**首期没有创建路由**（plan-v2 F12）——任务靠手写 JSON 或 CLI 建。
+`tools: "full"` 的语义修好了（tech-debt §28 关闭）：`resolveTaskToolNames()` 是唯一判定，
+runner 拿到 wrapper 后**无论新建还是复用**都 `set_tools`，不再依赖"继承上一次的 loadout"。
+真机验证：`POST /run` → 200，紧接着再 POST → 409 `ALREADY_RUNNING`，任务进入 `running` 并建出会话。
+
+**剩余：C5（`/api/workbench/status` 填上 automation 数据 + 状态条自动化行 + 手动验收清单 + 1 条 ui-smoke）。**
 
 ## 最近的净收益（0.8.173–0.8.185，细节见 `CHANGELOG.md`，每条都有对应测试）
 

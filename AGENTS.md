@@ -11,8 +11,8 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
-Current baseline (`0.8.211`, `main` == `origin/main`): `npm test` **1323**,
-`npm run test:api` **108**, `npm run smoke:ui` **84** (**87** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+Current baseline (`0.8.212`, `main` == `origin/main`): `npm test` **1329**,
+`npm run test:api` **112**, `npm run smoke:ui` **84** (**87** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
 `docs/NEXT-SESSION-HANDOFF.md` in the same commit.
 
@@ -799,6 +799,19 @@ Groundwork for the scheduled-task runner (`lib/automation-schedule.ts` / `-store
 - **The tick must never throw, and it must never `destroy()` the wrapper.** A throw inside `setInterval` is an
   `uncaughtException` (one bad task kills the server); `destroy()` fans `session_detached` out to SSE listeners and
   kicks the tab that is watching the task's session. The idle timer already collects it.
+
+### Automation routes: three read-mostly endpoints, no create
+`app/api/automations` (+ `/[id]`, `/[id]/run`) expose the task table; all three are `session` class
+(`lib/api-auth.test.mjs` pins the classification, including `/[id]/run/extra` so nobody widens it to a prefix).
+Two things to keep straight:
+- **There is no `POST /api/automations`.** Creation is hand-written JSON / a CLI (v2 §8, F12); the model-callable
+  creation tool is a later package. Adding one is a design change, not a missing route.
+- **`GET /api/automations` returns `prompt`; `GET /api/workbench/status` never does.** The two endpoints have
+  deliberately different minimisation contracts (plan-v2 F17) — the task list is the prompt's editor, the status
+  strip is a glance. `scripts/api-smoke.mjs` asserts both halves (15x asserts prompt *present*, 15v asserts it
+  *absent*), so "delete prompt from automations" fails a test rather than shipping.
+`PATCH` accepts only `state` / `name` / `schedule` / `tools`; everything else is ignored, so there is still no way
+to edit a `prompt` through HTTP. `state: "active"` re-schedules a stale `nextRunAt` (resume must not fire a catch-up).
 
 ### The workbench status strip has its own rhythm (it does not join the session poll)
 

@@ -1,4 +1,32 @@
 # Changelog
+## v0.8.212 — 2026-11-11
+
+定时任务**第一次能被人看见和操作**（C4）：列表、暂停/恢复、删除、立即运行都有路由了。
+仍然**没有**创建入口 —— 任务靠手写 `automations.json`（F12 的裁决：创建交给以后的工具，UI 只读）。
+
+- **`GET /api/automations`**：返回任务表（含 name / prompt / cwd / schedule / tools / state /
+  `nextRunAt` / `lastStatus` / `lastErrorCode` / `consecutiveFailures` / `recentRuns`），
+  **不含**会话文件路径。顺带幂等懒启动 runner（即使宿主没有加载 `instrumentation`）
+- **`PATCH /api/automations/[id]`**：只接 `state` / `name` / `schedule` / `tools`，其余字段静默忽略
+  —— 所以**仍然没有改 prompt 的入口**。改 `schedule` 时用 `nextSlotAfter()` 重算 `nextRunAt`；
+  `state: "active"` 会把已经过去的 `nextRunAt` 重排到下一个未来槽（恢复不该触发一次补跑）
+- **`DELETE`**：删除任务但**不删**它绑定的会话文件（会话是用户的）
+- **`POST /api/automations/[id]/run`**：“启动”不是“等待”：同步 `claimTask()` + 写盘（写盘成功才算 claim），
+  然后把执行丢到后台。已在跑 → 409 `ALREADY_RUNNING`；`paused`/`disabled` → 409 `TASK_NOT_ACTIVE`
+  （用一个“正在运行”的码去描述一个**没在跑**的任务是让状态词自说自话）；另一实例持锁 → 409 `AUTOMATION_LOCKED`
+- **`tools: "full"` 不再靠“不传”来放宽**（tech-debt §28 关闭）：`resolveTaskToolNames(task, { projectTrusted })`
+  是唯一判定，runner 拿到 wrapper 后**无论新建还是复用**都 `set_tools`，不再继承上一次的只读 loadout
+- **安全**：三条新路由全落 `session` 类；`lib/api-auth.test.mjs` 加四条分类断言（含 `/[id]/run/extra`，
+  防日后被放宽成前缀）；`api-smoke` 加四条黑盒断言
+- **两个端点的数据最小化口径故意不同**：`GET /api/automations` **返回** prompt（它是 prompt 的编辑器），
+  `GET /api/workbench/status` **永不**返回 prompt（它只是一眼）。两者各写各的断言（15x / 15v），
+  所以“把 prompt 从 automations 里删掉”会挂测试，而不是惄惄上线
+- **门禁**：`npm test` **1329/1329**（+6：`parsePatchBody` 4 条 + `resolveTaskToolNames` 2 条）；
+  `test:api` **112/112**（+4：15w 401 / 15x 200 含 prompt 且无 session 路径 / 15y 400 `INVALID_SCHEDULE` /
+  15z 409 `ALREADY_RUNNING`）；冲烟 **84/84**（`--many 300` 时 **87/87**）
+- **真机验证**（克隆里起服务）：`POST /run` → 200，紧接着再 POST → 409 `ALREADY_RUNNING`，
+  任务进入 `running` 并建出带 `⏱` 名字的会话
+
 ## v0.8.211 — 2026-11-11
 
 定时任务**自己会动起来**了（C3）。仍然没有 UI —— 任务靠手写 `automations.json` 创建 ——
