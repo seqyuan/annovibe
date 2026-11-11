@@ -104,8 +104,28 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
+      # `--with-deps` 会跑 apt 去装中文字体与一组 X 库。2026-11-11 起这条路连续三次失败：
+      # `Temporary failure resolving 'azure.archive.ubuntu.com'` / `'security.ubuntu.com'`
+      # —— 是**镜像主机名解析不了**，不是我们的代码（同时 Typecheck/Lint/npm-publish 都绿）。
+      # 两次换镜像（ubuntu-latest → 26.04 预览 → 钉 24.04）都不解决，说明问题在 apt 的
+      # archive 主机名而不是发行版版本。
+      #
+      # 改成两步：先不带 `--with-deps` 装浏览器（不碰 apt），只有它真的因为缺库起不来时才退回 apt。
+      # GitHub 的 ubuntu 镜像本身带 x64 的 glibc/X 库，Chromium 通常直接能跑；退路保留，
+      # 是为了"apt 恢复之后这一条不需要人再改一次"。
       - name: Install Chromium
-        run: npx playwright install --with-deps chromium
+        run: |
+          set -euo pipefail
+          if ! npx playwright install chromium; then
+            echo "::warning::plain install failed; falling back to --with-deps (apt)"
+            npx playwright install --with-deps chromium
+          fi
+      - name: Verify Chromium launches
+        run: |
+          # 装上了不等于能跑：缺 libnss3/libatk 之类只会在 launch 时炸，那会在十几分钟后的
+          # 冒烟里以"某个 check 失败"的形式出现，看不出根因。这里先探一次。
+          node -e "const {chromium}=require('playwright');(async()=>{const b=await chromium.launch();await b.close();console.log('chromium launch OK')})().catch(e=>{console.error(e);process.exit(1)})"
+          
 
       - name: Build
         run: npm run build
