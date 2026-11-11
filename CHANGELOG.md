@@ -1,4 +1,26 @@
 # Changelog
+## v0.8.214 — 2026-11-11
+
+关掉 `docs/tech-debt.md` **§27**：`/api/smoke/prompt-admission` 自 pi 1.4 起**永久挂起**
+（实测 `curl -m 10` → 无响应）。它不该是产品 bug，却比产品 bug 更糟 —— 一个永不回答的探针
+会把 `test:api` 从"红"变成"卡住"。修完并接进门禁。
+
+- **根因**：pi 1.4 起 `send({type:"prompt"})` 要等 SDK 调用 `options.preflightResult()` 才返回
+  `{runId}`；那个假会话的 `prompt()` 只返回一个由外部 resolve 的 Promise，而 resolve 它的那一步
+  又排在 `await send(...)` **之后** —— 闭环互等。现在假会话照 pi 的签名回调
+  `options.preflightResult?.("started")`
+- **它为什么能静默坏半年**（两层，都补上了）：① 不在 `npm run test:api` 里；
+  ② `test:api` 起的服务器没设 `ANNOVIBE_ENABLE_SMOKE`，所以该路由在那里本来只回 404
+- **探针自己必须有界**：场景包进 `Promise.race` + **5 s** 上限（`rawRequest` 是 15 s，5 < 15），
+  超时返回 500 `{passed:false, error:"timeout", hint}` —— 回归变成一条 FAIL，而不是挂住的脚本。
+  超时后 `scenario()` 仍在跑，所以每个 `await wrapper.send()` 前 `assertAlive()`：
+  否则会给**已销毁**的 wrapper 重装 idle 计时器（`send()` 第一行就是 `resetIdleTimer()`）
+- **门禁**：`npm run test:api` **113/113**（+1：`15aa`，同时断言 `elapsed < 5000ms`，实测 **8ms**）；
+  `npm test` **1331/1331**；冲烟 **85/85**（`--many 88/88`）
+- **诚实的边界**：假会话**自己**调 `preflightResult()`，所以 `15aa` 覆盖的是"探针不再挂"+
+  "wrapper 的 admission 语义没变"，**不**覆盖"pi 真的会回调"——后者由真实 prompt 路径与
+  "prompt 自己 resolve 也算接受"的兜底负责。这句话写进了 §27 的验收
+
 ## v0.8.213 — 2026-11-11
 
 定时任务**闭环**（C5）：状态条上那一行终于会说话了 —— 上次失败、计划过期、还是"下一个 09:00"。

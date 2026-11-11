@@ -2,13 +2,13 @@
 
 > 当前基线（2026-11-11）
 >
-> - AnnoVibe `0.8.213`（A + B + D + C1–C5：定时任务闭环 —— 能建、能跑、能挂、状态条看得见）—— `main` == `origin/main`
+> - AnnoVibe `0.8.214`（A + B + D + C1–C5 + §27 修复：C 那条线全部收尾）—— `main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`；React 19
 > - 门禁：`tsc` / lint（0 warning）/ `npm test` **1331** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）
-> - `npm test` **1331/1331**、`npm run test:api` **112/112**、浏览器冒烟 **85/85**（`--many 300` 时 **88/88**）。
+> - `npm test` **1331/1331**、`npm run test:api` **113/113**、浏览器冒烟 **85/85**（`--many 300` 时 **88/88**）。
 >   三项是 0.8.202 的**实测值**（旧稿里 103 是推算值、30e–30j 从未执行；这次在克隆里构建后实跑，
 >   顺带确认 30e–30j 通过）：本机有在服务的实例，构建与浏览器验证都在克隆里做（见 `docs/tech-debt.md` §22）。
 >   断言数以脚本实际输出为准；增删断言时同一 commit 改本文与 `docs/prompts/00-context-primer.md`
@@ -68,8 +68,12 @@ total / active / nextRunAt / lastStatus / lastErrorCode / **overdue（服务端�
 真机验证：种子一个 5 小时前的 active 任务 → 端点 `overdue: true`、`lockHolder: "self"`、body 无泄漏，
 16 秒内 runner 把它 claim 起来（投影与 tick 一致）。
 
-**C1–C5 全部完成。下一步可选**：① 模型可调用的创建工具（F12 的第二期）；
-② 任务会话在侧栏里的 `⏱` 视觉标记；③ `docs/tech-debt.md` §25/§26/§27 三条旧账。
+**C1–C5 全部完成；`docs/tech-debt.md` §27 也已关闭（0.8.214）**：`/api/smoke/prompt-admission`
+自 pi 1.4 起永久挂起（假会话不调 `preflightResult()`），已修 + 加 5 s 自限 + 接进 `test:api`（`15aa`，8ms）。
+它"静默坏了半年"的两层原因都补上了：不在 `test:api` 里，且那个服务器没开 `ANNOVIBE_ENABLE_SMOKE`。
+
+**下一步**：① 模型可调用的创建工具（F12 二期，需要先定 guardrail）；
+② 任务会话在侧栏里的 `⏱` 视觉标记；③ §25/§26 两条旧账。
 
 ## 最近的净收益（0.8.173–0.8.185，细节见 `CHANGELOG.md`，每条都有对应测试）
 

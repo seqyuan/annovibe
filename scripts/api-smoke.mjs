@@ -409,6 +409,11 @@ function startServer(extraEnv = {}) {
         // 测不到 ALREADY_RUNNING 了。关掉 tick 不影响被测的东西：`POST …/run` 自己 claim，
         // 不依赖 scheduler（这也就是“人工触发”与“定时触发”走同一条 claim 路径的含义）。
         ANNOVIBE_AUTOMATION_RUNNER: "0",
+        // `/api/smoke/*` answers 404 without this. It is off by default *because a
+        // published build must not expose probes*; this server is a throwaway one with
+        // its own agent dir, and the routes are `session` class (cookie-gated), so
+        // turning it on here is what lets 15aa catch a probe that silently broke.
+        ANNOVIBE_ENABLE_SMOKE: "1",
         ...extraEnv,
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -913,6 +918,27 @@ try {
     "15z POST /api/automations/<running>/run -> 409 ALREADY_RUNNING",
     runRunningTask.status === 409 && automationCodeOf(runRunningTask.text) === "ALREADY_RUNNING",
     `${runRunningTask.status} code=${automationCodeOf(runRunningTask.text)}`,
+  );
+
+  // --- 15aa: the prompt-admission probe still admits and still rejects (tech-debt §27) ---
+  // It hung for ever from pi 1.4 until 0.8.213: its fake session never called
+  // `options.preflightResult()`, and `send({type:"prompt"})` awaits that callback. Nothing
+  // noticed because the route was not in this script and the smoke flag was off here.
+  const admissionStartedAt = Date.now();
+  const admission = await withCookie("/api/smoke/prompt-admission");
+  const admissionElapsedMs = Date.now() - admissionStartedAt;
+  let admissionBody = {};
+  try { admissionBody = JSON.parse(admission.text); } catch { /* keep empty */ }
+  // The route bounds itself at 5 s and `rawRequest` gives up at 15 s — so a regression
+  // shows up as a *failed check*, never as a hung script. Asserting the bound keeps the
+  // name honest instead of aspirational.
+  check(
+    "15aa prompt-admission probe admits, rejects the second prompt and answers inside its 5 s bound",
+    admission.status === 200
+      && admissionBody.passed === true
+      && admissionBody.secondWasBusy === true
+      && admissionElapsedMs < 5_000,
+    `${admission.status} ${admissionElapsedMs}ms ${admission.text.slice(0, 140)}`,
   );
 
   // --- fork contract: two consecutive forks of the same session (R1) ---
