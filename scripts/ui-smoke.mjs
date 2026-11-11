@@ -2065,6 +2065,98 @@ try {
       `baseline=${baseline} after=${workbenchRequests}`,
     );
   }
+
+  // --- workbench strip: the automation line (C5) ---
+  // 放在「折叠无轮询」**之后**：那条断言的正是 `automation === null` 时零轮询，先造任务会让它失效。
+  // 造一个**只有读、没有写**的任务，两条保险：
+  // ① `state: "paused"` —— 冒烟环境里的 runner 是活的（`instrumentation.ts`），
+  //    一个 `active` 且 `nextRunAt` 已过的任务会在 15 秒内被 tick 真跑起来，check 就不确定了；
+  //    `paused` 永不被 claim（§2.1）。
+  // ② 收尾无条件删掉 `automations.json` —— 否则同一个长命 server 上的下一轮冒烟会带着它。
+  {
+    const AUTOMATION_STORE = `${FIXTURE}/automations.json`;
+    const nowMs = Date.now();
+    const isoAt = (ms) => new Date(ms).toISOString();
+    const oneLine = (raw) => String(raw).replace(/\s+/g, " ").trim().slice(0, 160);
+    // 定位失败要变成一条 FAIL，不能变成一个未捕获异常（那会让整轮冒烟没有报告）。
+    const attrOf = (locator, name) => locator.getAttribute(name).catch(() => null);
+    const textOf = (locator) => locator.innerText().catch(() => "");
+    let mountCount = 0;
+    let collapsedTone = null;
+    let collapsedText = "";
+    let lineTone = null;
+    let lineText = "";
+    try {
+      fs.writeFileSync(AUTOMATION_STORE, JSON.stringify({
+        version: 1,
+        tasks: [{
+          id: "smoke-automation-0001",
+          name: "冒烟用的任务",
+          cwd: `${FIXTURE}/cwd-a`,
+          prompt: "smoke",
+          schedule: { type: "interval", minutes: 60 },
+          tools: "read-only",
+          state: "paused",
+          lastStatus: "failed",
+          lastErrorCode: "provider_error",
+          sessionId: null,
+          nextRunAt: isoAt(nowMs + 60 * 60 * 1000),
+          lastRunAt: isoAt(nowMs - 5 * 60 * 1000),
+          consecutiveFailures: 1,
+          createdAt: isoAt(nowMs - 60 * 60 * 1000),
+          updatedAt: isoAt(nowMs - 5 * 60 * 1000),
+          recentRuns: [],
+        }],
+      }, null, 2));
+
+      await page.reload({ waitUntil: "load" });
+      const automationStrip = page.locator("[data-workbench-strip]").first();
+      const stripPoll = await pollUntil(() => automationStrip.count(), (count) => count > 0, 30000, 300);
+      mountCount = stripPoll.value;
+      // 折叠行：默认折叠（上一段刚收回），但仍然先确认一次，避免状态记忆把它留在展开态。
+      if ((await attrOf(automationStrip, "data-workbench-collapsed")) !== "true") {
+        await automationStrip.click({ timeout: 5000 }).catch(() => {});
+        await page.waitForTimeout(400);
+      }
+      // 探针回来之前 automation 还是 null（首屏不产出这一行），所以这里要等。
+      const collapsedWarnPoll = await pollUntil(
+        () => attrOf(automationStrip, "data-tone"),
+        (tone) => tone === "warn",
+        20000,
+        300,
+      );
+      collapsedTone = collapsedWarnPoll.value;
+      collapsedText = await textOf(automationStrip);
+
+      // 展开：明细行是 `data-workbench-line="automation"`，detail 文本在同一个元素里。
+      await automationStrip.click({ timeout: 5000 }).catch(() => {});
+      const automationLine = page.locator('[data-workbench-line="automation"]').first();
+      await pollUntil(() => automationLine.count(), (count) => count > 0, 20000, 300);
+      const linePoll = await pollUntil(
+        async () => ({ tone: await attrOf(automationLine, "data-tone"), text: await textOf(automationLine) }),
+        (value) => value.tone === "warn" && value.text.includes("上次运行失败"),
+        20000,
+        300,
+      );
+      lineTone = linePoll.value.tone;
+      lineText = linePoll.value.text;
+      await page.screenshot({ path: `${SHOTS}/52-workbench-automation-line.png` });
+    } finally {
+      // 收尾（无条件）：删掉任务 + reload，让同一个 server 上的下一轮冒烟回到“没有任务”。
+      fs.rmSync(AUTOMATION_STORE, { force: true });
+      await page.reload({ waitUntil: "load" }).catch(() => {});
+    }
+
+    check(
+      "the strip's automation line reports a failed last run",
+      collapsedTone === "warn"
+        && collapsedText.includes("上次运行失败")
+        && lineTone === "warn"
+        && lineText.includes("上次运行失败")
+        && lineText.includes("1 个任务"),
+      `mount=${mountCount} collapsed=${collapsedTone}/${oneLine(collapsedText)} line=${lineTone}/${oneLine(lineText)}`,
+    );
+  }
 } finally {
   await browser.close();
 }
@@ -2073,7 +2165,7 @@ try {
 // per-group sum that did not add up (it drifted by 3 before work package D), so the fake
 // arithmetic is gone. Adding or removing a `check(...)` call means updating it, or the run
 // fails on the strict-equality guard below.
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 87 : 84;
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 88 : 85;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);

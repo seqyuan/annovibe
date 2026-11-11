@@ -4,7 +4,9 @@
  * 形状见 `docs/plans/2026-11-10-workbench-status-design-v2.md` §4：
  *
  * ```jsonc
- * { "automation": null,
+ * { "automation": { "total": 3, "active": 2, "nextRunAt": "2026-11-11T01:00:00.000Z",
+ *                   "lastStatus": "ok", "lastErrorCode": null, "overdue": false,
+ *                   "lockHolder": "self" } | null,
  *   "environment": { "projectTrust": "not-required", "imGateway": "stopped" },
  *   "generatedAt": "2026-11-10T16:00:00.000Z" }
  * ```
@@ -24,9 +26,12 @@
  *    都不会在 5 秒内变脸。缓存挂 `globalThis`（模块级 Map 撑不过 HMR，见 `lib/rpc-manager.ts` 的
  *    `__piSessions`）。
  *
- * `automation` **恒为 `null`**：C 阶段（定时任务内核）落地前没有任务可读，也**不去**读
- * 一个还不存在的 `automations.json`。`null` 在契约里就是"没有任何任务"，客户端因此不产出
- * automation 行，也不进入轮询。
+ * `automation` 是 `summarizeAutomationForStatus()` 的投影（`lib/automation-decisions.ts`）：
+ * 七个字段，**没有**任务名 / prompt / 任务 cwd / 会话 id。读 `automations.json` 失败就当
+ * 「没有观察到任何任务」（`null`），不 500 —— 状态条是看一眼就走的东西，一条坏文件不该让它
+ * 变成红色错误块；真正的报错出口是 `GET /api/automations`（在那里 500 才有人能动手）。
+ * 这里**不**懒启动 runner：两个启动点分别是 `instrumentation.ts` 与 `GET /api/automations`，
+ * 在这里再开一个只会让「谁启动了 tick」多一种答案。
  */
 import { NextRequest, NextResponse } from "next/server";
 import { statSync } from "fs";
@@ -35,6 +40,9 @@ import { getProjectTrustStatus } from "@/lib/project-trust";
 import { isProjectCwdAllowed } from "@/lib/file-access";
 import { readGatewayState } from "@/lib/im/config";
 import { evaluateImGatewayStatus } from "@/lib/im/gateway-status";
+import { readAutomationStore } from "@/lib/automation-store";
+import { summarizeAutomationForStatus } from "@/lib/automation-decisions";
+import { getAutomationLockHolder } from "@/lib/automation-runner";
 import type { WorkbenchStatusResponse } from "@/lib/workbench-status";
 
 export const dynamic = "force-dynamic";
@@ -89,13 +97,32 @@ function readImGateway(): WorkbenchStatusResponse["environment"]["imGateway"] {
   }
 }
 
+/**
+ * 任务侧投影（automation-design-v2 §14）。
+ *
+ * 读盘 / 解析 / 锁探测任何一步抛错都归 `null`（= 没有观察到任何任务）。`getAutomationLockHolder()`
+ * 也是**现读盘**的（不读 `getState()` 的启动快照）：一个从未启动过 runner 的进程回答 `none`
+ * 才是实话。
+ */
+function readAutomation(): WorkbenchStatusResponse["automation"] {
+  try {
+    const store = readAutomationStore();
+    return summarizeAutomationForStatus(store.tasks, {
+      lockHolder: getAutomationLockHolder(),
+      nowMs: Date.now(),
+    });
+  } catch {
+    return null;
+  }
+}
+
 async function buildBody(cwd: string | null): Promise<WorkbenchStatusResponse> {
   // 越界 / 不存在的目录不去读它的信任状态：结论是"没观察到"，即 unknown。
   let trustedCwd = cwd;
   if (cwd && !(await isProjectCwdAllowed(cwd).catch(() => false))) trustedCwd = null;
 
   return {
-    automation: null,
+    automation: readAutomation(),
     environment: {
       projectTrust: readProjectTrust(trustedCwd),
       imGateway: readImGateway(),

@@ -9,9 +9,10 @@
  * 依赖链），要么跑得起来也不该被单元测试驱动。所以「能不能 claim」「算不算失败」
  * 「人类在跑时最多几个」「锁是不是自己的」全部挤到这里，可以用一个 `nowMs` 参数直接断言。
  *
- * **零 IO import**：只用三类东西 —— `lib/automation-error.ts`（零 import 的词表）、
- * `lib/tool-presets.ts`（`PRESET_FULL` 的唯一定义，纯常量）与 `lib/automation-schedule.ts` /
- * `lib/automation-store.ts` 里的纯函数与常量。
+ * **零 IO import**：只用四类东西 —— `lib/automation-error.ts`（零 import 的词表）、
+ * `lib/tool-presets.ts`（`PRESET_FULL` 的唯一定义，纯常量）、`lib/automation-schedule.ts` /
+ * `lib/automation-store.ts` 里的纯函数与常量，以及 `lib/workbench-status.ts` 的**类型**
+ * （`import type`，状态条投影的返回形状；那个模块自己零导入）。
  * `automation-store.ts` 会 `import` `@earendil-works/pi-coding-agent`（拿 `getAgentDir`），
  * 但**模块加载期没有任何副作用**（只有函数体里才读盘），所以这个文件被 import 一百次也
  * 不会碰一下 `~/.pi/agent` —— `lib/automation-decisions.test.mjs` 就是在这一点上跑起来的。
@@ -32,6 +33,9 @@ import {
 import { appendRecentRun, type AutomationTask } from "./automation-store.ts";
 import { asAutomationErrorCode, countsAsFailure } from "./automation-error.ts";
 import { getToolNamesForPreset } from "./tool-presets.ts";
+// 只借类型：`lib/workbench-status.ts` 自己零导入、只导出形状与纯函数，所以这条 `import type`
+// 不会把 React / fs / 网络带进来（它连运行时 import 都算不上）。
+import type { WorkbenchAutomationInput } from "./workbench-status.ts";
 
 /**
  * `read-only` 预设（§5.7）：无人值守的默认工具集。永远允许 —— 不写盘、不执行 shell。
@@ -347,6 +351,96 @@ export function lockHolder(
   } catch {
     return "none";
   }
+}
+
+// ============================================================================
+// 状态条的 automation 行（C5）
+// ============================================================================
+
+/** `lastStatus` 的封闭集（盘上的值是前向兼容字段，可能是脏的）。 */
+const LAST_STATUS_VALUES: ReadonlySet<string> = new Set([
+  "ok",
+  "failed",
+  "timeout",
+  "interrupted",
+  "running",
+]);
+
+/**
+ * `GET /api/workbench/status` 的 `automation` 字段 —— **一个纯投影**。
+ *
+ * 契约：`docs/plans/2026-11-10-workbench-status-design-v2.md` §2（字段口径）+
+ * `docs/plans/2026-11-10-automation-design-v2.md` §14（`overdue` 的定义）。
+ *
+ * 四件事，每一件都是「不要替用户编造事实」：
+ *
+ * 1. **没有任何任务 → `null`**，不是「0 个任务」。`null` 在客户端是「不产出 automation 行、
+ *    也不进入轮询」，`{ total: 0, … }` 会造出一行「0 个启用 / 0 个任务」。
+ * 2. **数据最小化**：只有下面 7 个字段。任务名 / prompt / 任务 cwd / 会话 id 一律不出现
+ *    （`~/.pi/agent` 是本应用可读、无脱敏出口的目录，见 `lib/subagent-audit.ts` 的口径）。
+ *    形状由 `WorkbenchAutomationInput` 钉住，`scripts/api-smoke.mjs` 的 15v 再从响应体反查。
+ * 3. **`overdue` 在服务端算**（`nextRunAt < now − 2 × 期望间隔`）：client 的时钟与
+ *    server 的时钟不必一致，让它自己算会造出只在一台机器上出现的「过期」。
+ *    `schedule` 非法（`isValidSchedule()` 为假）的任务**跳过**：一个不跑的任务不会过期，
+ *    而且没有期望间隔可用。
+ * 4. **未知 / 非法字段一律不能让它抛。** 这是给一个 HTTP 端点投影一个可能被手改坏的 JSON
+ *    用的：读不出来就退回 `null` / `false`，绝不把异常冒到路由变成 500。
+ *
+ * `lastStatus` / `lastErrorCode` 取自**最近一次真的跑过**的任务（按 `lastRunAt` 降序取第一条），
+ * 不是「数组里最后一个」：盘上的顺序是创建顺序，与「上一次运行」无关。
+ */
+export function summarizeAutomationForStatus(
+  tasks: readonly AutomationTask[],
+  options: { lockHolder: AutomationLockHolder; nowMs: number },
+): WorkbenchAutomationInput | null {
+  const list: readonly unknown[] = Array.isArray(tasks) ? tasks : [];
+  if (list.length === 0) return null;
+
+  const nowMs = typeof options?.nowMs === "number" && Number.isFinite(options.nowMs) ? options.nowMs : 0;
+  let active = 0;
+  let nextRunAtMs: number | null = null;
+  let lastRunAtMs: number | null = null;
+  let lastStatus: WorkbenchAutomationInput["lastStatus"] = null;
+  let lastErrorCode: string | null = null;
+  let overdue = false;
+
+  for (const entry of list) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const task = entry as AutomationTask;
+    const isActive = task.state === "active";
+    if (isActive) active += 1;
+
+    const nextAt = parseIsoMs(task.nextRunAt);
+    if (isActive && nextAt !== null && (nextRunAtMs === null || nextAt < nextRunAtMs)) nextRunAtMs = nextAt;
+
+    // 最近一次运行：只有能解析出 `lastRunAt` 的才算「跑过」。
+    const ranAt = parseIsoMs(task.lastRunAt);
+    if (ranAt !== null && (lastRunAtMs === null || ranAt > lastRunAtMs)) {
+      lastRunAtMs = ranAt;
+      lastStatus = typeof task.lastStatus === "string" && LAST_STATUS_VALUES.has(task.lastStatus)
+        ? (task.lastStatus as WorkbenchAutomationInput["lastStatus"])
+        : null;
+      lastErrorCode = typeof task.lastErrorCode === "string" && task.lastErrorCode !== ""
+        ? task.lastErrorCode
+        : null;
+    }
+
+    // 过期：只有「active + 排期可解析 + schedule 合法」三者齐全才有期望间隔可比。
+    if (!overdue && isActive && nextAt !== null && isValidSchedule(task.schedule)) {
+      if (nextAt < nowMs - 2 * intervalMsFor(task.schedule)) overdue = true;
+    }
+  }
+
+  return {
+    total: list.length,
+    active,
+    nextRunAt: nextRunAtMs === null ? null : iso(nextRunAtMs),
+    lastStatus,
+    lastErrorCode,
+    overdue,
+    // 闭集兜底（`lockHolder()` 只会产出这三个值；未知值当 `none`，不把脏值送上屏）。
+    lockHolder: options?.lockHolder === "self" || options?.lockHolder === "other" ? options.lockHolder : "none",
+  };
 }
 
 // ============================================================================

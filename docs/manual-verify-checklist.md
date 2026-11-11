@@ -315,3 +315,100 @@
 
 > 这四条都做完，`docs/tech-debt.md` §22 的两条才能关：①30e–30j 未执行、②面板行 `runId` 与
 > `asyncSnapshot.runs[].id` 是否同一 id 空间（I2/I4 通过就意味着 overlay 确实落在真实行上）。
+
+## J. 定时任务（0.8.212+，自动化测不到的那一半）
+
+> **为什么这一节存在**：`docs/plans/2026-11-10-automation-design-v2.md` §11 把这条写成了
+> 「手动验收（写进 `docs/manual-verify-checklist.md`）」，而自动化能盖住的只有决策层
+> （`lib/automation-decisions.test.mjs`）与 HTTP 契约（`test:api` 的 401/200/PATCH 400/run 409）。
+> **真跑一个任务、真 kill 进程、真停机三小时、真在无人看管时触发**——这四类只有这里能证明。
+>
+> 前置：一个已被本应用认识的项目（`POST /api/projects` 注册过，或在这个应用里打开过它；
+> 允许根来自「有会话的 cwd + 项目注册表 + `~/pi-cwd-*` + `allowFileRoot()`」，一个从没打开过的
+> 目录会得到 `cwd_missing`），以及一份手写的 `~/.pi/agent/automations.json`（`PI_CODING_AGENT_DIR`
+> 会改写这个目录）。手写时 `schedule: {"type":"interval","minutes":5}` 是**最小**间隔
+> （`MIN_INTERVAL_MINUTES`），`state: "active"`，`nextRunAt` 留 `null` 也行（runner 会用
+> `nextSlotAfter()` 补上）。
+
+**J1. `interval: 5` 两次运行，`recentRuns` 两条，`nextRunAt` 不漂移**
+
+1. 写一个 `interval: 5`、`tools: "read-only"`、prompt 为一句固定短句的任务，等 12 分钟。
+   **期望**：跑两次；`recentRuns` 恰好两条（`status: "ok"`）；`nextRunAt` 每次都是
+   **创建时间 + k × 5 分钟**那一格，不是「上一次 + 5 分钟」。
+   **通过条件**：`jq '.tasks[0] | {nextRunAt, recentRuns}' ~/.pi/agent/automations.json`
+   两条记录 + 一个落在 5 分钟网格上的未来时间。
+   **失败长什么样**：`nextRunAt` 每轮往后挪一点（越跑越晚）→ 槽位从 `now` 推导了，
+   违反 §4 第 1 条（15 s 一次的 tick 会把它一点点推后）。
+2. 顺手看一眼状态条：`自动化` 行应显示「1 个启用 / 1 个任务」，详情「下一个 HH:MM」。
+
+**J2. `kill -9` 在 running 中途：重启后是 `interrupted`，且不双跑**
+
+1. 任务跑起来之后（`lastStatus: "running"`，`runId` 非空）对服务进程 `kill -9`，再立刻重启。
+   **期望**：重启后那条 run 被收成 `lastStatus: "interrupted"` / `lastErrorCode: "interrupted"`，
+   `consecutiveFailures` +1，`runId` 清空，`nextRunAt` 被推到**退避之后**（不是原地）。
+   **通过条件**：会话文件里只有**一个**该任务的会话；`recentRuns` 不会出现两条同一 slot 的运行。
+   **失败长什么样**：永久卡在 `running`（`selectDueTasks` 永远跳过它、也没有错误码）→ 启动自愈用了
+   非零的 stale 窗口（`recoverInterrupted(..., 0)` 是启动口径，见 runner 文件头）；重启后 10 秒内
+   `lastStatus` 又变回 `running` → 恢复没把 `nextRunAt` 推到退避之后（崩溃循环）。
+
+**J3. 关服务 3 小时：只补一次（`catchUp: true`）**
+
+1. 一个 `interval: 5` 的任务跑过一次后停掉服务，3 小时后再启动。
+   **期望**：只补**一次**运行，`recentRuns` 末尾那条带 `catchUp: true`；漏掉的 36 个槽不会被补成
+   36 次。停机超过 24 小时则**不补**，由 `skipped` 记录留痕。
+   **通过条件**：重启后 5 分钟内恰好多出 1 条 run 记录，`nextRunAt` 指向下一个未来槽。
+   **失败长什么样**：一连串补跑（把停机时间当积压队列）→ 漏槽折叠被删；一个跑了一天的任务突然
+   再也不跑 → `planCatchUp()` 的滞后判定用了 `createdAt` 当锚点（第二个输入被合并掉了）。
+
+**J4. 未信任项目 + `tools: "full"`：降级为只读并留痕**
+
+1. 在一个**没点过信任**的项目里建任务，`tools: "full"`，prompt 让模型「把结果写进
+   `OUT.md`」（或任何 `write` 工具调用）。
+   **期望**：这次运行**照常完成**，`lastErrorCode: "downgraded"`，而 `OUT.md` **不存在**；
+   `consecutiveFailures` 归零（降级是一次成功，不是失败）。
+   **通过条件**：文件没出现 + `jq '.tasks[0] | {lastStatus, lastErrorCode}'` = `ok` / `downgraded`。
+   **失败长什么样**：文件出现了 → `resolveTaskToolNames()` 在没有信任时也给了 `full`；任务被
+   直接判失败 → 降级被当成错误码计进了失败（会连续失败 10 次后自动 `disabled`）。
+
+**J5. 不打开任何页面，5 分钟任务也按时跑**
+
+1. 重启服务，**不打开浏览器**（不连任何页面），观察约 6 分钟。
+   **期望**：任务按时跑，会话文件出现在 `~/.pi/agent/sessions/<cwd>/` 下。
+   **通过条件**：`jq '.tasks[0].recentRuns | length'` 增加，且全程没有浏览器请求。
+   **失败长什么样**：只有打开页面才跑 → `instrumentation.ts` 的 `register()` 没启动 runner
+   （`docs/plans/2026-11-10-workbench-automation-plan-v2.md` F14 的兜底只剩「第一个开页面的人」
+   那一条，属于次要入口，不该是唯一入口）。
+
+**J6. 状态条：`paused` 的任务不会自己跑**
+
+1. 把任务改成 `state: "paused"`（或把它做成 `disabled`），保持 `nextRunAt` 在过去。
+   **期望**：`selectDueTasks()` 不选它 —— 15 s 一轮的 tick 跑过之后，`lastStatus` / `recentRuns`
+   / `lastRunAt` 全都不变；状态条展开行的 `自动化` 行仍是「0 个启用 / 1 个任务」（数字跟着
+   `active` 走，不跟着 `total` 走）。
+   **通过条件**：等 2 分钟，`automations.json` 的 `updatedAt` 也不变（没有任何写盘）。
+   **失败长什么样**：paused 的任务被跑起来 → `selectDueTasks()` 的 `state !== "active"` 分支回归；
+   状态条显示「1 个启用」而任务其实是 paused → 投影把 `total` 当成 `active` 了。
+
+**J7. 状态条：`failed` 显示 warn，「上次运行失败」排在最前**
+
+1. 让任务真失败一次（例如把 provider 凭据改坏，或用一个会 401 的模型），或者直接手写
+   `lastStatus: "failed"` + `lastRunAt` 为 5 分钟前，然后刷新页面。
+   **期望**：侧栏那条折叠行变成琥珀色状态点（`data-tone="warn"`），第一个短语是
+   **「上次运行失败」**；展开后 `自动化` 行同样是 warn，详情里带错误码
+   （形如「上次运行失败（provider_error）」），行值仍是「N 个启用 / M 个任务」。
+   **通过条件**：折叠行与展开行**都是** `warn`，且两处文本都含「上次运行失败」。
+   **失败长什么样**：tone 是 `ok` / `muted` → `lastStatus ∈ {failed,timeout,interrupted}` 的
+   三分支被改成了只看 `ok`；折叠行第一个短语是「下一个 HH:MM」→ 失败短语的优先级被排到了规则 5 之后。
+   注意 `muted` 只用于「我拿不到数据」，失败**必须**是 `warn`（§2.3 的自律）。
+
+**J8. 状态条：另一个实例持锁时是 `muted`，不是 `warn`**
+
+1. 起**两个**服务进程指向同一个 `~/.pi/agent`（同一个允许根），让第二个进程拿到
+   「锁在别人手里」的结论（`automations.lock.pid` 是第一个进程且活着）。在第二个进程的页面上看折叠行。
+   **期望**：折叠行出现「另一实例在运行任务」，且 `data-tone="muted"`（不是 warn）——
+   用户在界面上**无事可做**，这不是故障。
+   **通过条件**：`GET /api/workbench/status` 的 `automation.lockHolder === "other"`，DOM 里
+   折叠行 `data-tone="muted"` 且文本含「另一实例在运行任务」。
+   **失败长什么样**：`warn` → 「需要人动手」的 tone 自律被破坏（§2.1 规则 4）；
+   第二个进程也在跑任务 → 单实例锁没生效（`lockHolder()` 的 pid 探测被跳过，或 `isAlive` 抛错
+   后默认成了「别人活着」/「没人活着」的错一边）。

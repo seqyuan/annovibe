@@ -2,13 +2,13 @@
 
 > 当前基线（2026-11-11）
 >
-> - AnnoVibe `0.8.212`（A + B + D + C1–C4：定时任务已能手动运行、列表/暂停/删除有路由）—— `main` == `origin/main`
+> - AnnoVibe `0.8.213`（A + B + D + C1–C5：定时任务闭环 —— 能建、能跑、能挂、状态条看得见）—— `main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`；React 19
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1329** / `node scripts/audit-prod.mjs`（通过，1 条
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1331** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）
-> - `npm test` **1329/1329**、`npm run test:api` **112/112**、浏览器冒烟 **84/84**（`--many 300` 时 **87/87**）。
+> - `npm test` **1331/1331**、`npm run test:api` **112/112**、浏览器冒烟 **85/85**（`--many 300` 时 **88/88**）。
 >   三项是 0.8.202 的**实测值**（旧稿里 103 是推算值、30e–30j 从未执行；这次在克隆里构建后实跑，
 >   顺带确认 30e–30j 通过）：本机有在服务的实例，构建与浏览器验证都在克隆里做（见 `docs/tech-debt.md` §22）。
 >   断言数以脚本实际输出为准；增删断言时同一 commit 改本文与 `docs/prompts/00-context-primer.md`
@@ -59,7 +59,17 @@ build 期不起 runner、`instrumentation.js` 编进 `.next/server/`。
 runner 拿到 wrapper 后**无论新建还是复用**都 `set_tools`，不再依赖"继承上一次的 loadout"。
 真机验证：`POST /run` → 200，紧接着再 POST → 409 `ALREADY_RUNNING`，任务进入 `running` 并建出会话。
 
-**剩余：C5（`/api/workbench/status` 填上 automation 数据 + 状态条自动化行 + 手动验收清单 + 1 条 ui-smoke）。**
+**C5 已落地（0.8.213）**：`GET /api/workbench/status` 的 `automation` 不再是常量 `null` ——
+`summarizeAutomationForStatus()`（纯函数，7 个字段，**不含** name/prompt/cwd/sessionId）投影
+total / active / nextRunAt / lastStatus / lastErrorCode / **overdue（服务端算）** / lockHolder。
+状态条自动化行点亮：`failed|timeout|interrupted` 与 overdue → `warn`，`lockHolder: "other"` → `muted`，
+健康时显示「下一个 HH:MM」。ui-smoke +1（**必须排在「折叠零轮询」之后**，因为那条的前提是
+`automation === null`；夹具用 `state: "paused"` 避免 runner 真跑，`finally` 里删文件 + reload）。
+真机验证：种子一个 5 小时前的 active 任务 → 端点 `overdue: true`、`lockHolder: "self"`、body 无泄漏，
+16 秒内 runner 把它 claim 起来（投影与 tick 一致）。
+
+**C1–C5 全部完成。下一步可选**：① 模型可调用的创建工具（F12 的第二期）；
+② 任务会话在侧栏里的 `⏱` 视觉标记；③ `docs/tech-debt.md` §25/§26/§27 三条旧账。
 
 ## 最近的净收益（0.8.173–0.8.185，细节见 `CHANGELOG.md`，每条都有对应测试）
 

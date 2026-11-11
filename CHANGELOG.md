@@ -1,4 +1,31 @@
 # Changelog
+## v0.8.213 — 2026-11-11
+
+定时任务**闭环**（C5）：状态条上那一行终于会说话了 —— 上次失败、计划过期、还是"下一个 09:00"。
+C1–C5 到此全部完成：能建（手写 JSON / CLI）、能跑（15s tick + 单实例锁）、能崩了自愈、能手动运行，
+现在还能在侧栏一眼看出它有没有出问题。
+
+- **端点**：`GET /api/workbench/status` 的 `automation` 不再是常量 `null`。
+  新纯函数 `summarizeAutomationForStatus()` 投影 7 个字段：`total` / `active` / `nextRunAt` /
+  `lastStatus` / `lastErrorCode` / **`overdue`** / `lockHolder` —— **不含** name / prompt / cwd / sessionId
+  （`api-smoke` 15v 把"body 里出现 prompt 就挂"变成断言，automation 分支也被覆盖）
+- **`overdue` 由服务端算**（`nextRunAt < now − 2 × 期望间隔`，期望间隔用 `intervalMsFor()`；
+  `schedule` 非法则跳过该任务）。比 `lastStatus` 更能发现"runner 根本没在跑"
+- **状态条点亮**：`lastStatus ∈ {failed, timeout, interrupted}` 与 overdue → `warn` 且短语排在最前；
+  `lockHolder: "other"` → `muted`（用户在界面上无事可做）；健康时显示「下一个 HH:MM」。
+  折叠行与展开行同源（同一个纯函数），所以两处不会说两套话
+- **ui-smoke +1**：`the strip's automation line reports a failed last run`。
+  两个保险都是必要的：① 它**必须排在「折叠零轮询」之后**——那条断言的前提正是 `automation === null`；
+  ② 夹具任务用 `state: "paused"`——冒烟环境里的 runner 是活的，一个 `active` 且过期的任务会在 15 秒内
+  被真跑起来，断言就不确定了；`finally` 里删文件 + reload，长命 server 上的下一轮又回到"没有任务"
+- **门禁**：`npm test` **1331/1331**（+2 投影断言）；`test:api` **112/112**；冲烟 **85/85**
+  （`--many 300` 时 **88/88`）
+- **真机验证**：种子一个 5 小时前的 `active` 任务 → 端点返回 `overdue: true`、`active: 1`、
+  `lockHolder: "self"`，body 里 grep 不到 prompt/cwd/sessionId；16 秒内 runner 把它 claim 起来
+  （投影与 tick 对同一份状态得出一致的结论）
+- **手动验收清单**：`docs/manual-verify-checklist.md` 新增 J 节（J1–J5 = design §11 的五条，
+  J6–J8 = `paused` 不跑 / `failed` → warn / `lockHolder: "other"` → muted）
+
 ## v0.8.212 — 2026-11-11
 
 定时任务**第一次能被人看见和操作**（C4）：列表、暂停/恢复、删除、立即运行都有路由了。
