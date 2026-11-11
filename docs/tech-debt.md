@@ -40,6 +40,7 @@
 25. [models.json 的跨进程写者互斥（同进程已由同步临界区保证）](#25-modelsjson-的跨进程写者互斥)
 26. [保存 models.json 会丢掉手写的注释与格式（接受，已提示）](#26-保存-modelsjson-会丢掉手写的注释与格式)
 27. [`prompt-admission` 探针自 pi 1.4 起永久挂起（工具坏掉）](#27-prompt-admission-探针自-pi-14-起永久挂起工具坏掉不是产品-bug)
+28. [`tools: "full"` 复用旧会话时继承只读 loadout](#28-tools-full-复用旧会话时继承只读-loadout)
 
 > §17–§23 已全部关闭，保留是给"后来者以为它还没修"的人一个明确的终点。
 > **当前未关闭的只有 §25（跨进程写者互斥，trigger-based）、§26（注释丢失，接受风险 + 已提示）
@@ -1135,3 +1136,18 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
 
 **出处**：`docs/plans/2026-11-10-automation-design-v2.md` §5.5 / §12.0 的 C0-2 实测。
 它同时是定时任务那包的直接教训：**假会话必须调用 `preflightResult()`**，否则 `waitForRunSettled` 的单测也会挂。
+
+## 28. `tools: "full"` 复用旧会话时继承只读 loadout
+
+**现状**：定时任务的 `tools: "full"`（且项目已信任）允许"沿用项目 preset"，实现是不传 `toolNames`。
+但会话第一次是用 `read-only` 建的时候，`startRpcSession()` 会从 session meta 继承上一次的 loadout，
+于是后续 `full` 运行**仍然只有只读工具**。方向是 fail-closed（安全），但不是用户直觉 ——
+他把任务改成 `full` 之后，任务依旧不能写盘，而且状态里没有任何提示。
+
+**触发条件**：同一任务先用 `read-only` 跑过一次，之后被改成 `full` 且项目已信任。
+
+**验收**：`full` 运行时显式 `send({ type: "set_tools", toolNames: <preset> })`（而不是"不传就当默认"），
+并补一条断言：先 read-only 跑一次、改 full 再跑一次，第二次的 `get_state.activeTools` 必须包含 `write`。
+在 C4 的 PATCH 处理 `tools` 变更时一起做（那时才有"改任务"的路由）。
+
+**出处**：`docs/plans/2026-11-10-automation-design-v2.md` §5.7；C3 真机验证时的实测观察。

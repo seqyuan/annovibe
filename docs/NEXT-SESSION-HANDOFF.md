@@ -2,13 +2,13 @@
 
 > 当前基线（2026-11-11）
 >
-> - AnnoVibe `0.8.210`（A 斜杠过滤 + B 状态条 + D 技能徽章 + C1/C2 定时任务地基）—— `main` == `origin/main`
+> - AnnoVibe `0.8.211`（A 斜杠过滤 + B 状态条 + D 技能徽章 + C1/C2 地基 + C3 runner）—— `main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`；React 19
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1311** / `node scripts/audit-prod.mjs`（通过，1 条
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1323** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）
-> - `npm test` **1311/1311**、`npm run test:api` **108/108**、浏览器冒烟 **84/84**（`--many 300` 时 **87/87**）。
+> - `npm test` **1323/1323**、`npm run test:api` **108/108**、浏览器冒烟 **84/84**（`--many 300` 时 **87/87**）。
 >   三项是 0.8.202 的**实测值**（旧稿里 103 是推算值、30e–30j 从未执行；这次在克隆里构建后实跑，
 >   顺带确认 30e–30j 通过）：本机有在服务的实例，构建与浏览器验证都在克隆里做（见 `docs/tech-debt.md` §22）。
 >   断言数以脚本实际输出为准；增删断言时同一 commit 改本文与 `docs/prompts/00-context-primer.md`
@@ -44,7 +44,17 @@ SDK 的 `_expandSkillCommand()` 只按第一个空格切技能名，其余进 `a
 审核时抓到两个真缺陷：`planCatchUp` 用「创建时间」算滞后会让**任何活过 24h 的任务永久 skipped**；
 `waitForRunSettled` 超时可能 abort 掉接管之后的**别人的** run。两处都已修并各留一条断言/注释。
 
-**剩余：C3（runner + 锁 + 自愈 + `instrumentation.ts`）→ C4（四个路由）→ C5（状态条自动化行）。**
+**C3 已落地（0.8.211）**：`lib/automation-runner.ts`（tick / 单实例锁 / 自愈三步 / 审计行）+
+`instrumentation.ts`（`register()` 启动，`NEXT_RUNTIME` 与 `NEXT_PHASE` 双守卫，动态 import）。
+**真机验证**（克隆里 build + 起服务，非单测）：`cwd_missing` 快速结算 → 审计行无 prompt 无路径；
+运行中 `kill -9` → 重启 → `interrupted` + `fails:1` + **退避 30s 保留**，到期自动重试并**复用同一会话**；
+build 期不起 runner、`instrumentation.js` 编进 `.next/server/`。
+审核抓到两个真缺陷：自愈的 16 分钟窗口会让「崩溃后快速重启」的任务**永久卡在 running**；
+`reconcileSchedules` 会把恢复刚算出的退避值覆盖成网格槽（退避表因此每次重启都作废）。两处都已修并各留断言。
+
+**剩余：C4（四个路由 + api-auth/api-smoke 断言）→ C5（状态条自动化行 + 手动验收清单）。**
+还有一个已知的产品语义缺口要 C4 处理：`tools: "full"` 复用旧会话时会继承它上一次的只读 loadout
+（fail-closed 方向安全，但不是用户直觉），见 `docs/tech-debt.md` §28。
 
 ## 最近的净收益（0.8.173–0.8.185，细节见 `CHANGELOG.md`，每条都有对应测试）
 

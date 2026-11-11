@@ -244,9 +244,15 @@ waitForRunSettled(runId: number, timeoutMs: number): Promise<"settled" | "error"
 
 ### 6.1 启动三步（每进程一次）
 
-1. `recoverInterrupted()`：`lastStatus === "running"` 且 `lastRunAt` 早于 `2 × RUN_TIMEOUT_MS` → `interrupted`、`consecutiveFailures += 1`、重算 `nextRunAt`
+1. `recoverInterrupted()`：`lastStatus === "running"` → **无条件** `interrupted`、`consecutiveFailures += 1`、
+   `nextRunAt = now + backoffFor(新失败数)`（v2 初稿写的 `2 × RUN_TIMEOUT_MS` 窗口是错的：自愈只在启动跑一次，
+   「崩溃 → 16 分钟内重启」的任务会永久卡在 `running`，`selectDueTasks` 永远跳过它、也没有任何错误码。
+   实测：kill -9 后重启 40 秒，任务仍是 `running`、`consecutiveFailures` 还是 0。
+   0 是安全的，因为启动时刚拿到单实例锁 —— 不可能有本应用的运行还在飞）
 2. `catchUpOnce()`：§4 的补跑，每任务最多一次
-3. `reconcileSchedules()`：把 `nextRunAt` 与 `schedule` 重算一遍（时区变了、手改过 JSON 都能自愈）
+3. `reconcileSchedules()`：**只修坏值**（缺失 / 无法解析 / 超出容忍窗口），
+   任何窗口内（`min(间隔, 15min)`）的未来值都保留 —— 否则它会把第 1 步刚算出的退避值覆盖成网格槽，
+   退避表在每次重启后都变成装饰品（实测：恢复写了 now+30s，对账改成下一个 5 分钟槽）
 
 共同原则：**只修状态，不删任何东西**。
 
@@ -366,6 +372,8 @@ waitForRunSettled(runId: number, timeoutMs: number): Promise<"settled" | "error"
 | 3 | `next build` 会不会执行 `register()` | build 后 marker 不存在；`next start` 后恰好一行 `NEXT_RUNTIME=nodejs NEXT_PHASE=-`（后续请求不增加） | `instrumentation.ts` 是正确启动点；`NEXT_PHASE` 判断只对路由懒启动那条兜底有用 |
 | 4 | 保存设置会不会碰 `automations.json` | 只调 `writeAnnoVibeSettings()`：`automations.json` 的 sha256 与 mtime **完全不变**，`annovibe-settings.json` 变；`automations.json` 权限保持 `600` | 独立文件成立 |
 | 5 | 状态条会不会打成轮询风暴 | 0.8.208 的 smoke 反向断言：稳定后 30 秒内新增 `/api/workbench/status` 请求 **0**（`baseline=21 after=21`） | 已验，不必重测 |
+| 6 | 崩溃重启会不会把任务卡死 | kill -9 运行中 → 重启：**初版会永久卡在 `running`**（16 分钟窗口 + 只启动跑一次）；改成启动时 `staleMs = 0` 后：`interrupted` + `fails:1` + `nextRunAt = now + 30s`，退避到期自动重试并**复用同一会话** | 已修，见 §6.1 |
+| 7 | 结算后 `lastStatus` 与 `lastErrorCode` 会不会自相矛盾 | 会：`claimTask` 不清旧错误码 ⇒ `running` + `interrupted` 同时上屏（状态条会把上次失败当这次结论） | 已修，`claimTask` 现在清 `lastErrorCode` |
 
 附带发现（不在 C 范围，已记进 `docs/tech-debt.md` §27）：`app/api/smoke/prompt-admission` 与
 `scripts/smoke_prompt_admission.py` 自 pi 1.4 引入 `preflightResult()` 后**永久挂起**（curl 10s 无响应）——

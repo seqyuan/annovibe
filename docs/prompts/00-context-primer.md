@@ -28,7 +28,7 @@
 ```bash
 node_modules/.bin/tsc --noEmit     # 3–5s
 npm run lint                       # 0 warning（不接受新增警告）
-npm test                           # 1311 个用例，全部是 lib/**/*.test.mjs
+npm test                           # 1323 个用例，全部是 lib/**/*.test.mjs
 node scripts/audit-prod.mjs        # 生产审计门禁：通过（1 条 minimatch allowlist：传递依赖无 fix）
 ```
 
@@ -50,7 +50,7 @@ npm run test:api                   # 108 项凭据/写边界/分页/fork/branch/
 scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 87 项（含分页）
 ```
 
-断言数以脚本实际输出为准（上面的 1311 / 108 / 84 / 87 是当前基线值，三项全部实测：本机有在服务的
+断言数以脚本实际输出为准（上面的 1323 / 108 / 84 / 87 是当前基线值，三项全部实测：本机有在服务的
 实例，构建与浏览器验证都在克隆里做，见 `docs/tech-debt.md` §22）。脚本里增删断言时，
 同一 commit 更新本节与 `docs/NEXT-SESSION-HANDOFF.md` 的数字。
 

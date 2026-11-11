@@ -1,4 +1,41 @@
 # Changelog
+## v0.8.211 — 2026-11-11
+
+定时任务**自己会动起来**了（C3）。仍然没有 UI —— 任务靠手写 `automations.json` 创建 ——
+但这一版之后：进程起来就会按时跑、跑完写回一行状态、崩了会自己收尸。
+
+- **`lib/automation-runner.ts`**：15s tick（`unref`）、单例挂 `globalThis`、
+  `~/.pi/agent/automations.lock` 的 pid 归属（另一个活实例持锁时本进程**不起 tick**，
+  但仍把 holder 记在内存里供端点和状态条读）、首次 tick 前跑**自愈三步**、
+  结算后**不** `destroy()`（否则会向 SSE 监听者发 `session_detached`，把正在看这个会话的标签页踢掉）
+- **`instrumentation.ts`**：`register()` 里启动 runner。三道守卫都有实测理由：
+  `NEXT_RUNTIME !== "nodejs"`、`NEXT_PHASE === "phase-production-build"`、以及**动态 import**
+  （顶层 import 会把 runner 与 SDK 拉进 build/edge 的模块图，守卫就来不及了）。
+  实测：`next build` 不执行 `register()`；`next start` 恰好一次（`NEXT_RUNTIME=nodejs`）；
+  `instrumentation.js` 被编进 `.next/server/`，所以发布 `.next` 不会把它漏掉
+- **自愈三步的顺序与语义被修正了两次**（都是真机跑出来的，不是读代码读出来的）：
+  - 启动收尸的窗口从 `2 × 超时`（16 分钟）改成 **0**。原来的写法让「崩溃 → 16 分钟内重启」的任务
+    **永久卡在 `running`**：自愈只在启动时跑一次，那一次看到它才跑了几十秒便判定“没过期”，
+    之后再没有任何一轮会看它，`selectDueTasks` 永远跳过它、也没有任何错误码。
+    0 是安全的，因为启动时刚拿到单实例锁；
+  - 收尸必须把下一次推到 `backoffFor()` 之后（否则重启后第一个 tick 原地重新 claim，
+    一个会带崩进程的任务就变成崩溃循环）；而 `reconcileSchedules()` 必须**保留**窗口内的未来值
+    —— 退避写下的时间故意不在网格上，用“必须在网格上”去校验会把它覆盖成下一个网格槽
+    （实测：恢复写了 now+30s，对账改成 5 分钟槽，退避表因此每次重启都作废）
+- **状态词不自相矛盾**：`claimTask()` 现在清 `lastErrorCode`。之前一个刚被 claim 的任务会同时是
+  `lastStatus: "running"` 与 `lastErrorCode: "interrupted"`，状态条会把上次的失败当成这次的结论
+- **失败分类与可观测性**：`lib/automation-error.ts`（封闭集 + 文案 + `countsAsFailure`）；
+  审计行 `~/.pi/agent/automation-audit.jsonl` 一行一次运行，**不写 prompt**（实测 grep 不到）、
+  不写路径，`taskId` 只取前 8 位；超 1 MiB 写一条 `audit_disabled` 后停
+- **真机验证**（克隆里 build + 起服务，不看单测）：`cwd_missing` 任务在首个 tick 内完成
+  claim→失败→退避→审计；运行中 `kill -9` → 重启 → `interrupted` + `fails:1` + 退避 30s **保留**，
+  到期自动重试并**复用同一会话**（未新建第二个会话文件）；死锁被新 pid 接管；
+  在冒烟环境里 runner 也会起（`automations.lock` 出现），浏览器冒烟仍 84/84
+- **门禁**：`npm test` **1323/1323**（+12：error 2 + decisions 8 + boot 2）；`test:api` **108/108**；
+  冲烟 **84/84**（`--many 300` 时 **87/87**）
+- **新债**：`docs/tech-debt.md` §28 —— `tools: "full"` 复用旧会话时会继承上一次的只读 loadout
+  （fail-closed 方向安全，但不是用户直觉），留给 C4 在“改任务”的路由里一起做
+
 ## v0.8.210 — 2026-11-11
 
 定时任务的**地基**（C1 + C2）。没有用户可见变化，但把三个“看起来对、实际会静默地坏掉”的形态

@@ -11,7 +11,7 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
-Current baseline (`0.8.210`, `main` == `origin/main`): `npm test` **1311**,
+Current baseline (`0.8.211`, `main` == `origin/main`): `npm test` **1323**,
 `npm run test:api` **108**, `npm run smoke:ui` **84** (**87** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
 `docs/NEXT-SESSION-HANDOFF.md` in the same commit.
@@ -781,6 +781,24 @@ Groundwork for the scheduled-task runner (`lib/automation-schedule.ts` / `-store
   the run still owns `activePromptRunId` (otherwise it aborts whoever took over).
 - **`getRunningRpcSessionIds({ exclude })` exists because “is a human running?” was answered with “is anything
   running?”.** A scheduler that asks the bare version counts its own runs as human activity and caps itself at one.
+
+### The automation runner: four things that only fail in production
+`lib/automation-runner.ts` + `instrumentation.ts` (the scheduler's timer). Found by running it, not by reading it:
+- **Startup recovery must use a stale window of `0`, not `2 × RUN_TIMEOUT`.** `recoverInterrupted()` runs once per
+  process, so a 16-minute window means “crash → restart within 16 min” leaves the task `running` **for ever**:
+  `selectDueTasks` skips it, no error code is written, and no later pass looks at it. Measured with `kill -9` and an
+  immediate restart. `0` is safe *because* startup happens after the single-instance lock is taken — nothing of ours
+  can be in flight.
+- **Recovery has to schedule the retry behind the backoff, or it is a crash loop.** And `reconcileSchedules()` must
+  leave any future `nextRunAt` inside `min(interval, 15 min)` alone: backoff values are deliberately **off-grid**,
+  so a “must sit on the grid” check silently rewrites them on every restart (measured: recovery wrote `now + 30 s`,
+  reconcile moved it to the next 5-minute slot).
+- **`claimTask()` clears `lastErrorCode`.** Otherwise a freshly claimed run is `lastStatus: "running"` **and**
+  `lastErrorCode: "interrupted"` at the same time, and every status word downstream reports last run's verdict as
+  this run's.
+- **The tick must never throw, and it must never `destroy()` the wrapper.** A throw inside `setInterval` is an
+  `uncaughtException` (one bad task kills the server); `destroy()` fans `session_detached` out to SSE listeners and
+  kicks the tab that is watching the task's session. The idle timer already collects it.
 
 ### The workbench status strip has its own rhythm (it does not join the session poll)
 
