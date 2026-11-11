@@ -2,13 +2,13 @@
 
 > 当前基线（2026-11-11）
 >
-> - AnnoVibe `0.8.215`（A + B + D + C1–C5 + §27 + **模型可调用的创建工具**）—— `main` == `origin/main`
+> - AnnoVibe `0.8.216`（A + B + D + C1–C5 + §27 + 创建工具 + **任务会话的时钟标记**）—— `main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`；React 19
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1343** / `node scripts/audit-prod.mjs`（通过，1 条
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1346** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）
-> - `npm test` **1343/1343**、`npm run test:api` **114/114**、浏览器冒烟 **85/85**（`--many 300` 时 **88/88**）。
+> - `npm test` **1346/1346**、`npm run test:api` **114/114**、浏览器冒烟 **86/86**（`--many 300` 时 **89/89**）。
 >   三项是 0.8.202 的**实测值**（旧稿里 103 是推算值、30e–30j 从未执行；这次在克隆里构建后实跑，
 >   顺带确认 30e–30j 通过）：本机有在服务的实例，构建与浏览器验证都在克隆里做（见 `docs/tech-debt.md` §22）。
 >   断言数以脚本实际输出为准；增删断言时同一 commit 改本文与 `docs/prompts/00-context-primer.md`
@@ -82,8 +82,14 @@ total / active / nextRunAt / lastStatus / lastErrorCode / **overdue（服务端�
 实测：runner 开 → `get_tools` 16 个含 `automation_create`（`active: false`，能力工具的激活由客户端合并，
 与 memory 工具同口径）；runner 关 → 15 个且不含它。
 
-**下一步**：① 任务会话在侧栏的 `⏱` 视觉标记；② §25/§26 两条旧账（另：审核留了两条新观察 ——
-"Off preset 仍暴露能力工具"与 `normalizeTask` 的 `state` 兜底是 `active`，都值得单独收）。
+**任务会话的时钟标记已落地（0.8.216）**：`createdBy: "automation"`（session meta）+ 侧栏图标 + tooltip；
+`sessionKind` 仍是 `"chat"`（任务会话本来就是 chat，区别在"谁建的"）。名字前缀 `⏱` 保留给 CLI。
+**审核抓到一条只会在 CI 出现的假红**：`ui-fixture.sh` 从**外部**写 `session-meta/`，
+而批量 meta 映射有进程内缓存、只有 App 自己的写才失效 ⇒ 列表端点报 `createdBy: null`、
+单会话端点却正常（都实测过）。修法是 fixture 末尾一次 `/api/sessions?force=1` 强制重扫。
+
+**下一步**：① §25/§26 两条旧账；② 审核留的两条新观察（§29 "Off preset 仍暴露能力工具"、
+§30 `normalizeTask` 的 `state` 兜底 fail-open —— 后者是行为变更，建议单独一版）。
 
 ## 最近的净收益（0.8.173–0.8.185，细节见 `CHANGELOG.md`，每条都有对应测试）
 

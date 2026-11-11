@@ -33,6 +33,7 @@ import { materializeSessionHeader } from "./session-header-file";
 import { allowFileRoot } from "./file-access";
 import { resolveSessionPath } from "./session-reader";
 import { bumpSessionIndex, bumpProjectIndex } from "./session-index-watch";
+import { setSessionMeta } from "./session-meta-store";
 
 /**
  * Creation failures the HTTP caller must show verbatim (400 / 404).
@@ -67,6 +68,14 @@ export interface CreateSessionInput {
   provider?: string;
   modelId?: string;
   thinkingLevel?: string;
+  /**
+   * Who created this session, when that is not a human (the automation runner)
+   * or not this route (`launcher` = `POST /api/agent/new`). **Omitted → no meta
+   * record is written at all**, so the HTTP path keeps its exact previous
+   * behaviour (the first turn's `updateSessionMeta` then finds no record and
+   * returns, as before).
+   */
+  createdBy?: "automation" | "launcher";
 }
 
 export interface CreatedSession {
@@ -77,7 +86,7 @@ export interface CreatedSession {
 }
 
 export async function createSession(input: CreateSessionInput): Promise<CreatedSession> {
-  const { cwd, toolNames, sessionName, parentSessionId, provider, modelId, thinkingLevel } = input;
+  const { cwd, toolNames, sessionName, parentSessionId, provider, modelId, thinkingLevel, createdBy } = input;
 
   if (!cwd || typeof cwd !== "string") {
     throw new SessionCreateError("CWD_REQUIRED", "cwd is required");
@@ -126,6 +135,19 @@ export async function createSession(input: CreateSessionInput): Promise<CreatedS
   if (typeof sessionName === "string" && sessionName.trim()) {
     const sm = SessionManager.open(session.sessionFile);
     sm.appendSessionInfo(sessionName.trim());
+  }
+
+  // Last, once the session file and its id are real: a task session must stay
+  // identifiable after its `⏱` name is renamed away. `setSessionMeta()` bumps the
+  // session index for this cwd (the in-process meta cache is invalidated by the
+  // write itself), so the sidebar sees the marker on its next list.
+  if (createdBy) {
+    await setSessionMeta(realSessionId, {
+      sessionKind: "chat",
+      createdBy,
+      lastToolNames: [],
+      createdAt: new Date().toISOString(),
+    }, { cwd });
   }
 
   // New session file is now visible: invalidate the cwd list + project index.

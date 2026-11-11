@@ -28,7 +28,7 @@
 ```bash
 node_modules/.bin/tsc --noEmit     # 3–5s
 npm run lint                       # 0 warning（不接受新增警告）
-npm test                           # 1343 个用例，全部是 lib/**/*.test.mjs
+npm test                           # 1346 个用例，全部是 lib/**/*.test.mjs
 node scripts/audit-prod.mjs        # 生产审计门禁：通过（1 条 minimatch allowlist：传递依赖无 fix）
 ```
 
@@ -44,13 +44,13 @@ node scripts/audit-prod.mjs        # 生产审计门禁：通过（1 条 minimat
 npm run build
 PI_CODING_AGENT_DIR=/tmp/ui-test ANNOVIBE_ENABLE_SMOKE=1 node_modules/.bin/next start -p 31234 -H 0.0.0.0 &
 scripts/ui-fixture.sh              # 两个假 provider + 两个项目 + 一个空会话
-npm run smoke:ui                   # 85 项检查（含请求循环、shell 模式、斜杠菜单打字过滤、工作台状态条（1 次探针 + 折叠零轮询 + 自动化行）、技能徽章（选中不插文本、发送才展开）、文件标签、模型菜单搜索/空态、headers 占位符、subagent 运行钻取：面板懒加载 / 详情分页 / 无 view=full，子 agent 控制面：能力门控 / stop→stopping / 成本行，能力上限提示：dry-run 必须说“未强制” / enforce+not-synced 必须是 warn 且不是“已强制”，以及子 agent 层级视图：容器行无 agent 芯片 / 缩进 depth / +N not shown）
+npm run smoke:ui                   # 86 项检查（含请求循环、shell 模式、斜杠菜单打字过滤、工作台状态条（1 次探针 + 折叠零轮询 + 自动化行）、技能徽章（选中不插文本、发送才展开）、文件标签、模型菜单搜索/空态、headers 占位符、subagent 运行钻取：面板懒加载 / 详情分页 / 无 view=full，子 agent 控制面：能力门控 / stop→stopping / 成本行，能力上限提示：dry-run 必须说“未强制” / enforce+not-synced 必须是 warn 且不是“已强制”，子 agent 层级视图：容器行无 agent 芯片 / 缩进 depth / +N not shown，以及任务会话的时钟标记）
 npm run test:api                   # 114 项凭据/写边界/分页/fork/branch/agent-new/file-tree/Host 闸门/deferred media/subagent 控制面断言（自己起 31299）
                                    #   30e–30j + 22j–22l 已实测（0.8.202 在克隆里构建后跑过：106/106）
-scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 88 项（含分页）
+scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 89 项（含分页）
 ```
 
-断言数以脚本实际输出为准（上面的 1343 / 114 / 85 / 88 是当前基线值，三项全部实测：本机有在服务的
+断言数以脚本实际输出为准（上面的 1346 / 114 / 86 / 89 是当前基线值，三项全部实测：本机有在服务的
 实例，构建与浏览器验证都在克隆里做，见 `docs/tech-debt.md` §22）。脚本里增删断言时，
 同一 commit 更新本节与 `docs/NEXT-SESSION-HANDOFF.md` 的数字。
 

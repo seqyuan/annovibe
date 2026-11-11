@@ -9,7 +9,17 @@ import { bumpSessionIndex, bumpSessionIndexBySessionId } from "./session-index-w
 /** `workbench` is legacy read compatibility — the Workbench UI was removed,
  *  but existing session metadata must keep loading (tool names, etc.). */
 export type SessionKind = "workbench" | "chat";
-export type SessionCreatedBy = "launcher" | "fork" | "manual";
+
+/**
+ * The **only** closed set for `createdBy` — the type is derived from it so a new
+ * value cannot be added to one place and forgotten in `normalizeMeta()`.
+ *
+ * `automation` is a scheduled task's session (`lib/automation-runner.ts`). Its
+ * `sessionKind` stays `"chat"`; this field is what the sidebar reads, because the
+ * `⏱` name prefix is renameable (`SessionItem`'s `commitRename`) and `createdBy` is not.
+ */
+export const SESSION_CREATED_BY_VALUES = ["launcher", "fork", "manual", "automation"] as const;
+export type SessionCreatedBy = (typeof SESSION_CREATED_BY_VALUES)[number];
 
 export interface SessionMeta {
   sessionKind: SessionKind;
@@ -174,12 +184,16 @@ export async function removeSessionMeta(sessionId: string, options: SessionMetaW
 
 // ---- helpers ----
 
-function normalizeMeta(value: unknown): SessionMeta | null {
+export function normalizeMeta(value: unknown): SessionMeta | null {
   if (!value || typeof value !== "object") return null;
   const record = value as Record<string, unknown>;
   const sessionKind = record.sessionKind === "workbench" || record.sessionKind === "chat" ? record.sessionKind : null;
   if (!sessionKind) return null;
-  const createdBy = record.createdBy === "launcher" || record.createdBy === "fork" || record.createdBy === "manual" ? record.createdBy : "manual";
+  // Unrecognised values still fall back to `"manual"` — that fallback is what keeps an
+  // older/hand-written file loadable, so it must not become a hard rejection here.
+  const createdBy = typeof record.createdBy === "string" && (SESSION_CREATED_BY_VALUES as readonly string[]).includes(record.createdBy)
+    ? (record.createdBy as SessionCreatedBy)
+    : "manual";
   const lastToolNames = Array.isArray(record.lastToolNames) ? record.lastToolNames.filter((name): name is string => typeof name === "string") : [];
   const createdAt = typeof record.createdAt === "string" ? record.createdAt : new Date().toISOString();
   const initialSourcePath = typeof record.initialSourcePath === "string" && record.initialSourcePath ? record.initialSourcePath : undefined;

@@ -357,6 +357,47 @@ with open(path, "w", encoding="utf-8") as handle:
 print(f"wrote beyond-head-window fixture {path}")
 PYBEYOND
 
+# Session meta for the b1a4 fixture: a scheduler-created (`createdBy: "automation"`)
+# chat session. `scripts/ui-smoke.mjs` asserts the sidebar clock marker on this row
+# and its absence on b1a5 (untrusted-project, no meta file at all). The meta store
+# rejects/`manual`-folds anything outside the closed set, so this file is also the
+# fixture half of "the marker survives a rename".
+python3 - "$ROOT" <<'PYAUTOMATIONMETA'
+import datetime as dt
+import json
+import os
+import sys
+
+root = sys.argv[1]
+meta_dir = os.path.join(root, "session-meta")
+os.makedirs(meta_dir, exist_ok=True)
+
+session_id = "5eed0000-0000-4000-8000-00000000b1a4"
+stamp = dt.datetime(2026, 1, 1, 0, 0, 12, tzinfo=dt.timezone.utc)
+meta = {
+    "sessionKind": "chat",
+    "createdBy": "automation",
+    # NOT `[]`: an empty loadout means "the user turned every tool off", which is a fact
+    # this fixture session never established. Any future check that opens b1a4 and looks
+    # at its tools would read that lie.
+    "lastToolNames": ["read"],
+    "createdAt": stamp.isoformat().replace("+00:00", "Z"),
+}
+path = os.path.join(meta_dir, session_id + ".json")
+with open(path, "w", encoding="utf-8") as handle:
+    json.dump(meta, handle)
+print(f"wrote automation session meta {path}")
+PYAUTOMATIONMETA
+
+# The meta mapping is cached in-process (`loadAllSessionMeta()` → `cachedAllMeta`) and only
+# an *in-app* write invalidates it. This script writes the file from outside, and it has
+# already hit `/api/sessions` above (line ~127) at a moment when `session-meta/` did not
+# exist yet — that call cached `{}` for the rest of the process. Without the forced
+# rescan below, `SessionInfo.createdBy` stays undefined for every later list request and
+# the sidebar marker is invisible: green locally (meta present before the first list) and
+# RED in CI (`rm -rf` → start → fixture → smoke). One request buys determinism.
+curl -sf "$BASE/api/sessions?cwd=$ROOT/cwd-a&force=1" >/dev/null || true
+
 # A session in the untrusted project (cwd-c), so the banner has a cwd to report.
 python3 - "$ROOT" <<'PYTRUST'
 import datetime as dt

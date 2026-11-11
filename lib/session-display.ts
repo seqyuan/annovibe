@@ -55,3 +55,14 @@ export function sessionEditableTitle(session: SessionTitleSource | null | undefi
   if (!session) return "";
   return session.name?.trim() || sessionFirstMessageTitle(session);
 }
+
+/**
+ * A session created by the scheduler (`lib/automation-runner.ts`).
+ *
+ * Keyed on `createdBy`, never on the `⏱` name prefix: the prefix is a display
+ * convention the user can rename away, and the CLI's `pi --resume` list has no
+ * icon so it has to stay — the two markers are not interchangeable.
+ */
+export function isAutomationSession(session: { createdBy?: string | null } | null | undefined): boolean {
+  return session?.createdBy === "automation";
+}

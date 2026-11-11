@@ -532,6 +532,9 @@ async function executeRun(
       cwd: task.cwd,
       sessionName: `${SESSION_NAME_PREFIX}${String(task.name ?? "").trim() || task.id}`,
       toolNames: [...toolNames],
+      // The durable marker: `⏱` lives in the name (renameable, and the only cue the
+      // CLI's `pi --resume` list has), this lives in the session meta.
+      createdBy: "automation",
     });
     session = created.session;
     sessionId = created.sessionId;

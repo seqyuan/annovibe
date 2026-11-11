@@ -1,4 +1,26 @@
 # Changelog
+## v0.8.216 — 2026-11-11
+
+定时任务创建的会话在侧栏有了**数据标记**（不只是名字里的 `⏱`）。名字前缀是可被重命名的，一改就没了；
+现在它由 `createdBy: "automation"`（session meta）承载，侧栏据此渲染时钟图标 + tooltip「由定时任务创建」。
+
+- **`sessionKind` 不动**：任务会话本来就是 `"chat"` 会话，区别在**谁创建了它** —— 那正是 `createdBy` 的定义。
+  这样 `SessionKind` 的闭集一个字节不用改，也不会出现"两份闭集各自漂移"
+- **`createSession({ createdBy })` 只在传了值时才写 meta**，`POST /api/agent/new` 的磁盘行为**逐字不变**
+  （不传 ⇒ 连一条 meta 记录都不会有，与改动前完全一致）
+- **名字前缀 `⏱` 保留**：CLI 的 `pi --resume` 列表里没有图标，前缀是那里唯一的线索
+- **顺带修好一个既有缺口**：meta 记录存在之后，`set_tools` 里的 `updateSessionMeta({ lastToolNames })`
+  不再空操作（tech-debt §28 记过"任务会话的 loadout 只在审计行里有痕迹"）
+- **审核抓到一条只在 CI 出现的假红**（本地绿、CI 红，最难查的那种）：`ui-fixture.sh` 从**外部**写
+  `session-meta/<id>.json`，而批量 meta 映射有进程内缓存、只有**应用自己的写**（`atomicWriteMeta` /
+  `removeSessionMeta`）才让它失效。实测：走 CI 顺序（新目录 → 起服务 → fixture → 冒烟）时
+  **列表**端点报 `createdBy: null`（侧栏因此不画图标，check 必红），而**单会话**端点报 `"automation"`（读的是
+  不经缓存的 `getSessionMeta`）。修法：fixture 末尾一次 `/api/sessions?cwd=…&force=1` 强制重扫
+- **门禁**：`npm test` **1346/1346**（+3：`isAutomationSession` / `normalizeMeta` 认得 `automation` /
+  未知值仍兜底 `manual`）；`test:api` **114/114**；冲烟 **86/86**（`--many 300` 时 **89/89**）
+- **夹具的诚实性**：给 b1a4 的 meta 写 `lastToolNames: ["read"]` 而不是 `[]` —— 空集合在语义上是
+  "用户把所有工具关掉了"，而该夹具从没跑过工具，那会是一条假事实
+
 ## v0.8.215 — 2026-11-11
 
 模型可以**提案**一条定时任务了（F12 二期）。这是这条线上第一个给模型写权限的改动，所以

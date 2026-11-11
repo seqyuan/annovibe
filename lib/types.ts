@@ -1,6 +1,10 @@
 // Types mirrored from pi-mono coding-agent session-manager
 
 import type { SessionOrigin } from "./session-origin.ts";
+// `createdBy`'s closed set belongs to the session meta store (`normalizeMeta()` folds
+// anything outside it). Type-only import for the same reason as the ones below:
+// `lib/session-meta-store.ts` reads the filesystem.
+import type { SessionCreatedBy } from "./session-meta-store.ts";
 // Subagent run types. **`import type` on purpose**: `lib/subagent-artifacts.ts`
 // reads the filesystem (`node:fs`), and `lib/types.ts` is imported by client
 // components. A value import here would drag `node:fs` into the browser bundle;
@@ -294,11 +298,11 @@ export interface SessionInfo {
    */
   origin: SessionOrigin;
   sessionKind?: "workbench" | "chat";
-  createdBy?: "launcher" | "fork" | "manual";
+  createdBy?: SessionCreatedBy;
   sessionMeta?: {
     sessionKind: "workbench" | "chat";
     lastToolNames: string[];
-    createdBy: "launcher" | "fork" | "manual";
+    createdBy: SessionCreatedBy;
 
     createdAt: string;
     initialSourcePath?: string;

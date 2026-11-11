@@ -182,7 +182,7 @@ const cap = humanRunning.length > 0 ? 1 : MAX_CONCURRENT_AUTOMATION_RUNS;
 
 | 情况 | 行为 |
 |---|---|
-| `sessionId` 为空（首次） | 走 `lib/session-create.ts` 的共享函数（从 `app/api/agent/new/route.ts:27-92` 抽出）：`tempKey = __new__<uuid>` → `startRpcSession(tempKey, "", cwd, toolNames)` → `allowFileRoot(cwd)` → `sessionName = "⏱ <task.name>"` → `bumpSessionIndex`/`bumpProjectIndex`；成功后把 `realSessionId` 写回任务 |
+| `sessionId` 为空（首次） | 走 `lib/session-create.ts` 的共享函数（从 `app/api/agent/new/route.ts:27-92` 抽出）：`tempKey = __new__<uuid>` → `startRpcSession(tempKey, "", cwd, toolNames)` → `allowFileRoot(cwd)` → `sessionName = "⏱ <task.name>"` + `createdBy: "automation"`（session meta）→ `bumpSessionIndex`/`bumpProjectIndex`；成功后把 `realSessionId` 写回任务 |
 | `sessionId` 存在但文件没了 | `failed` + `session_missing`，**不自动重建**（重建会静默丢历史） |
 | 浏览器正在这个会话里跑 | `failed` + `session_busy`，本轮跳过，不影响下一槽（`isSessionBusyError`，`lib/rpc-manager.ts:141`） |
 
@@ -403,7 +403,7 @@ waitForRunSettled(runId: number, timeoutMs: number): Promise<"settled" | "error"
 
 | # | 问题 | 默认 |
 |---|---|---|
-| DECIDE-1 | 任务会话是否进侧栏 | **进**，`sessionName` 前缀 `⏱`，不引入新字段 |
+| DECIDE-1 | 任务会话是否进侧栏 | **进**，`sessionName` 前缀 `⏱` + session meta 的 `createdBy: "automation"`；前者给人看（CLI 也在用），后者给 UI 判类型（重命名杀不掉它） |
 | DECIDE-2 | 默认工具集 `read-only` 是否太保守 | 保持 `read-only`；`full` 是显式开关 + 需要项目信任。无人值守的写盘/执行是唯一不可逆的风险面 |
 | DECIDE-3 | 创建入口 | 首期：手写 JSON + `annovibe automation add`；工具下一期 |
 | DECIDE-4 | 补跑窗口 24h | 保持；按任务覆写（`catchUpWindowHours`）留到有真实需求 |

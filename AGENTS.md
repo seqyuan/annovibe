@@ -11,8 +11,8 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
-Current baseline (`0.8.215`, `main` == `origin/main`): `npm test` **1343**,
-`npm run test:api` **114**, `npm run smoke:ui` **85** (**88** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+Current baseline (`0.8.216`, `main` == `origin/main`): `npm test` **1346**,
+`npm run test:api` **114**, `npm run smoke:ui` **86** (**89** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
 `docs/NEXT-SESSION-HANDOFF.md` in the same commit.
 
@@ -835,6 +835,19 @@ Two things to keep straight:
   *absent*), so "delete prompt from automations" fails a test rather than shipping.
 `PATCH` accepts only `state` / `name` / `schedule` / `tools`; everything else is ignored, so there is still no way
 to edit a `prompt` through HTTP. `state: "active"` re-schedules a stale `nextRunAt` (resume must not fire a catch-up).
+
+### A task session is tagged by `createdBy`, not by its `⏱` name
+`createSession({ createdBy: "automation" })` writes one session-meta record; the sidebar renders a clock icon from
+`SessionInfo.createdBy` (`isAutomationSession()` in `lib/session-display.ts`). Two things to keep:
+- **The name prefix alone is not a type.** `SessionItem` lets the user rename, so `⏱` survives exactly until the
+  first rename. Keep the prefix anyway (the CLI's `pi --resume` list has no icons) — it is display, not data.
+- **`sessionKind` stays `"chat"`.** A task session *is* a chat session; what differs is **who created it**, which is
+  what `createdBy` means. Widening the kind set would have changed nothing the UI reads (nothing reads
+  `sessionKind` at all) while making two closed sets drift.
+- **The batch meta mapping is cached in-process and only an *in-app* write invalidates it.** `ui-fixture.sh` writes
+  `session-meta/<id>.json` from outside, so it must force a rescan (`/api/sessions?cwd=…&force=1`);
+  measured: without it the *list* endpoint reports `createdBy: null` while the *single-session* endpoint reports
+  `"automation"` — green locally (meta present before the first list) and red in CI (fresh dir → start → fixture → smoke).
 
 ### The workbench status strip has its own rhythm (it does not join the session poll)
 

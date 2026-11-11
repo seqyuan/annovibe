@@ -951,6 +951,46 @@ try {
     );
   }
 
+  // --- scheduler-created sessions carry a data marker, not just a name prefix ---
+  // `⏱ <task name>` is renameable (`SessionItem`'s `commitRename`), so the sidebar keys
+  // the clock icon on `createdBy: "automation"` from the session meta file. The negative
+  // half (b1a5 has no meta file) is what proves the icon is not simply always-on.
+  {
+    const AUTOMATION_SESSION_ID = "5eed0000-0000-4000-8000-00000000b1a4";
+    const PLAIN_PROJECT_SESSION_ID = "5eed0000-0000-4000-8000-00000000b1a5";
+
+    await page.goto(`${BASE}/?session=${AUTOMATION_SESSION_ID}`, { waitUntil: "load" });
+    await page.waitForTimeout(2500);
+    const markedTitle = page.locator('[title*="由定时任务创建"]');
+    const markedCount = await markedTitle.count();
+    const markedTitleAttr = markedCount === 1 ? await markedTitle.first().getAttribute("title") : null;
+    const markedIcon = markedCount === 1 ? await markedTitle.first().locator("[data-automation-session]").count() : 0;
+    const markedAllIcons = await page.locator("[data-automation-session]").count();
+
+    // The negative half is read **inside b1a5's own row**, not page-wide: another
+    // project's row being expanded must not be able to pass or fail this check.
+    await page.goto(`${BASE}/?session=${PLAIN_PROJECT_SESSION_ID}`, { waitUntil: "load" });
+    await page.waitForTimeout(2500);
+    const plainTitle = page.locator('[title="untrusted project question"]');
+    const plainRowPresent = (await plainTitle.count()) > 0;
+    const plainTitleAttr = plainRowPresent ? await plainTitle.first().getAttribute("title") : null;
+    const plainRowIcons = plainRowPresent ? await plainTitle.first().locator("[data-automation-session]").count() : -1;
+
+    check(
+      "a session created by the scheduler shows a clock marker",
+      markedCount === 1
+        && markedIcon === 1
+        && markedTitleAttr === "recovered prompt title · 由定时任务创建"
+        && plainRowPresent
+        && plainRowIcons === 0
+        && plainTitleAttr === "untrusted project question",
+      `marked=${markedCount}/${markedIcon} (page icons ${markedAllIcons}) `
+        + `title=${JSON.stringify(markedTitleAttr)} plainRow=${plainRowPresent} `
+        + `plainTitle=${JSON.stringify(plainTitleAttr)} plainIcons=${plainRowIcons}`,
+    );
+    await page.screenshot({ path: `${SHOTS}/38-automation-session-marker.png`, fullPage: true });
+  }
+
   // --- deferred media: the browser must fetch the stripped payload back and render it ---
   // The server blanks inline base64 (`deferMedia=1`) and keeps the block index; the
   // client re-fetches by (toolCallId, blockIndex) and only then has an <img>. The API
@@ -2165,7 +2205,7 @@ try {
 // per-group sum that did not add up (it drifted by 3 before work package D), so the fake
 // arithmetic is gone. Adding or removing a `check(...)` call means updating it, or the run
 // fails on the strict-equality guard below.
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 88 : 85;
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 89 : 86;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);

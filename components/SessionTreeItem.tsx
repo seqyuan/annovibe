@@ -6,7 +6,7 @@
  * delete confirmation) are unchanged, only the file moved.
  */
 
-import { sessionDisplayTitle } from "@/lib/session-display";
+import { isAutomationSession, sessionDisplayTitle } from "@/lib/session-display";
 import { useCallback, useRef, useState } from "react";
 import type { SessionInfo } from "@/lib/types";
 import { formatRelativeTime, type SessionTreeNode } from "@/lib/session-sidebar-model";
@@ -115,6 +115,9 @@ function SessionItem({
   const inputRef = useRef<HTMLInputElement>(null);
 
   const title = sessionDisplayTitle(session);
+  // A scheduler-created session keeps a clock marker even after its `⏱` name is
+  // renamed away: `createdBy` is data, the name is user-editable text.
+  const isAutomation = isAutomationSession(session);
 
   const startRename = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
@@ -222,7 +225,19 @@ function SessionItem({
           )}
           {/* Two-line layout */}
           <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 1 }}>
-            <div style={{ fontSize: 13, fontWeight: isSelected ? 600 : 500, lineHeight: "18px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--text)" }} title={title}>{title}</div>
+            <div style={{ fontSize: 13, fontWeight: isSelected ? 600 : 500, lineHeight: "18px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--text)" }} title={isAutomation ? `${title} · 由定时任务创建` : title}>
+              {/* One flex row so the ellipsis eats the text, never the icon. */}
+              <span style={{ display: "flex", alignItems: "center", gap: 4, minWidth: 0 }}>
+                {isAutomation && (
+                  <svg data-automation-session width="11" height="11" viewBox="0 0 24 24" fill="none"
+                    stroke="var(--text-dim)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+                    style={{ flexShrink: 0 }} aria-hidden="true">
+                    <circle cx="12" cy="12" r="9" /><polyline points="12 7 12 12 15.5 14" />
+                  </svg>
+                )}
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{title}</span>
+              </span>
+            </div>
             <div style={{ display: "flex", gap: 8, color: "var(--text-dim)", fontSize: 11 }}>
               <span title={session.modified}>{formatRelativeTime(session.modified)}</span>
               <span title={session.messageCountApproximate ? "Approximate count from the start of the session file" : undefined}>{session.messageCountApproximate ? `~${session.messageCount} msgs` : `${session.messageCount} msgs`}</span>
