@@ -17,7 +17,12 @@ concurrency:
 jobs:
   typecheck:
     name: Typecheck
-    runs-on: ubuntu-latest
+    # **钉住 LTS，不要 `ubuntu-latest`。** 2026-11-11 两个连续的 run 都倒在同一处：
+    # `ubuntu-latest` 静默滚到了预览镜像 `ubuntu-26.04`，它的 apt 源（`resolute` / `amd64v3`）
+    # 在 runner 上 `Temporary failure resolving`，于是 `playwright install --with-deps` 装不上字体，
+    # 浏览器冒烟**根本没开始跑**（Typecheck/Lint 都绿）。门禁本身没问题，跑门禁的机器在漂。
+    # 顺带这也是可复现性：一个"断言数固定"的门禁不该随镜像月份变行为。
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Checkout
@@ -40,7 +45,12 @@ jobs:
 
   lint:
     name: Lint
-    runs-on: ubuntu-latest
+    # **钉住 LTS，不要 `ubuntu-latest`。** 2026-11-11 两个连续的 run 都倒在同一处：
+    # `ubuntu-latest` 静默滚到了预览镜像 `ubuntu-26.04`，它的 apt 源（`resolute` / `amd64v3`）
+    # 在 runner 上 `Temporary failure resolving`，于是 `playwright install --with-deps` 装不上字体，
+    # 浏览器冒烟**根本没开始跑**（Typecheck/Lint 都绿）。门禁本身没问题，跑门禁的机器在漂。
+    # 顺带这也是可复现性：一个"断言数固定"的门禁不该随镜像月份变行为。
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Checkout
@@ -74,7 +84,12 @@ jobs:
   # app and drive it in headless Chromium so that class of bug fails a PR.
   build-and-smoke:
     name: Build and browser smoke
-    runs-on: ubuntu-latest
+    # **钉住 LTS，不要 `ubuntu-latest`。** 2026-11-11 两个连续的 run 都倒在同一处：
+    # `ubuntu-latest` 静默滚到了预览镜像 `ubuntu-26.04`，它的 apt 源（`resolute` / `amd64v3`）
+    # 在 runner 上 `Temporary failure resolving`，于是 `playwright install --with-deps` 装不上字体，
+    # 浏览器冒烟**根本没开始跑**（Typecheck/Lint 都绿）。门禁本身没问题，跑门禁的机器在漂。
+    # 顺带这也是可复现性：一个"断言数固定"的门禁不该随镜像月份变行为。
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Checkout
