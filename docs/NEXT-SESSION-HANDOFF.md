@@ -4,6 +4,11 @@
 >
 > - AnnoVibe `0.8.218`（… + §30 + **§29 收尾**：Off 档的文案不再说谎）—— `main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`；React 19
+> - **CI runner 钉在 `ubuntu-24.04`，且 Chromium 不依赖 apt**（2026-11-11 连续三次
+>   `Temporary failure resolving azure.archive.ubuntu.com`：`ubuntu-latest` 已滚到 `ubuntu-26.04`
+>   预览镜像，钉回 LTS 也不解决 ⇒ 问题在 apt 的 archive 主机名。现在 `npx playwright install chromium`
+>   先跑，失败才退回 `--with-deps`；另加一步 `Verify Chromium launches`，否则"装上了但缺库"
+>   要到十几分钟后的冒烟里才以某个 check 失败的形式露头）
 > - 门禁：`tsc` / lint（0 warning）/ `npm test` **1349** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不是 0**）；全量 `npm audit --include=dev` 为 **29 项**
