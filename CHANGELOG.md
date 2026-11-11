@@ -1,4 +1,22 @@
 # Changelog
+## v0.8.219 — 2026-11-11
+
+内部清理，无用户可见变化：删掉死组件 `components/ToolPanel.tsx`（关闭 tech-debt **§31**）。
+
+- 那个文件**从来没有渲染点**（全仓库唯一的消费者是 `hooks/useAgentSession.ts` 借的
+  `import type { ToolEntry }`）。活的工具预设下拉在 `components/ChatInput.tsx`。
+- `ToolEntry` 搬到 `lib/tool-presets.ts`（它本来就是"工具预设"这个概念的一部分），
+  `ToolEntryLike` 收成 `Pick<ToolEntry, "name" | "active">` —— 名字、签名、行为都不变。
+- **它造成的真实伤害不是"多一个文件"**：§29 那次主控就照它改了一版文案，改在一个不会渲染的文件上
+  （审核子 agent 揭出来的）。这类死代码会**把人引到错的地方**，那条教训写进了 §31 的正文。
+- **审核顺手扫出第二个**：`components/ProjectContext.tsx` 同样没有渲染点，记为 **§32**
+  （与 §31 同型：先看有没有类型消费者，有就搬类型再删）。
+- 顺带修掉五处会误导后来者的陈旧文档：`AGENTS.md` 文件地图里已删的文件、
+  `AGENTS.md` 里指向**已不存在**的 `getPresetFromTools()`（真名 `getPresetFromToolEntries()`）、
+  §31 失效的目录锚点、`NEXT-SESSION-HANDOFF` 的"下一步"、以及一条把已删文件当权威引用的测试注释。
+- **门禁**：`npm test` **1349/1349**（不变：本包不加测试）；`test:api` **114/114**；冲烟 **86/86**
+  （`--many 300` 时 **89/89**）
+
 ## v0.8.218 — 2026-11-11
 
 关闭 `docs/tech-debt.md` **§29**：composer 工具预设的 **Off** 档不再说谎。

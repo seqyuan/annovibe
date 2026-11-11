@@ -1,9 +1,19 @@
 export type ToolPreset = "none" | "default" | "full" | "workbench" | "agent";
 
-export interface ToolEntryLike {
+/** `get_tools` 的一行。`description` 只在 UI 里显示，预设推断只读 `name`/`active`。 */
+export interface ToolEntry {
   name: string;
+  description: string;
   active: boolean;
 }
+
+/**
+ * 预设推断真正需要的两个字段 —— `ToolEntry` 的**结构子集**。
+ *
+ * 别把它并进 `ToolEntry`：`get_tools` 之外的调用方（例如按名字表构造的假数据）不必编一个
+ * `description`，而这两个函数从不读它。
+ */
+export type ToolEntryLike = Pick<ToolEntry, "name" | "active">;
 
 export const SUBAGENT_TOOL_NAME = "subagent";
 export const MEMORY_TOOL_NAMES = ["retain", "recall", "reflect"] as const;

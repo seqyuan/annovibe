@@ -42,13 +42,14 @@
 27. ~~`prompt-admission` 探针自 pi 1.4 起永久挂起~~ ✅ 已修复（0.8.214）
 28. ~~`tools: "full"` 复用旧会话时继承只读 loadout~~ ✅ 已修复（0.8.212）
 29. ~~"Off" preset 仍暴露能力工具~~ ✅ 已修复（0.8.218，改文案不改行为）
-31. [`components/ToolPanel.tsx` 没有渲染点（死代码）](#31-componentstoolpaneltsx-没有渲染点死代码)
+31. ~~`components/ToolPanel.tsx` 没有渲染点（死代码）~~ ✅ 已修复（0.8.219）
+32. [`components/ProjectContext.tsx` 没有渲染点（死代码）](#32-componentsprojectcontexttsx-没有渲染点死代码)
 30. ~~`normalizeTask` 的 `state` 兜底是 `active`（fail-open）~~ ✅ 已修复（0.8.217）
 
 > §17–§23 已全部关闭，保留是给"后来者以为它还没修"的人一个明确的终点。
-> **当前未关闭的只有 §25（跨进程写者互斥，trigger-based）、§26（注释丢失，接受风险 + 已提示）、
-> §29（Off preset 仍暴露能力工具）与 §30（`normalizeTask` 的 `state` 兜底 fail-open）**。
-> 两者都是 0.8.202 那轮 models.json 审稿的产物，其余条目仍然只有「裁决 / 例行 / 已明确不做」三类。
+> **当前未关闭的只有 §25（跨进程写者互斥，trigger-based）与 §26（注释丢失，接受风险 + 已提示）**。
+> 两者都是 0.8.202 那轮 models.json 审稿的产物；§27–§31 是 2026-11-11 那批定时任务/工作台工作的
+> 收尾产物，已全部关闭。其余条目仍然只有「裁决 / 例行 / 已明确不做」三类。
 > §24 的解法记在 `docs/plans/2026-11-09-enforce-impact-assessment.md`：改的是 ceiling 的**构造**
 > （能委派的父额外许可子 agent 的五个协作工具），不是预设；复测 **0/31** 个子会话会失去用过的工具。
 > 第 23 条第 6 条（"`mcp:` 是死角"）经实测**不成立**。
@@ -1152,9 +1153,6 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
 它同时是定时任务那包的直接教训：**假会话必须调用 `preflightResult()`**，否则 `waitForRunSettled` 的单测也会挂。
 
 ## 28. ~~`tools: "full"` 复用旧会话时继承只读 loadout~~ ✅ 已修复（0.8.212）
-29. ~~"Off" preset 仍暴露能力工具~~ ✅ 已修复（0.8.218，改文案不改行为）
-31. [`components/ToolPanel.tsx` 没有渲染点（死代码）](#31-componentstoolpaneltsx-没有渲染点死代码)
-30. ~~`normalizeTask` 的 `state` 兜底是 `active`（fail-open）~~ ✅ 已修复（0.8.217）
 
 **现状（已修复，0.8.212）**：旧实现在这里返回 `null` 表示"不传 `toolNames`，沿用项目 preset"。
 但会话第一次是用 `read-only` 建的时候，`startRpcSession()` 会从 session meta 继承上一次的 loadout，
@@ -1255,7 +1253,8 @@ runner 拿到 wrapper 后**无论新建还是复用**都 `send({ type: "set_tool
 
 **出处**：`docs/plans/2026-11-11-automation-create-tool.md` 的审核记录。
 
-## 31. `components/ToolPanel.tsx` 没有渲染点（死代码）
+## 31. ~~`components/ToolPanel.tsx` 没有渲染点（死代码）~~ ✅ 已修复（0.8.219）
+32. [`components/ProjectContext.tsx` 没有渲染点（死代码）](#32-componentsprojectcontexttsx-没有渲染点死代码)
 
 **现状**：`ToolPanel` 导出组件、`hooks/useAgentSession.ts` **只**从它 import 一个类型
 （`import type { ToolEntry }`），全仓库没有任何 `<ToolPanel`/`ToolPanel(` 调用。活的工具预设下拉在
@@ -1268,3 +1267,31 @@ runner 拿到 wrapper 后**无论新建还是复用**都 `send({ type: "set_tool
 要么在文件头写明"未挂载"。**不做**的是第三种：留着它同时又让文档引用它。
 
 **出处**：`docs/tech-debt.md` §29 的审核记录（2026-11-11）。
+
+**已修（0.8.219）**，选的是「删掉组件」这一支：
+
+- `components/ToolPanel.tsx` **整个文件删除**（组件、`getPresetFromTools()` 的转发、`PRESET_*` 的
+  转发导出一起走）。全仓库从来没有渲染点，`getPresetFromTools()` 也只是它自己的内部调用，
+  删掉不改变任何行为。
+- `ToolEntry` 类型搬到 `lib/tool-presets.ts` —— 它本来就是"工具预设"这个概念的一部分，和
+  `ToolPreset` / `ToolEntryLike` 同处最自然；`hooks/useAgentSession.ts` 的
+  `sendAgentCommand<ToolEntry[]>(sid, { type: "get_tools" })` 改为从同一模块 import（并合并进
+  已有的那条 `@/lib/tool-presets` import，不留两条）。
+- **`ToolEntryLike` 保留**，写成 `Pick<ToolEntry, "name" | "active">`。它没有被类型搬移顺手吞掉，
+  因为 `getPresetFromToolEntries()` / `getMemoryToolSelectionFromEntries()` 只读这两个字段，
+  而 `get_tools` 之外的调用方（按名字表构造的假数据、测试夹具）不必编一个 `description`。
+  反过来也**不要**把它并进 `ToolEntry`：那会让"少一个字段"从类型错误变成"多写一个死字段"。
+
+## 32. `components/ProjectContext.tsx` 没有渲染点（死代码）
+
+**现状**：与 §31 同型 —— 组件存在但没有 `<ProjectContext` 调用点，也没有被测试引用。
+§31 收尾时由审核子 agent 顺手扫出来（扫描口径：`components/*.tsx` 里既无渲染点、也无测试引用的）。
+
+**触发条件**：任何人顺着"项目上下文"这个线索去找实现，或又要把 UI 文案/行为对齐时，
+会像 §31 那次一样改到一个不会渲染的文件上。
+
+**验收**：先确认它是否还有**类型**层面的消费者（§31 的 `ToolEntry` 就是这种情形）——
+有就把类型搬到 `lib/`，然后把文件删掉；没有就直接删。**不要**只是加一句"未挂载"注释了事：
+§31 的教训是"留着它又让文档引用它"才是最贵的那种。
+
+**出处**：`docs/tech-debt.md` §31 的审核记录（2026-11-11）。

@@ -11,7 +11,7 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
-Current baseline (`0.8.218`, `main` == `origin/main`): `npm test` **1349**,
+Current baseline (`0.8.219`, `main` == `origin/main`): `npm test` **1349**,
 `npm run test:api` **114**, `npm run smoke:ui` **86** (**89** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
 `docs/NEXT-SESSION-HANDOFF.md` in the same commit.
@@ -214,7 +214,6 @@ components/
   MessageView.tsx     renders one message (user/assistant/toolCall/toolResult)
   BranchNavigator.tsx in-session branch switcher
   ChatMinimap.tsx     scroll minimap alongside the message list
-  ToolPanel.tsx       exports PRESET_NONE/DEFAULT/FULL + getPresetFromTools
   ModelsConfig.tsx    modal for editing models.json (opened from sidebar bottom)
   ModelsConfigTree.tsx  its left-hand provider/model navigation tree (pure presentational)
   FileExplorer.tsx    file tree inside sidebar
@@ -1075,7 +1074,7 @@ not persisted — `useAgentSession` restores them explicitly after a failed send
 If `handleSend` fails after the optimistic user bubble is added, `useAgentSession` restores the text and base64 images into the composer via `chatInputRef`. Do not remove that branch: without it a failed prompt silently loses the user's input. The 409/`SESSION_BUSY` path returns earlier on purpose (another tab owns the run).
 
 ### New session tool preset
-Tool names are passed at session creation (`POST /api/agent/new` → `toolNames[]`). For existing sessions, the active preset is inferred on mount via `get_tools` → `getPresetFromTools()`. When tools are fully disabled (`toolNames = []`), `rpc-manager.ts` injects a minimal system prompt via `system-prompt-off.ts` + `DefaultResourceLoader`.
+Tool names are passed at session creation (`POST /api/agent/new` → `toolNames[]`). For existing sessions, the active preset is inferred on mount via `get_tools` → `getPresetFromToolEntries()`. When tools are fully disabled (`toolNames = []`), `rpc-manager.ts` injects a minimal system prompt via `system-prompt-off.ts` + `DefaultResourceLoader`.
 
 ### Model defaults for new sessions
 `GET /api/models` returns `defaultModel` read from `~/.pi/agent/settings.json`. `ChatWindow` pre-selects this on mount for new sessions.

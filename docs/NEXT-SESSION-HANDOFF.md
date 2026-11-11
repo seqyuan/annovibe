@@ -2,7 +2,7 @@
 
 > 当前基线（2026-11-11）
 >
-> - AnnoVibe `0.8.218`（… + §30 + **§29 收尾**：Off 档的文案不再说谎）—— `main` == `origin/main`
+> - AnnoVibe `0.8.219`（… + §29 + **§31 收尾**：删掉死组件 `ToolPanel`）—— `main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`；React 19
 > - **CI runner 钉在 `ubuntu-24.04`，且 Chromium 不依赖 apt**（2026-11-11 连续三次
 >   `Temporary failure resolving azure.archive.ubuntu.com`：`ubuntu-latest` 已滚到 `ubuntu-26.04`
@@ -107,8 +107,12 @@ total / active / nextRunAt / lastStatus / lastErrorCode / **overdue（服务端�
 （`getToolNamesForPreset("none") === []` 且 Off 保留能力工具），一条**静态读源码**钉文案
 （不许出现「无工具」「纯聊天」），两个方向都做过突变验证。
 
+**§31 已关闭（0.8.219）**：删掉死组件 `components/ToolPanel.tsx`，`ToolEntry` 搬到 `lib/tool-presets.ts`，
+`ToolEntryLike` 收成 `Pick<ToolEntry, "name" | "active">`。审核顺手扫出**第二个**死组件
+`components/ProjectContext.tsx`（未挂载），记为 §32。
+
 **下一步**：§25（models.json 跨进程写者互斥，trigger-based）、§26（注释丢失，已接受）、
-§31（`ToolPanel` 死代码：删掉或标注未挂载）。
+§32（`ProjectContext` 死代码，与 §31 同型：先看有没有类型消费者，有就搬类型再删）。
 
 ## 最近的净收益（0.8.173–0.8.185，细节见 `CHANGELOG.md`，每条都有对应测试）
 

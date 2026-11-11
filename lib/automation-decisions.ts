@@ -40,7 +40,7 @@ import type { WorkbenchAutomationInput } from "./workbench-status.ts";
 /**
  * `read-only` 预设（§5.7）：无人值守的默认工具集。永远允许 —— 不写盘、不执行 shell。
  *
- * 名字必须和项目 preset 一致（`lib/tool-presets.ts` / `components/ToolPanel.tsx`），
+ * 名字必须和项目 preset 一致（`lib/tool-presets.ts`）。
  * 否则 `set_tools` 会经 `filterAvailableToolNames()` 把它们静默过滤成空集。
  */
 export const READ_ONLY_TASK_TOOLS: readonly string[] = ["read", "grep", "find", "ls"];

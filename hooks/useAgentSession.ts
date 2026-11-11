@@ -70,13 +70,13 @@ import {
 } from "@/lib/session-message-cache";
 import { adoptSessionLeaf, decideBranchLeafPinRestore, decideLeafReload, decideSessionLoadMerge, sessionFetchPath } from "@/lib/session-load-url";
 import { appendUnseenPageEntries, dropOptimisticUserEntry, fileEntryCount, prependOlderPageEntries, realEntryId, withCompletedAssistantEntry, withOptimisticUserEntry } from "@/lib/session-window";
-import type { ToolEntry } from "@/components/ToolPanel";
 import {
   getMemoryToolSelectionFromEntries,
   getPresetFromToolEntries,
   MEMORY_TOOL_NAMES,
   mergePresetAndMemoryTools,
   type MemoryToolName,
+  type ToolEntry,
   type ToolPreset,
 } from "@/lib/tool-presets";
 // 能力工具的门禁：`automation_create` 只在 runner 开着时存在（同一个开关，§2.2）。
