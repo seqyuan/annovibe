@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentMessage, SessionInfo, SessionTreeNode, ToolResultMessage } from "@/lib/types";
 import { ChatInput, type ChatInputHandle, type AttachedImage, type AttachedDocument } from "./ChatInput";
+import type { ComposerSkill } from "@/lib/composer-skills";
 import { useMessageRefs } from "./ChatMinimap";
 import { MessageList } from "./MessageList";
 import { extractSubagentRuns, mergeSnapshotRuns, mergeSubagentRuns } from "@/lib/subagent-run";
@@ -526,14 +527,14 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
 
   // Wrap handleSend to inject file context
   const sendOriginal = handleSend;
-  const handleSendWithFileContext = useCallback(async (message: string, images?: AttachedImage[], documents?: AttachedDocument[]) => {
+  const handleSendWithFileContext = useCallback(async (message: string, images?: AttachedImage[], documents?: AttachedDocument[], skill?: ComposerSkill) => {
     ensureNotificationPermission();
     // Inject active file context if a file is open and not dismissed
     let finalMessage = message;
     if (effectiveFilePath && message.trim()) {
       finalMessage = `${message}\n\n[Current file: \`${effectiveFilePath}\`]`;
     }
-    await sendOriginal(finalMessage, images, documents);
+    await sendOriginal(finalMessage, images, documents, skill);
   }, [sendOriginal, effectiveFilePath, ensureNotificationPermission]);
 
 

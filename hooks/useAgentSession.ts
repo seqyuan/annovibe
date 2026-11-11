@@ -16,6 +16,7 @@ import {
   type AgentRuntimeState,
 } from "@/lib/agent-runtime-phase";
 import { normalizeToolCalls } from "@/lib/normalize";
+import { stripPromptSkillPrefix, type ComposerSkill } from "@/lib/composer-skills";
 import { classifyProviderError } from "@/lib/provider-error";
 import {
   INITIAL_STREAMING_STATE,
@@ -249,6 +250,8 @@ export interface ChatInputHandle {
   addImages: (files: File[]) => void;
   addBase64Images?: (images: Array<{ data: string; mimeType: string }>) => void;
   addFiles: (files: File[]) => void;
+  /** Prompt recovery: hand the skill chip back to the composer. */
+  restoreSkill?: (skill: ComposerSkill) => void;
 }
 
 export interface AttachedImage {
@@ -1316,7 +1319,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   ]);
   handleAgentEventRef.current = handleAgentEvent;
 
-  const handleSend = useCallback(async (message: string, images?: AttachedImage[], documents?: AttachedDocument[], overrideToolNames?: string[]) => {
+  const handleSend = useCallback(async (message: string, images?: AttachedImage[], documents?: AttachedDocument[], skill?: ComposerSkill, overrideToolNames?: string[]) => {
     if (!message.trim() && !images?.length && !documents?.length) return;
     if (agentRunning) return;
 
@@ -1508,11 +1511,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // Rejected/failed prompts must not lose the user's text. The optimistic
       // bubble was removed above; put the submission back into the composer.
       // (409/busy returns earlier — another tab owns that run.)
+      // The command was expanded into the text on the way out; strip it back off so the
+      // retry does not compose `/skill:x\n\n/skill:x`, and give the chip back instead.
       if (chatInputRef?.current && message.trim()) {
-        chatInputRef.current.insertIfEmpty(message);
+        chatInputRef.current.insertIfEmpty(skill ? stripPromptSkillPrefix(message, skill) : message);
       }
       if (chatInputRef?.current && images?.length) {
         chatInputRef.current.addBase64Images?.(images.map(({ data, mimeType }) => ({ data, mimeType })));
+      }
+      if (chatInputRef?.current && skill) {
+        chatInputRef.current.restoreSkill?.(skill);
       }
       setAgentError(e instanceof Error ? e.message : String(e));
       disconnectStream();

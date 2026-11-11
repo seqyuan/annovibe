@@ -1,4 +1,31 @@
 # Changelog
+## v0.8.209 — 2026-11-11
+
+从斜杠菜单选中的技能不再往输入框里插文本，而是变成 composer 上方的一枚**芯片**，发送时才展开成
+`/skill:x`。好处很具体：技能不会被用户误删半截，也不用在正文里看一行命令。服务端**零改动** ——
+pi 的 prompt 协议只吃文本。
+
+- **纯函数**：`lib/composer-skills.ts`（`isSkillCommand` / `buildPromptWithSkill` /
+  `stripPromptSkillPrefix`，6 条单测）。无技能 → 文本原样返回（不 trim）；有技能 →
+  `"/skill:x\n\n正文"`；只有芯片、正文为空 → 只有命令行
+- **只允许一枚芯片**：这不是 UI 口径，是协议事实 —— SDK 的 `_expandSkillCommand()` 按**第一个空格**切
+  技能名，其余全部当 `args`，所以 `/skill:a /skill:b` 只有 `a` 生效、`b` 变成字面文本。第二次选择是
+  **替换**。比“能选两个但只有一个起作用”诚实
+- **失败恢复不再重复展开**：`useAgentSession` 的恢复分支用 `stripPromptSkillPrefix()`（精确逆运算）
+  把展开后的前缀剔回正文，再挂回芯片 —— 否则重试会合成 `/skill:x\n\n/skill:x\n\n…`
+- **Steer / Follow-up 不再静默丢芯片**：`sendQueued` 也走 `buildPromptWithSkill`（引擎侧
+  `_queueUserInput` 自己会展开 `/skill:`），并把芯片清掉。之前「只有芯片」时按钮可点、点了无声返回
+- **选中后焦点回 textarea**；`hasSendContent` 把芯片算作内容；芯片**不**进草稿（与附件一致，
+  刷新后文本在、芯片没了）
+- **闸门**：`npm test` **1288/1288**（+6）；`test:api` **108/108**；冲烟 **84/84**（`--many 300` 时 **87/87**）
+  —— 新增 `a skill picked from the slash menu becomes a chip, not text`，证据是**请求体**
+  （`POST /api/agent/*` 的 `postData()` 含 `/skill:composer-chip-demo`），不是 DOM 字面量：
+  服务端落库前已把技能展开成 `<skill name=…>`，读 innerText 是竞态
+- **冒烟夹具**：`scripts/ui-fixture.sh` 种一个 agent-dir 级全局技能 `composer-chip-demo`，
+  让这条断言不依赖本机装了什么；同时把 A 包那条“取最长命令做查询”改成排除 `/skill:` 行
+  （否则最长命令变成技能名，而技能现在不再插文本，那条必失败）
+- **设计稿**：`docs/plans/2026-11-10-workbench-automation-plan-v2.md` §4-D（v1 §6 漏了恢复链与 IME，已作废）
+
 ## v0.8.208 — 2026-11-11
 
 侧栏里多一条**工作台状态条**：不打开任何面板就知道「机器在忙什么、有没有东西要你动手」。

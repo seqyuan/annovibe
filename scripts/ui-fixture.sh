@@ -96,6 +96,15 @@ if ! curl -sf -m 5 "$BASE/api/auth/status" >/dev/null; then
   exit 1
 fi
 
+# A **global** (agent-dir level) skill, so the composer skill-chip smoke has a
+# deterministic command that needs no project trust: the trust-free projects above
+# have no skills of their own, and the skill list is otherwise whatever this machine
+# happens to have installed. `scripts/ui-smoke.mjs` types `/skill:composer-chip-demo`
+# literally, so **do not rename it** (or the skill-chip check fails on every host).
+mkdir -p "$ROOT/skills/composer-chip-demo"
+printf -- '---\nname: composer-chip-demo\ndescription: fixture skill for the composer chip smoke\n---\n\n# composer chip demo\n' \
+  > "$ROOT/skills/composer-chip-demo/SKILL.md"
+
 # Third project: it carries `.agents/skills`, one of the resources that make
 # `hasTrustRequiringProjectResources()` true. It is deliberately NOT trusted, so
 # the ProjectTrustBanner has something to show (tech-debt §3, the last browser

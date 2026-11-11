@@ -11,6 +11,7 @@ import type { ComposerThinkingLevel } from "@/lib/thinking-levels";
 import type { ModelEntry } from "@/lib/models-types";
 import { ComposerOverflowMenu } from "@/components/ComposerOverflowMenu";
 import { filterSlashSection } from "@/lib/slash-menu-filter";
+import { buildPromptWithSkill, isSkillCommand, type ComposerSkill } from "@/lib/composer-skills";
 import {
   extractAtQuery,
   filterFileEntries,
@@ -45,7 +46,7 @@ interface ModelOption {
 }
 
 interface Props {
-  onSend: (message: string, images?: AttachedImage[], documents?: AttachedDocument[]) => void;
+  onSend: (message: string, images?: AttachedImage[], documents?: AttachedDocument[], skill?: ComposerSkill) => void;
   onAbort: () => void;
   onSteer?: (message: string, images?: AttachedImage[], documents?: AttachedDocument[]) => void;
   onFollowUp?: (message: string, images?: AttachedImage[], documents?: AttachedDocument[]) => void;
@@ -105,6 +106,7 @@ export interface ChatInputHandle {
   addImages: (files: File[]) => void;
   addBase64Images: (images: Array<{ data: string; mimeType: string }>) => void;
   addFiles: (files: File[]) => void;
+  restoreSkill: (skill: ComposerSkill) => void;
 }
 
 const TOOL_PRESETS = ["off", "default", "full", "agent"] as const;
@@ -400,6 +402,11 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
 
   const [attachedImages, setAttachedImages] = useState<AttachedImage[]>([]);
   const [attachedDocs, setAttachedDocs] = useState<AttachedDocument[]>([]);
+  // `/skill:x` picked from the slash menu — at most one, because pi expands only the
+  // first command of a prompt (`/skill:a /skill:b` makes `b` a literal argument).
+  // Kept out of the draft store (like the attachments): on reload the user re-picks it
+  // instead of silently re-sending it.
+  const [attachedSkill, setAttachedSkill] = useState<ComposerSkill | null>(null);
   const isMobile = useIsMobile();
   const mobileSecondaryLabelStyle = isMobile ? { display: "none" as const } : undefined;
   const mobileCompactButtonSize = isMobile ? 28 : 32;
@@ -550,6 +557,11 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     addFiles(files: File[]) {
       processFiles(files);
     },
+    restoreSkill(skill) {
+      // Prompt recovery: the expanded command was stripped back out of the restored
+      // text (`stripPromptSkillPrefix`), so the chip is what carries it again.
+      setAttachedSkill(skill);
+    },
   }));
 
   const processImageFiles = useCallback(async (files: File[]) => {
@@ -667,7 +679,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     : modelOptions[0];
   const currentModelSupportsImages = currentModelOption?.input?.includes("image") ?? true;
   const imageUnsupported = attachedImages.length > 0 && currentModelOption?.input !== undefined && !currentModelSupportsImages;
-  const hasSendContent = !!value.trim() || attachedImages.length > 0 || attachedDocs.length > 0;
+  const hasSendContent = !!value.trim() || attachedImages.length > 0 || attachedDocs.length > 0 || attachedSkill !== null;
   const trimmedComposerValue = value.trim();
   const bashMode = attachedImages.length === 0 && attachedDocs.length === 0 && trimmedComposerValue.startsWith("!");
   const bashExclude = bashMode && trimmedComposerValue.startsWith("!!");
@@ -894,6 +906,16 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       onAbortCompaction?.();
       return;
     }
+    // A skill becomes a chip instead of text: the command must stay removable and
+    // visible, and it is expanded back into text on send (`buildPromptWithSkill`).
+    // A second pick *replaces* the chip — pi's `_expandSkillCommand()` only expands the
+    // first command of a prompt, so a second chip could never take effect.
+    if (isSkillCommand(command)) {
+      setAttachedSkill({ command, label: command });
+      // The filter box unmounts with the menu; without this the focus falls to <body>.
+      requestAnimationFrame(() => textareaRef.current?.focus());
+      return;
+    }
     handleInsertSlashCommand(command);
   };
 
@@ -952,7 +974,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
 
   const handleSend = useCallback(() => {
     const msg = value.trim();
-    if (!msg && !attachedImages.length && !attachedDocs.length) return;
+    if (!msg && !attachedImages.length && !attachedDocs.length && !attachedSkill) return;
     if (attachedImages.length && !currentModelSupportsImages) {
       setAttachmentError("当前模型不支持图片输入。请切换到带 image 标记的模型后再发送。");
       return;
@@ -981,21 +1003,29 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       }
       return;
     }
+    // The skill expands into text here — the prompt protocol stays text-only, so
+    // there is no new wire field and the server is untouched.
+    const finalMsg = buildPromptWithSkill(msg, attachedSkill);
     onSend(
-      msg,
+      finalMsg,
       attachedImages.length ? attachedImages : undefined,
-      attachedDocs.length ? attachedDocs : undefined
+      attachedDocs.length ? attachedDocs : undefined,
+      attachedSkill ?? undefined
     );
     setValue("");
     clearDraft(draftKey);
     clearAttachments();
+    setAttachedSkill(null);
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto";
     }
-  }, [value, attachedImages, attachedDocs, currentModelSupportsImages, isStreaming, bashMode, bashExclude, trimmedComposerValue, onBash, onSend, clearAttachments, onCompact, onAbortCompaction, isCompacting, draftKey]);
+  }, [value, attachedImages, attachedDocs, attachedSkill, currentModelSupportsImages, isStreaming, bashMode, bashExclude, trimmedComposerValue, onBash, onSend, clearAttachments, onCompact, onAbortCompaction, isCompacting, draftKey]);
 
   const sendQueued = useCallback((mode: "steer" | "followup") => {
-    const msg = value.trim();
+    // Steering/follow-up queues text on the engine side (`_queueUserInput`), which expands
+    // `/skill:` itself — so the composed text is what must be queued, and a chip left in
+    // the composer while an empty string is queued was a silent no-op.
+    const msg = buildPromptWithSkill(value.trim(), attachedSkill);
     if (!msg && !attachedImages.length && !attachedDocs.length) return;
     if (attachedImages.length && !currentModelSupportsImages) {
       setAttachmentError("当前模型不支持图片输入。请切换到带 image 标记的模型后再发送。");
@@ -1011,8 +1041,9 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     setValue("");
     clearDraft(draftKey);
     clearAttachments();
+    setAttachedSkill(null);
     if (textareaRef.current) textareaRef.current.style.height = "auto";
-  }, [value, attachedImages, attachedDocs, currentModelSupportsImages, onSteer, onFollowUp, clearAttachments, draftKey]);
+  }, [value, attachedImages, attachedDocs, attachedSkill, currentModelSupportsImages, onSteer, onFollowUp, clearAttachments, draftKey]);
 
   const resolvedPromptHistory = promptHistory ?? EMPTY_PROMPT_HISTORY;
   const resolvedSessionHistoryKey = sessionHistoryKey ?? null;
@@ -1365,9 +1396,63 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
           </div>
         )}
         {/* Attachments preview */}
-        {(attachedImages.length > 0 || attachedDocs.length > 0) && (
+        {(attachedImages.length > 0 || attachedDocs.length > 0 || attachedSkill) && (
           <div style={{ marginBottom: 6 }}>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "flex-end" }}>
+              {attachedSkill && (
+                <span
+                  data-composer-skill
+                  data-composer-skill-command={attachedSkill.command}
+                  title={attachedSkill.command}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                    padding: "5px 8px 5px 10px",
+                    background: "var(--bg-panel)",
+                    border: "1px solid var(--border)",
+                    borderRadius: 999,
+                    maxWidth: 220,
+                  }}
+                >
+                  <span
+                    style={{
+                      fontSize: 11,
+                      color: "var(--text)",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                      lineHeight: 1.3,
+                    }}
+                  >
+                    {attachedSkill.label}
+                  </span>
+                  <button
+                    onClick={() => setAttachedSkill(null)}
+                    aria-label={`移除 ${attachedSkill.command}`}
+                    style={{
+                      flexShrink: 0,
+                      width: 14,
+                      height: 14,
+                      borderRadius: "50%",
+                      background: "var(--bg-hover)",
+                      border: "none",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      cursor: "pointer",
+                      padding: 0,
+                      color: "var(--text-dim)",
+                    }}
+                    onMouseEnter={(e) => { e.currentTarget.style.color = "var(--text)"; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.color = "var(--text-dim)"; }}
+                  >
+                    <svg width="7" height="7" viewBox="0 0 7 7" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+                      <line x1="1" y1="1" x2="6" y2="6" /><line x1="6" y1="1" x2="1" y2="6" />
+                    </svg>
+                  </button>
+                </span>
+              )}
               {attachedImages.map((img, i) => (
                 <div key={`img-${i}`} style={{ position: "relative", flexShrink: 0 }}>
                   {/* eslint-disable-next-line @next/next/no-img-element */}

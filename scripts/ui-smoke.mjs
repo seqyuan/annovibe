@@ -519,7 +519,12 @@ try {
     const commandOf = (text) => (String(text).match(/(\/[A-Za-z0-9_:-]{2,})/) || [])[1] || "";
     const beforeTexts = await page.locator("[data-slash-index]").allInnerTexts();
     const beforeRows = beforeTexts.length;
-    const commands = beforeTexts.map(commandOf).filter(Boolean);
+    // **Skip `/skill:` rows on purpose.** pi's `_expandSkillCommand()` expands exactly
+    // one command per prompt, so a skill pick does not insert text any more — it becomes a
+    // chip (asserted by the next check). This check is about the three section offsets
+    // being recomputed from the *filtered* lengths, so it needs a command that still
+    // inserts text.
+    const commands = beforeTexts.map(commandOf).filter((c) => c && !c.startsWith("/skill:"));
     const slashFilter = page.locator("[data-slash-filter]").first();
     if ((await slashFilter.count()) === 0) {
       slashFilterDetail = "no [data-slash-filter] input";
@@ -562,6 +567,95 @@ try {
     await page.locator("textarea").first().fill("");
   }
   check("slash filter narrows the list and Enter inserts the filtered row", slashFilterOk, slashFilterOk ? "" : slashFilterDetail);
+
+  // Work package D: a `/skill:x` picked from the slash menu becomes a **chip** above the
+  // composer, not text — and it is expanded back into text on send (pi's prompt protocol
+  // is text-only, so the wire format is unchanged).
+  //
+  // **The one literal command name allowed here.** `scripts/ui-fixture.sh` seeds a global
+  // (agent-dir level, trust-free) skill `composer-chip-demo`; the fixture, not this
+  // machine's installed skills, is what makes this deterministic.
+  //
+  // It navigates to a clean page, so it lives in its own block *outside* the
+  // `slashTrigger.count() > 0` gate above.
+  const SKILL_CHIP_COMMAND = "/skill:composer-chip-demo";
+  let skillChipOk = false;
+  let skillChipDetail = "no session to open";
+  // Reuse the session the rest of the script selected; fall back to the fixed branch
+  // fixture in cwd-a (`scripts/ui-fixture.sh` b1a1) so this check still runs if the
+  // sidebar row click above failed.
+  const skillSessionId = pickedSessionId ?? "5eed0000-0000-4000-8000-00000000b1a1";
+  try {
+    await page.goto(`${BASE}/?session=${skillSessionId}`, { waitUntil: "load" });
+    await page.waitForSelector("textarea", { timeout: 30000 });
+    await page.waitForTimeout(600);
+    const chipTextarea = page.locator("textarea").first();
+    await chipTextarea.fill("");
+    const chipTrigger = page.locator('button[title="插入斜杠命令"]').first();
+    if ((await chipTrigger.count()) === 0) {
+      skillChipDetail = "slash trigger not found";
+    } else {
+      await chipTrigger.click();
+      await page.waitForTimeout(250);
+      const chipFilter = page.locator("[data-slash-filter]").first();
+      await chipFilter.fill("composer-chip");
+      await page.waitForTimeout(250);
+      await page.keyboard.press("ArrowDown");
+      await page.waitForTimeout(150);
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(300);
+      const chips = page.locator("[data-composer-skill]");
+      const chipCount = await chips.count();
+      const chipCommand = chipCount > 0
+        ? await chips.first().getAttribute("data-composer-skill-command")
+        : null;
+      const valueAfterPick = await chipTextarea.inputValue();
+      // The evidence has to be the **request body**, not the DOM: the optimistic user
+      // bubble is replaced by the server's authoritative transcript (the SDK expands the
+      // skill into `<skill name=…>` before the entry is written), so looking for the
+      // command in `document.body.innerText` was a race that only won because the fixture
+      // provider is slow. `POST /api/agent/<id>` (or `/new`) carries what was sent.
+      const sentBodies = [];
+      const captureSent = (request) => {
+        if (request.method() !== "POST") return;
+        if (!/\/api\/agent\/(new|[^/]+)$/.test(new URL(request.url()).pathname)) return;
+        const body = request.postData();
+        if (body) sentBodies.push(body);
+      };
+      page.on("request", captureSent);
+      const chipSend = page.getByRole("button", { name: "Send" });
+      if ((await chipSend.count()) > 0) await chipSend.first().click();
+      // Only the *request* is polled. The composer state after the send is not usable
+      // evidence: the fixture provider is unreachable, so a failed send restores the chip
+      // and its text (prompt recovery), and `chips === 0 && value === ""` is a transient
+      // window that a poll may miss — which is the race this check exists to remove.
+      const sentPoll = await pollUntil(
+        () => sentBodies.some((body) => body.includes(SKILL_CHIP_COMMAND)),
+        (sent) => sent,
+        10000,
+        300,
+      );
+      page.off("request", captureSent);
+      skillChipOk = chipCount === 1
+        && chipCommand === SKILL_CHIP_COMMAND
+        && valueAfterPick === ""
+        && sentPoll.value === true;
+      skillChipDetail = `chips=${chipCount} command=${chipCommand} value="${valueAfterPick}" posts=${sentBodies.length} sent=${sentPoll.value}`;
+    }
+  } catch (error) {
+    skillChipDetail = `threw: ${String(error).replace(/\s+/g, " ").slice(0, 120)}`;
+  }
+  check("a skill picked from the slash menu becomes a chip, not text", skillChipOk, skillChipOk ? "" : skillChipDetail);
+  // Clean up: the shell-mode / prompt checks below assume a settled composer, and this
+  // check may have started a run on the (unreachable) fixture provider — a failed send
+  // hands the chip back, and a chip left over would ride along on their next send.
+  const skillSettle = await settleSession(page, skillSessionId, { startTimeoutMs: 2000 });
+  console.log(`… skill-chip check cleaned up: ${skillSettle}`);
+  const leftoverChip = page.locator('[data-composer-skill] button[aria-label^="移除"]').first();
+  if ((await leftoverChip.count()) > 0) await leftoverChip.click().catch(() => {});
+  await page.waitForTimeout(200);
+  await page.locator("textarea").first().fill("").catch(() => {});
+  await page.waitForTimeout(300);
 
   let shellOk = false;
   let shellDetail = "composer textarea not found";
@@ -1975,18 +2069,11 @@ try {
   await browser.close();
 }
 
-// 38 base (= 71 − 33 listed below; the base is the remainder, not a hand count)
-// + 13 model-menu/headers/baseline/Save-state checks (12 + the configError gate)
-// + 2 fork/branch checks
-// + 2 prompt checks + 2 deferred-media checks + 2 session-title checks
-// + 3 project-trust checks + 1 composer-textarea check + 6 subagent drill-down
-// checks + 3 subagent control checks + 2 subagent ceiling-hint checks
-// + 3 subagent tree checks + 1 slash-filter check = 81;
-// + 2 workbench strip checks (folded = probe only, no polling) = 83;
-// `--many` adds 3 paging checks (86).
-// NOTE: this arithmetic is documentation only. `expectedChecks` below is the
-// enforced number, and it is a strict equality — so an extra check fails the run.
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 86 : 83;
+// `expectedChecks` below is the **only** enforced number: this comment used to carry a
+// per-group sum that did not add up (it drifted by 3 before work package D), so the fake
+// arithmetic is gone. Adding or removing a `check(...)` call means updating it, or the run
+// fails on the strict-equality guard below.
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 87 : 84;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);
