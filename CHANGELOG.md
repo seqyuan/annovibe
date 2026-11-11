@@ -1,4 +1,34 @@
 # Changelog
+## v0.8.210 — 2026-11-11
+
+定时任务的**地基**（C1 + C2）。没有用户可见变化，但把三个“看起来对、实际会静默地坏掉”的形态
+先钉死了；下一个包（runner + 路由）才不用一边排错一边改契约。
+
+- **`lib/automation-schedule.ts`**（纯函数，零 import）：`nextSlotAfter` / `planCatchUp` /
+  `backoffFor` / `isValidSchedule` / 四个上限常量。interval 从锚点推（不从 now 推，否则每次 tick 都漂移）；
+  daily 走**本地墙钟**（跨 DST 那天是 23 或 25 小时，仍按本地 09:00）
+- **`planCatchUp` 要两个时间输入，不能合并**：`anchorMs` 是网格锚点（给 `nextSlotAfter`），
+  `nextRunAtMs` 是那个本该已经跑过的槽（给滞后判定）。曾经用 `now - createdAt` 算滞后 —— 那会让
+  **任何活过 24 小时的任务永久 `skipped`**（锚点不随运行前移，daily 任务第二天就再也不跑）；
+  用 `nextSlotAfter - interval` 算又是死代码（那个点总在 now 的一个 interval 内）。
+  两条都写了、都错了，现在有一条「30 天前创建、1 小时前该跑」的回归断言钉住
+- **`lib/automation-store.ts`**：`~/.pi/agent/automations.json`（`writePrivateFileAtomicSync`，`0600`）。
+  空文件当空表；**解析失败抛 `AutomationStoreError` 且绝不写回**；未知字段与非法 `schedule` 原样保留
+  （后者由 runner 决定“不跑”，store 只存取）；`recentRuns` 只 append + 截断到 20
+- **`lib/session-create.ts`**：从 `POST /api/agent/new` 抽出的共享创建路径，route 与（下一步的）runner 共用。
+  C0 实测：在 `setTimeout` 回调里调用同样可用（38ms 建成，会话出现在 `/api/sessions?cwd=`）。
+  route 只剩“解析 body → 调它 → 可选发首条 prompt”，400/404/409 的文案与状态码逐字不变
+- **`lib/run-settle.ts` + `AgentSessionWrapper.waitForRunSettled()`**：主信号是 `prompt_done` / `prompt_error`，
+  **不是** `agent_settled` —— 实测后者到达时 `finishPromptRun()` 已跑过，所以它**不带 `__runId`**；
+  而 **`abort` 之后一个事件都不发**，所以超时必须**自己**结算，且只在本次 run 仍持有 `activePromptRunId`
+  时才 abort（否则会打断接管之后的**别人的**对话，而界面侧连痕迹都没有）
+- **`getRunningRpcSessionIds({ exclude })`**：调度器问“有人在跑吗”时不能把自己的 run 算进去，
+  否则并发永远被锁在 1。默认无参行为完全不变（4 个现有调用点不受影响）
+- **门禁**：`npm test` **1311/1311**（+23：schedule 10 + store 7 + settle 6）；`test:api` **108/108**；
+  冲烟 **84/84**（`--many 300` 时 **87/87**）—— `test:api` 的 108 条把 route 抽取后的
+  400/404/409、`deferPrompt` 与 fork 契约全部复验了一遍
+- **设计稿**：`docs/plans/2026-11-10-automation-design-v2.md` §12.0（C0 实测结论）
+
 ## v0.8.209 — 2026-11-11
 
 从斜杠菜单选中的技能不再往输入框里插文本，而是变成 composer 上方的一枚**芯片**，发送时才展开成

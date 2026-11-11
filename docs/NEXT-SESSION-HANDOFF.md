@@ -2,13 +2,13 @@
 
 > 当前基线（2026-11-11）
 >
-> - AnnoVibe `0.8.209`（工作包 A 斜杠过滤 + B 工作台状态条 + D 技能徽章）—— `main` == `origin/main`
+> - AnnoVibe `0.8.210`（A 斜杠过滤 + B 状态条 + D 技能徽章 + C1/C2 定时任务地基）—— `main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`；React 19
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1288** / `node scripts/audit-prod.mjs`（通过，1 条
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1311** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）
-> - `npm test` **1288/1288**、`npm run test:api` **108/108**、浏览器冒烟 **84/84**（`--many 300` 时 **87/87**）。
+> - `npm test` **1311/1311**、`npm run test:api` **108/108**、浏览器冒烟 **84/84**（`--many 300` 时 **87/87**）。
 >   三项是 0.8.202 的**实测值**（旧稿里 103 是推算值、30e–30j 从未执行；这次在克隆里构建后实跑，
 >   顺带确认 30e–30j 通过）：本机有在服务的实例，构建与浏览器验证都在克隆里做（见 `docs/tech-debt.md` §22）。
 >   断言数以脚本实际输出为准；增删断言时同一 commit 改本文与 `docs/prompts/00-context-primer.md`
@@ -33,7 +33,18 @@ D 的审核子 agent 抓到 4 个阻塞项，其中最重的一条是**多个芯
 SDK 的 `_expandSkillCommand()` 只按第一个空格切技能名，其余进 `args`，所以 UI 现在就只允许一枚、
 第二次选择是替换。另一条是新增 fixture 技能会让 A 包那条"取最长命令做查询"的 smoke 断言必失败，
 已改成排除 `/skill:` 行。
-**剩余：C 定时任务**（v2 要求先做完 `docs/plans/2026-11-10-automation-design-v2.md` §12 的 C0 五项实测，再改 `rpc-manager`）。
+**C0 五项实测全部完成**（结论在 `docs/plans/2026-11-10-automation-design-v2.md` §12.0）：
+`startRpcSession()` 在请求外可用（38ms，会话进侧栏）、settle 主信号是 `prompt_done` 而不是 `agent_settled`、
+**abort 之后不发任何事件**、`next build` 不执行 `register()`、保存设置不碰 `automations.json`。
+顺带发现 `/api/smoke/prompt-admission` 自 pi 1.4 起永久挂起（tech-debt §27）。
+
+**C1 + C2 已落地（0.8.210，纯地基）**：`automation-schedule`（9 条 + 1 条第二天回归）/
+`automation-store`（7 条）/ `session-create.ts`（route 与 runner 共用）/ `run-settle.ts`（6 条）/
+`waitForRunSettled()` / `getRunningRpcSessionIds({ exclude })`。
+审核时抓到两个真缺陷：`planCatchUp` 用「创建时间」算滞后会让**任何活过 24h 的任务永久 skipped**；
+`waitForRunSettled` 超时可能 abort 掉接管之后的**别人的** run。两处都已修并各留一条断言/注释。
+
+**剩余：C3（runner + 锁 + 自愈 + `instrumentation.ts`）→ C4（四个路由）→ C5（状态条自动化行）。**
 
 ## 最近的净收益（0.8.173–0.8.185，细节见 `CHANGELOG.md`，每条都有对应测试）
 

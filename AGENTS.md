@@ -11,7 +11,7 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
-Current baseline (`0.8.209`, `main` == `origin/main`): `npm test` **1288**,
+Current baseline (`0.8.210`, `main` == `origin/main`): `npm test` **1311**,
 `npm run test:api` **108**, `npm run smoke:ui` **84** (**87** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
 `docs/NEXT-SESSION-HANDOFF.md` in the same commit.
@@ -761,6 +761,26 @@ Four boundaries keep a 50 MB / 5000-entry session usable; they are easy to break
   `UNSTABLE_TAIL_BLOCKS` left unfrozen — `isSafeFrozenPrefix` is only a fence/`$$` helper.
 - Cold open of a `limit` window uses reverse JSONL skeleton + body read (`lib/session-tail.ts`);
   `scripts/bench-session-open.mjs` / `npm run bench:session-open` guards retained bytes.
+
+### Automation foundation: two time inputs, and “who is running” includes us
+Groundwork for the scheduled-task runner (`lib/automation-schedule.ts` / `-store.ts` / `session-create.ts` /
+`run-settle.ts`). Four rules that are cheap now and expensive later:
+- **`planCatchUp()` takes two time inputs, never one.** `anchorMs` is the grid anchor (`createdAt` / last schedule
+  edit) and belongs to `nextSlotAfter()`; `nextRunAtMs` is the stored slot that should already have fired and is the
+  only thing the lag may be measured against. Measuring the lag from `createdAt` makes **every task older than 24 h
+  permanently `skipped`** (anchor never moves) — a daily task would silently stop on day two. Measuring it from
+  `nextSlotAfter - interval` is dead code (that instant always sits within one interval of now). Both were written
+  and both were wrong; `lib/automation-schedule.test.mjs` now pins the second-day case.
+- **`startRpcSession()` outside a request is safe, but only through `lib/session-create.ts`.** Measured (C0):
+  a `setTimeout` callback builds a session in 38 ms, materialises the header, and it shows up in
+  `/api/sessions?cwd=`. `app/api/agent/new` and the runner share that one path — a copy of those steps in a
+  runner would drift from the route's 400/404/409 contract.
+- **A run settles on `prompt_done` / `prompt_error`, not `agent_settled`.** Measured: `agent_settled` arrives
+  *after* `finishPromptRun()` so it carries **no `__runId`** (it only gets one if it lands mid-run), and
+  **`abort` emits nothing at all** — so `waitForRunSettled()` must settle its own timeout and must only abort when
+  the run still owns `activePromptRunId` (otherwise it aborts whoever took over).
+- **`getRunningRpcSessionIds({ exclude })` exists because “is a human running?” was answered with “is anything
+  running?”.** A scheduler that asks the bare version counts its own runs as human activity and caps itself at one.
 
 ### The workbench status strip has its own rhythm (it does not join the session poll)
 

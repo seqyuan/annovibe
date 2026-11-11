@@ -1,0 +1,258 @@
+/**
+ * 定时任务的存储层：`<agentDir>/automations.json`，`0600`，原子写。
+ *
+ * 契约来源：`docs/plans/2026-11-10-automation-design-v2.md` §3（存储）。
+ *
+ * **与 `annovibe-settings.json` 无关，故意分开存。** `writeAnnoVibeSettings()` 是全量
+ * read-modify-write：任务表要是躲进设置文件，任何一次设置保存（改了个 fork 阈值、切了下
+ * subagentCeiling）都会把任务表牵连进去 —— 读到旧副本就整表回滚，读不到就整表消失。
+ * 所以这里是独立文件 + 独立读写函数，`next build`、`saveSettings` 都不碰它（实测见 §12.0 #4）。
+ *
+ * 这一层只做存取，**不做判断**：
+ * - 非法 `schedule`（未知 type、越界、太快）**原样读回**，跑不跑由 runner 用
+ *   `isValidSchedule()` 决定（§3 规则 3：静默失败比不跑更糟）。
+ * - 未知字段**原样保留**（前向兼容：一个新版本写的字段不能被旧版本的一次保存抹掉）。
+ * - 解析失败**抛错且绝不写回**：半损坏的文件还能手工救，被空表覆盖就没了
+ *   （`models-config` 的既有口径）。唯一例外是**空文件**：空字节里没有任何可恢复内容，
+ *   而且拒绝写会让面板彻底锁死，所以按空表读。
+ */
+
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { writePrivateFileAtomicSync } from "./atomic-file.ts";
+import type { Schedule } from "./automation-schedule.ts";
+
+export type AutomationTools = "read-only" | "full";
+export type AutomationState = "active" | "paused" | "disabled";
+export type AutomationLastStatus = "ok" | "failed" | "timeout" | "interrupted" | "running";
+/** `recentRuns` 比 `lastStatus` 多一个 `skipped`：停机超过补跑窗口的槽没有跑过。 */
+export type AutomationRunStatus = "ok" | "failed" | "timeout" | "interrupted" | "skipped";
+
+export interface AutomationRunRecord {
+  at: string;
+  status: AutomationRunStatus;
+  durationMs: number;
+  sessionId?: string;
+  catchUp?: boolean;
+}
+
+export interface AutomationTask {
+  id: string;
+  name: string;
+  cwd: string;
+  prompt: string;
+  schedule: Schedule;
+  tools: AutomationTools;
+  state: AutomationState;
+  sessionId: string | null;
+  /** ISO；`null` = 还没排期（首次创建时由 runner 用 `nextSlotAfter()` 补上）。 */
+  nextRunAt: string | null;
+  lastRunAt: string | null;
+  lastStatus: AutomationLastStatus | null;
+  lastErrorCode: string | null;
+  consecutiveFailures: number;
+  createdAt: string;
+  updatedAt: string;
+  recentRuns: AutomationRunRecord[];
+  /** 未知字段必须保留：进程滚动升级时，新旧版本会交替读写同一个文件。 */
+  [key: string]: unknown;
+}
+
+export interface AutomationStore {
+  version: 1;
+  tasks: AutomationTask[];
+  [key: string]: unknown;
+}
+
+/** 读盘失败的唯一错误类型：调用方据此区分「文件坏了」和「读的时候出了别的事」。 */
+export class AutomationStoreError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AutomationStoreError";
+  }
+}
+
+export const MAX_TASKS = 100;
+export const MAX_RECENT_RUNS = 20;
+export const MAX_NAME_LENGTH = 80;
+export const MAX_PROMPT_LENGTH = 8000;
+
+const STORE_VERSION = 1;
+const STATE_SET: ReadonlySet<string> = new Set<AutomationState>(["active", "paused", "disabled"]);
+const LAST_STATUS_SET: ReadonlySet<string> = new Set<AutomationLastStatus>([
+  "ok",
+  "failed",
+  "timeout",
+  "interrupted",
+  "running",
+]);
+const RUN_STATUS_SET: ReadonlySet<string> = new Set<AutomationRunStatus>([
+  "ok",
+  "failed",
+  "timeout",
+  "interrupted",
+  "skipped",
+]);
+
+export function automationStorePath(): string {
+  return join(getAgentDir(), "automations.json");
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** 按码点计数（`"字".length` 与 `[...名].length` 一致，emoji 算 1 个）。 */
+function codePointLength(value: string): number {
+  return [...value].length;
+}
+
+function stringOr(value: unknown, fallback: string): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function stringOrNull(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
+function normalizeRun(raw: unknown): AutomationRunRecord {
+  const record = isRecord(raw) ? raw : {};
+  return {
+    ...record,
+    at: stringOr(record.at, ""),
+    status: typeof record.status === "string" && RUN_STATUS_SET.has(record.status)
+      ? (record.status as AutomationRunStatus)
+      : "failed",
+    durationMs: typeof record.durationMs === "number" && Number.isFinite(record.durationMs)
+      ? Math.max(0, Math.round(record.durationMs))
+      : 0,
+  };
+}
+
+/**
+ * 只补**缺失**的已知字段，`schedule` 与一切未知字段原样带回。
+ *
+ * `schedule` 的类型是给调用方的承诺，不是读盘的假设：`isValidSchedule()` 之前它可能是任何
+ * 东西（§3 规则 5），写回时按原值写回，绝不「顺手修好」。
+ */
+function normalizeTask(raw: unknown, index: number): AutomationTask {
+  if (!isRecord(raw)) {
+    throw new AutomationStoreError(`automations.json 的第 ${index + 1} 个任务不是对象`);
+  }
+  return {
+    ...raw,
+    id: stringOr(raw.id, ""),
+    name: stringOr(raw.name, ""),
+    cwd: stringOr(raw.cwd, ""),
+    prompt: stringOr(raw.prompt, ""),
+    schedule: (raw.schedule ?? undefined) as Schedule,
+    tools: raw.tools === "full" ? "full" : "read-only",
+    state: typeof raw.state === "string" && STATE_SET.has(raw.state) ? (raw.state as AutomationState) : "active",
+    sessionId: stringOrNull(raw.sessionId),
+    nextRunAt: stringOrNull(raw.nextRunAt),
+    lastRunAt: stringOrNull(raw.lastRunAt),
+    lastStatus: typeof raw.lastStatus === "string" && LAST_STATUS_SET.has(raw.lastStatus)
+      ? (raw.lastStatus as AutomationLastStatus)
+      : null,
+    lastErrorCode: stringOrNull(raw.lastErrorCode),
+    consecutiveFailures: typeof raw.consecutiveFailures === "number" && Number.isFinite(raw.consecutiveFailures)
+      ? Math.max(0, Math.floor(raw.consecutiveFailures))
+      : 0,
+    createdAt: stringOr(raw.createdAt, ""),
+    updatedAt: stringOr(raw.updatedAt, ""),
+    recentRuns: Array.isArray(raw.recentRuns) ? raw.recentRuns.map(normalizeRun) : [],
+  };
+}
+
+function normalizeStore(raw: unknown): AutomationStore {
+  if (!isRecord(raw)) {
+    throw new AutomationStoreError("automations.json 顶层必须是对象");
+  }
+  // 未来格式不认：读进来再按 v1 写回等于把新版本的数据抹成旧形状。
+  if (raw.version !== undefined && raw.version !== STORE_VERSION) {
+    throw new AutomationStoreError(
+      `automations.json 的 version 是 ${JSON.stringify(raw.version)}，本版本只认 ${STORE_VERSION}：拒绝读写`,
+    );
+  }
+  if (!Array.isArray(raw.tasks)) {
+    throw new AutomationStoreError("automations.json 缺少 tasks 数组");
+  }
+  return {
+    ...raw,
+    version: STORE_VERSION,
+    tasks: raw.tasks.map(normalizeTask),
+  };
+}
+
+export function readAutomationStore(): AutomationStore {
+  const path = automationStorePath();
+  if (!existsSync(path)) return { version: STORE_VERSION, tasks: [] };
+
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    throw new AutomationStoreError(
+      `automations.json 读不出来（权限不足或不是普通文件）：${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  // 空字节里没有可恢复的内容；拒绝写会把整个功能锁死（同 models.json 的口径）。
+  if (text.trim() === "") return { version: STORE_VERSION, tasks: [] };
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new AutomationStoreError("automations.json 解析失败：拒绝写回，请先修复文件语法");
+  }
+  return normalizeStore(parsed);
+}
+
+/** 单任务的写入上限。`recentRuns` 不抛错而是**保留最新的 20 条**（只 append + 截断最旧）。 */
+function assertTaskLimits(task: AutomationTask, index: number): AutomationTask {
+  const label = typeof task.id === "string" && task.id !== "" ? `任务 ${task.id}` : `第 ${index + 1} 个任务`;
+  const nameLength = codePointLength(typeof task.name === "string" ? task.name : "");
+  if (nameLength > MAX_NAME_LENGTH) {
+    throw new AutomationStoreError(`${label} 的名字 ${nameLength} 字，超过上限 ${MAX_NAME_LENGTH}`);
+  }
+  const promptLength = codePointLength(typeof task.prompt === "string" ? task.prompt : "");
+  if (promptLength > MAX_PROMPT_LENGTH) {
+    throw new AutomationStoreError(`${label} 的 prompt ${promptLength} 字，超过上限 ${MAX_PROMPT_LENGTH}`);
+  }
+  const recentRuns = Array.isArray(task.recentRuns) ? task.recentRuns : [];
+  return recentRuns.length > MAX_RECENT_RUNS
+    ? { ...task, recentRuns: recentRuns.slice(-MAX_RECENT_RUNS) }
+    : { ...task, recentRuns };
+}
+
+/**
+ * 全量写。`0600` + 原子替换由 `writePrivateFileAtomicSync()` 保证（它先 `chmod` 再
+ * `rename`）—— 不要改成 `writeFileSync({ mode })`：那个 `mode` 会被进程 umask 吃掉，
+ * `022` 的机器上 `0600` 会变成 `0600 & ~022 = 0600`（偶合）但 `0664` 会变 `0644`
+ * （`lib/session-reparent.test.mjs` 有实测记录）。
+ *
+ * 这里**不校验 `schedule`**：非法 schedule 允许落盘（人能改，runner 不跑）。
+ */
+export function writeAutomationStore(store: AutomationStore): void {
+  const tasks = Array.isArray(store?.tasks) ? store.tasks : [];
+  if (tasks.length > MAX_TASKS) {
+    throw new AutomationStoreError(`任务数量 ${tasks.length} 超过上限 ${MAX_TASKS}：请先删除旧任务`);
+  }
+  const normalized = tasks.map(assertTaskLimits);
+  const path = automationStorePath();
+  mkdirSync(dirname(path), { recursive: true });
+  writePrivateFileAtomicSync(
+    path,
+    `${JSON.stringify({ ...store, version: STORE_VERSION, tasks: normalized }, null, 2)}\n`,
+  );
+}
+
+/**
+ * 追加一条 run（纯函数，不改入参）：顺序是**最旧在前**，超过 `MAX_RECENT_RUNS` 时丢掉最旧的。
+ * 时间戳 / `status` / `consecutiveFailures` 由 runner 在结算时一起写，这里只动 `recentRuns`。
+ */
+export function appendRecentRun(task: AutomationTask, run: AutomationRunRecord): AutomationTask {
+  const existing = Array.isArray(task.recentRuns) ? task.recentRuns : [];
+  return { ...task, recentRuns: [...existing, run].slice(-MAX_RECENT_RUNS) };
+}

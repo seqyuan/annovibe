@@ -51,6 +51,7 @@ import {
 import { runSubagentControlCommand } from "./subagent-control-commands";
 import { toSubagentWireEvent } from "./subagent-control";
 import { CompactionError, classifyCompactionError } from "./compaction-error";
+import { classifySettleEvent } from "./run-settle";
 import { installStreamReadErrorRetryCompat } from "./agent-retry-compat";
 import { projectClientEvent } from "./agent-event-wire";
 import { MODEL_ERROR_CODES, ModelSelectionError, toModelSelectionError } from "./model-selection-error";
@@ -408,6 +409,70 @@ export class AgentSessionWrapper {
 
   isBusy(): boolean {
     return this.busyOperations.size > 0 || this.inner.isStreaming || this.inner.isCompacting;
+  }
+
+  /**
+   * 等某一次 prompt run 落定。
+   *
+   * 订阅的是 wrapper 自己的事件流（`onEvent`），不读 `inner` 的私有成员；判定表在纯模块
+   * `lib/run-settle.ts`（`npm test` 能单独覆盖它）。
+   *
+   * 三个实测支撑的边界：
+   *
+   * 1. **事件可能在订阅之前就到**（调用方拿到 `runId` 时 `prompt_done` 已发完）。所以先订阅、
+   *    再看 `activePromptRunId`：为 `null` 说明这次 run 已经结束（`finishPromptRun()` 清过），
+   *    直接按 `"settled"` 结算 —— 否则这里会白等到超时。
+   * 2. **`agent_settled` 不能当唯一信号**：`prompt_done` 之后到达的那个不带 `__runId`，
+   *    由 `classifySettleEvent` 忽略；运行途中到达的那个才带。
+   * 3. **`abort` 之后一个事件都不发**：超时**自己**结算，先 resolve 再 abort 一次，
+   *    所以任何“abort 之后再等回声”的写法都会挂到 timeout 之外。
+   */
+  waitForRunSettled(runId: number, timeoutMs: number): Promise<"settled" | "error" | "timeout"> {
+    return new Promise((resolve) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      let unsubscribe: (() => void) | null = null;
+
+      const settle = (outcome: "settled" | "error" | "timeout"): void => {
+        if (settled) return;
+        settled = true;
+        if (timer) { clearTimeout(timer); timer = null; }
+        resolve(outcome);
+        const detach = unsubscribe;
+        unsubscribe = null;
+        // 不能在事件回调里同步 `unsubscribe()`：`emit()` 用 `for..of` 遍历
+        // `this.listeners`，在回调内 splice 会让下一个监听者漏掉**这一条**事件
+        // （一个 SSE 客户端就会丢掉 `prompt_done`）。推到下一个微任务再摘。
+        if (detach) queueMicrotask(detach);
+      };
+
+      unsubscribe = this.onEvent((event: AgentEvent) => {
+        const outcome = classifySettleEvent(event, runId);
+        if (outcome) settle(outcome);
+      });
+
+      // 先订阅、再看状态：run 已经结束（并且清掉了 activePromptRunId）就没有后续事件可等。
+      //
+      // `activePromptRunId` 是**别的** run（多标签页接管 / follow-up）时也立即结算：
+      // 本次 run 已经不再是活跃的那一个，再等就只会等到超时，然后 abort 掉**别人的** run。
+      // 报 settled 而不是 error 也是故意的 —— 我们手里没有任何“它失败了”的证据，
+      // 把一个可能已经成功的 run 记成 failed 比“不置可否”更糟。
+      if (this.activePromptRunId !== runId) {
+        settle("settled");
+        return;
+      }
+
+      timer = setTimeout(() => {
+        // 先 resolve 再 abort：abort 本身抛错也不能卡住调用方。
+        settle("timeout");
+        // 只在**本次** run 仍持有 active 时才 abort。超时与 abort 之间可能已经被另一个 run 接管，
+        // 那一次 abort 会打断别人的对话（实测：abort 之后 wrapper 不发任何事件，所以这种越权
+        // 打断在界面侧连痕迹都没有）。
+        if (this.activePromptRunId === runId) {
+          void this.send({ type: "abort" }).catch(() => {});
+        }
+      }, timeoutMs);
+    });
   }
 
   /**
@@ -1899,10 +1964,22 @@ export function destroyIdleRpcSessionsForCwd(cwd: string): { destroyed: string[]
   return { destroyed, busy };
 }
 
-export function getRunningRpcSessionIds(): string[] {
+/**
+ * 所有 busy wrapper 的 session id。
+ *
+ * `exclude` 是给**自动化 runner** 用的：automation 自己的运行也占一个 busy wrapper，
+ * 不排除的话“有人类在跑”永远为真、并发被锁到 1（plan-v2 F5）。默认无参行为不变 ——
+ * 现有 4 个调用点（`/api/sessions`、`/api/agent/running`、其 SSE、`notifyRunningChange()`）
+ * 拿到的仍是完整列表。
+ */
+export function getRunningRpcSessionIds(options?: { exclude?: Iterable<string> }): string[] {
+  const excluded = options?.exclude ? new Set(options.exclude) : null;
   const ids = new Set<string>();
   for (const [sessionId, session] of getRegistry()) {
-    if (session.isAlive() && session.isBusy()) ids.add(session.sessionId || sessionId);
+    if (!session.isAlive() || !session.isBusy()) continue;
+    const id = session.sessionId || sessionId;
+    if (excluded?.has(id)) continue;
+    ids.add(id);
   }
   return [...ids];
 }
