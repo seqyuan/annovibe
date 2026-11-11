@@ -328,7 +328,7 @@ waitForRunSettled(runId: number, timeoutMs: number): Promise<"settled" | "error"
 
 | 面 | 规则 |
 |---|---|
-| `cwd` | 创建/编辑时过 `isProjectCwdAllowed(cwd)`（`lib/file-access.ts:154`，realpath）；运行时再查 `existsSync` + 允许根 |
+| `cwd` | 创建/编辑时过 `isProjectCwdAllowed(cwd)`（`lib/file-access.ts:154`，realpath）；运行时再查 `existsSync` + 允许根。**手写 JSON 也必须先把项目注册过**（`POST /api/projects`，或在这个应用里打开过它）——允许根来自「有会话的 cwd + 项目注册表 + `~/pi-cwd-*` + `allowFileRoot()`」，一个从没在这应用里打开过的目录会得到 `cwd_missing`（实测：手工验收脚本第一版就踩到了） |
 | 项目信任 | `tools: "full"` 需要信任；未信任 → 降级 + 留痕（§5.7） |
 | prompt 注入 | 无人值守会执行模型给的任何工具调用 ⇒ 用**更窄的工具集**解决，不是更严的提示词；默认 `read-only` |
 | 凭据类 | 四个路由全落 `session` 类；不发明第二套授权 |
