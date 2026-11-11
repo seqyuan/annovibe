@@ -116,8 +116,9 @@ parameters: Type.Object({
 
 ### 3.2 成功的返回（写给模型看）
 
+```
 已创建（**暂停**，需人工启用）：<name>
-- 频率：每 60 分钟
+- 频率：每 60 分钟            ← describeSchedule()，interval 与 daily 两种措辞
 - 目录：<cwd>
 - 工具：只读（read / grep / find / ls）
 - 状态：paused —— 在侧栏状态条或 `GET /api/automations` 里确认后，由人把它改成 `active` 才会运行。
