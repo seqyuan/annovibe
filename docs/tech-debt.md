@@ -41,7 +41,8 @@
 26. [保存 models.json 会丢掉手写的注释与格式（接受，已提示）](#26-保存-modelsjson-会丢掉手写的注释与格式)
 27. ~~`prompt-admission` 探针自 pi 1.4 起永久挂起~~ ✅ 已修复（0.8.214）
 28. ~~`tools: "full"` 复用旧会话时继承只读 loadout~~ ✅ 已修复（0.8.212）
-29. ["Off" preset 仍暴露能力工具](#29-off-preset-仍暴露能力工具)
+29. ~~"Off" preset 仍暴露能力工具~~ ✅ 已修复（0.8.218，改文案不改行为）
+31. [`components/ToolPanel.tsx` 没有渲染点（死代码）](#31-componentstoolpaneltsx-没有渲染点死代码)
 30. ~~`normalizeTask` 的 `state` 兜底是 `active`（fail-open）~~ ✅ 已修复（0.8.217）
 
 > §17–§23 已全部关闭，保留是给"后来者以为它还没修"的人一个明确的终点。
@@ -1151,7 +1152,8 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
 它同时是定时任务那包的直接教训：**假会话必须调用 `preflightResult()`**，否则 `waitForRunSettled` 的单测也会挂。
 
 ## 28. ~~`tools: "full"` 复用旧会话时继承只读 loadout~~ ✅ 已修复（0.8.212）
-29. ["Off" preset 仍暴露能力工具](#29-off-preset-仍暴露能力工具)
+29. ~~"Off" preset 仍暴露能力工具~~ ✅ 已修复（0.8.218，改文案不改行为）
+31. [`components/ToolPanel.tsx` 没有渲染点（死代码）](#31-componentstoolpaneltsx-没有渲染点死代码)
 30. ~~`normalizeTask` 的 `state` 兜底是 `active`（fail-open）~~ ✅ 已修复（0.8.217）
 
 **现状（已修复，0.8.212）**：旧实现在这里返回 `null` 表示"不传 `toolNames`，沿用项目 preset"。
@@ -1193,7 +1195,7 @@ runner 拿到 wrapper 后**无论新建还是复用**都 `send({ type: "set_tool
 
 **出处**：`docs/plans/2026-11-10-automation-design-v2.md` §5.7；C3 真机验证时的实测观察。
 
-## 29. "Off" preset 仍暴露能力工具
+## 29. ~~"Off" preset 仍暴露能力工具~~ ✅ 已修复（0.8.218）
 
 **现状**：`ToolPanel` 把 `preset: "none"` 描述成「无工具，纯聊天」，但
 `mergePresetAndMemoryTools("none", memoryTools, { automation: true })` 会返回
@@ -1202,9 +1204,25 @@ runner 拿到 wrapper 后**无论新建还是复用**都 `send({ type: "set_tool
 
 **触发条件**：任何用户把工具预设切到 Off 之后与模型对话。
 
-**验收**：两种收法，选一种并就着它改文案 —— ① `mergePresetAndMemoryTools` 在 `preset === "none"` 时
-不并入能力工具（memory 与 automation 一起），并补一条断言；② 保留行为但把 `ToolPanel` 的文案改成
-「无内置工具（记忆与任务提案仍可用）」。**不许**只改一边。
+**已修（0.8.218）**，选的是 ②：**改文案，不改行为**。理由 —— 记忆工具在 Off 下的可用性是**既有行为**
+（把它收走等于"用户什么都没做、功能没了"，正是 `PRESET_FULL` 那个坑的同款），而 `automation_create`
+的产物恒为 `paused`（要人点一下才跑），不属于"动手"。
+
+**这条条目本身一开始就写错了归属**：它引用的「无工具，纯聊天」是 `components/ChatInput.tsx` 的
+`TOOL_PRESET_DESC.off`（composer 下拉那一行），**不是** `ToolPanel` 的文案。主控第一次把
+`ToolPanel.tsx` 改了 —— 那是个**没有渲染点**的组件（见 §31），改了个寂寞；审核子 agent 把这层揭出来了。
+所以真正的修复落在 `ChatInput.tsx`：`off: "无内置工具（记忆与任务提案仍可用）"`
+（另加 `— the agent cannot touch files or run commands` 那句改在死组件里，只作为将来复用的样板）。
+
+**验收（已落地）**：
+- `lib/tool-presets.test.mjs` 第 5 条：`mergePresetAndMemoryTools("none", memory, {automation:true})`
+  保留记忆与提案、且 `getToolNamesForPreset("none") === []`（钉源头，不用硬编码名字表）。
+  突变验证过：把"Off 时不并入能力工具"或把工具塞进 `PRESET_NONE`，两个方向都会红。
+- `lib/tool-presets.test.mjs` 第 6 条：**静态**读 `components/ChatInput.tsx` 的
+  `TOOL_PRESET_DESC.off`，断言它不含「无工具」「纯聊天」且含「内置」。这条治的是"文案退回去" ——
+  它今天在 Off 档是假的。突变验证过：改回旧文案两条否定断言都红。
+  （注意正则要錨在 `TOOL_PRESET_DESC` 块上：`TOOL_PRESET_MAP` 里也有一个 `off:` 键，
+  錨错位置会读到 `"none"` 然后因为别的原因变绿。）
 
 **出处**：`docs/plans/2026-11-11-automation-create-tool.md` 的审核记录（审核子 agent 指出，
 它同时确认这不是本次新增的类别）。
@@ -1236,3 +1254,17 @@ runner 拿到 wrapper 后**无论新建还是复用**都 `send({ type: "set_tool
   它由工具自己写，只有手写坏值才命中。
 
 **出处**：`docs/plans/2026-11-11-automation-create-tool.md` 的审核记录。
+
+## 31. `components/ToolPanel.tsx` 没有渲染点（死代码）
+
+**现状**：`ToolPanel` 导出组件、`hooks/useAgentSession.ts` **只**从它 import 一个类型
+（`import type { ToolEntry }`），全仓库没有任何 `<ToolPanel`/`ToolPanel(` 调用。活的工具预设下拉在
+`components/ChatInput.tsx`。它造成的实际伤害不是"多一个文件"，而是**把人引到错的地方**：
+`docs/tech-debt.md` §29 一开始就把文案归属记成它，主控也照它改了一次（改了个寂寞）。
+
+**触发条件**：任何人（人或多 agent）按 §29 那类"UI 文案与行为不一致"的线索去找，就会被它带偏。
+
+**验收**：要么删掉组件并把 `ToolEntry` 类型搬到 `lib/`（`hooks/useAgentSession.ts:73` 只借类型），
+要么在文件头写明"未挂载"。**不做**的是第三种：留着它同时又让文档引用它。
+
+**出处**：`docs/tech-debt.md` §29 的审核记录（2026-11-11）。

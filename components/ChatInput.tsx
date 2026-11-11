@@ -111,8 +111,13 @@ export interface ChatInputHandle {
 
 const TOOL_PRESETS = ["off", "default", "full", "agent"] as const;
 const TOOL_PRESET_MAP: Record<typeof TOOL_PRESETS[number], ToolPreset> = { off: "none", default: "default", full: "full", agent: "agent" };
+// `off` 的说明必须与行为一致：它只关掉**动手的**内置工具（read/bash/edit/write/…）。
+// 项目记忆（`retain`/`recall`/`reflect`）与定时任务提案（`automation_create`，产物恒为 `paused`、
+// 要人点一下才跑）是**人给的常驻能力**，不在这一档的射程内。写成"无工具"就是 UI 在说谎 ——
+// 见 `docs/tech-debt.md` §29（裁决：改文案，不改行为）。`lib/tool-presets.test.mjs` 有一条
+// 静态断言读这个字符串，防止它退回去。
 const TOOL_PRESET_DESC: Record<typeof TOOL_PRESETS[number], string> = {
-  off: "无工具，纯聊天",
+  off: "无内置工具（记忆与任务提案仍可用）",
   default: "4 项内置工具",
   full: "全部内置工具",
   agent: "High + 子代理",

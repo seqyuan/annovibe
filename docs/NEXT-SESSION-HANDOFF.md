@@ -2,13 +2,13 @@
 
 > 当前基线（2026-11-11）
 >
-> - AnnoVibe `0.8.217`（… + 时钟标记 + **§30 收尾**：坏掉的 `state` 不再让任务继续跑）—— `main` == `origin/main`
+> - AnnoVibe `0.8.218`（… + §30 + **§29 收尾**：Off 档的文案不再说谎）—— `main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`；React 19
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1347** / `node scripts/audit-prod.mjs`（通过，1 条
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1349** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
 >   `GHSA-G3HV-75WG-M249`，上游无 fix，**不是 0**）；全量 `npm audit --include=dev` 为 **29 项**
 >   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）
-> - `npm test` **1347/1347**、`npm run test:api` **114/114**、浏览器冒烟 **86/86**（`--many 300` 时 **89/89**）。
+> - `npm test` **1349/1349**、`npm run test:api` **114/114**、浏览器冒烟 **86/86**（`--many 300` 时 **89/89**）。
 >   三项是 0.8.202 的**实测值**（旧稿里 103 是推算值、30e–30j 从未执行；这次在克隆里构建后实跑，
 >   顺带确认 30e–30j 通过）：本机有在服务的实例，构建与浏览器验证都在克隆里做（见 `docs/tech-debt.md` §22）。
 >   断言数以脚本实际输出为准；增删断言时同一 commit 改本文与 `docs/prompts/00-context-primer.md`
@@ -95,7 +95,15 @@ total / active / nextRunAt / lastStatus / lastErrorCode / **overdue（服务端�
 审核顺带指出还有两处轻微 fail-open（`consecutiveFailures` 兜底 0、`createdBy` 兜底 `hand`），
 方向都是"削弱安全网"不是"放开执行面"，记在 §30 里未改。
 
-**下一步**：① §25/§26 两条旧账；② §29（"Off preset 仍暴露能力工具"，收法二选一、不许只改一边）。
+**§29 已关闭（0.8.218，改文案不改行为）**：`off` 档的说明从「无工具，纯聊天」改成
+「无内置工具（记忆与任务提案仍可用）」。**这条条目本身一开始归属就写错了** —— 真正在说谎的是
+`components/ChatInput.tsx` 的 `TOOL_PRESET_DESC.off`，不是 `ToolPanel`（后者**没有渲染点**，
+主控第一版就改错了地方，审核子 agent 揭出来的，见 §31）。两条断言：一条钉行为
+（`getToolNamesForPreset("none") === []` 且 Off 保留能力工具），一条**静态读源码**钉文案
+（不许出现「无工具」「纯聊天」），两个方向都做过突变验证。
+
+**下一步**：§25（models.json 跨进程写者互斥，trigger-based）、§26（注释丢失，已接受）、
+§31（`ToolPanel` 死代码：删掉或标注未挂载）。
 
 ## 最近的净收益（0.8.173–0.8.185，细节见 `CHANGELOG.md`，每条都有对应测试）
 

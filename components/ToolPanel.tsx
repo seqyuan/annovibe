@@ -29,8 +29,15 @@ interface Props {
   onClose: () => void;
 }
 
+// **注意：这个组件当前没有任何渲染点**（活的那份在 `components/ChatInput.tsx` 的 composer 下拉；
+// 见 `docs/tech-debt.md` §31）。这里的措辞只作为将来复用时的一个正确样板，别把它当成"已生效"。
+//
+// `none` 的说明必须与行为一致：它只关掉**动手的工具**（read/bash/edit/write/…），
+// 项目记忆（`retain`/`recall`/`reflect`）与定时任务提案（`automation_create`，产物恒为
+// `paused`、要人点一下才跑）是**人给的常驻能力**，不在这一档的射程内。
+// 写成 "No tools" 就是 UI 在说谎 —— 见 `docs/tech-debt.md` §29（裁决：改文案，不改行为）。
 const PRESETS: { id: ToolPreset; label: string; desc: string; tools: string[] }[] = [
-  { id: "none",    label: "Off",  desc: "No tools",                                tools: PRESET_NONE },
+  { id: "none",    label: "Off",  desc: "No built-in tools (memory & task proposals stay on)", tools: PRESET_NONE },
   { id: "default", label: "Low",  desc: "read · bash · edit · write",              tools: PRESET_DEFAULT },
   { id: "full",    label: "High", desc: "read · bash · edit · write · grep · find · ls", tools: PRESET_FULL },
   { id: "agent", label: "Agent", desc: "High + pi-subagents delegation", tools: PRESET_AGENT },
@@ -116,8 +123,8 @@ export function ToolPanel({ tools, onPreset, onClose }: Props) {
 
       {/* Description of current selection */}
       <div style={{ fontSize: 11, color: "var(--text-dim)", lineHeight: 1.5 }}>
-        {currentIndex >= 0 ? PRESETS[currentIndex].desc || "No tools enabled" : ""}
-        {current === "none" && <span> — agent will not use any tools</span>}
+        {currentIndex >= 0 ? PRESETS[currentIndex].desc || "No built-in tools" : ""}
+        {current === "none" && <span> — the agent cannot touch files or run commands</span>}
         {!subagentInstalled && <span> — subagents unavailable, run <code style={{ fontFamily: "var(--font-mono)" }}>pi install npm:pi-subagents</code></span>}
       </div>
 
