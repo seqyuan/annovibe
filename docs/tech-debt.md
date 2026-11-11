@@ -39,9 +39,11 @@
 24. ~~切 `enforce` 之前：预设里缺协作工具~~ ✅ 已解决（0.8.201，改的是 ceiling 构造而不是预设）
 25. [models.json 的跨进程写者互斥（同进程已由同步临界区保证）](#25-modelsjson-的跨进程写者互斥)
 26. [保存 models.json 会丢掉手写的注释与格式（接受，已提示）](#26-保存-modelsjson-会丢掉手写的注释与格式)
+27. [`prompt-admission` 探针自 pi 1.4 起永久挂起（工具坏掉）](#27-prompt-admission-探针自-pi-14-起永久挂起工具坏掉不是产品-bug)
 
 > §17–§23 已全部关闭，保留是给"后来者以为它还没修"的人一个明确的终点。
-> **当前未关闭的只有 §25（跨进程写者互斥，trigger-based）与 §26（注释丢失，接受风险 + 已提示）**。
+> **当前未关闭的只有 §25（跨进程写者互斥，trigger-based）、§26（注释丢失，接受风险 + 已提示）
+> 与 §27（`prompt-admission` 探针坏掉，工具类）**。
 > 两者都是 0.8.202 那轮 models.json 审稿的产物，其余条目仍然只有「裁决 / 例行 / 已明确不做」三类。
 > §24 的解法记在 `docs/plans/2026-11-09-enforce-impact-assessment.md`：改的是 ceiling 的**构造**
 > （能委派的父额外许可子 agent 的五个协作工具），不是预设；复测 **0/31** 个子会话会失去用过的工具。
@@ -1115,3 +1117,21 @@ DELETE 父会话，断言 child 文件字节完全一致（因为被跳过）；
 `test:api` 断言 `.bak` 的内容等于保存前的原始字节（若走备份方案）。
 
 **出处**：同上；`docs/tech-debt.md` §10 的「抄结构不要抄代码」同一条方法论。
+
+## 27. `prompt-admission` 探针自 pi 1.4 起永久挂起（工具坏掉，不是产品 bug）
+
+**现状**：`app/api/smoke/prompt-admission/route.ts` 用一个假会话驱动 `send({type:"prompt"})`，
+断言"第一次不 busy / 第二次 busy / runId 递增"。它的假 `prompt()` 只返回一个由外部 resolve 的 Promise。
+但 pi 1.4 起 `send({type:"prompt"})` **要等 SDK 调用 `options.preflightResult()` 才返回 `{runId}`**
+（`lib/rpc-manager.ts:866-912`）——假会话不调它，于是路由永不响应。
+实测（2026-11-11，克隆里 `ANNOVIBE_ENABLE_SMOKE=1`）：`curl -m 10` → `http=000 time=10.002s`，无 body。
+
+**触发条件**：任何人跑 `app/api/smoke/prompt-admission`（含 `scripts/smoke_prompt_admission.py`）。
+两者都**不在 CI 里**（`.github/workflows` 无引用），所以它是"静默坏了半年"的形态。
+
+**验收**：假 `prompt` 改成 `(_m, options) => { options?.preflightResult?.(); return new Promise(...) }`
+后路由恢复 200；并把这条探针接进 `npm run test:api`（否则它会再坏一次）。
+同一 commit 给它补一条超时（`AbortSignal.timeout`）——一个探针路由挂死 10 分钟比它没跑更糟。
+
+**出处**：`docs/plans/2026-11-10-automation-design-v2.md` §5.5 / §12.0 的 C0-2 实测。
+它同时是定时任务那包的直接教训：**假会话必须调用 `preflightResult()`**，否则 `waitForRunSettled` 的单测也会挂。

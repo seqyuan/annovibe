@@ -188,22 +188,30 @@ const cap = humanRunning.length > 0 ? 1 : MAX_CONCURRENT_AUTOMATION_RUNS;
 
 **结果落点 = 复用同一会话 + 追加**（pi 没有 `replace_previous_turn` 语义，那个词属于 wisp）。上下文增长交给 pi 的 autoCompaction；`recentRuns[].sessionId` 让用户能接手。计划 v1 的 D5「覆盖上一轮」作废。
 
-### 5.5 等待 settle（v2 新增公共 API）
+### 5.5 等待 settle（v2 新增公共 API，**信号优先级已实测**）
 
 `AgentSessionWrapper` 新增：
 
 ```ts
-/** 等某一次 prompt run 落定（prompt_done / prompt_error / agent_settled 任一），超时则 abort 并返回 "timeout"。 */
+/** 等某一次 prompt run 落定。超时自己结算（并 abort 一次），**不**等事件。 */
 waitForRunSettled(runId: number, timeoutMs: number): Promise<"settled" | "error" | "timeout">;
 ```
 
-实现要点：
+实现要点（每条都有 C0 实测支撑，见 §12）：
 
-- 订阅 wrapper 自己的事件流（`prompt_admitted` `:837` / `prompt_done` `:899` / `prompt_error` `:905` / `agent_settled` `:1679`），**不读 `inner`**。
-- 可单测（事件序列输入 → 结果），不需要真模型。
-- 超时分支必须调 `abort`，否则 wrapper 会继续保持 busy。
-
-`RUN_TIMEOUT_MS = 8 * 60 * 1000`（人的等待上限；理由不再引用 idle timer，见 E4）。
+- **主信号是 `prompt_done` / `prompt_error`，不是 `agent_settled`。** 实测：
+  `prompt_admitted(1)` → `prompt_done(1)` → `agent_settled`；其中 `agent_settled` 到达时
+  `finishPromptRun()` 已经跑过，所以它**不带 `__runId`**（`undefined`）。如果它在运行中途到达，
+  `forwardEvent()` 才会注入 `__runId`。⇒ 用它做“提前结束”没问题，**只快不慢、且必须按 runId 匹配**，
+  但**不能**把它当作唯一信号。
+- **超时必须自己结算。** 实测：`send("abort")` 之后**一个事件都不发**（只看到 `prompt_admitted`；
+  `prompt_error` 分支在 `abortedPromptRunId === promptRunId` 时直接 return）。所以
+  `waitForRunSettled` 在超时时自己 `abort` 一次并立即 resolve `"timeout"` —— 任何“abort 后再等一个
+  事件”的写法都会挂到 timeout 之外。
+- 订阅 wrapper 自己的事件流（`onEvent`），**不读 `inner`**；可单测。
+  单测注意：`send({type:"prompt"})` 只在 SDK 调用 `options.preflightResult()` 后才返回 `{runId}`，
+  所以假会话**必须**调它，否则 await 永久挂起（这条把一个既有的探针路由打挂了，见 `docs/tech-debt.md` §27）。
+- `RUN_TIMEOUT_MS = 8 * 60 * 1000`（人的等待上限；理由不再引用 idle timer，见 E4）。
 
 ### 5.6 收尾不 destroy（v2 改，v1 会踢人）
 
@@ -344,9 +352,30 @@ waitForRunSettled(runId: number, timeoutMs: number): Promise<"settled" | "error"
 
 ## 12 里程碑
 
+### 12.0 C0 实测结论（2026-11-11，已在克隆里做完）
+
+方法：克隆里加一个 `ANNOVIBE_ENABLE_SMOKE=1` 门控的临时探针路由（`app/api/smoke/c0`），
+里面放**抽取后的 `lib/session-create.ts`** 与一个**可控假会话**（同 `/api/smoke/prompt-admission` 的形状）。
+测完即删除，未进仓库。
+
+| # | 问题 | 实测结果 | 结论 |
+|---|---|---|---|
+| 1 | `startRpcSession()` 在 route 之外是否安全 | 在 `setTimeout` 回调里调用共享的创建函数：`ok:true`，`elapsedMs:38`，会话文件已物化（首行 `type:"session"`），并出现在 `/api/sessions?cwd=` 里、名字为 `⏱ c0 probe` | **安全**。runner 可以建会话，`allowFileRoot` + `bumpSessionIndex`/`bumpProjectIndex` 在请求外同样生效 |
+| 2 | 等 settle 用哪个信号 | `prompt_admitted(1)` → `prompt_done(1)`（61ms）→ `agent_settled`（112ms，**无 runId**）；若 `agent_settled` 在运行中到达则由 `forwardEvent()` 注入 `__runId`；`prompt_done` 之后 `isBusy()=false`、phase `idle` | 主信号 = `prompt_done`/`prompt_error`；`agent_settled` 只做提前量 |
+| 2b | abort 之后有没有事件 | **一个都没有**（只有 `prompt_admitted`）；`isBusy()=false` | 超时路径必须**自己**结算，不能等 abort 的回声 |
+| 3 | `next build` 会不会执行 `register()` | build 后 marker 不存在；`next start` 后恰好一行 `NEXT_RUNTIME=nodejs NEXT_PHASE=-`（后续请求不增加） | `instrumentation.ts` 是正确启动点；`NEXT_PHASE` 判断只对路由懒启动那条兜底有用 |
+| 4 | 保存设置会不会碰 `automations.json` | 只调 `writeAnnoVibeSettings()`：`automations.json` 的 sha256 与 mtime **完全不变**，`annovibe-settings.json` 变；`automations.json` 权限保持 `600` | 独立文件成立 |
+| 5 | 状态条会不会打成轮询风暴 | 0.8.208 的 smoke 反向断言：稳定后 30 秒内新增 `/api/workbench/status` 请求 **0**（`baseline=21 after=21`） | 已验，不必重测 |
+
+附带发现（不在 C 范围，已记进 `docs/tech-debt.md` §27）：`app/api/smoke/prompt-admission` 与
+`scripts/smoke_prompt_admission.py` 自 pi 1.4 引入 `preflightResult()` 后**永久挂起**（curl 10s 无响应）——
+它的假会话不调用该回调，而 `send({"prompt"})` 现在要等它。
+
+---
+
 | 步 | 内容 | 前置 |
 |---|---|---|
-| C0 | 五项实测（plan-v1 §8），结论写进本文件 | — |
+| C0 | 五项实测（plan-v1 §8），结论写进本文件 | — ✅ 已完成，见 §12.0 |
 | C1 | `automation-schedule` + `automation-store` + 单测 | C0 |
 | C2 | `lib/session-create.ts` 抽取 + `waitForRunSettled()` + `getRunningRpcSessionIds({exclude})` | C0 |
 | C3 | `automation-runner` + 锁 + 自愈三步 + `instrumentation.ts` | C1 C2 |
