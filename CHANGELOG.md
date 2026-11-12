@@ -1,4 +1,31 @@
 # Changelog
+## v0.8.221 — 2026-11-12
+
+内部清理，无用户可见变化：删掉 `lib/im/` 里三个**被复制走的实现**（关闭 **§33**，400 行）。
+
+`lib/im/wecom.ts`（342）+ `reply-clean.ts`（25）+ `cancel-commands.ts`（33）都**零消费者**：
+指向它们的 import / `require` / `export … from` 是 0 条，从所有入口做可达性搜索到不了，
+`.next/` 里没有它们的独有符号，而发布物只含 `.next`（不发布源码 `.ts`）⇒ 仓库外也没有调用面。
+
+**它们不是"被删掉的功能"，是过时的副本**：真正在跑的是 `bin/annovibe-im-gateway.js`（纯 JS），
+`cleanImReplyText` / 命令词表 / 取消回复文案 / WeCom 帧解析 / 300ms 节流推送在那边各有等价内联实现。
+审核逐函数做了映射表核对，并确认 **gateway 是活的**（`bin/pi-web.js` 在 `annovibe start` 时 spawn 它），
+`ws` 运行时依赖也必须保留。
+
+审核另外核了两件容易漏的事：
+- **级联**：剩下 9 个 `lib/im/` 文件**没有一个**因为这仨被删而变孤儿（逐个给到 `文件:行` 的消费者）。
+- **`lib/im/` 自己也有符号级多余导出**（`clearProjectImSecrets` / `writeGatewayState` /
+  `toPublicImConfig` / `IM_TURN_TIMEOUT_MS` / `ImGatewayStatusTone` …），与 `components/` 那批同型，
+  已记进 §33，免得下次扫描"重新发现"一遍。
+
+顺带：
+- 新债 **§34**：`@types/ws` 因为 `wecom.ts` 被删**没了 TypeScript 消费者**（`ws` 本身仍被 gateway 用，
+  **不能删**）。
+- 记一条既有的语义漂移：`chat_id` 的空白处理，已删的 TS 版会 trim 并排除空白串，gateway 直接取值
+  ⇒ 空白 `chat_id` 在 gateway 里为真值、会被当群聊处理。两份实现已只剩一份，但这条 drift 值得留档。
+- 校准 §33 里的测试文件数（134 → **135**）。
+- **门禁**：`npm test` **1349/1349**（不变）；`test:api` **114/114**；冲烟 **86/86**（`--many 300` 时 **89/89**）
+
 ## v0.8.220 — 2026-11-11
 
 内部清理，无用户可见变化：删掉第二个死组件 `components/ProjectContext.tsx`（关闭 **§32**），

@@ -44,7 +44,8 @@
 29. ~~"Off" preset 仍暴露能力工具~~ ✅ 已修复（0.8.218，改文案不改行为）
 31. ~~`components/ToolPanel.tsx` 没有渲染点（死代码）~~ ✅ 已修复（0.8.219）
 32. ~~`components/ProjectContext.tsx` 没有渲染点（死代码）~~ ✅ 已修复（0.8.220）
-33. [`lib/im/` 里三个文件是死代码（400 行）](#33-libim-里三个文件是死代码400-行)
+33. ~~`lib/im/` 里三个文件是死代码（400 行）~~ ✅ 已修复（0.8.221）
+34. [`@types/ws` 是孤儿 devDependency](#34-typesws-是孤儿-devdependency)
 30. ~~`normalizeTask` 的 `state` 兜底是 `active`（fail-open）~~ ✅ 已修复（0.8.217）
 
 > §17–§23 已全部关闭，保留是给"后来者以为它还没修"的人一个明确的终点。
@@ -1330,11 +1331,12 @@ runner 拿到 wrapper 后**无论新建还是复用**都 `send({ type: "set_tool
   而该路由仍被 `components/GlobalFileEditor.tsx` 使用（`"__soul__"` → `/api/soul`），
   **不要**因为组件没了就去删路由。
 
-## 33. `lib/im/` 里三个文件是死代码（400 行）
+## 33. ~~`lib/im/` 里三个文件是死代码（400 行）~~ ✅ 已修复（0.8.221）
+34. [`@types/ws` 是孤儿 devDependency](#34-typesws-是孤儿-devdependency)
 
 **现状**：`lib/im/wecom.ts`（342 行）、`lib/im/reply-clean.ts`（25 行）、`lib/im/cancel-commands.ts`（33 行）
 **零消费者**：指向它们的 import / `require` / `export … from` 是 0 条；从 77 个 route、8 个页面、
-`instrumentation.ts`、`proxy.ts`、`bin/`、`scripts/`、134 个测试做可达性搜索都到不了；
+`instrumentation.ts`、`proxy.ts`、`bin/`、`scripts/`、135 个测试做可达性搜索都到不了；
 构建产物 `.next/` 里搜不到它们的独有符号（`extractWeComInboundMessage` 等），而发布物只含 `.next`
 （`package.json` 的 `files` 不含任何源码 `.ts`），所以**仓库外也不可能有消费者**。
 
@@ -1351,6 +1353,19 @@ gateway 保留"。
 
 **出处**：2026-11-11 审核 B 的全仓库扫描（`docs/tech-debt.md` §32 的收尾）。
 
+**审核补充（0.8.221）**：
+- **`lib/im/` 自己也有符号级多余导出**（与 `components/` 那批同型，**不是**本包造成的、也没删）：
+  `config.ts` 的 `clearProjectImSecrets` / `writeGatewayState` / `toPublicImConfig` / `toGatewayImProject`、
+  `session.ts` 的 `readProjectImModelInfo`、`system-prompt.ts` 的 `IM_CHANNEL_SYSTEM_PROMPT`、
+  `turn.ts` 的 `IM_TURN_TIMEOUT_MS`、`gateway-status.ts` 的 `ImGatewayStatusTone`，以及若干只在本文件内
+  出现的导出类型。下次扫描会把它们"重新发现"一遍，所以先记在这里。
+- **`bin/annovibe-im-gateway.js` 是活的**：`bin/pi-web.js` 在 `annovibe start` 时 spawn 它，
+  另有 `annovibe im-gateway` 入口；被删的每个函数在它里面都有等价内联实现（`cleanImReplyText` / 命令词表 /
+  取消文案 / WeCom 帧解析 / 300ms 节流推送）。**不要删它**，`ws` 依赖也因为它而必须保留。
+- **顺带发现一处既有的语义漂移**（与本次删除无关）：`chat_id` 的空白处理两边不同 ——
+  被删的 TS 版会 trim 并排除空白串，gateway 直接取字符串，所以空白 `chat_id` 在 gateway 里是真值、
+  会被当群聊处理。两份实现已经只剩一份，但这条 drift 曾经存在过，记一笔防后人"照 TS 版恢复"。
+
 **同一批扫描里"文件活着但符号多余"的候选**（不阻塞，留给组件 owner 判断，**不要**当成死代码直接删）：
 `components/ThinkingPanel.tsx` 的 `export const ThinkingPanel = Thinking`、
 `components/ToolCallPanel.tsx` 的 `ToolCallPanel = ToolCall`、
@@ -1358,3 +1373,40 @@ gateway 保留"。
 以及 `MessageShell` / `ProcessIcon` / `ThinkingTrigger` 这三个"只在定义文件内部用"的导出。
 另有几条**有 handler 但仓库内零调用方**的路由（`/api/default-cwd`、`/api/plot-kernels/{status,stop}`、
 `/api/sessions/new` 的 410 墓碑），删之前需要确认对外 API 合同 —— 那是产品决定，不是死代码判定。
+
+**已修（0.8.221）**：三个文件**整个删除**，共 **400** 行 ——
+`lib/im/wecom.ts`（342）、`lib/im/reply-clean.ts`（25）、`lib/im/cancel-commands.ts`（33）。
+它们没有任何 `export interface` / `export type` 的借用者（§31 那种「只借一个类型」的情形在这里不存在），
+所以没有要先搬去 `lib/` 的东西；删掉不改变任何行为。
+
+- **`bin/annovibe-im-gateway.js` 是活的实现，不要删。** 这一条最容易误伤：真正在跑的 IM 网关就是那个文件，
+  `collapseBlankLines` / 命令词表 / 取消回复文案在那边各有**内联副本**，跟被删的三个 `.ts` 是两份代码、
+  不是一份被引用一份被运行。`package.json` 的 `dependencies` 里的 `ws` 也是它在用。本次只删 `.ts` 副本，
+  gateway 与 `ws` 依赖都没动。
+- 删除前的核对口径（四条，全部零命中）：
+  1. **代码层**：`grep -rn "im/wecom\|reply-clean\|cancel-commands" --include=*.ts --include=*.tsx --include=*.mjs --include=*.js .`
+     —— 指向它们的 `import` / `require` / `export … from` 是 **0** 条（`bin/annovibe-im-gateway.js`
+     自己 `require("ws")` 等，从不 import 这三个文件；`lib/im/` 其余 9 个文件也不引用它们）。
+  2. **可达性层**：从 77 个 route、8 个页面、`proxy.ts`、`instrumentation.ts`、`bin/`、`scripts/`、
+     134 个测试做一次全仓库可达性扫描 —— 到不了这三个文件。
+  3. **构建产物层**：`.next/` 里搜不到它们的独有符号（`extractWeComInboundMessage` 等），
+     所以「跑了构建才会用上」这一支也被排除。
+  4. **发布物层**：`package.json` 的 `files` 白名单不发布任何源码 `.ts`，所以仓库外也没有调用面。
+- 上面那段「符号级候选」（多余的别名导出、有 handler 但零调用方的路由）**不在本包范围内，原文保留**：
+  那些是「文件活着但符号多余」与「对外 API 合同待产品决定」，判定口径和死代码不是一回事。
+- 本次不动 `AGENTS.md`：它的文件地图里没有 `lib/im/*` 这一级条目。
+
+## 34. `@types/ws` 是孤儿 devDependency
+
+**现状**：`package.json` 的 `devDependencies` 里有 `@types/ws`，但仓库内**已经没有 TypeScript 文件
+引用 `ws`** —— 唯一的消费者是 §33 删掉的 `lib/im/wecom.ts`（`import WebSocket from "ws"`）。
+真正用 `ws` 的是 `bin/annovibe-im-gateway.js`（纯 JS，`require("ws")`），它不参与类型检查
+（`tsconfig.json` 的 include 只有 `**/*.ts|tsx` + `next-env.d.ts` + `next.config.mjs`）。
+
+**触发条件**：`npm audit` / 依赖体积复核 / 有人再问"这个 @types 是谁在用"。
+
+**验收**：删掉 `@types/ws`（`package.json` + `package-lock.json`）后 `tsc --noEmit` / `npm test` /
+`npm run build` 三绿。**不要**顺手删运行时依赖 `ws` —— `bin/annovibe-im-gateway.js` 与
+`scripts/check-npm-pack.mjs` 的 `ALLOWED_RUNTIME_DEPENDENCIES` 都依赖它。
+
+**出处**：`docs/tech-debt.md` §33 的审核记录（2026-11-11）。

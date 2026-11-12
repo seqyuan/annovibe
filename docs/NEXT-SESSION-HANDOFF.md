@@ -2,7 +2,7 @@
 
 > 当前基线（2026-11-11）
 >
-> - AnnoVibe `0.8.220`（… + §31 + **§32 收尾**：删掉死组件 `ProjectContext`）—— `main` == `origin/main`
+> - AnnoVibe `0.8.221`（… + §32 + **§33 收尾**：删掉 `lib/im/` 三个死文件；死代码扫描收尾）—— `main` == `origin/main`
 > - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`；React 19
 > - **CI runner 钉在 `ubuntu-24.04`，且 Chromium 不依赖 apt**（2026-11-11 连续三次
 >   `Temporary failure resolving azure.archive.ubuntu.com`：`ubuntu-latest` 已滚到 `ubuntu-26.04`
@@ -122,8 +122,14 @@ total / active / nextRunAt / lastStatus / lastErrorCode / **overdue（服务端�
 剩下的同类风险降到**符号级**（多余的别名导出、只在定义文件内部用的导出、有 handler 但零调用方的路由），
 清单也记在 §33 里 —— 那些要产品决定，不是死代码判定。
 
-**下一步**：① §33（删 `lib/im/` 三个死文件，`bin/annovibe-im-gateway.js` 不动）；
-② §25（models.json 跨进程写者互斥，trigger-based）；③ §26（注释丢失，已接受）。
+**§33 已关闭（0.8.221）**：删掉 `lib/im/{wecom,reply-clean,cancel-commands}.ts`（400 行）。
+审核逐项核过：三者零引用（文本级 + 符号级）、剩余 9 个 `lib/im/` 文件无一变孤儿、
+`bin/annovibe-im-gateway.js` 对每个被删函数都有等价内联实现（**它是活的，别删**）。
+顺带记了 §34（`@types/ws` 因 `wecom.ts` 删除而成了孤儿 devDependency）与一处既有的
+`chat_id` 空白处理 drift（gateway 与已删 TS 版不同）。
+
+**下一步**：① §34（删 `@types/ws`，`ws` 运行时依赖不动）；② §25（models.json 跨进程写者互斥，
+trigger-based）；③ §26（注释丢失，已接受）。**工作台/定时任务这条线到此收尾。**
 
 ## 最近的净收益（0.8.173–0.8.185，细节见 `CHANGELOG.md`，每条都有对应测试）
 
