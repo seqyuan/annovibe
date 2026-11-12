@@ -43,7 +43,8 @@
 28. ~~`tools: "full"` 复用旧会话时继承只读 loadout~~ ✅ 已修复（0.8.212）
 29. ~~"Off" preset 仍暴露能力工具~~ ✅ 已修复（0.8.218，改文案不改行为）
 31. ~~`components/ToolPanel.tsx` 没有渲染点（死代码）~~ ✅ 已修复（0.8.219）
-32. [`components/ProjectContext.tsx` 没有渲染点（死代码）](#32-componentsprojectcontexttsx-没有渲染点死代码)
+32. ~~`components/ProjectContext.tsx` 没有渲染点（死代码）~~ ✅ 已修复（0.8.220）
+33. [`lib/im/` 里三个文件是死代码（400 行）](#33-libim-里三个文件是死代码400-行)
 30. ~~`normalizeTask` 的 `state` 兜底是 `active`（fail-open）~~ ✅ 已修复（0.8.217）
 
 > §17–§23 已全部关闭，保留是给"后来者以为它还没修"的人一个明确的终点。
@@ -1254,7 +1255,6 @@ runner 拿到 wrapper 后**无论新建还是复用**都 `send({ type: "set_tool
 **出处**：`docs/plans/2026-11-11-automation-create-tool.md` 的审核记录。
 
 ## 31. ~~`components/ToolPanel.tsx` 没有渲染点（死代码）~~ ✅ 已修复（0.8.219）
-32. [`components/ProjectContext.tsx` 没有渲染点（死代码）](#32-componentsprojectcontexttsx-没有渲染点死代码)
 
 **现状**：`ToolPanel` 导出组件、`hooks/useAgentSession.ts` **只**从它 import 一个类型
 （`import type { ToolEntry }`），全仓库没有任何 `<ToolPanel`/`ToolPanel(` 调用。活的工具预设下拉在
@@ -1282,7 +1282,7 @@ runner 拿到 wrapper 后**无论新建还是复用**都 `send({ type: "set_tool
   而 `get_tools` 之外的调用方（按名字表构造的假数据、测试夹具）不必编一个 `description`。
   反过来也**不要**把它并进 `ToolEntry`：那会让"少一个字段"从类型错误变成"多写一个死字段"。
 
-## 32. `components/ProjectContext.tsx` 没有渲染点（死代码）
+## 32. ~~`components/ProjectContext.tsx` 没有渲染点（死代码）~~ ✅ 已修复（0.8.220）
 
 **现状**：与 §31 同型 —— 组件存在但没有 `<ProjectContext` 调用点，也没有被测试引用。
 §31 收尾时由审核子 agent 顺手扫出来（扫描口径：`components/*.tsx` 里既无渲染点、也无测试引用的）。
@@ -1295,3 +1295,66 @@ runner 拿到 wrapper 后**无论新建还是复用**都 `send({ type: "set_tool
 §31 的教训是"留着它又让文档引用它"才是最贵的那种。
 
 **出处**：`docs/tech-debt.md` §31 的审核记录（2026-11-11）。
+
+**已修（0.8.220）**，走的是「确认没有类型消费者 → 直接删」这一支（与 §31 不同）。
+**删除前的事实（审核补记，别只靠 `git show` 反推）**：
+- 它原本在侧栏渲染一个可折叠的 **Context** 区块：Global 段的 `SOUL.md` / `HARNESS.md`、
+  Project 段的 `AGENTS.md` / `MEMORY.md`，各带存在标记与文件大小，可点开。
+- 它访问过**三条**接口（不是一条）：`GET /api/soul`、`GET /api/harness`、
+  `GET /api/files/<cwd>/{AGENTS,harness…}.md?type=read`。**三条路由都没变成孤儿**
+  （前两条今天的消费者是 `components/GlobalFileEditor.tsx`，第三条是一堆）。
+- 但 `AGENTS.md` / `MEMORY.md` 今天有入口（cwd 就是文件根，FileExplorer 能开），
+  **`SOUL.md` / `HARNESS.md` 没有**：`~/.pi/agent` 不在任何文件根里（`lib/file-access.ts`），
+  唯一那条 `__soul__` 伪路径页签**没有生产者**（`GlobalFileEditor` 因此也不可达）。
+  也就是说这次删除连同"一个从未接上的功能"一起关掉了门 —— 它**没有**改任何线上行为
+  （组件从来没挂载），但"SOUL/HARNESS 在 UI 里没有入口"这件事，从今天起只能从这条记录知道。
+- （原稿还写过"`tsconfig.tsbuildinfo` 里留了旧路径记录"；审核实测该文件里 `ProjectContext` 命中为 **0**，
+  且它本就在 `.gitignore` 里。这句已删。另外原稿写"唯一 `GET /api/soul`"也是错的，已按上面三条更正。）
+
+- `components/ProjectContext.tsx` **整个文件删除**（252 行）。它只 `export function ProjectContext(...)`，
+  文件内 `Props` / `ContextFile` 都是**未导出**的本地接口 —— §31 那种「`hooks/useAgentSession.ts`
+  只借一个类型」的消费者在这里不存在，所以没有要搬去 `lib/` 的东西。删掉不改变任何行为。
+- 删除前做了三项核对，范围逐级放大，全部零命中（或只命中自身）：
+  1. **代码层**：`grep -rn "ProjectContext" --include=*.ts --include=*.tsx --include=*.mjs .`（排除 `node_modules`）
+     —— 只命中 `components/ProjectContext.tsx:26` 自己的定义行，无渲染点、无 `import`、无测试引用。
+  2. **导出层**：`grep -n "^export" components/ProjectContext.tsx` —— 只有一行 `export function`，
+     没有 `export interface` / `export type`（这一项是 §31 之后新增的核对，专门用来判断「有没有类型要搬」）。
+  3. **全仓库层**：`grep -rn "ProjectContext" . --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=.next`
+     —— 除自身外只剩**文档与历史叙述**（`CHANGELOG.md`、`docs/NEXT-SESSION-HANDOFF.md`、
+     `docs/plans/2026-10-29-*`）以及被 `.gitignore` 忽略的 `tsconfig.tsbuildinfo`（增量编译缓存里的一条旧路径记录，
+     不是消费者，下一次 `tsc` 会自行丢掉）。历史文档保留原文：它们是「当时发生过什么」的记录，
+     改掉反而会让审计链断掉。
+- `AGENTS.md` 的文件地图里从来没有 `ProjectContext.tsx` 这一行（§31 的 `ToolPanel.tsx` 也没有），
+  所以本次不动 `AGENTS.md`。
+- 一个**不在**本工作包范围内、但很容易被顺手破坏的事实：这个组件唯一会访问的接口是 `GET /api/soul`，
+  而该路由仍被 `components/GlobalFileEditor.tsx` 使用（`"__soul__"` → `/api/soul`），
+  **不要**因为组件没了就去删路由。
+
+## 33. `lib/im/` 里三个文件是死代码（400 行）
+
+**现状**：`lib/im/wecom.ts`（342 行）、`lib/im/reply-clean.ts`（25 行）、`lib/im/cancel-commands.ts`（33 行）
+**零消费者**：指向它们的 import / `require` / `export … from` 是 0 条；从 77 个 route、8 个页面、
+`instrumentation.ts`、`proxy.ts`、`bin/`、`scripts/`、134 个测试做可达性搜索都到不了；
+构建产物 `.next/` 里搜不到它们的独有符号（`extractWeComInboundMessage` 等），而发布物只含 `.next`
+（`package.json` 的 `files` 不含任何源码 `.ts`），所以**仓库外也不可能有消费者**。
+
+它们不是"被删掉的功能"，是**被复制走的实现**：真正在跑的是 `bin/annovibe-im-gateway.js`（纯 JS），
+`collapseBlankLines` / 命令词表 / 取消回复文案在那边各有一份内联副本。
+
+**触发条件**：任何人改 IM 相关逻辑时按名字找到 `lib/im/*.ts`，改到一个不参与运行的文件上
+（与 §31/§32 同型，只是这次是 `lib/`）。三份 2026-10-29 的复审文档已把它们列为"删除 TS 副本；
+gateway 保留"。
+
+**验收**：删掉这三个文件（`bin/` 与 `ws` 依赖不动），并在同一次提交里确认
+`npm test` / `tsc` / `lint` 全绿、`grep -rn "im/wecom\|reply-clean\|cancel-commands"` 无代码命中。
+**不要**顺手删 `bin/annovibe-im-gateway.js` —— 那才是活的实现。
+
+**出处**：2026-11-11 审核 B 的全仓库扫描（`docs/tech-debt.md` §32 的收尾）。
+
+**同一批扫描里"文件活着但符号多余"的候选**（不阻塞，留给组件 owner 判断，**不要**当成死代码直接删）：
+`components/ThinkingPanel.tsx` 的 `export const ThinkingPanel = Thinking`、
+`components/ToolCallPanel.tsx` 的 `ToolCallPanel = ToolCall`、
+`components/ToolCallContent.tsx` 的 `ToolCallExpandedContent`（全仓库 0 次提及）、
+以及 `MessageShell` / `ProcessIcon` / `ThinkingTrigger` 这三个"只在定义文件内部用"的导出。
+另有几条**有 handler 但仓库内零调用方**的路由（`/api/default-cwd`、`/api/plot-kernels/{status,stop}`、
+`/api/sessions/new` 的 410 墓碑），删之前需要确认对外 API 合同 —— 那是产品决定，不是死代码判定。
