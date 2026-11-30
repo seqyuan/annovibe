@@ -1618,3 +1618,80 @@ SDK 的 `dispose()` 也是同步的，所以这条链没有悬空 Promise。若�
 这里要一起改（现在 `dispose?(): void` 的类型声明会让 tsc 报错，属于会响的失败）。
 
 **出处**：2026-11-30 审核意见 §5 第 1 批热修 R8。
+
+---
+
+## 42. ~~子进程 env 把宿主密钥交给用户命令 / 第三方包~~ ✅ 已修复（2026-11-30 热修，未发版）
+
+**现状：已修复。** 原缺口：SDK 的 bash 用 `getShellEnv()` = `{ ...process.env }` 起子进程
+（`utils/shell.js`），而 `bin/pi-web.js` 把 `ANNOVIBE_INTERNAL_TOKEN` 注入服务进程、
+读完 `ANNOVIBE_PASSWORD` 也不清除。于是 `!echo $ANNOVIBE_INTERNAL_TOKEN`（shell 模式）
+或模型自主 bash 就能把**内部令牌 / 登录密码**读进模型上下文与会话转录。
+`npx` 那条路同样在漏：skills 的 install / update / search 把整份 env 交给第三方包 `npx skills`。
+
+**修法**：新纯模块 `lib/command-env.ts`（零 import，8 例单测）——
+`sanitizeCommandEnv()` 拷贝后 delete，剥两类：**宿主密钥** 6 个
+（`ANNOVIBE_INTERNAL_TOKEN` / `ANNOVIBE_AUTH_SECRET` / `PIDEX_AUTH_SECRET` /
+`ANNOVIBE_GATEWAY_TOKEN` / `ANNOVIBE_PASSWORD` / `PIDEX_PASSWORD`）
+与**宿主运行时**（`PORT` / `NODE_ENV` / `NEXT_*`）；其余 `ANNOVIBE_*` / `PI_*` 保留。
+Windows 大小写不敏感（`platform` 可注入，单测不读真实平台）。
+`lib/external-app-guard.ts` 的 `EXTERNAL_APP_ENV_DENY` 改为从这份名单派生，不再有两份。
+
+四个注入点（`lib/command-env-runtime.ts` 是 SDK 半边）：
+
+1. **shell 模式**：`executeBash(..., { operations: createSanitizedBashOperations({ shellPath }) })`。
+   包装层还**补回 SDK 托管 `bin/` 的 PATH 前置**（`withAgentBinPath()`）——
+   `getShellEnv()` 做了这一步却不从主入口导出，漏掉它会让 shell 模式里 `pi` / `rg` 静默不可达。
+2. **模型 bash 工具**：inline 扩展用 SDK 原生 `BashToolOptions.spawnHook`
+   （在 `getShellEnv()` **之后**调用，env 已含 `bin/` 与 `PI_*`，所以只净化不补 PATH）。
+   名字保持 `bash`（preset 推断是精确集合比对），`defaultActive: false`（扩展工具默认注册即激活，
+   会绕过用户的工具开关）。
+3. **`bin/pi-web.js`**：`maybeSetupAuth()` 读完两个密码名**立即 delete**，放在
+   「auth 文件已存在则 return」**之前**——那条分支从不用密码，却照样把它漏给服务进程。
+4. **`lib/npx.ts`**：`runNpx` / `spawnNpx` **无条件**净化 `opts.env ?? process.env`
+   （四个调用方全都显式传 env，「不传时才净化」永远不会触发）。
+
+**用户扩展优先：用 SDK 原生的 `replaceable`，不移植 pi-web 的 `preferUserBashExtension()`。**
+inline 扩展排在用户扩展**之后**，直接注册同名 `bash` 会覆盖用户接管 bash 的扩展（沙箱 / 远程）
+并报 `Tool "bash" conflicts with …`。实测（`DefaultResourceLoader` 探针，2026-11-30）：
+`{ name, factory, replaceable: true, hidden: true }` 在用户扩展已拥有 `bash` 时**整条被丢弃、零诊断**；
+不加 `replaceable` 则两条都在、inline 赢、报冲突。这条实测已固化成
+`lib/command-env-runtime.test.mjs` 的第 4 例。
+
+**验收（已满足）**：`npm test` 新增 12 例（`command-env` 8 + `command-env-runtime` 4，
+后者真的 spawn 一次 bash，Windows 跳过）；`test:api` **15ae 两条**：
+shell 模式输出必须是 `TOKEN=[]` / `PWD_ENV=[]`，且 `PATH=[<agentDir>/bin:` 仍在。
+
+**阴性对照已实测**（2026-11-30，克隆）：
+- 去掉 `spawnHook` / `replaceable` / `withAgentBinPath` 三处 → 运行时 4 例**全红**；
+- 去掉 shell 模式的 `operations` 包装并重新构建 → `TOKEN=[test-internal-token]`，15ae 第一条红
+  （121/122）。第二条（PATH）在这种情况下平凡为真：它防的是**包装层自己重建 env** 那种改坏法，
+  由单测第 3 例覆盖。
+- 补回后 `npm test` **1406**、`test:api` **122/122**、冒烟 **88/88**（`--many 300` **91/91**）。
+
+**出处**：2026-11-30 审核意见 §5 第 1 批热修 R2，按 `docs/plans/2026-11-30-review-followup-v2.md` WP2 施工。
+
+---
+
+## 43. 子进程 env 净化的两处残余面（SDK 内部包管理器 / powershell 工具）
+
+**现状**：§42 覆盖了本仓能注入 env 的全部路径，剩两处**够不着**：
+
+1. **SDK `DefaultPackageManager` 的 npm / git 子进程**（`/api/plugins` 的 install/update/remove）。
+   包管理器在 SDK 内部 spawn，宿主没有 operations / hook 可以传 env。
+   pi-web 也只净化了自己的路径。泄漏面与 §42 同型：第三方包的 install 脚本能读到
+   `ANNOVIBE_INTERNAL_TOKEN`。纵深防御已部分生效——`bin/pi-web.js` 现在不再留密码 env，
+   但 internal token 必须留在服务进程里（sidecar 要用）。
+2. **`powershell` 工具**（Windows）。`createAllToolDefinitions()` 无条件注册它，
+   走同一份 `process.env`。本仓**从不激活**它：全仓零引用，五个 preset 都是闭集，
+   没有它的位置。所以今天是「注册了但够不着」，不是活着的漏洞。
+
+**触发条件**：① SDK 给包管理器提供 operations / env hook，或上游自带净化；
+② 本仓哪天把 `powershell` 放进某个 preset / 让用户能自由勾选工具名。
+任一发生就必须同批覆盖，别等 Windows 用户报。
+
+**验收**：① 有一条断言证明插件安装子进程的 env 里没有 `ANNOVIBE_INTERNAL_TOKEN`；
+② `powershell` 与 `bash` 走同一个 `spawnHook`（注意 `replaceable` 是**整条扩展**让位：
+用户只接管 `bash` 时，我们的 `powershell` 覆盖也会一起消失，届时要拆成两条扩展）。
+
+**出处**：2026-11-30 R2 施工时的实测残余（v2 WP2「残余面（记录不做）」）。

@@ -77,6 +77,15 @@ annotated tag `v0.8.222`。**push 前把版本、CHANGELOG 与门禁结果贴给
 
 ## WP2 — 子进程 env 密钥泄漏修复 + next 16.4.6（发 0.8.223）
 
+> **施工记录（2026-11-30，热修批次，未发版）。** env 部分已按本节落地，两处与原设计不同：
+> ① **用户扩展优先不需要移植 `preferUserBashExtension()`** —— SDK 原生的
+> `{ name, factory, replaceable: true, hidden: true }` 就是这条语义，实测「整条丢弃 + 零诊断」
+> （探针已固化为 `lib/command-env-runtime.test.mjs` 第 4 例）；
+> ② **`powershell` 不同批覆盖**：全仓零引用、五个 preset 都没有它，今天注册了但激活不到，
+> 记为 `docs/tech-debt.md` §43 的触发式条目。
+> `next` 已是 16.4.6（0.8.222 就升过），本节的升级子项无事可做。
+> 结果见 `docs/tech-debt.md` §42（含两次阴性对照）。
+
 ### 问题（已实测确认，同 v1）
 
 SDK bash 工具用 `getShellEnv()` = `{ ...process.env }` 起子进程（`utils/shell.js:147`）。

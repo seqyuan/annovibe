@@ -14,7 +14,7 @@
 >   `GHSA-G3HV-75WG-M249`，**已有 fix 路径**：`pi-coding-agent@1.7.0`，白名单条目因此改成带复审期限的
 >   显式例外，见 `docs/tech-debt.md` §4）；全量 `npm audit --include=dev` 为 **19 项**
 >   （0C/2H/9M/8L，2026-11-30 实测；剩余 high 是 `linkify-it` ×2，`pdfjs-dist` 已升 6.x 清零）
-> - `npm test` **1394**、`npm run test:api` **120/120**、浏览器冒烟 **88/88**（`--many 300` 时 **91/91**）。
+> - `npm test` **1406**、`npm run test:api` **122/122**、浏览器冒烟 **88/88**（`--many 300` 时 **91/91**）。
 >   三项均为 2026-11-30 在克隆（`/tmp/annovibe-verify-08222`）里的**实测值**（next 16.4.6 构建；
 >   test:api 的 14b/14c 是 0.8.222 新增断言，15ac 两条是准入窗口栅栏）。`npm test` 的 1394 于 2026-11-30 在工作区**整跑实测**
 >   （1380 + widget 策略 8 例 + prompt 准入 6 例；冒烟 +2 是 widget 桥断言）。

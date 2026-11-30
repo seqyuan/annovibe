@@ -968,12 +968,19 @@ function promptPassword() {
 }
 
 async function maybeSetupAuth() {
-  if (fs.existsSync(authFile)) return;
+  // Read then drop, before any early return: the env is inherited by the server
+  // process (`...process.env` below) and from there by every shell the agent
+  // spawns. The "auth file already exists" branch never uses the password, but
+  // used to leak it just the same.
   const password = process.env.ANNOVIBE_PASSWORD ?? process.env.PIDEX_PASSWORD;
+  const passwordSource = process.env.ANNOVIBE_PASSWORD ? "ANNOVIBE_PASSWORD" : "PIDEX_PASSWORD";
+  delete process.env.ANNOVIBE_PASSWORD;
+  delete process.env.PIDEX_PASSWORD;
+  if (fs.existsSync(authFile)) return;
   if (password) {
     const hash = bcrypt.hashSync(password, 10);
     writeAuthFile({ passwordHash: hash, enabled: true });
-    console.log(`   🔐 Password set from ${process.env.ANNOVIBE_PASSWORD ? "ANNOVIBE_PASSWORD" : "PIDEX_PASSWORD"} env var.`);
+    console.log(`   🔐 Password set from ${passwordSource} env var.`);
     return;
   }
   if (!process.stdin.isTTY) return;

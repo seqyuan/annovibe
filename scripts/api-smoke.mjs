@@ -1036,6 +1036,47 @@ try {
     `contained=${admissionBody.disposeThrowContained}`,
   );
 
+  // --- 15ae: shell mode must not hand the host's secrets to a user command ---
+  // The SDK's `getShellEnv()` is `{ ...process.env }`, and this server is started
+  // with `ANNOVIBE_INTERNAL_TOKEN` in its env (see `startServer()`). Without the
+  // sanitized operations wrapper, `!echo $ANNOVIBE_INTERNAL_TOKEN` prints the
+  // token into the model context and the transcript.
+  // The second half guards the fix's own regression: `getShellEnv()` also
+  // prepends the SDK's managed `bin/` to PATH and is not exported, so a wrapper
+  // that rebuilds env from `process.env` silently makes `pi` / `rg` unreachable.
+  {
+    const envSessionId = randomUUID();
+    const envStamp = new Date(Date.now() - 45_000).toISOString();
+    writeSessionFixture(envSessionId, envStamp, [
+      { type: "session", version: 3, id: envSessionId, timestamp: envStamp, cwd },
+      { type: "message", id: "env-probe-1", parentId: null, timestamp: envStamp, message: { role: "user", content: "env probe" } },
+    ]);
+    const envRun = await withCookie(
+      `/api/agent/${envSessionId}`,
+      { "content-type": "application/json" },
+      "POST",
+      { type: "bash", command: "echo \"TOKEN=[$ANNOVIBE_INTERNAL_TOKEN]\"; echo \"PWD_ENV=[$ANNOVIBE_PASSWORD]\"; echo \"PATH=[$PATH]\"", excludeFromContext: true },
+      60000,
+    );
+    let envOutput = "";
+    try { envOutput = JSON.parse(envRun.text).data?.output ?? ""; } catch { /* keep empty */ }
+    const tokenLeaked = envOutput.includes(INTERNAL_TOKEN);
+    check(
+      "15ae shell mode does not leak ANNOVIBE_INTERNAL_TOKEN / ANNOVIBE_PASSWORD",
+      envRun.status === 200
+        && envOutput.includes("TOKEN=[]")
+        && envOutput.includes("PWD_ENV=[]")
+        && !tokenLeaked,
+      `${envRun.status} ${envOutput.slice(0, 160).replace(/\n/g, " ")}`,
+    );
+    const agentBin = join(agentDir, "bin");
+    check(
+      "15ae shell mode keeps the SDK's managed bin dir on PATH",
+      envRun.status === 200 && envOutput.includes(`PATH=[${agentBin}:`),
+      `bin=${agentBin} ${envOutput.split("\n").find((line) => line.startsWith("PATH="))?.slice(0, 160) ?? "no PATH line"}`,
+    );
+  }
+
   // --- 15ab: `automation_create` is gated on the runner switch (§2.2 of the F12 contract) ---
   // The tool is *installed* only when `ANNOVIBE_AUTOMATION_RUNNER !== "0"`, and this server
   // runs with it off (see `startServer()`). The gate therefore has to hold at the

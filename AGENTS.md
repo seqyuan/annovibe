@@ -11,11 +11,12 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
-Current baseline (`0.8.222` + 未发版热修): `npm test` **1394**,
-`npm run test:api` **120**, `npm run smoke:ui` **88** (**91** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+Current baseline (`0.8.222` + 未发版热修): `npm test` **1406**,
+`npm run test:api` **122**, `npm run smoke:ui` **88** (**91** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
-`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1394` measured 2026-11-30 on the working
-tree: the 1380 of `0.8.222` + 8 in `lib/widget-message-policy.test.mjs` + 6 in `lib/prompt-admission.test.mjs`.)
+`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1406` measured 2026-11-30 on the working
+tree: the 1380 of `0.8.222` + 8 in `lib/widget-message-policy.test.mjs` + 6 in `lib/prompt-admission.test.mjs`
++ 8 in `lib/command-env.test.mjs` + 4 in `lib/command-env-runtime.test.mjs`.)
 
 ## Next Work
 
@@ -174,6 +175,8 @@ lib/
   subagent-params.ts  `parseSubagentIntParam()` — the query-param grammar shared by the subagent routes
   types.ts            shared TypeScript types
   normalize.ts        normalizeToolCalls() — field name mismatch between file format and our types
+  command-env.ts      sanitizeCommandEnv() / withAgentBinPath() — host secrets + host runtime out of subprocess env
+  command-env-runtime.ts  the SDK half: sanitized shell-mode operations + the replaceable `bash` spawnHook extension
   path-security.ts    isPathWithinRoots() / isExistingPathWithinRoots() (realpath)
   realpath.ts         realpathForSecurity() — realpathSync.native (kernel `..` semantics)
   file-access.ts      allowed roots + 5s cache; allowFileRoot()
@@ -341,7 +344,7 @@ keeps the new surface inside one component.
 ### Shell mode (`!` / `!!`)
 `ChatInput` treats a non-empty value starting with `!` as a shell command when there are no attachments. `!cmd` adds
 the output to model context; `!!cmd` sets `excludeFromContext`. `rpc-manager.send("bash")` guards on `isBusy()` /
-`isBashRunning`, calls `inner.executeBash(command, onChunk, { excludeFromContext })`, and emits
+`isBashRunning`, calls `inner.executeBash(command, onChunk, { excludeFromContext, operations })`, and emits
 `bash_execution_start` / `bash_execution_update` / `bash_done`. `executeBash` records a `bashExecution` message in the
 session; the route invalidates the context cache and the client reloads on `bash_done`.
 - The UI throttles chunks into `bashLive` at 60ms; `bash_done` closes the live panel (final output comes from the
@@ -349,6 +352,35 @@ session; the route invalidates the context cache and the client reloads on `bash
 - `abort` delegates to `abortBash` when a shell is running; `abort_bash` is also a standalone command.
 - `BashExecutionMessage` is part of `AgentMessage`; `MessageView` renders it with `TerminalOutput`. Keep the session
   context `entryIds` alignment in mind — bash entries are `type: "message"` and count like any other message.
+
+### Subprocess env is sanitized — the host's secrets are not the user's
+The SDK's bash spawns with `getShellEnv()` = `{ ...process.env }`, and this server's env carries
+`ANNOVIBE_INTERNAL_TOKEN` (injected by `bin/pi-web.js`) and used to keep `ANNOVIBE_PASSWORD`. So
+`!echo $ANNOVIBE_INTERNAL_TOKEN` — or the model's own bash — printed a host credential into the model
+context and the transcript. `lib/command-env.ts` (pure, unit-tested) is the one decision:
+`sanitizeCommandEnv()` copies then deletes **host secrets** (the six names, also the source of
+`EXTERNAL_APP_ENV_DENY`) and **host runtime** (`PORT` / `NODE_ENV` / `NEXT_*`); every other
+`ANNOVIBE_*` / `PI_*` survives. Case-folding is Windows-only.
+
+Four injection points, all through `lib/command-env-runtime.ts`:
+- **shell mode** — `operations: createSanitizedBashOperations({ shellPath })`. The wrapper must also
+  **prepend the SDK's managed `bin/` back onto PATH** (`withAgentBinPath()`): `getShellEnv()` does that
+  and is *not* exported, so a wrapper that rebuilds env from `process.env` silently makes `pi` / `rg`
+  unreachable in shell mode (`test:api` 15ae asserts both halves).
+- **model bash tool** — an inline extension registering the **same name** `bash` with the SDK's native
+  `BashToolOptions.spawnHook`, which runs *after* `getShellEnv()` (so PATH and `PI_*` are already there).
+  Keep the name: preset inference compares exact sets. `defaultActive: false`, because an extension tool
+  otherwise activates on registration and bypasses the user's tool switch.
+- **`bin/pi-web.js`** — `maybeSetupAuth()` deletes both password names **before** the "auth file exists"
+  early return; that branch never uses the password but used to leak it all the same.
+- **`lib/npx.ts`** — unconditional, because all four callers pass `{ ...process.env }` explicitly.
+
+**`replaceable: true` is the "user extension wins" mechanism — do not drop it.** Inline factories load
+*after* user extensions, so a plain same-name registration takes over a user's sandboxed/remote `bash`
+and reports `Tool "bash" conflicts with …`. Measured with `DefaultResourceLoader`: a named inline
+extension marked `replaceable` is dropped whole, with zero diagnostics, when a user extension owns the
+name. Residual surfaces we cannot reach (SDK `DefaultPackageManager` npm/git, the never-activated
+`powershell` tool) are `docs/tech-debt.md` §43.
 
 ### File tab viewer state
 `Tab.viewerState` (`lib/file-viewer-state.ts`) keeps `scrollTop`, preview/diff mode, and word wrap per open file tab.

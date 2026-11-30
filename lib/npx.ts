@@ -4,6 +4,7 @@ import { existsSync, statSync } from "fs";
 import { dirname, join } from "path";
 import { execPath } from "process";
 import { homedir, tmpdir } from "os";
+import { sanitizeCommandEnv } from "./command-env.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -103,13 +104,18 @@ function getNpxCommand(args: string[]): { command: string; commandArgs: string[]
 /**
  * Cross-platform wrapper for invoking `npx <args>` without ever using a
  * shell, so user-controlled arguments are never interpreted as shell syntax.
+ *
+ * The env is sanitized unconditionally: every caller passes
+ * `{ ...process.env, FORCE_COLOR: "0" }`, so "only when env is absent" would
+ * never fire, and `npx skills` is a third-party package that must not inherit
+ * the host's credentials.
  */
 export async function runNpx(args: string[], opts: RunNpxOptions = {}): Promise<RunNpxResult> {
   const { command, commandArgs } = getNpxCommand(args);
   return execFileAsync(command, commandArgs, {
     timeout: opts.timeout,
     cwd: resolveNpxCwd(opts.cwd),
-    env: opts.env,
+    env: sanitizeCommandEnv(opts.env ?? process.env),
     maxBuffer: opts.maxBuffer ?? 10 * 1024 * 1024,
   });
 }
@@ -118,7 +124,7 @@ export function spawnNpx(args: string[], opts: SpawnNpxOptions = {}): ChildProce
   const { command, commandArgs } = getNpxCommand(args);
   const child = spawn(command, commandArgs, {
     cwd: resolveNpxCwd(opts.cwd),
-    env: opts.env,
+    env: sanitizeCommandEnv(opts.env ?? process.env),
     detached: opts.detached,
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,

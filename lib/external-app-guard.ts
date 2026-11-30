@@ -1,5 +1,6 @@
 import { lstatSync } from "fs";
 import { resolve } from "path";
+import { HOST_SECRET_ENV_NAMES } from "./command-env.ts";
 import { isExistingFilePathAllowed } from "./file-access.ts";
 import { realpathForSecurity } from "./realpath.ts";
 
@@ -15,14 +16,7 @@ export class ExternalAppInputError extends Error {
 export const EXTERNAL_APP_OUTSIDE_MESSAGE = "File must be inside the active project.";
 export const EXTERNAL_APP_NOT_FOUND_MESSAGE = "File not found.";
 
-export const EXTERNAL_APP_ENV_DENY = [
-  "ANNOVIBE_INTERNAL_TOKEN",
-  "ANNOVIBE_AUTH_SECRET",
-  "PIDEX_AUTH_SECRET",
-  "ANNOVIBE_GATEWAY_TOKEN",
-  "ANNOVIBE_PASSWORD",
-  "PIDEX_PASSWORD",
-] as const;
+export const EXTERNAL_APP_ENV_DENY = HOST_SECRET_ENV_NAMES;
 
 export function assertExternalAppPaths(
   cwdInput: string,

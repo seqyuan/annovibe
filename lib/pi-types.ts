@@ -1,4 +1,4 @@
-import type { SessionManager, SettingsManager, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import type { BashOperations, SessionManager, SettingsManager, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 
 export interface ContextUsage {
   percent: number | null;
@@ -91,7 +91,7 @@ export interface AgentSessionLike {
   executeBash?(
     command: string,
     onChunk?: (chunk: string) => void,
-    options?: { excludeFromContext?: boolean },
+    options?: { excludeFromContext?: boolean; operations?: BashOperations },
   ): Promise<{
     output: string;
     exitCode: number | undefined;

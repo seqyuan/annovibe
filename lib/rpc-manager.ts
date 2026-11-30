@@ -8,6 +8,7 @@ import { registerAnnoVibeMemoryExtension } from "./memory-extension";
 // `automation_create`：模型只能提案、人才能启用。门禁（`ANNOVIBE_AUTOMATION_RUNNER`）在工厂内部，
 // 关掉时它一个工具都不注册 —— 所以这里不需要条件，也不会在 `get_tools` 里留下一个死工具。
 import { registerAnnoVibeAutomationToolExtension } from "./automation-tool-extension";
+import { annoVibeCommandEnvExtension, createSanitizedBashOperations } from "./command-env-runtime";
 import {
   isVisualizationHarness,
   withWidgetCapabilityPrompt,
@@ -1043,7 +1044,13 @@ export class AgentSessionWrapper {
           const result = await this.inner.executeBash(
             shellCommand,
             (chunk: string) => this.emit({ type: "bash_execution_update", command: shellCommand, chunk }),
-            { excludeFromContext },
+            {
+              excludeFromContext,
+              // 宿主密钥不得进用户命令的 env（`!echo $ANNOVIBE_INTERNAL_TOKEN`）。
+              operations: createSanitizedBashOperations({
+                shellPath: this.inner.settingsManager.getShellPath(),
+              }),
+            },
           );
           // executeBash records a bashExecution entry in the session file.
           invalidateCachedSessionContext(this.sessionId);
@@ -2177,6 +2184,12 @@ export async function startRpcSession(
           registerAnnovibeSystemPromptExtension(promptBox),
           // 零 prompt footprint：不注册工具、不改 prompt、不写 settings。
           registerSubagentCeilingExtension(subagentCeiling),
+          // 同名覆盖内置 bash，只为在 spawnHook 里剥掉宿主密钥 / 宿主运行时 env。
+          annoVibeCommandEnvExtension({
+            cwd,
+            shellPath: settingsManager.getShellPath(),
+            commandPrefix: settingsManager.getShellCommandPrefix(),
+          }),
         ],
       },
     });
