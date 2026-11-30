@@ -12,7 +12,7 @@ Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
 Current baseline (`0.8.222` + 未发版热修): `npm test` **1394**,
-`npm run test:api` **118**, `npm run smoke:ui` **88** (**91** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+`npm run test:api` **120**, `npm run smoke:ui` **88** (**91** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
 `docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1394` measured 2026-11-30 on the working
 tree: the 1380 of `0.8.222` + 8 in `lib/widget-message-policy.test.mjs` + 6 in `lib/prompt-admission.test.mjs`.)
@@ -723,6 +723,14 @@ replay a death that already happened) and clears both arrays; `app/api/agent/[id
 terminal and closes the stream, so the client reconnects and gets a fresh wrapper. Without this the next prompt
 builds a *new* wrapper while the browser sits on a listener list nobody publishes to: the reply never streams and
 only a reconcile surfaces it, with no error anywhere (`test:api` 27a).
+
+`destroy()` also calls the SDK's own `inner.dispose?.()` (pi 1.4): it aborts retry / compaction / bash,
+invalidates the extension runner and runs `cleanupSessionResources()`, whose only registrant today closes the
+Codex WebSocket. Unsubscribing alone left that socket open for the life of the process. The call is
+**try/catch'd** — `cleanupSessionResources()` raises an `AggregateError` when a closer fails, and an unguarded
+throw would skip `notifyDetached()`, i.e. reproduce the exact bug above (`test:api` 15ad pins both halves).
+Note this is safe in the `fork` branch: our fork never calls `inner.fork()` (it builds the new file through
+`SessionManager`), so `this.inner` is still the **original** session.
 
 ### SSE frames: parsing vs handling are different failures
 `lib/sse-reader.ts` reports a throwing `onEvent` through `onHandlerError` (throttled per session in

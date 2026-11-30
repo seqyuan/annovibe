@@ -100,6 +100,7 @@ export interface AgentSessionLike {
     fullOutputPath?: string;
   }>;
   abortBash?(): void;
+  dispose?(): void;
   getAllTools(): ToolInfo[];
   getActiveToolNames(): string[];
   setActiveToolsByName(names: string[]): void;

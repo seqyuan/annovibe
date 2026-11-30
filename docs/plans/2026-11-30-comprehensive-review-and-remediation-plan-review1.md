@@ -23,7 +23,7 @@ R4（准入期 abort 无栅栏）、R9（发布不消费 preflight）、R11（ap
    **在 1.4.0 今天就存在**；一条纯 bug 处理（R7 默认绑定）实际是受 ADR-0005 保护的
    产品决策；一条被放进 P2 文档项（R17 minimatch）其实是**审计门禁自身的规则已被违反**。
 3. **部分修改方案不可实现或会引入新缺陷**。R3 的 nonce 方案对「恶意 widget 自己读 nonce」
-   无效；R8 照抄 SDK dispose 会**误杀 fork 出来的新会话**；R19 的「确认停止后再结算」
+   无效；R8 照抄 SDK dispose 会**因 `cleanupSessionResources()` 抛错而漏发 `session_detached`**（§4.3 施工更正：原先写的「误杀 fork 新会话」不成立）；R19 的「确认停止后再结算」
    在 abort 不发事件的前提下无法实现。
 
 建议：把原方案降级为**输入材料**，按 §5 的顺序并入 v2 的 WP 体系，而不是并行推进两套计划。
@@ -119,7 +119,7 @@ R4（准入期 abort 无栅栏）、R9（发布不消费 preflight）、R11（ap
 | R5 结算覆盖新排期 | **部分属实（描述错误）** | 只覆盖 `nextRunAt`，其余字段用新鲜 task；一次错点后自愈 |
 | R6 SSE 无背压 | **部分属实，量级夸大** | 无 `desiredSize` 属实；delta-only + 截断已把量级压到 MB 级 |
 | R7 默认绑定 | **事实属实，处置需决策** | ADR-0005 明确保护 LAN/无密码工作流 |
-| R8 destroy 不 dispose | **属实，且是当下问题** | 1.4.0 就有 dispose；照抄会误杀 fork 新会话 |
+| R8 destroy 不 dispose | **属实，且是当下问题** | 1.4.0 就有 dispose；照抄要 try/catch（fork 分支不受影响，见 §4.3 更正） |
 | R9 发布不消费 preflight | **属实** | 但 tag/version/main 祖先检查**已存在**，`prepublishOnly` 也是一道门 |
 | R10 CLI stop 误报 | **部分属实** | 基本是 Windows 专属；macOS/Linux 有 `lsof`/`ss` 兜底 |
 | R11 打包/断言数/契约 | **部分属实** | pack 检查不止「文件存在」；ui-smoke 已有可复用的断言数模式 |
@@ -188,10 +188,18 @@ iframe 是 `sandbox="allow-scripts"` + `srcDoc`（`:498-499`）⇒ opaque origin
 
 ### 4.3 R8：照抄 SDK dispose 会误杀 fork 出来的新会话
 
-- `destroy()` 的调用点包含 **fork 成功之后**（`lib/rpc-manager.ts:1188`）。按 AGENTS.md，
+> **施工时更正（2026-11-30，热修 R8 已落地）：下面第一条不成立。**
+> 本仓的 `fork` **从不调用 `inner.fork()`**（`lib/rpc-manager.ts` 里 `.fork(` 零命中）：
+> 它用 `SessionManager.create/newSession` 或 `SessionManager.open(...).createBranchedSession()`
+> 直接建新文件，`this.inner` 始终是**原会话**。所以 fork 分支调 `dispose()` 是安全的，
+> 不需要特殊规避。AGENTS.md 那条陷阱描述的是 **pi 自己的 `AgentSession.fork()`**。
+> 真正必须处理的是 **`cleanupSessionResources()` 会抛 `AggregateError`** ——
+> 不 try/catch 就会跳过 `notifyDetached()`。见 `docs/tech-debt.md` §41。
+
+- ~~`destroy()` 的调用点包含 **fork 成功之后**（`lib/rpc-manager.ts:1188`）。按 AGENTS.md，
   `fork()` 就地改写 inner，此时 `this.inner` 已是**新会话**。在 `destroy()` 里无条件加
-  `inner.dispose()` 会 abort 新会话并 `cleanupSessionResources(新 sessionId)`。
-  原方案的验收只写了「不误杀后台 subagent」，**没有覆盖这条**。
+  `inner.dispose()` 会 abort 新会话并 `cleanupSessionResources(新 sessionId)`。~~
+  原方案的验收只写了「不误杀后台 subagent」，**没有覆盖 dispose 抛错这条**。
 - **API 归属搞错了**：1.7.0 里带 `await settleCredentialWrites()` 的异步 dispose 是
   **`AgentSessionRuntime.dispose()`**（pi-mono `v1.7.0:packages/coding-agent/src/core/agent-session-runtime.ts:434-443`），
   本仓不用它；`AgentSession.dispose()` 在 1.7.0 **仍是同步 `void`**（`agent-session.ts:1481`）。
@@ -318,7 +326,7 @@ AGENTS.md 也把它记为「看起来像 bug 的已接受风险」。把默认�
    落点：`lib/*.test.mjs` 注入可控延迟。
 3. **R2** 并入 **v2 WP2**（按其设计施工，勿照原方案）。
 4. **R20-3** 发送守卫改读 ref（一行级修复，收益明确）。
-5. **R8** 拆出「1.4.0 今天就该做的 dispose」——**必须处理 fork 分支**，
+5. **R8** 拆出「1.4.0 今天就该做的 dispose」——**必须 try/catch**（见 §4.3 的施工更正），
    凭据结算部分留到升级批。
 
 **第 2 批：可靠性与门禁**

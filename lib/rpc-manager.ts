@@ -1432,6 +1432,17 @@ export class AgentSessionWrapper {
     this.unsubscribe?.();
     for (const pending of this.pendingUiResponses.values()) pending.cancel();
     this.pendingUiResponses.clear();
+    // The SDK owns resources this wrapper cannot see: pi 1.4's `dispose()` aborts
+    // retry/compaction/bash, invalidates the extension runner and runs
+    // `cleanupSessionResources()` — whose only registrant today is the Codex
+    // WebSocket closer. Without it a destroyed wrapper leaves that socket open.
+    // `cleanupSessionResources()` can throw an AggregateError, so a failing
+    // cleanup must not keep `session_detached` from its listeners.
+    try {
+      this.inner.dispose?.();
+    } catch (error) {
+      console.warn("[annovibe] agent session dispose failed:", error instanceof Error ? error.name : typeof error);
+    }
     this.notifyDetached();
     this.onDestroyCallback?.();
     notifyRunningChange();

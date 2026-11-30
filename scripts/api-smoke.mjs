@@ -1016,6 +1016,26 @@ try {
     `destroy=${JSON.stringify(admissionBody.destroyed)}`,
   );
 
+  // --- 15ad: destroying a wrapper releases the SDK's own resources ---
+  // pi 1.4's `AgentSession.dispose()` aborts retry/compaction/bash and runs
+  // `cleanupSessionResources()`, whose only registrant today closes the Codex
+  // WebSocket. Unsubscribing alone left that socket open for the life of the
+  // process. The second half is the containment: that cleanup raises an
+  // AggregateError when a closer fails, and `session_detached` must still ship.
+  check(
+    "15ad destroy() disposes the SDK session exactly once",
+    admission.status === 200
+      && admissionBody.sdkDisposedOnce === true
+      && admissionBody.disposeIdempotent === true
+      && admissionBody.disposeCalls === 1,
+    `disposeCalls=${admissionBody.disposeCalls} once=${admissionBody.sdkDisposedOnce} idempotent=${admissionBody.disposeIdempotent}`,
+  );
+  check(
+    "15ad a throwing SDK dispose still delivers session_detached",
+    admission.status === 200 && admissionBody.disposeThrowContained === true,
+    `contained=${admissionBody.disposeThrowContained}`,
+  );
+
   // --- 15ab: `automation_create` is gated on the runner switch (§2.2 of the F12 contract) ---
   // The tool is *installed* only when `ANNOVIBE_AUTOMATION_RUNNER !== "0"`, and this server
   // runs with it off (see `startServer()`). The gate therefore has to hold at the

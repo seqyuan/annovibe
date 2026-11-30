@@ -1572,3 +1572,49 @@ abort 路径也会 `finishPromptRun`，否则真实原因会被 `superseded` 盖
 **不要回退**：那段代码里新增任何 await，都要补一次复检。
 
 **出处**：2026-11-30 审核意见 §5 第 1 批热修 R4。
+
+---
+
+## 41. ~~wrapper 销毁不释放 SDK 自己的资源（`inner.dispose()` 从未被调用）~~ ✅ 已修复（2026-11-30 热修，未发版）
+
+**现状：已修复。** 原缺口：`AgentSessionWrapper.destroy()` 只做本仓这一侧的清理
+（控制面 / ceiling / 计时器 / `unsubscribe` / pendingUi / `session_detached`），
+**从不调用 SDK 的 `AgentSession.dispose()`**。pi 1.4 的 `dispose()`
+（`dist/core/agent-session.js:1011-1030`）会中止 retry / compaction / branchSummary / bash /
+`agent.abort()`、`_extensionRunner.invalidate()`、断开 agent 事件、清 `_eventListeners`、
+取消 `_cacheWarmer`，最后跑 `cleanupSessionResources(sessionId)`。
+今天唯一的注册者是 `closeOpenAICodexWebSocketSessions`
+（`pi-ai/dist/api/openai-codex-responses.js:711`）—— 也就是说：**用 Codex provider 的会话，
+wrapper 销毁后那条 WebSocket 一直开着**，直到进程退出。空闲计时（10 分钟）、信任变更、
+DELETE 三条路都会走到这里。
+
+**修法**：`destroy()` 在 `unsubscribe` / pendingUi 清理之后、`notifyDetached()` **之前**
+调用 `this.inner.dispose?.()`，**try/catch 包住**（`cleanupSessionResources` 会抛
+`AggregateError`）。`lib/pi-types.ts` 的 `AgentSessionLike` 补 `dispose?(): void`（可选：
+探针里的 fake session 与老版本 SDK 都没有它）。
+
+**验收（已满足）**：`test:api` **15ad 两条**（`/api/smoke/prompt-admission` 探针）——
+① `destroy()` 之后 fake inner 的 `dispose` 恰好被调用 **1 次**，再 `destroy()` 一次仍是 1
+（`_alive` 早退）；② 一个 `dispose()` 抛 `AggregateError` 的 wrapper，`session_detached`
+**仍然送达**监听者。
+
+**阴性对照已实测**（2026-11-30，克隆，两次重新构建）：
+- 删掉 `inner.dispose?.()` → `disposeCalls=0`，15ad 第一条红（115/120）；
+- 保留调用但**去掉 try/catch** → 探针整个 500（`{"error":"threw","message":"cleanup failed"}`），
+  15aa / 15ac / 15ad 全红（115/120）—— 生产里这就是「一个 closer 失败 ⇒ `notifyDetached()`
+  没跑 ⇒ 浏览器挂在一个没人发布的监听列表上」。
+- 补回后 **120/120**。
+第二条断言的阴性对照是**第二种**改坏法，不是第一种：dispose 不存在时它平凡为真。
+
+**顺带更正一条归因**（审核意见 §4.3 写错了）：本仓的 `fork` **从不调用 `inner.fork()`**
+（`lib/rpc-manager.ts` 里 `.fork(` 零命中），它用 `SessionManager.create/newSession` 或
+`SessionManager.open(...).createBranchedSession()` 直接建新文件，所以 fork 之后
+`this.inner` 仍指向**原会话**，在 fork 分支调 `dispose()` 是安全的。
+`AGENTS.md` 里「fork 会就地改写 wrapper 内部状态」说的是 **pi 自己的 `AgentSession.fork()`**，
+本仓不走那条路；fork 后立刻 destroy 的理由是「下一次请求要从原文件重新加载」，不是那条陷阱。
+
+**残余**：`destroy()` 是同步的，进程退出钩子（`lib/rpc-manager.ts` 的 exit hook）里同样同步调用；
+SDK 的 `dispose()` 也是同步的，所以这条链没有悬空 Promise。若上游哪天把它改成 async，
+这里要一起改（现在 `dispose?(): void` 的类型声明会让 tsc 报错，属于会响的失败）。
+
+**出处**：2026-11-30 审核意见 §5 第 1 批热修 R8。

@@ -21,6 +21,7 @@ export async function GET() {
   const promptResolvers: Array<() => void> = [];
   const promptMessages: string[] = [];
   const events: Array<{ type: string }> = [];
+  let disposeCalls = 0;
   const targetModel: ModelLike = { id: "target-model", provider: "smoke" };
   let currentLeafId = "source-leaf";
   let selectedModel: ModelLike = { id: "initial-model", provider: "smoke" };
@@ -51,6 +52,7 @@ export async function GET() {
       return { cancelled: false };
     },
     abort: async () => undefined,
+    dispose: () => { disposeCalls += 1; },
     setModel: async (model: ModelLike) => {
       selectedModel = model;
     },
@@ -169,8 +171,31 @@ export async function GET() {
       && !destroyed.started
       && destroyed.errors === 0;
 
+    // --- death must also release what the SDK owns ---
+    // pi 1.4's `dispose()` aborts retry/compaction/bash and runs
+    // `cleanupSessionResources()` (today: the Codex WebSocket closer). A wrapper
+    // that only unsubscribes leaves those alive for the life of the process.
+    const sdkDisposedOnce = disposeCalls === 1;
+    wrapper.destroy();
+    const disposeIdempotent = disposeCalls === 1;
+
+    // `cleanupSessionResources()` raises an AggregateError when a closer fails.
+    // That must not keep `session_detached` from the SSE listeners: without it the
+    // browser sits on a listener list nobody publishes to.
+    const throwingEvents: string[] = [];
+    const throwingWrapper = new AgentSessionWrapper({
+      sessionId: "prompt-admission-smoke-throwing",
+      sessionFile: "",
+      dispose: () => { throw new AggregateError([new Error("close failed")], "cleanup failed"); },
+    } as unknown as AgentSessionLike, fakeRuntime);
+    const unsubscribeThrowing = throwingWrapper.onEvent((event) => throwingEvents.push(event.type));
+    throwingWrapper.destroy();
+    unsubscribeThrowing();
+    const disposeThrowContained = throwingEvents.includes("session_detached");
+
     return {
-      passed: passed && abortFenceHeld && destroyFenceHeld,
+      passed: passed && abortFenceHeld && destroyFenceHeld
+        && sdkDisposedOnce && disposeIdempotent && disposeThrowContained,
       firstRunId: first.runId,
       thirdRunId: third.runId,
       promptConfigApplied,
@@ -181,6 +206,10 @@ export async function GET() {
       promptErrorsBeforeSettle,
       abortFenceHeld,
       destroyFenceHeld,
+      sdkDisposedOnce,
+      disposeIdempotent,
+      disposeThrowContained,
+      disposeCalls,
       aborted,
       destroyed,
       eventTypes: events.map((event) => event.type),
