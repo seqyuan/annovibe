@@ -14,13 +14,13 @@ Node floor is `>=22.19.0` (pi SDK's own `engines`). `.nvmrc` is the **one** sour
 `.npmrc`'s `engine-strict=true` and every CI `setup-node` (`node-version-file`) read it —
 `lib/node-engine-floor.test.mjs` fails if a step hard-codes `node-version:` again.
 
-Current baseline (`0.8.222` + 未发版热修): `npm test` **1418**,
+Current baseline (`0.8.222` + 未发版热修): `npm test` **1422**,
 `npm run test:api` **122**, `npm run smoke:ui` **88** (**91** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
-`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1418` measured 2026-11-30 on the working
+`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1422` measured 2026-11-30 on the working
 tree: the 1380 of `0.8.222` + 8 in `lib/widget-message-policy.test.mjs` + 6 in `lib/prompt-admission.test.mjs`
 + 8 in `lib/command-env.test.mjs` + 4 in `lib/command-env-runtime.test.mjs`
-+ 5 in `lib/node-engine-floor.test.mjs` + 7 in `lib/cli-stop-policy.test.mjs`.)
++ 5 in `lib/node-engine-floor.test.mjs` + 7 in `lib/cli-stop-policy.test.mjs` + 4 in `lib/ci-gates.test.mjs`.)
 
 ## Next Work
 
@@ -975,6 +975,13 @@ lower the list by upgrading, never by relaxing the gate. The one entry currently
 fix path (`pi-coding-agent@1.7.0`) — so it is written as an explicit, dated exception that must be deleted
 in the SDK-upgrade commit (`docs/tech-debt.md` §4). The full-tree audit blind spot (bundled
 devDependencies such as mermaid/DOMPurify ship inside `.next`) is tracked in `docs/tech-debt.md`.
+
+`npm run smoke:pack` (`scripts/pack-install-smoke.mjs`) is the only gate that runs the
+**installed** package: `npm pack` → real `npm install` into a throwaway prefix → boot →
+four checks (our own `/api/auth/status` payload, an HTML `/`, no SWC fallback, the security
+headers). Every other gate runs from the repo tree, where a `files` omission is invisible.
+Boot it with `__server` (the foreground supervisor) — the bare command backgrounds itself
+and exits 0. Teardown kills the **process group**: see `docs/tech-debt.md` §47.
 
 `npm run test:api` (`scripts/api-smoke.mjs`) covers the credential matrix end to end: it starts a
 production server on a throwaway `PI_CODING_AGENT_DIR`, then asserts 401/403/200 for cookies,

@@ -2555,5 +2555,13 @@ try {
 }
 
 const failed = report.filter((r) => !r.ok);
+// Strict equality, same guard as `scripts/ui-smoke.mjs`: a `check(...)` that silently
+// stops running (an early `return`, a fixture that failed to seed, a renamed branch)
+// otherwise reads as "all green" — the failure count is 0 either way. Adding or removing
+// an assertion means updating this number, and the docs that quote it.
+const expectedChecks = 122;
+if (report.length !== expectedChecks) {
+  console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);
+}
 console.log(`\n${report.length - failed.length}/${report.length} checks passed`);
-process.exit(failed.length ? 1 : 0);
+process.exit(failed.length || report.length !== expectedChecks ? 1 : 0);

@@ -40,8 +40,28 @@ jobs:
       - name: Typecheck
         run: node_modules/.bin/tsc --noEmit
 
+      # `lib/subagent-ceiling-contract.test.mjs` is the only assertion in this repo
+      # that can notice an upstream rename in pi-subagents' tool plan — everything
+      # else proves what we *asked for*. It **skips** when the package is absent,
+      # which was every CI run until now: the gate looked green while asserting
+      # nothing. Install it into a throwaway agent dir in the layout
+      # `lib/subagents.ts` resolves (`<agentDir>/npm/node_modules/pi-subagents`).
+      # It is deliberately NOT a repo dependency — the app must work without it.
+      # The pin is bumped deliberately, together with a re-read of the contract.
+      - name: Install pi-subagents for the ceiling contract
+        run: |
+          set -euo pipefail
+          CONTRACT_DIR="$RUNNER_TEMP/pi-agent-contract"
+          mkdir -p "$CONTRACT_DIR/npm"
+          npm install --prefix "$CONTRACT_DIR/npm" --no-audit --no-fund --no-save pi-subagents@0.90.0
+          test -f "$CONTRACT_DIR/npm/node_modules/pi-subagents/package.json"
+          # `getPiSubagentsStatus().ready` is installed **and configured**: without
+          # this settings file the runtime-loader test skips too (measured).
+          printf '{"packages":["npm:pi-subagents"]}\n' > "$CONTRACT_DIR/settings.json"
+          echo "CONTRACT_AGENT_DIR=$CONTRACT_DIR" >> "$GITHUB_ENV"
+
       - name: Unit Tests
-        run: npm test
+        run: PI_CODING_AGENT_DIR="$CONTRACT_AGENT_DIR" npm test
 
   lint:
     name: Lint
@@ -90,7 +110,8 @@ jobs:
     # 浏览器冒烟**根本没开始跑**（Typecheck/Lint 都绿）。门禁本身没问题，跑门禁的机器在漂。
     # 顺带这也是可复现性：一个"断言数固定"的门禁不该随镜像月份变行为。
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # 30 而不是 20：末尾多了 Pack Install Smoke（真实 npm install 拉一遍生产依赖）。
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -232,6 +253,13 @@ jobs:
           if [ -f /tmp/ui-test-many/server.pid ]; then
             kill "$(cat /tmp/ui-test-many/server.pid)" 2>/dev/null || true
           fi
+
+      # Every other gate runs from the repo tree. `check-npm-pack.mjs` proves the
+      # tarball's *shape*; only installing it and booting it proves the shipped
+      # package starts (a lazily-imported module missing from `files`, a runtime
+      # dep that is really a devDep, a bin require that only resolves in-repo).
+      - name: Pack Install Smoke
+        run: npm run smoke:pack
 
       - name: Upload Screenshots
         if: failure()

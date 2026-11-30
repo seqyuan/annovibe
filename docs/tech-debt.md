@@ -1746,3 +1746,57 @@ macOS / Linux 行为**逐字不变**（有身份来源 → 仍是 skip）。
 - Linux 真实运行：无关 pid → `does not look like annovibe; not stopping it` + exit 0（未变）。
 
 **出处**：2026-11-30 全面审查 R10（审核意见把范围收窄到 Windows 分支）。
+
+## 46. ~~三处「门禁看起来绿、其实没测」~~ ✅ 已修复（2026-11-30 热修，未发版）
+
+**原状**（三条同型：失败数是 0，但断言根本没跑）：
+
+1. **`scripts/api-smoke.mjs` 只看失败数**。一条 `check()` 因为提前 return / fixture 没种上 /
+   分支改名而没跑，`failed.length` 照样是 0。`scripts/ui-smoke.mjs` 早就有 `expectedChecks`
+   严格等值闸门，这边一直没有。
+2. **ceiling 契约测试在 CI 里一次都没跑过**。`lib/subagent-ceiling-contract.test.mjs` 是全仓
+   唯一能发现上游 `resolvePiLaunchToolPlan()` 改名 / 忽略 `allowedTools` 的断言，而它在
+   pi-subagents 缺席时 **skip** —— CI 从不装它。`lib/subagent-ceiling-runtime.test.mjs` 的
+   真实加载器那条同理，且它要的是 `ready`（**installed 且 configured**），只装不配仍然 skip。
+3. **打包后没有安装启动冒烟**。`scripts/check-npm-pack.mjs` 只验 tarball 的**形状**
+   （文件 / 依赖允许列表 / 体积）。所有门禁都从仓库树跑，"装完起不起来"没有一条断言看得见。
+
+**修法**：
+1. `expectedChecks = 122` + `process.exit(failed.length || report.length !== expectedChecks ? 1 : 0)`；
+2. preflight 的 Typecheck job 把 `pi-subagents@0.90.0` 装进 `$RUNNER_TEMP/pi-agent-contract/npm`
+   （`lib/subagents.ts` 解析的布局），写一份 `settings.json` 让它 `ready`，再用
+   `PI_CODING_AGENT_DIR` 指过去跑 `npm test`。**不进仓库依赖** —— 应用必须能在没有它时运行；
+3. 新增 `scripts/pack-install-smoke.mjs`（`npm run smoke:pack`）：`npm pack` → 真实
+   `npm install` 到临时 prefix → 启动 → 四条断言（auth/status 是**我们自己的**载荷形状 /
+   `/` 返回 HTML / 启动日志没有 SWC 回退 / 安全响应头还在）。preflight 末尾消费它。
+
+**验收**：`lib/ci-gates.test.mjs` 四条 + 克隆里的实测：
+- `test:api` **122/122**（等值闸门生效）；临时 agent dir 下 `npm test` **1422 全过、0 skip**
+  （只装不配时是 1 skip —— 就是上面第 2 条的后半）；
+- `smoke:pack` **4/4**；阴性对照：占住 31296 端口 → `FAIL server exited 1 before becoming ready`。
+
+**施工中实测到的两件事**（都写进了脚本注释）：
+- 裸 `node bin/pi-web.js --port …` 是**后台 start**，打印 pid 后 exit 0；冒烟必须用
+  `__server`（前台 supervisor，也就是 `start` 真正 spawn 的那个进程）。
+- 「200」不等于「是我们的服务」：占端口的假服务器同样答 200，所以探针要校验载荷形状。
+- 去掉 tarball 里的 `next.config.mjs` **仍然 4/4**：安全头在 build 时编译进了 routes manifest，
+  运行期不读那个文件。所以这条断言证明的是「**发布出去的 build** 带头」，不是「配置文件在包里」。
+
+**出处**：2026-11-30 全面审查 R11。
+
+## 47. SIGTERM supervisor 时 `child.on("exit")` 抢先退出，IM gateway 成孤儿
+
+**现状**：`bin/pi-web.js` 的 `runServerProcess()` 里，`shutdown()` 先 `await terminatePid(child.pid)`
+再停 `imGatewayChild`；但 next 子进程退出会触发 `child.on("exit")` → `process.exit(code)`，
+**抢在 shutdown 走到 gateway 那一步之前**。直接 `kill <supervisor>` 时 gateway 活下来。
+实测（2026-11-30，`scripts/pack-install-smoke.mjs` 第一版）：冒烟结束后 orphan gateway 仍在跑，
+并不断重建已被删除的临时目录。`annovibe stop` 不受影响 —— 它随后会按 `im/gateway.json` 再停一次。
+
+**触发条件**：任何直接给 supervisor 发 SIGTERM 的路径（systemd / docker stop / 脚本 / 冒烟）。
+
+**验收**：`shutdown()` 期间置一个 `shuttingDown` 标志，`child.on("exit")` 在该标志为真时不
+`process.exit`；补一条断言证明 SIGTERM 之后 gateway 进程也没了（可放在 `smoke:pack` 里）。
+冒烟脚本目前用**进程组**收尾（`detached: true` + `kill(-pid)`）绕开它，那是 harness 的自保，
+不是修复。
+
+**出处**：2026-11-30 R11 施工时的实测。
