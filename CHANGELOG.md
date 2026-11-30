@@ -1,4 +1,47 @@
 # Changelog
+## v0.8.223 — 2026-12-01
+
+全面审核（`docs/plans/2026-11-30-comprehensive-review-and-remediation-plan.md`）的第 0–3 批落地：
+安全热修、门禁/可靠性、pi SDK **1.7.0**，外加回归中发现的 `models.json` 读路径缺口（**§50**）。
+每一项都先补红断言再改实现，并做**阴性对照实测**（把修复撤掉，确认断言真的会红）。
+
+**安全热修（第 0/1 批）**
+- **widget 桥只填充输入框**：transcript widget 是模型-authored 代码跑在 opaque-origin 的 srcdoc
+  iframe 里，origin 检查与内嵌 nonce 都挡不住它。改为 `e.source` 身份校验 + `lib/widget-message-policy.ts`
+  统一裁决：`sendMessage` 只填 composer（≤500 字，**不再自动发送**，用户按 Send 才是授权）、
+  `link` 只允许 `http:`/`https:`、`publish` 话题 ≤200 字 / 载荷 ≤64 KiB。
+- **子进程 env 净化**：`!echo $ANNOVIBE_INTERNAL_TOKEN` 曾把宿主凭据打印进模型上下文与转录。
+  `sanitizeCommandEnv()` + `withAgentBinPath()` 覆盖 shell 模式、模型 bash 工具（同名 `replaceable`
+  扩展，用户扩展优先）、`bin/pi-web.js`、`lib/npx.ts` 四个注入点。
+- **prompt 准入窗口栅栏**：Stop / destroy 落在 `await navigateTree()` 里时不再照样开跑
+  （`lib/prompt-admission.ts` 判决表；aborted/destroyed 静默，路由 422 而非 409）。
+- **wrapper 销毁释放 SDK 资源**：`destroy()` 调 `inner.dispose?.()`（try/catch 兜住
+  `AggregateError`），否则 Codex WebSocket 会开到进程结束。
+- composer 发送守卫改读 ref（堵重复创建会话的窗口）；CLI 说清默认绑定的是所有网卡并打印实际地址。
+
+**门禁与可靠性（第 2 批）**
+- **SSE 图片预算**：`message_end` 是唯一整条消息帧，一张 400 KiB 内联图片曾同时进 wire 与
+  200 条回放环。超过 256 KiB/帧走 `applyContextDeferral()`（保留 block 索引，客户端按需取）。
+- **发版闸门**：`npm-publish.yml` 必须是**同一 commit** 的绿色 `release-preflight` 才放行。
+- `pi-web stop` 区分「查不出来」与「确认不是」，不再在 Windows 上假报成功。
+- 补三处「看起来绿、其实没测」的门禁；Node 版本收敛到 `.nvmrc` 一个来源并对外声明 `engines`。
+
+**pi SDK 1.7.0（第 3 批）**
+- 三个 `@earendil-works/*` 精确同版升 **1.7.0**；pi-ai 1.5 起不再 re-export TypeBox，
+  `typebox` 改为直接依赖（与 pi-coding-agent 同版精确钉住）。
+- **删除 minimatch 审计例外**：`npm audit --omit=dev` 现在 **0 vulnerabilities**，白名单为空。
+- 新 `lib/sdk-pin.test.mjs`（5 例）钉住同版/精确/导入来源/打包白名单/例外不许续期。
+- 真实模型回归 11 条（10 PASS，1 条是 provider 侧 404）记在 `docs/pi-1.7-upgrade-notes.md`。
+
+**models.json 读路径（§50）**
+- schema 非法的 `models.json` 曾让模型菜单空掉且**没有任何解释**：pi 在这种文件上**不抛错**，
+  它丢掉整份配置、`getAvailable()` 正常返回空列表。`/api/models` 现在读 `modelRuntime.getError()`，
+  经 `lib/models-config-diagnostic.ts` 分类成固定提示（文件级 / provider 合成级 / 瞬时 availability，
+  未知类别 fail-closed），列表为空时按总失败下发（**不带 `modelList`**）。
+
+**门禁**：`tsc` 0 / lint 0 warning / `npm test` **1449** / `npm run test:api` **127** /
+`npm run smoke:ui` **88**（`--many 300` 时 **91**）/ `smoke:pack` 4 / `audit-prod` 通过（白名单为空）。
+
 ## v0.8.222 — 2026-11-30
 
 「替用户编辑单文件」路径的写盘安全 + 错误卫生（在途批次收尾），关闭 **§34 / §35**，

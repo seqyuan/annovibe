@@ -1509,7 +1509,7 @@ replace / omit / 分页 / compaction 的组合用例。
 **出处**：2026-11-30 审核意见 §1.2 —— 原方案 R14 把它当成「1.7.0 新增投影」，归因错误：
 缺口对当前版本就成立。
 
-## 39. ~~transcript widget 可以替用户发出 prompt~~ ✅ 已修复（2026-11-30 热修，未发版）
+## 39. ~~transcript widget 可以替用户发出 prompt~~ ✅ 已修复（0.8.223）
 
 **现状：已修复。** 原缺口：`components/WidgetRenderer.tsx` 收到 `widget:sendMessage` 后直接
 调用 `ChatWindow` 的发送回调，于是一段**模型自己写的** widget 代码在 iframe 加载时调用
@@ -1543,7 +1543,7 @@ origin 是 opaque（`e.origin === "null"`），任何来源都是同一个值；
 
 **出处**：2026-11-30 审核意见 §4.2（原方案 R3 的 nonce 方案无效）+ §5 第 1 批热修。
 
-## 40. ~~prompt 准入窗口没有栅栏（Stop / destroy 落在 await 里）~~ ✅ 已修复（2026-11-30 热修，未发版）
+## 40. ~~prompt 准入窗口没有栅栏（Stop / destroy 落在 await 里）~~ ✅ 已修复（0.8.223）
 
 **现状：已修复。** 原缺口：`send("prompt")` 先占位 `activePromptRunId`，**然后**才
 `await navigateTree()` / `await applyModelSelection()`。这两个 await 是一个窗口：
@@ -1576,7 +1576,7 @@ abort 路径也会 `finishPromptRun`，否则真实原因会被 `superseded` 盖
 
 ---
 
-## 41. ~~wrapper 销毁不释放 SDK 自己的资源（`inner.dispose()` 从未被调用）~~ ✅ 已修复（2026-11-30 热修，未发版）
+## 41. ~~wrapper 销毁不释放 SDK 自己的资源（`inner.dispose()` 从未被调用）~~ ✅ 已修复（0.8.223）
 
 **现状：已修复。** 原缺口：`AgentSessionWrapper.destroy()` 只做本仓这一侧的清理
 （控制面 / ceiling / 计时器 / `unsubscribe` / pendingUi / `session_detached`），
@@ -1622,7 +1622,7 @@ SDK 的 `dispose()` 也是同步的，所以这条链没有悬空 Promise。若�
 
 ---
 
-## 42. ~~子进程 env 把宿主密钥交给用户命令 / 第三方包~~ ✅ 已修复（2026-11-30 热修，未发版）
+## 42. ~~子进程 env 把宿主密钥交给用户命令 / 第三方包~~ ✅ 已修复（0.8.223）
 
 **现状：已修复。** 原缺口：SDK 的 bash 用 `getShellEnv()` = `{ ...process.env }` 起子进程
 （`utils/shell.js`），而 `bin/pi-web.js` 把 `ANNOVIBE_INTERNAL_TOKEN` 注入服务进程、
@@ -1697,7 +1697,7 @@ shell 模式输出必须是 `TOKEN=[]` / `PWD_ENV=[]`，且 `PATH=[<agentDir>/bi
 
 **出处**：2026-11-30 R2 施工时的实测残余（v2 WP2「残余面（记录不做）」）。
 
-## 44. ~~Node 版本没有声明，CI 与本机各自写死~~ ✅ 已修复（2026-11-30 热修，未发版）
+## 44. ~~Node 版本没有声明，CI 与本机各自写死~~ ✅ 已修复（0.8.223）
 
 **原状**：`package.json` 没有 `engines`，仓库没有 `.nvmrc` / `.npmrc`，四个 `actions/setup-node`
 步骤各自写 `node-version: "22"`。于是「这个包要什么 Node」只存在于口头：用户 `npm i -g` 之后
@@ -1721,7 +1721,7 @@ shell 模式输出必须是 `TOKEN=[]` / `PWD_ENV=[]`，且 `PATH=[<agentDir>/bi
 
 **出处**：2026-11-30 全面审查 R12（`docs/plans/2026-11-30-comprehensive-review-and-remediation-plan-review1.md` §4.9）。
 
-## 45. ~~`annovibe stop` 在 Windows 上报成功却什么都没停~~ ✅ 已修复（2026-11-30 热修，未发版）
+## 45. ~~`annovibe stop` 在 Windows 上报成功却什么都没停~~ ✅ 已修复（0.8.223）
 
 **原状**：进程身份有三个来源 —— `/proc/<pid>/cmdline`、`ps`、`lsof` —— Windows 上一个都没有。
 `getProcessSummary()` 于是返回 `{cmdline:"", cwd:""}`，`looksLikeAnnoVibeProcess()` 把
@@ -1748,7 +1748,7 @@ macOS / Linux 行为**逐字不变**（有身份来源 → 仍是 skip）。
 
 **出处**：2026-11-30 全面审查 R10（审核意见把范围收窄到 Windows 分支）。
 
-## 46. ~~三处「门禁看起来绿、其实没测」~~ ✅ 已修复（2026-11-30 热修，未发版）
+## 46. ~~三处「门禁看起来绿、其实没测」~~ ✅ 已修复（0.8.223）
 
 **原状**（三条同型：失败数是 0，但断言根本没跑）：
 
@@ -1802,7 +1802,7 @@ macOS / Linux 行为**逐字不变**（有身份来源 → 仍是 skip）。
 
 **出处**：2026-11-30 R11 施工时的实测。
 
-## 48. ~~发版不消费门禁，且跑在与门禁不同的镜像上~~ ✅ 已修复（2026-11-30 热修，未发版）
+## 48. ~~发版不消费门禁，且跑在与门禁不同的镜像上~~ ✅ 已修复（0.8.223）
 
 **原状**：`npm-publish.yml` 的行为门禁只有 `npx tsc --noEmit` + `npm run build`。
 lint / `npm test` / `audit-prod` / `test:api` / 浏览器冒烟全在 `release-preflight.yml` 里，
@@ -1824,7 +1824,7 @@ in_progress 两轮后转 success → 0。
 
 **出处**：2026-11-30 全面审查 R9。
 
-## 49. ~~SSE `message_end` 整条转发 base64 工具结果图片~~ ✅ 已修复（2026-12-01 热修，未发版）
+## 49. ~~SSE `message_end` 整条转发 base64 工具结果图片~~ ✅ 已修复（0.8.223）
 
 **原状**：delta-only 投影把 `message_update` 压成了 O(delta)，但 `message_end` 是**整条**转发的
 （`lib/rpc-manager.ts` 的 `forwardEvent()`）。一条带内联 base64 图片的工具结果因此变成：
@@ -1852,7 +1852,7 @@ HTTP 侧的 `deferMedia=1` 对这条通道**完全不适用**。实测一张 400
 
 **出处**：2026-11-30 全面审查 R6（审核意见 §4.7 把目标从「队列高水位」收窄到 `message_end` 图片载荷）。
 
-## 50. ~~磁盘上非法的 models.json 读起来是「一个模型都没有」，没有任何解释~~ ✅ 已修复（未发版）
+## 50. ~~磁盘上非法的 models.json 读起来是「一个模型都没有」，没有任何解释~~ ✅ 已修复（0.8.223）
 
 > **状态：已落地** —— `/api/models` 现在读 `modelRuntime.getError()`，把 pi 自己的结论翻译成一句
 > 固定提示；列表为空时按总失败下发（**不带 `modelList`**）。见下方「现状（已修复）」。
