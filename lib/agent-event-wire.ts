@@ -1,4 +1,7 @@
 import { getToolExecutionProgress } from "./tool-execution-progress.ts";
+import { applyContextDeferral } from "./context-deferral.ts";
+import { isContentBlock } from "./content-blocks.ts";
+import type { AgentMessage, ImageContent } from "./types";
 
 export interface AgentEventLike {
   type: string;
@@ -30,6 +33,26 @@ function eventToolCallMetadata(
 }
 
 /**
+ * One SSE frame's budget for inline base64 image payload (~192 KB of binary).
+ * `message_update` and `tool_execution_update` are already delta-only; the
+ * `message_end` of a tool result was the one frame left carrying whole images,
+ * once per listener and again in the 200-event replay ring. HTTP has
+ * `deferMedia=1` for exactly this; the stream had no equivalent.
+ */
+const MAX_INLINE_IMAGE_CHARS = 256 * 1024;
+
+function inlineImageChars(content: readonly unknown[]): number {
+  let total = 0;
+  for (const block of content) {
+    if (!isContentBlock(block) || block.type !== "image") continue;
+    const image = block as ImageContent;
+    if (image.path) continue;
+    total += (image.data ?? image.source?.data ?? "").length;
+  }
+  return total;
+}
+
+/**
  * Project an agent event onto the browser wire format.
  *
  * pi 0.80 sends `message_update` with a cumulative `message` AND an
@@ -38,6 +61,7 @@ function eventToolCallMetadata(
  *  - `assistantMessageEvent` without `partial`
  *  - `{id, toolName}` metadata on toolcall deltas (read from `partial` on 0.80)
  *  - no `args` repetition on `tool_execution_update`
+ *  - an over-budget tool-result image keeps its block index and loses its payload
  *
  * `message_end` remains the authoritative full message.
  */
@@ -66,6 +90,16 @@ export function projectClientEvent(event: AgentEventLike): AgentEventLike {
       toolName: event.toolName,
       progress: getToolExecutionProgress(event.partialResult),
     };
+  }
+
+  if (event.type === "message_end") {
+    const message = event.message as AgentMessage | undefined;
+    if (!message || message.role !== "toolResult" || !Array.isArray(message.content)) return event;
+    if (inlineImageChars(message.content) <= MAX_INLINE_IMAGE_CHARS) return event;
+    // Same projection the HTTP path uses, so the client's existing deferred-image
+    // tile fetches it from `/media` by toolCallId + blockIndex. Indices must not
+    // move: `entryIds` / block lookups are positional.
+    return { ...event, message: applyContextDeferral(message, { deferToolResultImages: true }) };
   }
 
   return event;

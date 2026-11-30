@@ -1822,3 +1822,31 @@ success → 0；全 completed 且 failure → 1；无 run 且 deadline 0 → 1�
 in_progress 两轮后转 success → 0。
 
 **出处**：2026-11-30 全面审查 R9。
+
+## 49. ~~SSE `message_end` 整条转发 base64 工具结果图片~~ ✅ 已修复（2026-12-01 热修，未发版）
+
+**原状**：delta-only 投影把 `message_update` 压成了 O(delta)，但 `message_end` 是**整条**转发的
+（`lib/rpc-manager.ts` 的 `forwardEvent()`）。一条带内联 base64 图片的工具结果因此变成：
+一个同样大的 SSE 帧 + 200 条回放环里一个同样大的条目 —— 断线重连会把刚刚避开的载荷再下载一遍。
+HTTP 侧的 `deferMedia=1` 对这条通道**完全不适用**。实测一张 400 KiB 图片 → 线上帧 **409955 字节**。
+
+**修法**：`lib/agent-event-wire.ts` 的 `projectClientEvent()` 末尾对 `role: "toolResult"` 的
+`message_end` 累计**整帧**内联图片字符数（`data` 与 `source.data` 都算；`path` 承载的不算），
+超过 `MAX_INLINE_IMAGE_CHARS = 256 * 1024` 就走 `applyContextDeferral(message,
+{ deferToolResultImages: true })` —— 与 HTTP 路由**同一个**剥离器，所以块下标不变，
+客户端 `DeferredImageTile` 照旧用 `kind=image&blockIndex=&toolCallId=` 去 `/media` 取。
+是拷贝不是就地改：源 message 对象与 session 读路径共享。`bash_done` 不设预算（SDK 已截断输出）。
+
+**验收**：`lib/agent-event-wire.test.mjs` +7（小图原样 / 超限剥离且下标不变 / 多张小图累计超限 /
+`source.data` 形态 / `path` 不算 / assistant 不受影响 / 源对象不被改）；`test:api` **15af** 两条
+（`/api/smoke/sse-image-budget`：监听者收到的是小帧 361 字节 / 回放环里也是小帧）。
+**阴性对照**：把 `forwardEvent()` 里的 `this.sequenceEvent(projectClientEvent(runEvent))` 换成
+`this.sequenceEvent(runEvent)` —— 13 个单测**全绿**，15af 两条红（409955 字节）。这正是加探针的理由：
+单测只能证明投影本身做了什么，证不了调用点真的走了它。
+
+**残留**：SSE 仍没有 `desiredSize` 背压 / 字节 accounting / `cancel()` 回调 / 最大生命周期
+（`app/api/agent/[id]/events/route.ts`）。已有的缓解是 15 s 心跳、`req.signal` abort 清理、
+`session_detached` 终止、10 分钟 idle 销毁。本条只收了「最大的那一类帧」，不是通用高水位；
+真要上高水位，必须同时满足稠密内容不变量（丢 delta 后的重连恢复）。
+
+**出处**：2026-11-30 全面审查 R6（审核意见 §4.7 把目标从「队列高水位」收窄到 `message_end` 图片载荷）。

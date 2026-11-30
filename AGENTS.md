@@ -14,13 +14,14 @@ Node floor is `>=22.19.0` (pi SDK's own `engines`). `.nvmrc` is the **one** sour
 `.npmrc`'s `engine-strict=true` and every CI `setup-node` (`node-version-file`) read it —
 `lib/node-engine-floor.test.mjs` fails if a step hard-codes `node-version:` again.
 
-Current baseline (`0.8.222` + 未发版热修): `npm test` **1426**,
-`npm run test:api` **122**, `npm run smoke:ui` **88** (**91** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+Current baseline (`0.8.222` + 未发版热修): `npm test` **1434**,
+`npm run test:api` **124**, `npm run smoke:ui` **88** (**91** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
-`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1426` measured 2026-11-30 on the working
+`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1434` measured 2026-12-01 on the working
 tree: the 1380 of `0.8.222` + 8 in `lib/widget-message-policy.test.mjs` + 6 in `lib/prompt-admission.test.mjs`
 + 8 in `lib/command-env.test.mjs` + 4 in `lib/command-env-runtime.test.mjs`
-+ 5 in `lib/node-engine-floor.test.mjs` + 7 in `lib/cli-stop-policy.test.mjs` + 8 in `lib/ci-gates.test.mjs`.)
++ 5 in `lib/node-engine-floor.test.mjs` + 7 in `lib/cli-stop-policy.test.mjs` + 8 in `lib/ci-gates.test.mjs`
++ 7 in `lib/agent-event-wire.test.mjs` + 1 in `lib/api-auth.test.mjs`.)
 
 ## Next Work
 
@@ -457,6 +458,20 @@ cumulative snapshot form, so raw/legacy events still render. `message_end` remai
 assembled message. `lib/stream-session-manager.ts` separately accumulates text/tool calls from the same deltas.
 **Upgrade status**: pi SDK `1.4.0` is in place (see the 0.84 note kept for history). `message_update` still carries `assistantMessageEvent.partial`;
 `projectClientEvent()` keeps stripping it so the wire format stays delta-only. `agent_settled` is now forwarded.
+
+**`message_end` is the one whole-message frame, so it carries an image budget.** A tool result with an
+inline base64 image used to be forwarded verbatim — one 400 KiB image became a 400 KiB SSE frame *and*
+a 400 KiB entry in the 200-event replay ring, which a reconnect then re-downloaded. The HTTP side's
+`deferMedia=1` never applied here. `projectClientEvent()` now sums the inline image characters of a
+`toolResult` frame (both `data` and `source.data`; a `path`-backed image costs nothing) and, above
+`MAX_INLINE_IMAGE_CHARS` (256 KiB, measured per **frame**, not per block), runs the message through
+`applyContextDeferral(message, { deferToolResultImages: true })` — the same stripper the HTTP routes use,
+so block indices survive and `DeferredImageTile` fetches the payload from `/api/sessions/[id]/media`.
+It copies; the source message object is shared with the session-read path. `bash_done` needs no budget
+(the SDK already truncates its output). Pinned by `lib/agent-event-wire.test.mjs` **and** `test:api` 15af
+(`/api/smoke/sse-image-budget`): the unit tests only prove what the projection does, the probe proves
+`forwardEvent()` actually calls it — bypassing `projectClientEvent()` at that call site leaves all 13 unit
+cases green while the wire and the replay ring keep the base64 (measured).
 
 **There is a third channel: transient events** (`emitTransient()` in `rpc-manager.ts`, used for
 `subagent_activity` / `subagent_child_status`). They bypass `projectClientEvent()` entirely and deliberately:

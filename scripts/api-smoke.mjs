@@ -1077,6 +1077,30 @@ try {
     );
   }
 
+  // --- 15af: an over-budget tool-result image never reaches the SSE wire ---
+  // `lib/agent-event-wire.test.mjs` proves the projection strips it. It cannot prove
+  // `forwardEvent()` actually calls the projection for `message_end` — drop that call
+  // and every unit test stays green while each listener *and* the 200-event replay
+  // ring keep the base64 (a reconnect then re-downloads what the live stream avoided).
+  {
+    const budget = await withCookie("/api/smoke/sse-image-budget");
+    let budgetBody = {};
+    try { budgetBody = JSON.parse(budget.text); } catch { /* keep empty */ }
+    check(
+      "15af message_end strips an over-budget inline image and keeps the block index",
+      budget.status === 200
+        && budgetBody.imageStripped === true
+        && budgetBody.smallKept === true
+        && budgetBody.sourceIntact === true,
+      `${budget.status} ${budget.text.slice(0, 200)}`,
+    );
+    check(
+      "15af the SSE replay ring holds the projected frame, not the base64 original",
+      budget.status === 200 && budgetBody.replayStripped === true,
+      `replayStripped=${budgetBody.replayStripped} frames=${budgetBody.replayFrames} bigWireBytes=${budgetBody.bigWireBytes}`,
+    );
+  }
+
   // --- 15ab: `automation_create` is gated on the runner switch (§2.2 of the F12 contract) ---
   // The tool is *installed* only when `ANNOVIBE_AUTOMATION_RUNNER !== "0"`, and this server
   // runs with it off (see `startServer()`). The gate therefore has to hold at the
@@ -2559,7 +2583,7 @@ const failed = report.filter((r) => !r.ok);
 // stops running (an early `return`, a fixture that failed to seed, a renamed branch)
 // otherwise reads as "all green" — the failure count is 0 either way. Adding or removing
 // an assertion means updating this number, and the docs that quote it.
-const expectedChecks = 122;
+const expectedChecks = 124;
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);
 }
