@@ -48,9 +48,15 @@
 34. ~~`@types/ws` 是孤儿 devDependency~~ ✅ 已修复（0.8.222）
 35. ~~`SkillsConfig` 的 `saveError` 是裸字符串，迟到响应会挂到新选中项上~~ ✅ 已修复（0.8.222）
 30. ~~`normalizeTask` 的 `state` 兜底是 `active`（fail-open）~~ ✅ 已修复（0.8.217）
+36. [自动化单实例锁不是排他锁（接管竞态）](#36-自动化单实例锁不是排他锁接管竞态)
+37. [结算用 claim 时的旧 schedule 覆盖 `nextRunAt`](#37-结算用-claim-时的旧-schedule-覆盖-nextrunat)
+38. [显示路径不应用 `context_edit`（UI ≠ 模型上下文）](#38-显示路径不应用-context_editui--模型上下文)
 
 > §17–§23 已全部关闭，保留是给"后来者以为它还没修"的人一个明确的终点。
-> **当前未关闭的只有 §25（跨进程写者互斥，trigger-based）与 §26（注释丢失，接受风险 + 已提示）**。
+> **当前未关闭的是 §25（跨进程写者互斥）、§26（注释丢失，接受风险 + 已提示）、
+> §36（自动化锁接管竞态）、§37（结算覆盖 `nextRunAt`）、§38（显示路径不应用 `context_edit`）**，
+> 全部 trigger-based。§36–§38 是 2026-11-30 那轮方案审核的产物
+> （`docs/plans/2026-11-30-comprehensive-review-and-remediation-plan-review1.md`）。
 > 两者都是 0.8.202 那轮 models.json 审稿的产物；§27–§31 是 2026-11-11 那批定时任务/工作台工作的
 > 收尾产物，已全部关闭。其余条目仍然只有「裁决 / 例行 / 已明确不做」三类。
 > §24 的解法记在 `docs/plans/2026-11-09-enforce-impact-assessment.md`：改的是 ceiling 的**构造**
@@ -196,6 +202,7 @@ cwd-a/cwd-b 本身不含 trust-requiring 资源，`requiresTrust` 仍为 false�
 | 2026-10-31 | `env -u NODE_ENV npm audit --include=dev`；`env -u NODE_ENV node scripts/audit-prod.mjs`；`env -u NODE_ENV npm audit --omit=dev` | 全量 **29 项 = 0C/3H/18M/8L**，去重 **5 条 advisory**（下表）；`audit-prod` **通过**（1 条白名单 `GHSA-G3HV-75WG-M249`）；`--omit=dev` **3 moderate = 同一条 minimatch** | 无新增 advisory，不动 mermaid/dompurify（0.8.160 前的 patch 升级仍有效）；`pdfjs-dist` 的 high 继续开，首次给出 6.x 评估（见下，结论「待执行 + 前置断言」） |
 | 2026-10-31 | 补两条 PDF 浏览器断言后：`env -u NODE_ENV npm i -D pdfjs-dist@6.4.299`；`env -u NODE_ENV npm audit --include=dev`；`node scripts/audit-prod.mjs`；副本内 `npm run build` + `scripts/ui-fixture.sh` + `npm run smoke:ui`（43/43、`--many 300` 46/46）+ `npm run test:api`（60/60） | 全量 **28 项 = 0C/2H/18M/8L**（少的那条 high 就是 `GHSA-HQ66-CQWQ-W95J`）；`audit-prod` **通过**（白名单不变，1 条 minimatch）；`tsc` / `npm test` 613 / `lint` 全绿；浏览器内两条 PDF 路径 PASS（预览 `ink=1544/484704`、附件 `· text`） | **`pdfjs-dist` 已升到 `6.4.299`**（`legacy/build/*` 入口与 `getDocument`/`render`/`getTextContent` 签名均未变，组件零改动）；`@napi-rs/canvas` 随之 `0.1.100 → 1.1.0`（node-only 可选依赖，不进浏览器包）；剩余 high 只等 `ansi-to-react`/`linkify-it` 上游 |
 | 2026-11-30 | `env -u NODE_ENV npm audit --include=dev`；`env -u NODE_ENV node scripts/audit-prod.mjs`；`env -u NODE_ENV npm audit --omit=dev` | 全量 **19 项 = 0C/2H/9M/8L**，去重 **11 条 advisory**（2 high linkify-it、1 low KaTeX `fixAvailable:false`、minimatch + 7 条 next moderate）；`audit-prod` **红**：7 条 next moderate 未白名单（2026-11 通告，fix 16.4.6）；minimatch 的 `fixAvailable` 变为 `pi-coding-agent@1.7.0`（`isSemVerMajor:false`） | **next 16.4.3 → 16.4.6 提前到 0.8.222**（原排在 review-followup v2 WP2；门禁红不能发版）；minimatch 白名单保留到 SDK 1.7.0 升级（WP3）后删除——复审条件已触发；KaTeX low 无 fix，观察；linkify-it ×2 处置不变（不降 ansi-to-react 大版本） |
+| 2026-11-30（方案审核复核） | 同上三条 + `npm audit --include=dev --json` 读 `vulnerabilities.minimatch.fixAvailable` | 全量 **18 项 = 0C/2H/8M/8L**（next 升级后少了一条 moderate）；`audit-prod` **通过**（1 条白名单）；`fixAvailable` 确认为 `{ name: "@earendil-works/pi-coding-agent", version: "1.7.0", isSemVerMajor: false }` | **白名单理由改写**：`scripts/audit-prod.mjs` 不再声称「no fix available」（那已不属实，且违反本文「只有无修复才豁免」的规则），改为**带复审期限的显式例外**（SDK 1.7.0 升级即删，最迟 2027-01-31）。README 的对应描述同步 |
 
 去重后（advisory 视角，**28** 是**包**视角；`pdfjs-dist` 那条已随 6.4.299 消除）：
 
@@ -204,7 +211,7 @@ cwd-a/cwd-b 本身不含 trust-requiring 资源，`requiresTrust` 仍为 false�
 | high | `GHSA-22P9-WV53-3RQ4` LinkifyIt#match 二次复杂度 | `linkify-it`（经 `ansi-to-react@6.2.6`，chunk `2693-*` 命中，随 `.next` 发布） | 「降级」到 `ansi-to-react@6.1.6`（该版本不依赖 linkify-it，代价是丢掉 URL 自动链接），`isSemVerMajor: true` |
 | high | `GHSA-V245-V573-V5VM` linkify-it `mailto:` scan-loop DoS | 同上（同一对包，两条 advisory） | 同上 |
 | ~~high~~ | ~~`GHSA-HQ66-CQWQ-W95J` 恶意 PDF 可执行 JS~~ **已清零** | ~~`pdfjs-dist@5.7.284`（worker 随 `.next` 发布）~~ → `pdfjs-dist@6.4.299` | 已升级（2026-10-31），见下 pdfjs 段 |
-| moderate | `GHSA-G3HV-75WG-M249` minimatch globparts DoS | `minimatch` + `@earendil-works/pi-coding-agent` / `@seqyuan/pi-kernel-plot`（3 项） | **无**（`scripts/audit-prod.mjs` 白名单，只靠 pi 上游升级删除） |
+| moderate | `GHSA-G3HV-75WG-M249` minimatch globparts DoS | `minimatch` + `@earendil-works/pi-coding-agent` / `@seqyuan/pi-kernel-plot`（3 项） | **`pi-coding-agent@1.7.0`**（2026-11-30 起；`scripts/audit-prod.mjs` 里是带复审期限的显式例外，升级即删） |
 | low | `GHSA-238P-PMPM-9MQ7` KaTeX 原型污染绕过 trust | `katex` 经 `@streamdown/math` / `mermaid`（katex 链 5 项 + mermaid 链 3 项） | **无** |
 
 剩下 15 个 moderate 全是 eslint 链（`eslint` / `typescript-eslint` / `@typescript-eslint/*` /
@@ -1431,3 +1438,70 @@ gateway 保留"。
 B 的详情头**不出现** A 的 409 文案；切回 A 时也不残留。
 
 **出处**：2026-11-13 的 P1 落地审核（第三轮），`components/SkillsConfig.tsx:165-172` 与 `:829-872`。
+
+## 36. 自动化单实例锁不是排他锁（接管竞态）
+
+**现状**：`startAutomationRunner()`（`lib/automation-runner.ts:865-916`）先 `readAutomationLock()`，
+经 `lockHolder()` 分类（**有**真实活性探测：`isProcessAlive()` 用 `process.kill(pid, 0)`，`EPERM`
+视为存活，`:223-231`），再 `writeAutomationLock()`（`:233-243`，temp + chmod + rename）。
+**没有 `wx` 排他创建、没有写后复读、没有 fencing token**：两个进程在启动瞬间可以同时判定
+`none`，各自 rename 上自己的 PID，然后都进 claim/run 循环。`claimTask()` 的同步读改写
+（`lib/automation-decisions.ts:190-199`、`:340-353`）只在**单进程内** fencing，跨进程没有 CAS。
+手动运行路径只拒绝 `holder === "other"`，`none` 不能证明没有竞争者。
+
+**可达性有限，别按默认部署理解**：产品形态是单进程（`instrumentation.ts:29-35` 每进程注册一次；
+`bin/pi-web.js` 只 spawn 一个 next 子进程）。要触发需要 dev + prod 并行、双开实例，或两个实例
+共享同一个 `~/.pi/agent` —— 与 §25 同一类触发条件。
+
+**触发条件**：同一 `~/.pi/agent` 上出现第二个实例；或有人报告重复执行 / 重复模型费用。
+
+**验收**：`openSync(lockPath, "wx", 0o600)` 排他创建（或经过验证的文件锁库）；锁内容含 PID +
+实例 ID + 启动时间；陈旧锁的清理也走排他 fencing，不能 unlink 后重来；释放只删自己持有的锁；
+手动 run 与 runner 共用同一套锁语义；**真实双进程测试**，而不是对锁函数做静态源码断言。
+
+**出处**：`docs/plans/2026-11-10-automation-design-v2.md` §6.2「不做：`flock` 与接管竞态 ——
+记为债，与 §25 同一类」（当时说了记债但台账里没有条目，2026-11-30 补上）；
+审核意见 §4.6（原方案 R1 的机制属实、可达性夸大）。
+
+## 37. 结算用 claim 时的旧 schedule 覆盖 `nextRunAt`
+
+**现状**：`settleRun()`（`lib/automation-runner.ts:615-658`）用 **claim 时的** `task` 算
+`nextRunAt`（`nextRunAtAfter()`，`:601-613`），但写回走
+`updateStoreTask(task.id, current => settleTask(current, …))`（`:626`），`settleTask` 展开的是
+**新鲜的 `current`**（`lib/automation-decisions.ts:233-272`）。所以运行中被 PATCH 的
+`name` / `schedule` / `tools` / `prompt` / `state` **不会丢**；任务被删除时 `updateStoreTask`
+返回 `null`，**不会复活**。真正被覆盖的只有 `nextRunAt`：PATCH 已按新网格重算过它，结算又用旧
+schedule 算了一个。后果是**最多一次错点执行**，下一轮 claim 捕获新 schedule 即自愈
+（`reconcileSchedules()` 只在启动时跑，修不了运行中的这一次）。
+附带一条：运行中被暂停的任务，结算仍会写 `nextRunAt`，与「paused 冻结 `nextRunAt`」的不变量相悖。
+
+**触发条件**：长任务运行期间改 schedule / 暂停，且在意那一次错点；或给任务加 revision 时顺手做。
+
+**验收**：结算基于**当前** task 的 schedule 计算 `nextRunAt`（或加 schedule 版本做 CAS，冲突时
+保留用户的新排期）；`state === "paused"` 时不写 `nextRunAt`；补一条「运行中 PATCH schedule →
+结算后 `nextRunAt` 仍在新网格」的用例。
+
+**出处**：2026-11-30 审核意见 §4.5 —— 原方案 R5 写成「用旧排期覆盖新设置」，与代码不符，已修正。
+
+## 38. 显示路径不应用 `context_edit`（UI ≠ 模型上下文）
+
+**现状**：**已安装的 1.4.0** 就有 `ContextEditEntry` 与 `buildSessionProjection()`
+（`node_modules/@earendil-works/pi-coding-agent/dist/core/session-manager.d.ts:120`、`:200`），
+`buildSessionContext()` 内部已委托投影（`dist/core/session-manager.js:235-285`）。
+`context_edit` **今天就会被写入**：失败恢复的 `_omitRecoveryAttempt()` 会
+`appendContextEdit(targetId, null)`（`dist/core/agent-session.js:843-866`），扩展 boundary draft
+也能写（`:589`）。而本仓的**显示**路径走 `buildContextEntries` + `sessionEntryToContextMessages`
+（`lib/session-tail.ts:876-877`、`:945`），**不经过 edit 应用**；`lib/types.ts:215-224` 的 union
+也没有 `context_edit`。于是一次恢复省略之后，UI 仍显示被省略的消息，模型上下文里却没有它。
+**尚未真机复现**，先写用例确认再动手。
+
+**触发条件**：写一条恢复场景的回归用例确认分叉；确认即修 —— **不必等 1.7.0 升级**，
+API 在当前版本就存在。
+
+**验收**：显示路径改用 `buildSessionProjection()`，`entryIds` 取每条 projected message 的
+`sourceEntry.id`；一个来源产生零条 / 一条 / 多条都要对齐；保留 compaction 与 `:extra:` 映射规则
+（`realEntryId()` 仍是对外唯一出口）；`context_edit` 进类型、读取、分页与缓存失效路径；
+replace / omit / 分页 / compaction 的组合用例。
+
+**出处**：2026-11-30 审核意见 §1.2 —— 原方案 R14 把它当成「1.7.0 新增投影」，归因错误：
+缺口对当前版本就成立。

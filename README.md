@@ -67,9 +67,12 @@ ANNOVIBE_PASSWORD=xxx annovibe # 环境变量设置密码
 
 ## 技术栈与安全
 
-- 运行时：Node.js 22、Next.js `16.4.3`、React 19
+- 运行时：Node.js 22（SDK 要求 `>=22.19.0`）、Next.js `16.4.6`、React 19
 - 智能体：pi SDK `1.4.0`
-- 依赖审计：`node scripts/audit-prod.mjs`（生产依赖门禁；当前 1 条 `minimatch` 传递依赖已在白名单，上游暂无修复）。全量 `env -u NODE_ENV npm audit --include=dev` 的结果与盲点见 [`docs/tech-debt.md`](docs/tech-debt.md)
+- 依赖审计：`node scripts/audit-prod.mjs`（生产依赖门禁；当前 1 条 `minimatch` 传递依赖在白名单）。
+  该豁免的复审条件**已触发**：`npm audit` 现在报告修复路径为 `pi-coding-agent@1.7.0`，
+  豁免保留到 SDK 升级后删除（见 [`docs/tech-debt.md`](docs/tech-debt.md) §4）。
+  全量 `env -u NODE_ENV npm audit --include=dev` 的结果与盲点同见该文。
 - 安全模型（API 凭据、文件边界、项目信任、Host/Origin）见
   [`docs/adr/0004-api-credentials.md`](docs/adr/0004-api-credentials.md) 与 [`AGENTS.md`](AGENTS.md)
 
@@ -88,8 +91,8 @@ npm run lint
 npm run build
 PI_CODING_AGENT_DIR=/tmp/ui-test node_modules/.bin/next start -p 31234 &
 scripts/ui-fixture.sh
-npm run smoke:ui              # 47 项检查
-npm run test:api              # 62 项凭据/写边界/分页/fork/file-tree 断言（自己起临时实例）
+npm run smoke:ui              # 86 项检查（--many 300 时 89）
+npm run test:api              # 116 项凭据/写边界/分页/fork/file-tree 断言（自己起临时实例）
 
 # 会话规模（分页 / 冷启动）
 scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui
