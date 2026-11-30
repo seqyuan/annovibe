@@ -993,6 +993,29 @@ try {
     `${admission.status} ${admissionElapsedMs}ms ${admission.text.slice(0, 140)}`,
   );
 
+  // --- 15ac: the admission window is fenced, not just the run after it ---
+  // `send("prompt")` reserves the run and only then awaits navigation / model
+  // selection. Stop (or a wrapper death) landing inside that window used to leave
+  // the reservation intact, so `inner.prompt()` still ran. The probe holds the
+  // navigation await open and cancels inside it; `started` is the half that
+  // matters — a rejected send that still started the run is the same bug.
+  check(
+    "15ac abort inside the admission window rejects the send and never starts the prompt",
+    admission.status === 200
+      && admissionBody.abortFenceHeld === true
+      && admissionBody.aborted?.started === false
+      && admissionBody.aborted?.code === "PROMPT_ADMISSION_CANCELLED",
+    `abort=${JSON.stringify(admissionBody.aborted)}`,
+  );
+  check(
+    "15ac a wrapper destroyed inside the admission window never starts the prompt",
+    admission.status === 200
+      && admissionBody.destroyFenceHeld === true
+      && admissionBody.destroyed?.started === false
+      && admissionBody.destroyed?.code === "PROMPT_ADMISSION_CANCELLED",
+    `destroy=${JSON.stringify(admissionBody.destroyed)}`,
+  );
+
   // --- 15ab: `automation_create` is gated on the runner switch (§2.2 of the F12 contract) ---
   // The tool is *installed* only when `ANNOVIBE_AUTOMATION_RUNNER !== "0"`, and this server
   // runs with it off (see `startServer()`). The gate therefore has to hold at the

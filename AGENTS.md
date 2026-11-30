@@ -11,11 +11,11 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
-Current baseline (`0.8.222` + 未发版热修): `npm test` **1388**,
-`npm run test:api` **116**, `npm run smoke:ui` **88** (**91** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+Current baseline (`0.8.222` + 未发版热修): `npm test` **1394**,
+`npm run test:api` **118**, `npm run smoke:ui` **88** (**91** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
-`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1388` measured 2026-11-30 on the working
-tree: the 1380 of `0.8.222` + 8 cases in `lib/widget-message-policy.test.mjs`.)
+`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1394` measured 2026-11-30 on the working
+tree: the 1380 of `0.8.222` + 8 in `lib/widget-message-policy.test.mjs` + 6 in `lib/prompt-admission.test.mjs`.)
 
 ## Next Work
 
@@ -1108,6 +1108,23 @@ message. The prompt promise still runs in the background: `prompt_done` / `promp
 settlement, and `finishPromptRun()` is idempotent.
 `get_state` exposes `pendingMessageCount` and `queuedMessages` (steering + follow-up); `clear_queue` clears both.
 The UI shows the queued count in `StreamingStatusBar` with a Clear action. Do not hardcode `pendingMessageCount: 0`.
+
+**The admission window is fenced, not just the run after it.** Reserving `activePromptRunId` happens
+*before* `await navigateTree()` / `await applyModelSelection()`. Stop (`abort` sets `abortedPromptRunId`
+and calls `inner.abort()`, a no-op while no prompt is running) or a `destroy()` can land inside that
+window; the reservation alone does not notice, so `inner.prompt()` would still start a run the user
+cancelled on a wrapper that may already be gone. `assertPromptStillAdmitted()` re-checks after **every**
+await and once more immediately before `inner.prompt()`, using the pure verdict table in
+`lib/prompt-admission.ts` (`proceed` / `aborted` / `superseded` / `destroyed`; death wins over abort,
+abort wins over a released reservation). `aborted` and `destroyed` are **silent** — no `prompt_error`
+event, because pressing Stop is not a failure; `superseded` stays loud. The route answers **422**
+(`PROMPT_ADMISSION_CANCELLED`), deliberately **not 409**: the client reads 409 as "another tab owns the
+run" and would attach to a run that does not exist. Add the re-check to any new await in that block.
+`resetIdleTimer()` returns early once `_alive` is false, so a run settling after `destroy()` cannot
+re-arm the ten-minute timer chain.
+Pinned by `lib/prompt-admission.test.mjs` and `test:api` 15ac (two checks): the `/api/smoke/prompt-admission`
+probe holds the navigation await open, cancels inside it, and asserts both that the send rejected **and**
+that `inner.prompt()` was never called — a rejected send that still started the run is the same bug.
 
 ### Composer drafts
 `lib/draft-store.ts` keeps text-only drafts keyed by `sessionHistoryKey`. ChatWindow is keyed by session, so

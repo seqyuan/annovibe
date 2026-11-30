@@ -54,6 +54,12 @@ import {
 import { runSubagentControlCommand } from "./subagent-control-commands";
 import { toSubagentWireEvent } from "./subagent-control";
 import { CompactionError, classifyCompactionError } from "./compaction-error";
+import {
+  classifyPromptAdmission,
+  isPromptAdmissionError,
+  isSilentAdmissionCancel,
+  PromptAdmissionError,
+} from "./prompt-admission";
 import { classifySettleEvent } from "./run-settle";
 import { installStreamReadErrorRetryCompat } from "./agent-retry-compat";
 import { projectClientEvent } from "./agent-event-wire";
@@ -625,6 +631,9 @@ export class AgentSessionWrapper {
   }
 
   private resetIdleTimer(): void {
+    // `destroy()` clears the timer; a run settling afterwards (the admission
+    // fence rejects a prompt whose wrapper died mid-window) must not re-arm it.
+    if (!this._alive) return;
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => {
       if (this.isBusy()) {
@@ -912,9 +921,11 @@ export class AgentSessionWrapper {
           if (leafId && this.inner.sessionManager.getLeafId() !== leafId) {
             const navigation = await this.inner.navigateTree(leafId, {});
             if (navigation.cancelled) throw new Error(`Failed to navigate session to leaf ${leafId}`);
+            this.assertPromptStillAdmitted(promptRunId);
           }
           if (typeof command.provider === "string" && typeof command.modelId === "string") {
             await this.applyModelSelection(command.provider, command.modelId);
+            this.assertPromptStillAdmitted(promptRunId);
           }
           if (typeof command.thinkingLevel === "string") {
             this.applyThinkingLevel(command.thinkingLevel);
@@ -952,6 +963,8 @@ export class AgentSessionWrapper {
             };
           });
 
+          // Last fence before the SDK call: everything above may have awaited.
+          this.assertPromptStillAdmitted(promptRunId);
           const prompt = this.inner.prompt(command.message as string, {
             ...(safeImages?.length ? { images: safeImages } : {}),
             // pi >= 1.4 calls this only after the prompt is accepted, with a
@@ -980,11 +993,14 @@ export class AgentSessionWrapper {
           await preflight;
           return { runId: promptRunId };
         } catch (error) {
-          this.emit({
-            type: "prompt_error",
-            __runId: promptRunId,
-            error: error instanceof Error ? error.message : String(error),
-          });
+          // A cancellation the user asked for is not a failure to report.
+          if (!(isPromptAdmissionError(error) && isSilentAdmissionCancel(error.verdict))) {
+            this.emit({
+              type: "prompt_error",
+              __runId: promptRunId,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
           this.finishPromptRun(promptRunId);
           throw error;
         }
@@ -1593,6 +1609,21 @@ export class AgentSessionWrapper {
     // Agent state is getter-only in pi 1.4, so the level goes through the
     // session setter; the DeepSeek xhigh compat mapping lives inside pi.
     this.inner.setThinkingLevel(level);
+  }
+
+  /**
+   * Re-check the reservation after every await in the admission window. `abort`
+   * and `destroy()` can both land between `activePromptRunId = runId` and
+   * `inner.prompt()`; without this the reserved run still starts.
+   */
+  private assertPromptStillAdmitted(promptRunId: number): void {
+    const verdict = classifyPromptAdmission({
+      runId: promptRunId,
+      activeRunId: this.activePromptRunId,
+      abortedRunId: this.abortedPromptRunId,
+      alive: this._alive,
+    });
+    if (verdict !== "proceed") throw new PromptAdmissionError(verdict);
   }
 
   private finishPromptRun(promptRunId: number): void {

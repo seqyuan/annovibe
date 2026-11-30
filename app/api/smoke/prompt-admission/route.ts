@@ -19,11 +19,17 @@ export async function GET() {
   }
 
   const promptResolvers: Array<() => void> = [];
+  const promptMessages: string[] = [];
   const events: Array<{ type: string }> = [];
   const targetModel: ModelLike = { id: "target-model", provider: "smoke" };
   let currentLeafId = "source-leaf";
   let selectedModel: ModelLike = { id: "initial-model", provider: "smoke" };
   let selectedThinkingLevel = "off";
+  // The admission window is the `await` inside `navigateTree`. Holding it open is
+  // what lets the probe land an `abort` / `destroy()` *between* the reservation and
+  // `inner.prompt()` — the window no timing-based test can hit reliably.
+  let navigationGate: Promise<void> | null = null;
+  let notifyNavigationEntered: (() => void) | null = null;
 
   const fakeSession = {
     sessionId: "prompt-admission-smoke",
@@ -37,8 +43,14 @@ export async function GET() {
     },
     navigateTree: async (targetId: string) => {
       currentLeafId = targetId;
+      const gate = navigationGate;
+      if (gate) {
+        notifyNavigationEntered?.();
+        await gate;
+      }
       return { cancelled: false };
     },
+    abort: async () => undefined,
     setModel: async (model: ModelLike) => {
       selectedModel = model;
     },
@@ -55,6 +67,7 @@ export async function GET() {
     // with `"started"` is what pi does, and it keeps this fake really assignable
     // instead of leaning on the `as unknown as` cast below.
     prompt: (_message: string, options?: { preflightResult?: (disposition?: string) => void }) => {
+      promptMessages.push(_message);
       options?.preflightResult?.("started");
       return new Promise<void>((resolve) => promptResolvers.push(resolve));
     },
@@ -111,8 +124,53 @@ export async function GET() {
       && typeof third.runId === "number"
       && third.runId > first.runId;
 
+    // --- the admission window itself: Stop / death between reserve and prompt ---
+    // Both scenarios keep the navigation await open, land the cancellation, then
+    // release it. The fence must reject the send AND keep `inner.prompt()` from
+    // being called at all — a rejected send that still started the run would be
+    // the same bug with a nicer error message.
+    const cancelDuringAdmission = async (
+      message: string,
+      cancel: () => void | Promise<void>,
+    ): Promise<{ code?: string; started: boolean; errors: number }> => {
+      const errorsBefore = events.filter((event) => event.type === "prompt_error").length;
+      const entered = new Promise<void>((resolve) => { notifyNavigationEntered = resolve; });
+      let release!: () => void;
+      navigationGate = new Promise<void>((resolve) => { release = resolve; });
+      const settled = wrapper.send({ type: "prompt", message, leafId: `${message}-leaf` })
+        .then(() => ({ code: undefined as string | undefined }), (error: unknown) => ({
+          code: (error as { code?: string })?.code,
+        }));
+      await entered;
+      await cancel();
+      release();
+      navigationGate = null;
+      notifyNavigationEntered = null;
+      const outcome = await settled;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      return {
+        code: outcome.code,
+        started: promptMessages.includes(message),
+        errors: events.filter((event) => event.type === "prompt_error").length - errorsBefore,
+      };
+    };
+
+    const aborted = await cancelDuringAdmission("aborted-mid-admission", async () => {
+      await wrapper.send({ type: "abort" });
+    });
+    const abortFenceHeld = aborted.code === "PROMPT_ADMISSION_CANCELLED"
+      && !aborted.started
+      && aborted.errors === 0;
+
+    // Death is the other half: `destroy()` fans `session_detached` out and clears
+    // the listeners, so a prompt started afterwards would run with nobody watching.
+    const destroyed = await cancelDuringAdmission("destroyed-mid-admission", () => { wrapper.destroy(); });
+    const destroyFenceHeld = destroyed.code === "PROMPT_ADMISSION_CANCELLED"
+      && !destroyed.started
+      && destroyed.errors === 0;
+
     return {
-      passed,
+      passed: passed && abortFenceHeld && destroyFenceHeld,
       firstRunId: first.runId,
       thirdRunId: third.runId,
       promptConfigApplied,
@@ -121,6 +179,10 @@ export async function GET() {
       selectedThinkingLevel,
       secondWasBusy,
       promptErrorsBeforeSettle,
+      abortFenceHeld,
+      destroyFenceHeld,
+      aborted,
+      destroyed,
       eventTypes: events.map((event) => event.type),
     };
   };

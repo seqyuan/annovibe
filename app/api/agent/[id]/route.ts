@@ -12,6 +12,7 @@ import { apiErrorResponse } from "@/lib/api-error";
 import { ModelSelectionError } from "@/lib/model-selection-error";
 import { ModelPersistError } from "@/lib/rpc-manager";
 import { isSubagentControlError } from "@/lib/subagent-control-commands";
+import { isPromptAdmissionError } from "@/lib/prompt-admission";
 
 export const dynamic = "force-dynamic";
 
@@ -75,6 +76,17 @@ export async function POST(
   } catch (error) {
     if (isSessionBusyError(error)) {
       return NextResponse.json({ error: error.message, code: error.code }, { status: 409 });
+    }
+    // The reservation was cancelled during the admission window (Stop pressed,
+    // or the wrapper went away). Not 409: the client reads that as "another tab
+    // owns the run" and would attach to a run that does not exist.
+    if (isPromptAdmissionError(error)) {
+      return apiErrorResponse(error, {
+        context: "POST /api/agent/[id] prompt admission",
+        status: 422,
+        code: error.code,
+        expose: true,
+      });
     }
     // Compaction failures ("conversation is too short") are domain answers the
     // user asked for, not internal errors — the UI shows them as-is.

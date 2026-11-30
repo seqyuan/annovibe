@@ -52,6 +52,7 @@
 37. [结算用 claim 时的旧 schedule 覆盖 `nextRunAt`](#37-结算用-claim-时的旧-schedule-覆盖-nextrunat)
 38. [显示路径不应用 `context_edit`（UI ≠ 模型上下文）](#38-显示路径不应用-context_editui--模型上下文)
 39. ~~transcript widget 可以替用户发出 prompt~~ ✅ 已修复（2026-11-30 热修）
+40. ~~prompt 准入窗口没有栅栏~~ ✅ 已修复（2026-11-30 热修）
 
 > §17–§23 已全部关闭，保留是给"后来者以为它还没修"的人一个明确的终点。
 > **当前未关闭的是 §25（跨进程写者互斥）、§26（注释丢失，接受风险 + 已提示）、
@@ -1540,3 +1541,34 @@ origin 是 opaque（`e.origin === "null"`），任何来源都是同一个值；
 **不要回退**：不要恢复自动发送、不要加「可信 widget」标记、不要做「确认后自动发送」的捷径。
 
 **出处**：2026-11-30 审核意见 §4.2（原方案 R3 的 nonce 方案无效）+ §5 第 1 批热修。
+
+## 40. ~~prompt 准入窗口没有栅栏（Stop / destroy 落在 await 里）~~ ✅ 已修复（2026-11-30 热修，未发版）
+
+**现状：已修复。** 原缺口：`send("prompt")` 先占位 `activePromptRunId`，**然后**才
+`await navigateTree()` / `await applyModelSelection()`。这两个 await 是一个窗口：
+用户按 Stop（`abort` 只设 `abortedPromptRunId` 并调 `inner.abort()`，此时没有 prompt 在跑，
+等于空操作），或者 wrapper 被 destroy（空闲计时 / 信任变更 / DELETE）。占位本身察觉不到，
+于是窗口结束后照样 `inner.prompt()` —— 一次用户已经取消的 prompt，跑在一个可能已经死掉的
+wrapper 上。原有的唯一栅栏在**事后**（prompt 的 `.catch` 里用 `abortedPromptRunId` 抑制错误事件），
+拦不住「已经开始跑」。
+
+**修法**：`lib/prompt-admission.ts`（纯模块 + 6 例单测）给出封闭判定
+`proceed / aborted / superseded / destroyed`（死亡优先于 abort，abort 优先于「占位已释放」——
+abort 路径也会 `finishPromptRun`，否则真实原因会被 `superseded` 盖掉）。
+`assertPromptStillAdmitted()` 在**每个 await 之后**以及 `inner.prompt()` **正前方**复检。
+`aborted` / `destroyed` 静默（不发 `prompt_error`：按 Stop 不是失败），`superseded` 仍然报。
+路由回 **422**（`PROMPT_ADMISSION_CANCELLED`），**不是 409** —— 客户端把 409 读成
+「另一个标签页在跑」，会去接一个根本不存在的 run。
+顺带：`resetIdleTimer()` 在 `_alive === false` 时直接返回，避免死后的结算重新挂起十分钟计时链。
+
+**验收（已满足）**：`lib/prompt-admission.test.mjs` 6 例；`test:api` **15ac 两条** ——
+`/api/smoke/prompt-admission` 探针把 navigation 的 await 挂住，在窗口内取消，断言
+**send 被拒** 且 **`inner.prompt()` 从未被调用**（只断言前者会漏掉「拒绝了但照样跑」）。
+
+**阴性对照已实测**（2026-11-30，克隆）：把三处 `assertPromptStillAdmitted()` 去掉后重新构建，
+探针直接 **timeout**（被取消的 prompt 真的跑了起来、永不结算），15aa 与两条 15ac 全红；
+补回后 **118/118**。
+
+**不要回退**：那段代码里新增任何 await，都要补一次复检。
+
+**出处**：2026-11-30 审核意见 §5 第 1 批热修 R4。
