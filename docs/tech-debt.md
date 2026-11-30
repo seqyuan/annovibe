@@ -1800,3 +1800,25 @@ macOS / Linux 行为**逐字不变**（有身份来源 → 仍是 skip）。
 不是修复。
 
 **出处**：2026-11-30 R11 施工时的实测。
+
+## 48. ~~发版不消费门禁，且跑在与门禁不同的镜像上~~ ✅ 已修复（2026-11-30 热修，未发版）
+
+**原状**：`npm-publish.yml` 的行为门禁只有 `npx tsc --noEmit` + `npm run build`。
+lint / `npm test` / `audit-prod` / `test:api` / 浏览器冒烟全在 `release-preflight.yml` 里，
+而那个 workflow **红了也照样发得出去** —— tag 一推就发。另外 publish 用 `ubuntu-latest`，
+preflight 钉 `ubuntu-24.04`：跑门禁的机器和发版的机器不是同一台（2026-11-11 的事故正是
+`ubuntu-latest` 静默滚到 26.04 预览）。
+
+**修法**：publish 新增 `Require Green Preflight For This Commit`，排在 `Publish To npm`
+**之前**：按 `head_sha=$GITHUB_SHA` 查 `release-preflight.yml` 的 run，
+- 有 `conclusion == "success"` → 放行；
+- 有 run 且**全部** completed 却无一成功 → 立刻失败并打印 run 链接；
+- 否则（还没触发 / 还在跑）轮询，上界 25 分钟 —— tag 常常紧跟 main push，查一次就判会误杀。
+job 加 `actions: read`，`runs-on` 对齐 `ubuntu-24.04`，timeout 30 → 45 分钟。
+
+**验收**：`lib/ci-gates.test.mjs` 四条（权限 + 按 SHA 查 + 闸门在发布之前 + 有超时上界 /
+所有 workflow 同一个 runner）。另把那段 shell 抽出来用 stub `gh` 跑了四种输入：
+success → 0；全 completed 且 failure → 1；无 run 且 deadline 0 → 1；
+in_progress 两轮后转 success → 0。
+
+**出处**：2026-11-30 全面审查 R9。

@@ -17,11 +17,14 @@ concurrency:
 
 jobs:
   publish:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # 与 release-preflight 同一台镜像。`ubuntu-latest` 会静默滚版本（2026-11-11 滚到
+    # 26.04 预览，apt 解析不了），而"跑门禁的机器"和"发版的机器"必须是同一台。
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     environment: npm-publish
     permissions:
       contents: read
+      actions: read
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -66,6 +69,41 @@ jobs:
             echo "missing repository secret NPM_TOKEN" >&2
             exit 1
           fi
+
+      # 发版此前只跑 tsc + build：lint / npm test / audit / test:api / 浏览器冒烟
+      # 全在另一个 workflow 里，而那个 workflow 红了也照样发得出去。这一步把
+      # 「同一个 commit 的 release-preflight 绿了」变成发布的前置条件。
+      #
+      # 轮询而不是查一次：tag 常常紧跟 main push，preflight 那时还在排队。
+      - name: Require Green Preflight For This Commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          deadline=$(( $(date +%s) + 1500 ))
+          while :; do
+            runs=$(gh api "repos/$REPO/actions/workflows/release-preflight.yml/runs?head_sha=$SHA&per_page=20")
+            if [ "$(echo "$runs" | jq '[.workflow_runs[] | select(.conclusion == "success")] | length')" -gt 0 ]; then
+              echo "release-preflight is green for $SHA"
+              exit 0
+            fi
+            total=$(echo "$runs" | jq '.workflow_runs | length')
+            pending=$(echo "$runs" | jq '[.workflow_runs[] | select(.status != "completed")] | length')
+            if [ "$total" -gt 0 ] && [ "$pending" -eq 0 ]; then
+              echo "release-preflight finished without success for $SHA:" >&2
+              echo "$runs" | jq -r '.workflow_runs[] | "  \(.conclusion) \(.html_url)"' >&2
+              exit 1
+            fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "no green release-preflight for $SHA within 25 minutes (runs: $total, pending: $pending)" >&2
+              echo "Push the commit to main and let release-preflight finish, then re-run this job." >&2
+              exit 1
+            fi
+            echo "waiting for release-preflight on $SHA (runs: $total, pending: $pending)"
+            sleep 30
+          done
 
       - name: Typecheck
         run: npx tsc --noEmit

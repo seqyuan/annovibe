@@ -28,7 +28,7 @@
 ```bash
 node_modules/.bin/tsc --noEmit     # 3–5s
 npm run lint                       # 0 warning（不接受新增警告）
-npm test                           # 1422 个用例，全部是 lib/**/*.test.mjs
+npm test                           # 1426 个用例，全部是 lib/**/*.test.mjs
 node scripts/audit-prod.mjs        # 生产审计门禁：通过（1 条 minimatch 显式例外，带复审期限）
 ```
 
@@ -53,10 +53,10 @@ scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 91 项�
 ```
 
 断言数以脚本实际输出为准：`test:api` 122 与冒烟 88 / 91 是 2026-11-30 克隆里实测值（有在服务的实例，构建与浏览器
-验证都在克隆里做，见 `docs/tech-debt.md` §22）；`1422` 于 2026-11-30 在工作区整跑实测
+验证都在克隆里做，见 `docs/tech-debt.md` §22）；`1426` 于 2026-11-30 在工作区整跑实测
 （1380 + `lib/widget-message-policy.test.mjs` 的 8 个 + `lib/prompt-admission.test.mjs` 的 6 个
 + `lib/command-env.test.mjs` 的 8 个 + `lib/command-env-runtime.test.mjs` 的 4 个
-+ `lib/node-engine-floor.test.mjs` 的 5 个 + `lib/cli-stop-policy.test.mjs` 的 7 个 + `lib/ci-gates.test.mjs` 的 4 个）。脚本里增删断言时，
++ `lib/node-engine-floor.test.mjs` 的 5 个 + `lib/cli-stop-policy.test.mjs` 的 7 个 + `lib/ci-gates.test.mjs` 的 8 个）。脚本里增删断言时，
 同一 commit 更新本节与 `docs/NEXT-SESSION-HANDOFF.md` 的数字。
 
 ## 代码地图（2026-10-31 规模；行数只作量级参考，不要当断言）

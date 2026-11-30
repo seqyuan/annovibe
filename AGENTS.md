@@ -14,13 +14,13 @@ Node floor is `>=22.19.0` (pi SDK's own `engines`). `.nvmrc` is the **one** sour
 `.npmrc`'s `engine-strict=true` and every CI `setup-node` (`node-version-file`) read it —
 `lib/node-engine-floor.test.mjs` fails if a step hard-codes `node-version:` again.
 
-Current baseline (`0.8.222` + 未发版热修): `npm test` **1422**,
+Current baseline (`0.8.222` + 未发版热修): `npm test` **1426**,
 `npm run test:api` **122**, `npm run smoke:ui` **88** (**91** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
-`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1422` measured 2026-11-30 on the working
+`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1426` measured 2026-11-30 on the working
 tree: the 1380 of `0.8.222` + 8 in `lib/widget-message-policy.test.mjs` + 6 in `lib/prompt-admission.test.mjs`
 + 8 in `lib/command-env.test.mjs` + 4 in `lib/command-env-runtime.test.mjs`
-+ 5 in `lib/node-engine-floor.test.mjs` + 7 in `lib/cli-stop-policy.test.mjs` + 4 in `lib/ci-gates.test.mjs`.)
++ 5 in `lib/node-engine-floor.test.mjs` + 7 in `lib/cli-stop-policy.test.mjs` + 8 in `lib/ci-gates.test.mjs`.)
 
 ## Next Work
 
@@ -75,6 +75,10 @@ Supporting material: `docs/plans/` (dated work logs), `docs/prompts/` (task prom
   first publish is **still processing**, not that it failed — wait for it (check
   `curl -s https://registry.npmjs.org/@seqyuan%2Fannovibe | jq ."dist-tags"`), do not bump the
   version to route around it. Re-running the publish workflow is safe only after the version appears.
+- Publishing is gated on a **green `release-preflight` for the same commit**: `npm-publish.yml`
+  polls the workflow runs by `head_sha` and refuses unless one succeeded (bounded at 25 min,
+  because a tag is often pushed right after the main push). Re-running the publish job is the
+  recovery path — do not delete the step to route around a red gate.
 - Push one tag at a time. `npm-publish.yml` is serialized by a `concurrency` group, but a
   replay/backfill of several tags still finishes newest-last-or-first depending on queue order;
   after a multi-tag push check `npm dist-tags` and fix `latest` with
