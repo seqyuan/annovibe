@@ -94,6 +94,14 @@ function getUrl(host, listenPort) {
   return `http://${host ?? "localhost"}:${listenPort}`;
 }
 
+// Next binds every interface when no hostname is given, so the `url:` line alone
+// reads as "localhost only" — which is what the docs used to claim.
+function getBindNotice(host) {
+  return host
+    ? null
+    : "bind: all interfaces (0.0.0.0) — reachable from the LAN; use -H 127.0.0.1 for loopback only";
+}
+
 function getServerArgs() {
   return [getCommandPath(), "__server", "--port", String(port), ...(hostname ? ["--hostname", hostname] : [])];
 }
@@ -565,6 +573,7 @@ function renderState(state, json = false) {
   return [
     "annovibe status: running",
     `url: ${payload.url}`,
+    ...(getBindNotice(payload.hostname) ? [getBindNotice(payload.hostname)] : []),
     `version: ${payload.version}`,
     `state: ${payload.status}`,
     `supervisor pid: ${payload.supervisorPid ?? "not running"}`,
@@ -682,6 +691,8 @@ async function startManagedServer({ quiet = false, effectivePort: optPort, effec
     if (!quiet) {
       console.log(`annovibe start: already running pid ${existing.supervisorPid}`);
       console.log(`url: ${existing.url ?? getUrl(effectiveHost, effectivePort)}`);
+      const bindNotice = getBindNotice(existing.hostname ?? effectiveHost);
+      if (bindNotice) console.log(bindNotice);
       console.log(`log: ${logFile}`);
     }
     return 0;
@@ -725,6 +736,8 @@ async function startManagedServer({ quiet = false, effectivePort: optPort, effec
   if (!quiet) {
     console.log(`annovibe start: pid ${child.pid}`);
     console.log(`url: ${state.url}`);
+    const bindNotice = getBindNotice(effectiveHost);
+    if (bindNotice) console.log(bindNotice);
     console.log(`log: ${logFile}`);
   }
   return 0;
@@ -772,7 +785,7 @@ Usage:
 
 Options:
   -p, --port <port>     Port to listen on (default: 30141, env: PORT)
-  -H, --hostname <host> Hostname to bind to (default: localhost)
+  -H, --hostname <host> Hostname to bind to (default: all interfaces; -H 127.0.0.1 for loopback only)
       --json            Print machine-readable status JSON
   -f, --follow          Follow logs
   -v, --version         Print version
