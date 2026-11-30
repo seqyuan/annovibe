@@ -434,6 +434,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   });
 
   const agentRunningRef = useRef(false);
+  // Synchronous re-entrancy guard for the admission window only: from the top of
+  // handleSend until the running state takes over. Cleared on every exit.
+  const sendAdmissionRef = useRef(false);
   // Live shell output (`!cmd` / `!!cmd`) lives in its own hook: buffer + 60 ms
   // flush + teardown, with agent-running bookkeeping delegated back here.
   const {
@@ -1328,7 +1331,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   const handleSend = useCallback(async (message: string, images?: AttachedImage[], documents?: AttachedDocument[], skill?: ComposerSkill, overrideToolNames?: string[]) => {
     if (!message.trim() && !images?.length && !documents?.length) return;
-    if (agentRunning) return;
+    // Refs, not state: `agentRunning` is still false on the second of two rapid
+    // calls, and the image upload below awaits before the running state is set —
+    // two sends could both pass and create two sessions.
+    if (agentRunningRef.current || sendAdmissionRef.current) return;
+    sendAdmissionRef.current = true;
 
     promptRunIdRef.current += 1;
 
@@ -1345,6 +1352,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       try {
         uploadedImages = await uploadChatImages(projectCwd, images);
       } catch (e) {
+        sendAdmissionRef.current = false;
         setAgentError(e instanceof Error ? e.message : String(e));
         return;
       }
@@ -1381,6 +1389,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setMessages(aligned.messages);
     setEntryIds(aligned.entryIds);
     setAgentError(null);
+    sendAdmissionRef.current = false;
     agentRunningRef.current = true;
     setAgentRunning(true);
     setAgentPhase({ kind: "waiting_model" });
@@ -1537,7 +1546,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setAgentPhase(null);
       dispatchStream({ type: "end" });
     }
-  }, [isNew, newSessionCwd, newSessionModel, getPromptToolNames, thinkingLevel, session, data?.info?.cwd, agentRunning, connectEvents, onSessionCreated, buildDocumentAppendix, modelList, currentModel, prepareAgentSession, chatInputRef, disconnectStream, dispatchStream]);
+  }, [isNew, newSessionCwd, newSessionModel, getPromptToolNames, thinkingLevel, session, data?.info?.cwd, connectEvents, onSessionCreated, buildDocumentAppendix, modelList, currentModel, prepareAgentSession, chatInputRef, disconnectStream, dispatchStream]);
 
   const handleAbort = useCallback(async () => {
     const sid = sessionIdRef.current;
