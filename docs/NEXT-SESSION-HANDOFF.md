@@ -9,14 +9,15 @@
 >   预览镜像，钉回 LTS 也不解决 ⇒ 问题在 apt 的 archive 主机名。现在 `npx playwright install chromium`
 >   先跑，失败才退回 `--with-deps`；另加一步 `Verify Chromium launches`，否则"装上了但缺库"
 >   要到十几分钟后的冒烟里才以某个 check 失败的形式露头）
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1380** / `node scripts/audit-prod.mjs`（通过，1 条
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1388** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
->   `GHSA-G3HV-75WG-M249`，上游无 fix，**不是 0**）；全量 `npm audit --include=dev` 为 **19 项**
+>   `GHSA-G3HV-75WG-M249`，**已有 fix 路径**：`pi-coding-agent@1.7.0`，白名单条目因此改成带复审期限的
+>   显式例外，见 `docs/tech-debt.md` §4）；全量 `npm audit --include=dev` 为 **19 项**
 >   （0C/2H/9M/8L，2026-11-30 实测；剩余 high 是 `linkify-it` ×2，`pdfjs-dist` 已升 6.x 清零）
-> - `npm test` **1380**、`npm run test:api` **116/116**、浏览器冒烟 **86/86**（`--many 300` 时 **89/89**）。
+> - `npm test` **1388**、`npm run test:api` **116/116**、浏览器冒烟 **88/88**（`--many 300` 时 **91/91**）。
 >   三项均为 2026-11-30 在克隆（`/tmp/annovibe-verify-08222`）里的**实测值**（next 16.4.6 构建；
->   test:api 的 14b/14c 是 0.8.222 新增断言）。`npm test` 的 1380 于 2026-11-30 在工作区**整跑实测**
->   （1369 + `lib/atomic-file.test.mjs` 的 11 个用例）。
+>   test:api 的 14b/14c 是 0.8.222 新增断言）。`npm test` 的 1388 于 2026-11-30 在工作区**整跑实测**
+>   （1380 + `lib/widget-message-policy.test.mjs` 的 8 个用例；冒烟 +2 是 widget 桥断言）。
 >   本机有在服务的实例，构建与浏览器验证都在克隆里做（见 `docs/tech-debt.md` §22）。
 >   断言数以脚本实际输出为准；增删断言时同一 commit 改本文与 `docs/prompts/00-context-primer.md`
 

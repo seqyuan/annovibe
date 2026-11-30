@@ -28,13 +28,15 @@
 ```bash
 node_modules/.bin/tsc --noEmit     # 3–5s
 npm run lint                       # 0 warning（不接受新增警告）
-npm test                           # 1380 个用例，全部是 lib/**/*.test.mjs
-node scripts/audit-prod.mjs        # 生产审计门禁：通过（1 条 minimatch allowlist：传递依赖无 fix）
+npm test                           # 1388 个用例，全部是 lib/**/*.test.mjs
+node scripts/audit-prod.mjs        # 生产审计门禁：通过（1 条 minimatch 显式例外，带复审期限）
 ```
 
 依赖审计现状（**不再是 0**）：`npm audit --omit=dev` 报 **3 moderate**，全部来自同一条 advisory
-`GHSA-G3HV-75WG-M249`（`minimatch` 传递链：pi-coding-agent / pi-kernel-plot，上游无 fix），已在
-`scripts/audit-prod.mjs` 白名单中（带原因与复审条件）；全量 `npm audit --include=dev` 为 **19 项**
+`GHSA-G3HV-75WG-M249`（`minimatch` 传递链：pi-coding-agent / pi-kernel-plot）。**2026-11-30 起
+npm 报出了 fix 路径**（`@earendil-works/pi-coding-agent@1.7.0`，非 semver-major），所以白名单条目
+不再符合「无 fix」的默认规则，已改写成**带复审期限的显式例外**（SDK 升级或 2027-01-31，先到为准），
+必须在 SDK 升级那个 commit 里删掉；见 `docs/tech-debt.md` §4。全量 `npm audit --include=dev` 为 **19 项**
 （0C/2H/9M/8L，2026-11-30 实测），剩余 high 是 `linkify-it` ×2（`pdfjs-dist` 已升 6.x 清零）。
 本机导出了 `NODE_ENV=production`，裸 `npm audit` 会跳过 devDependencies（盲点见 `docs/tech-debt.md`）。
 
@@ -44,15 +46,15 @@ node scripts/audit-prod.mjs        # 生产审计门禁：通过（1 条 minimat
 npm run build
 PI_CODING_AGENT_DIR=/tmp/ui-test ANNOVIBE_ENABLE_SMOKE=1 node_modules/.bin/next start -p 31234 -H 0.0.0.0 &
 scripts/ui-fixture.sh              # 两个假 provider + 两个项目 + 一个空会话
-npm run smoke:ui                   # 86 项检查（含请求循环、shell 模式、斜杠菜单打字过滤、工作台状态条（1 次探针 + 折叠零轮询 + 自动化行）、技能徽章（选中不插文本、发送才展开）、文件标签、模型菜单搜索/空态、headers 占位符、subagent 运行钻取：面板懒加载 / 详情分页 / 无 view=full，子 agent 控制面：能力门控 / stop→stopping / 成本行，能力上限提示：dry-run 必须说“未强制” / enforce+not-synced 必须是 warn 且不是“已强制”，子 agent 层级视图：容器行无 agent 芯片 / 缩进 depth / +N not shown，以及任务会话的时钟标记）
+npm run smoke:ui                   # 88 项检查（含请求循环、shell 模式、斜杠菜单打字过滤、工作台状态条（1 次探针 + 折叠零轮询 + 自动化行）、技能徽章（选中不插文本、发送才展开）、文件标签、模型菜单搜索/空态、headers 占位符、subagent 运行钻取：面板懒加载 / 详情分页 / 无 view=full，子 agent 控制面：能力门控 / stop→stopping / 成本行，能力上限提示：dry-run 必须说“未强制” / enforce+not-synced 必须是 warn 且不是“已强制”，子 agent 层级视图：容器行无 agent 芯片 / 缩进 depth / +N not shown，widget 桥：加载即调用 __widgetSendMessage 只填输入框且零 prompt POST，以及任务会话的时钟标记）
 npm run test:api                   # 116 项凭据/写边界/分页/fork/branch/agent-new/file-tree/Host 闸门/deferred media/subagent 控制面断言（自己起 31299；14b frontmatter 409 / 14c soul dangling 409 为 0.8.222 新增）
                                    #   30e–30j + 22j–22l 已实测（0.8.202 在克隆里构建后跑过：106/106）
-scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 89 项（含分页）
+scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 91 项（含分页）
 ```
 
-断言数以脚本实际输出为准：`test:api` 116 与冒烟 86 / 89 是 2026-11-30 克隆里实测值（有在服务的实例，构建与浏览器
-验证都在克隆里做，见 `docs/tech-debt.md` §22）；`1380` 于 2026-11-30 在工作区整跑实测
-（1369 + `lib/atomic-file.test.mjs` 的 11 个用例）。脚本里增删断言时，
+断言数以脚本实际输出为准：`test:api` 116 与冒烟 88 / 91 是 2026-11-30 克隆里实测值（有在服务的实例，构建与浏览器
+验证都在克隆里做，见 `docs/tech-debt.md` §22）；`1388` 于 2026-11-30 在工作区整跑实测
+（1380 + `lib/widget-message-policy.test.mjs` 的 8 个用例）。脚本里增删断言时，
 同一 commit 更新本节与 `docs/NEXT-SESSION-HANDOFF.md` 的数字。
 
 ## 代码地图（2026-10-31 规模；行数只作量级参考，不要当断言）

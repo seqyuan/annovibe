@@ -17,12 +17,18 @@ import {
   sanitizeForIframe,
   sanitizeForStreaming,
 } from "@/lib/widget-utils";
+import {
+  resolveWidgetLink,
+  widgetPublishPayload,
+  widgetSendText,
+} from "@/lib/widget-message-policy";
 
 interface Props {
   code: string;
   isStreaming: boolean;
   title?: string;
   showOverlay?: boolean;
+  /** Fills the composer with text the widget proposed. Never sends a prompt — see lib/widget-message-policy.ts. */
   onSendMessage?: (message: string) => void;
 }
 
@@ -86,7 +92,10 @@ export function WidgetRenderer({ code, isStreaming, title, showOverlay, onSendMe
   useEffect(() => {
     function handleMessage(e: MessageEvent) {
       if (!e.data || typeof e.data.type !== "string") return;
-      if (iframeRef.current && e.source !== iframeRef.current.contentWindow) return;
+      // No frame, no message: the old check was skipped entirely while the ref
+      // was null, which let any window on the page talk to this handler.
+      const source = iframeRef.current?.contentWindow;
+      if (!source || e.source !== source) return;
 
       switch (e.data.type) {
         case "widget:ready":
@@ -145,22 +154,20 @@ export function WidgetRenderer({ code, isStreaming, title, showOverlay, onSendMe
           }
           break;
         case "widget:link": {
-          const href = String(e.data.href ?? "");
-          if (href && !/^\s*(javascript|data)\s*:/i.test(href)) {
-            window.open(href, "_blank", "noopener,noreferrer");
-          }
+          const href = resolveWidgetLink(e.data.href, window.location.href);
+          if (href) window.open(href, "_blank", "noopener,noreferrer");
           break;
         }
         case "widget:sendMessage": {
-          const text = String(e.data.text ?? "");
-          if (text && text.length <= 500) {
-            onSendMessage?.(text);
-          }
+          const text = widgetSendText(e.data.text);
+          if (text) onSendMessage?.(text);
           break;
         }
         case "widget:publish": {
+          const payload = widgetPublishPayload(e.data.topic, e.data.data);
+          if (!payload) break;
           window.dispatchEvent(new CustomEvent("widget-cross-publish", {
-            detail: { topic: e.data.topic, data: e.data.data, sourceIframe: iframeRef.current },
+            detail: { topic: payload.topic, data: payload.data, sourceIframe: iframeRef.current },
           }));
           break;
         }

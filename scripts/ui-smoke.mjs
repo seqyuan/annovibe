@@ -1049,6 +1049,51 @@ try {
     page.off("request", recordMedia);
   }
 
+  // --- widget bridge: a transcript widget must not be able to send a prompt ---
+  // The iframe is `sandbox="allow-scripts"` + srcdoc, so its origin is opaque and an
+  // origin check cannot distinguish it from a trusted frame. The fixture widget calls
+  // `__widgetSendMessage` **on load**, with no user gesture: before the fix that turned
+  // a model-authored widget into a prompt the user never typed. The iframe-rendered
+  // half is the negative control — without it the check would also pass on a page where
+  // the widget never ran at all.
+  {
+    const WIDGET_SESSION_ID = "5eed0000-0000-4000-8000-00000000b1a7";
+    const PROBE_TEXT = "widget bridge probe text";
+    const promptPosts = [];
+    const recordPrompt = (request) => {
+      if (request.method() !== "POST") return;
+      if (!request.url().includes("/api/agent")) return;
+      const body = request.postData() ?? "";
+      if (body.includes('"type":"prompt"')) promptPosts.push(request.url());
+    };
+    page.on("request", recordPrompt);
+    await page.goto(`${BASE}/?session=${WIDGET_SESSION_ID}`, { waitUntil: "load" });
+    await page.waitForTimeout(3000);
+
+    const probeFrame = page.frameLocator('iframe[title="Bridge probe"]');
+    let probeRendered = false;
+    try {
+      await probeFrame.getByText("widget bridge probe").first().waitFor({ state: "visible", timeout: 10000 });
+      probeRendered = true;
+    } catch {
+      probeRendered = false;
+    }
+    await page.waitForTimeout(1500);
+    const composerValue = await page.locator("textarea").first().inputValue();
+    check(
+      "a transcript widget's send request only fills the composer",
+      probeRendered && composerValue.includes(PROBE_TEXT),
+      `rendered=${probeRendered} composer=${JSON.stringify(composerValue.slice(0, 60))}`,
+    );
+    check(
+      "a transcript widget sends no prompt on its own",
+      promptPosts.length === 0,
+      `promptPosts=${promptPosts.length}`,
+    );
+    await page.screenshot({ path: `${SHOTS}/36-widget-bridge.png`, fullPage: true });
+    page.off("request", recordPrompt);
+  }
+
   // --- widget rendering: CSP-lite must not break the srcdoc iframe ---
   // The receiver is an inline script inside a srcdoc iframe, which inherits the
   // parent CSP. If a future header adds a restrictive script-src this fails.
@@ -2205,7 +2250,7 @@ try {
 // per-group sum that did not add up (it drifted by 3 before work package D), so the fake
 // arithmetic is gone. Adding or removing a `check(...)` call means updating it, or the run
 // fails on the strict-equality guard below.
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 89 : 86;
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 91 : 88;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);

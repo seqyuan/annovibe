@@ -66,7 +66,7 @@ const UI_COMPONENTS = `## UI components
 - Form elements can use plain button, input, select, textarea, and range controls; the host iframe styles them.
 - Good patterns: chart plus controls, metric dashboard, calculator, bar comparison, toggle/select switching, sortable or filterable list.
 - Controls must visibly change the output. Wire sliders, buttons, toggles, and selects to update values, labels, charts, or highlighted elements.
-- For clickable follow-up actions, call \`window.__widgetSendMessage("short request")\`.
+- For clickable follow-up actions, call \`window.__widgetSendMessage("short request")\`. It fills the user's composer; the user decides whether to send.
 - For cross-widget filtering, publish with \`window.__widgetPublish("topic", { key: "value" })\` and listen with \`window.addEventListener("widget-filter", function(e) { ... })\`.
 - Keep state in plain JavaScript. Use unique IDs. Initialize scripts after the visible markup exists.`;
 

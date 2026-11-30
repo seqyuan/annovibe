@@ -604,13 +604,12 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     </div>
   );
 
+  // A widget is model-generated script that can run at load with no user gesture.
+  // It may put text in the composer; sending stays the user's decision. Auto-send
+  // here was a prompt-injection loop that spent money without a click.
   const handleWidgetSendMessage = useCallback((content: string) => {
-    if (agentRunning) {
-      chatInputRef?.current?.insertText(content);
-    } else {
-      void handleSend(content);
-    }
-  }, [agentRunning, chatInputRef, handleSend]);
+    chatInputRef?.current?.insertText(content);
+  }, [chatInputRef]);
 
   const handleApplyToFile = useCallback((code: string, language: string, targetFile?: string) => {
     if (agentRunning) return;

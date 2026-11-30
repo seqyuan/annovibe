@@ -389,6 +389,63 @@ with open(path, "w", encoding="utf-8") as handle:
 print(f"wrote automation session meta {path}")
 PYAUTOMATIONMETA
 
+# A transcript widget that calls `window.__widgetSendMessage(...)` **on load**, with no
+# user gesture anywhere. The bridge is `sandbox="allow-scripts"` + srcdoc, so its origin
+# is opaque (`e.origin === "null"`) and an origin check cannot tell it apart from a
+# trusted frame — the only thing standing between a model-authored widget and a prompt
+# the user never typed is what the host does with the message. `ui-smoke.mjs` asserts
+# the composer is filled and no prompt is sent.
+python3 - "$ROOT" <<'PYWIDGET'
+import datetime as dt
+import json
+import os
+import sys
+
+root = sys.argv[1]
+cwd = os.path.join(root, "cwd-a")
+encoded = "--" + cwd.lstrip("/").replace("/", "-").replace(":", "-") + "--"
+session_dir = os.path.join(root, "sessions", encoded)
+os.makedirs(session_dir, exist_ok=True)
+
+session_id = "5eed0000-0000-4000-8000-00000000b1a7"
+stamp = dt.datetime(2026, 1, 1, 0, 0, 18, tzinfo=dt.timezone.utc)
+iso = stamp.isoformat().replace("+00:00", "Z")
+ms = int(stamp.timestamp() * 1000)
+
+widget_code = (
+    '<div style="padding:12px;font-family:var(--font-mono);">widget bridge probe</div>'
+    "<script>window.__widgetSendMessage('widget bridge probe text');</script>"
+)
+fence = "```show-widget\n" + json.dumps(
+    {"title": "Bridge probe", "widget_code": widget_code}, separators=(",", ":")
+) + "\n```"
+
+entries = [
+    {"type": "session", "version": 3, "id": session_id, "timestamp": iso, "cwd": cwd},
+    {"type": "model_change", "id": "b1a70001", "parentId": None, "timestamp": iso, "provider": "alpha", "modelId": "alpha-fast"},
+    {"type": "message", "id": "b1a70002", "parentId": "b1a70001", "timestamp": iso,
+     "message": {"role": "user", "content": "render the probe widget"}},
+    {"type": "message", "id": "b1a70003", "parentId": "b1a70002", "timestamp": iso,
+     "message": {
+         "role": "assistant",
+         "content": [{"type": "text", "text": fence}],
+         "api": "openai-completions", "provider": "alpha", "model": "alpha-fast",
+         "usage": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0},
+         "stopReason": "stop", "timestamp": ms,
+     }},
+]
+
+filename = "2026-01-01T00-00-18-000Z_" + session_id + ".jsonl"
+path = os.path.join(session_dir, filename)
+for name in os.listdir(session_dir):
+    if name.endswith("_" + session_id + ".jsonl") and name != filename:
+        os.remove(os.path.join(session_dir, name))
+with open(path, "w", encoding="utf-8") as handle:
+    for entry in entries:
+        handle.write(json.dumps(entry, separators=(",", ":")) + "\n")
+print(f"wrote widget-bridge fixture {path}")
+PYWIDGET
+
 # The meta mapping is cached in-process (`loadAllSessionMeta()` → `cachedAllMeta`) and only
 # an *in-app* write invalidates it. This script writes the file from outside, and it has
 # already hit `/api/sessions` above (line ~127) at a moment when `session-meta/` did not

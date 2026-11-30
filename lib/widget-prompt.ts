@@ -32,7 +32,7 @@ Required rules:
 6. Prefer responsive SVG for static visuals and small HTML widgets for controls.
 7. SVG widgets use \`<svg width="100%" viewBox="0 0 680 H">\` and keep all content inside the viewBox.
 8. Interactive controls must visibly update the output. For Chart.js, call \`chart.update()\` after changes.
-9. Clickable drill-down actions call \`window.__widgetSendMessage("short request")\`.
+9. Clickable drill-down actions call \`window.__widgetSendMessage("short request")\`, which fills the composer for the user to send.
 10. Cross-widget filters publish with \`window.__widgetPublish("topic", { key: "value" })\`; other widgets listen for \`widget-filter\`.
 11. Allowed CDN hosts: \`cdnjs.cloudflare.com\`, \`cdn.jsdelivr.net\`, \`unpkg.com\`, \`esm.sh\`.
 12. CDN scripts must use an \`onload\` initializer plus an \`if (window.Lib) init();\` fallback.

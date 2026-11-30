@@ -11,11 +11,11 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
-Current baseline (`0.8.222`): `npm test` **1380**,
-`npm run test:api` **116**, `npm run smoke:ui` **86** (**89** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+Current baseline (`0.8.222` + 未发版热修): `npm test` **1388**,
+`npm run test:api` **116**, `npm run smoke:ui` **88** (**91** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
-`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1380` measured 2026-11-30 on the working
-tree: the 1369 of `0.8.221` + 11 cases in `lib/atomic-file.test.mjs`.)
+`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1388` measured 2026-11-30 on the working
+tree: the 1380 of `0.8.222` + 8 cases in `lib/widget-message-policy.test.mjs`.)
 
 ## Next Work
 
@@ -905,8 +905,11 @@ last sibling. Two more cover the capability-ceiling hint: a `dry-run` snapshot m
 「已强制」. Three cover the **slash menu**: its list sits in a capped `.slash-dropdown-scroll`
 (desktop used to grow past the top of the window and mobile clipped, both without a scrollbar),
 the keyboard walk highlights row 0 on ArrowDown / the last row on End **and scrolls it into view**
-while Escape never inserts, and Enter on the highlighted row inserts the command. Note the arithmetic at the end of the script is a comment only —
-`expectedChecks` (76 / 79 with `--many`) is the enforced number.
+while Escape never inserts, and Enter on the highlighted row inserts the command. Two more cover the
+**widget bridge**: a fixture transcript widget that calls `__widgetSendMessage` on load must fill the
+composer and leave **zero** `type:"prompt"` POSTs (see "The widget bridge fills the composer" above).
+Note the arithmetic at the end of the script is a comment only —
+`expectedChecks` (88 / 91 with `--many`) is the enforced number.
 Those `/smoke` checks exist because 0.8.173–0.176 shipped two defects — a `belowEditor` widget stuck
 above the composer and a umask-masked file mode — that no unit test or DOM-text assertion could see;
 only a rendered page did. Run it before/after touching `ChatInput`, `SessionSidebar`, `ModelsConfig` or the
@@ -923,7 +926,10 @@ The CI audit gate is `node scripts/audit-prod.mjs`, not a bare `npm audit --audi
 It keeps "any production advisory fails" as the default and exempts individual advisory IDs
 only when npm reports **no fix available** and the dependency is transitive. Every exemption
 carries a reason and an explicit re-review trigger (e.g. "when pi-coding-agent ships minimatch >= 11.0.1");
-lower the list by upgrading, never by relaxing the gate. The full-tree audit blind spot (bundled
+lower the list by upgrading, never by relaxing the gate. The one entry currently in it
+(`GHSA-G3HV-75WG-M249`) **no longer qualifies under that default rule** — since 2026-11-30 npm reports a
+fix path (`pi-coding-agent@1.7.0`) — so it is written as an explicit, dated exception that must be deleted
+in the SDK-upgrade commit (`docs/tech-debt.md` §4). The full-tree audit blind spot (bundled
 devDependencies such as mermaid/DOMPurify ship inside `.next`) is tracked in `docs/tech-debt.md`.
 
 `npm run test:api` (`scripts/api-smoke.mjs`) covers the credential matrix end to end: it starts a
@@ -1072,6 +1078,28 @@ instead of honoring it, `lib/widget-prompt.ts` no longer has a `stripWidgetPromp
 `renderVisualCodeBlocks` prop that survives in `MarkdownRenderer` is **plumbing, not a setting** — the chat
 leaf (`TextBlockMarkdown`) passes it unconditionally, the file viewer deliberately never does (a `.svg`
 file tab must show source, not a live widget).
+
+### The widget bridge fills the composer — it never sends
+A transcript widget is model-authored code running in a `sandbox="allow-scripts"` srcdoc iframe, so its
+origin is **opaque** (`e.origin === "null"`): an origin check cannot tell it apart from a trusted frame,
+and a nonce inside the iframe is readable by the very code it would authenticate. The only real boundary
+is what the host does with each message, so `components/WidgetRenderer.tsx` checks
+`e.source === iframeRef.current.contentWindow` (identity, not origin) and routes every payload through
+`lib/widget-message-policy.ts`:
+
+- `widget:sendMessage` → `widgetSendText()` (string, trimmed, non-empty, ≤500 chars) →
+  `ChatInput.insertText()`. **It fills the composer and stops there.** Do not restore an auto-send path,
+  a "trusted widget" flag, or a confirm-then-send shortcut: the user pressing Send is the authorization.
+  The model-visible wording in `lib/widget-guidelines.ts` / `lib/widget-prompt.ts` says so too.
+- `widget:link` → `resolveWidgetLink(href, window.location.href)`: **only `http:` / `https:`**, everything
+  else (`javascript:`, `data:`, `blob:`, `file:`, …) is dropped. Relative hrefs resolve against the page.
+- `widget:publish` → `widgetPublishPayload()`: topic ≤200 chars, `JSON.stringify(data)` ≤64 KiB, cyclic or
+  BigInt payloads refused. The payload is broadcast to every other widget on the page.
+
+`npm test` covers the policy (`lib/widget-message-policy.test.mjs`); two `npm run smoke:ui` checks cover
+the wiring against a fixture widget that calls `__widgetSendMessage` **on load** — the composer must be
+filled and **zero** `type:"prompt"` POSTs may leave the page. The iframe-rendered half of that check is
+the negative control: without it the assertion also passes when the widget never ran.
 
 ### Prompt admission and queue visibility
 `send("prompt")` may return only after pi's synchronous validation + extension preflight accept the submission

@@ -51,6 +51,7 @@
 36. [自动化单实例锁不是排他锁（接管竞态）](#36-自动化单实例锁不是排他锁接管竞态)
 37. [结算用 claim 时的旧 schedule 覆盖 `nextRunAt`](#37-结算用-claim-时的旧-schedule-覆盖-nextrunat)
 38. [显示路径不应用 `context_edit`（UI ≠ 模型上下文）](#38-显示路径不应用-context_editui--模型上下文)
+39. ~~transcript widget 可以替用户发出 prompt~~ ✅ 已修复（2026-11-30 热修）
 
 > §17–§23 已全部关闭，保留是给"后来者以为它还没修"的人一个明确的终点。
 > **当前未关闭的是 §25（跨进程写者互斥）、§26（注释丢失，接受风险 + 已提示）、
@@ -1505,3 +1506,33 @@ replace / omit / 分页 / compaction 的组合用例。
 
 **出处**：2026-11-30 审核意见 §1.2 —— 原方案 R14 把它当成「1.7.0 新增投影」，归因错误：
 缺口对当前版本就成立。
+
+## 39. ~~transcript widget 可以替用户发出 prompt~~ ✅ 已修复（2026-11-30 热修，未发版）
+
+**现状：已修复。** 原缺口：`components/WidgetRenderer.tsx` 收到 `widget:sendMessage` 后直接
+调用 `ChatWindow` 的发送回调，于是一段**模型自己写的** widget 代码在 iframe 加载时调用
+`window.__widgetSendMessage("…")` 就能发起一次用户从未输入过的 prompt（附带工具权限与费用）。
+`widget:link` 把任意 href 交给 `window.open`（`javascript:` / `data:` 未过滤），
+`widget:publish` 对 topic 与 payload 没有任何上限。
+
+**为什么 nonce / origin 校验都不成立**：iframe 是 `sandbox="allow-scripts"` + `srcdoc`，
+origin 是 opaque（`e.origin === "null"`），任何来源都是同一个值；而放进 iframe 的 nonce
+恰恰能被要防范的那段脚本读到。唯一真实的边界是**宿主对每条消息做什么**。
+
+**修法**（三层，都已落地）：
+1. `e.source === iframeRef.current.contentWindow` —— 身份校验，不是来源校验；
+2. `lib/widget-message-policy.ts`（纯模块 + 单测）：`widgetSendText()` 限 string/trim/非空/≤500；
+   `resolveWidgetLink()` 只放行 `http:` / `https:`（相对链接按页面解析）；
+   `widgetPublishPayload()` 限 topic ≤200、`JSON.stringify` ≤64 KiB，循环引用 / BigInt 拒绝；
+3. **`widget:sendMessage` 只填充输入框**（`ChatInput.insertText()`），永不发送。
+   用户按下 Send 才是授权。`lib/widget-guidelines.ts` / `lib/widget-prompt.ts` 里模型可见的
+   文案同步改成「fills the composer; the user decides whether to send」。
+
+**验收（已满足）**：`lib/widget-message-policy.test.mjs` 8 例；`npm run smoke:ui` 两条新断言
+（fixture 会话 `…b1a7` 的 widget **加载即调用** `__widgetSendMessage`）：composer 被填充 **且**
+全页零条 `type:"prompt"` 的 POST。iframe 渲染成功那一半是**阴性对照** —— 没有它，widget 根本没跑
+时断言同样会通过。
+
+**不要回退**：不要恢复自动发送、不要加「可信 widget」标记、不要做「确认后自动发送」的捷径。
+
+**出处**：2026-11-30 审核意见 §4.2（原方案 R3 的 nonce 方案无效）+ §5 第 1 批热修。
