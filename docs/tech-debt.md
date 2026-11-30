@@ -1851,3 +1851,28 @@ HTTP 侧的 `deferMedia=1` 对这条通道**完全不适用**。实测一张 400
 真要上高水位，必须同时满足稠密内容不变量（丢 delta 后的重连恢复）。
 
 **出处**：2026-11-30 全面审查 R6（审核意见 §4.7 把目标从「队列高水位」收窄到 `message_end` 图片载荷）。
+
+## 50. 磁盘上非法的 models.json 读起来是「一个模型都没有」，没有任何解释
+
+**现状**：`models.json` 里一个类型写错（实测 `"contextWindow": "32000"` 写成字符串）会让
+`GET /api/models` 返回 `models: {}` / `modelList: []` / `defaultModel: null`，**不带 `modelError`**；
+`GET /api/debug-models` 的 `errors` 也是 `[]`；`GET /api/models-config` 不返回 `configError`。
+同一个字段改成数字后立刻恢复正常。用户看到的是空模型菜单，没有任何线索指向那个文件。
+
+我们自己的 `lib/models-config-validate.ts` **认得**这个错（`checkNumbers(... isPositiveInteger)`），
+但它只挂在 **PUT** 路径（`lib/models-config-write.ts`）上；读路径不经过它。
+
+**这不是 1.7 引入的回归**：1.7 的 changelog 说这类问题以前只表现为 `Model "…" not found` /
+`No API key found`，而 1.7 起 `createAgentSessionServices()` 会把它作为 warning 放进
+`diagnostics`。也就是说升级刚提供了修它的材料，我们还没接。
+
+**触发条件**：用户手改 `models.json`，或旧版本写下的文件被新 schema 判为非法。
+
+**验收**：读路径也要说话。两条路可选，做其中一条即可：
+① `/api/models` 消费 SDK 的 `diagnostics`，把非法文件映射成 `modelError`（**注意**：
+按 AGENTS.md，全失败响应**不得**带 `modelList`，否则客户端会清掉一份好列表）；
+② `GET /api/models-config` 在读之后跑一遍 `validateModelsConfigFields()`，把 issues 作为
+`configError` 返回（复用现成规则，不新增 schema 知识）。
+无论哪条，都要有一条断言证明「非法文件 → 用户看得见的原因」，且**不能**只在 PUT 上测。
+
+**出处**：2026-12-01 pi SDK 1.7.0 真实模型回归（`docs/pi-1.7-upgrade-notes.md`）。

@@ -69,7 +69,8 @@ Read these first (current truth):
 | `docs/adr/0001`–`0005` | file/request boundaries, project trust, SSE/context payloads, API credentials, Host allow-list gated on auth |
 
 Supporting material: `docs/plans/` (dated work logs), `docs/prompts/` (task prompts),
-`docs/component-split-plan.md`, `docs/pi-1.4-upgrade-notes.md`, `docs/manual-verify-checklist.md`.
+`docs/component-split-plan.md`, `docs/pi-1.4-upgrade-notes.md`, `docs/pi-1.7-upgrade-notes.md`,
+`docs/manual-verify-checklist.md`.
 
 `docs/archive/` holds finished or abandoned designs — **historical only, do not implement from it**
 (see `docs/archive/README.md`).
