@@ -14,14 +14,15 @@ Node floor is `>=22.19.0` (pi SDK's own `engines`). `.nvmrc` is the **one** sour
 `.npmrc`'s `engine-strict=true` and every CI `setup-node` (`node-version-file`) read it —
 `lib/node-engine-floor.test.mjs` fails if a step hard-codes `node-version:` again.
 
-Current baseline (`0.8.222` + 未发版热修): `npm test` **1439**,
-`npm run test:api` **124**, `npm run smoke:ui` **88** (**91** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+Current baseline (`0.8.222` + 未发版热修): `npm test` **1449**,
+`npm run test:api` **127**, `npm run smoke:ui` **88** (**91** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
-`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1439` measured 2026-12-01 on the working
+`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1449` measured 2026-12-01 on the working
 tree: the 1380 of `0.8.222` + 8 in `lib/widget-message-policy.test.mjs` + 6 in `lib/prompt-admission.test.mjs`
 + 8 in `lib/command-env.test.mjs` + 4 in `lib/command-env-runtime.test.mjs`
 + 5 in `lib/node-engine-floor.test.mjs` + 7 in `lib/cli-stop-policy.test.mjs` + 8 in `lib/ci-gates.test.mjs`
-+ 7 in `lib/agent-event-wire.test.mjs` + 1 in `lib/api-auth.test.mjs` + 5 in `lib/sdk-pin.test.mjs`.)
++ 7 in `lib/agent-event-wire.test.mjs` + 1 in `lib/api-auth.test.mjs` + 5 in `lib/sdk-pin.test.mjs`
++ 10 in `lib/models-config-diagnostic.test.mjs`.)
 
 ## Next Work
 
@@ -1120,6 +1121,20 @@ Opening a session must not execute `.pi/extensions`, project settings extension 
   minute, and the composer banner's retry has to actually re-run the loader (`GET /api/models?refresh=1`
   invalidates first). `MODEL_CATALOG_UNAVAILABLE` (compat fallback) and `MODEL_CATALOG_EMPTY` (total failure)
   are different messages; the total-failure response must not include `modelList`, or the client clears a good list.
+  `ModelsCatalogFailure` / `ModelsPayload` in `lib/models-cache.ts` is that shape in the type system.
+- **An invalid `models.json` does not throw.** `ModelConfig.load()` drops the *whole* file on a schema
+  violation and `getAvailable()` returns an empty list normally, so "only a throw is a failure" left the
+  composer's model menu empty with no reason at all (§50). `loadModels()` therefore reads
+  `modelRuntime.getError()` and runs it through `classifyModelsRuntimeError()`
+  (`lib/models-config-diagnostic.ts`, pure): file-level (`Failed to load/parse models.json:`,
+  `Invalid models.json schema:`) / provider-composition (`Provider "…":`) / **transient**
+  `Availability refresh:` (cut off first — it is appended last and its own text may contain a
+  `Provider "x"` line). Unknown non-availability text fails **closed** with a generic message.
+  Do **not** replace this with `validateModelsConfigFields()`: those rules are deliberately not
+  equivalent to pi's schema, so they would both reject files pi loads and pass files pi refuses.
+  Pinned by `lib/models-config-diagnostic.test.mjs` (including a contract test on the installed SDK's
+  four prefixes) **and** `test:api` 15ag — dropping the one `getError()` call keeps all 1449 unit tests
+  green while the route ships `modelList: []` with no explanation (measured).
 - Thinking levels live in `lib/thinking-levels.ts` (pinned to pi's `THINKING_LEVEL_OPTIONS` by a test that
   parses the SDK's `defaults.js`). Never hard-code a level array elsewhere — a missing `max` here means the UI
   can never select it.

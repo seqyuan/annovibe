@@ -95,7 +95,7 @@ baseUrl** —— 正是 1.6「`developer` role 只发 api.openai.com」「不再
 够不到，第一次压缩返回「太短」。把**临时拷贝**的 settings 改成 `keepRecentTokens: 500`
 后走通成功路径。真实 settings 未改。
 
-### 回归中发现的一个既有缺口（不是本次引入）
+### 回归中发现的一个既有缺口（不是本次引入；已单独修复）
 
 非法 `models.json`（例如 `"contextWindow": "32000"` 写成字符串）会让 `/api/models` 返回
 **空目录且不带任何错误**：`models: {}`、`modelList: []`、`defaultModel: null`、
@@ -107,6 +107,12 @@ baseUrl** —— 正是 1.6「`developer` role 只发 api.openai.com」「不再
 也就是说**这不是回归，是 1.7 刚给了修它的材料**。我们自己的
 `lib/models-config-validate.ts` 其实认得这个错，但它只在 **PUT** 路径上跑，
 读路径（`GET /api/models-config` / `/api/models`）不经过它。记在 `docs/tech-debt.md` §50。
+
+**后续（同一轮，独立提交）**：真正的根因不是「校验没跑」，而是 **pi 在这种文件上不抛错** ——
+`ModelConfig.load()` 整份作废、`getAvailable()` 正常返回空列表。修法是读 pi 自己的结论：
+`/api/models` 现在把 `modelRuntime.getError()` 交给 `lib/models-config-diagnostic.ts` 分类，
+列表为空时按总失败下发（不带 `modelList`）。没有复用 `validateModelsConfigFields()`，因为那份规则
+故意与 SDK schema 不等价。§50 已标为已修复，残留（编辑器 GET 仍无 `configError`）记在那里。
 
 ## 风险与回退
 

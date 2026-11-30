@@ -13,6 +13,7 @@ import {
   withSafeModelLoadFailure,
   MODEL_CATALOG_EMPTY,
   type ModelsData,
+  type ModelsPayload,
   type ModelsListItem,
 } from "@/lib/models-cache";
 import { resolveModelScope } from "@/lib/model-scope";
@@ -20,6 +21,7 @@ import { fallbackThinkingLevelsFor } from "@/lib/thinking-levels";
 import { isProjectCwdAllowed } from "@/lib/file-access";
 import { getProjectTrustStatus } from "@/lib/project-trust";
 import { readModelsJsonBestEffort } from "@/lib/models-config-write";
+import { classifyModelsRuntimeError } from "@/lib/models-config-diagnostic";
 
 export const dynamic = "force-dynamic";
 
@@ -112,7 +114,7 @@ function createSettings(cwd: string | undefined): SettingsManager {
   });
 }
 
-async function loadModels(cwd?: string): Promise<ModelsData> {
+async function loadModels(cwd?: string): Promise<ModelsPayload> {
   const nameMap = new Map<string, string>();
   let modelList: ModelListItem[] = [];
   let defaultModel: { provider: string; modelId: string } | null = null;
@@ -139,6 +141,9 @@ async function loadModels(cwd?: string): Promise<ModelsData> {
   // `ModelRuntime.create()` 失败后保留原始错误，仅用于判定“是否走过 compat 兜底”；
   // 它不会被写进返回值（见 withModelRuntimeError）。
   let catalogError: unknown = null;
+  // 磁盘上的 models.json 不合法时 pi **不抛错**：它丢掉整份配置，`getAvailable()` 正常返回
+  // 空列表。只把抛错当失败会让空菜单没有任何解释（§50），所以这里单独收一条固定提示。
+  let modelsConfigError: string | null = null;
 
   // Read models.json early (before the try block) so it's available in both
   // the normal path and the compat fallback.
@@ -174,6 +179,7 @@ async function loadModels(cwd?: string): Promise<ModelsData> {
 
     const modelRuntime = await ModelRuntime.create();
     const allAvailable = await modelRuntime.getAvailable();
+    modelsConfigError = classifyModelsRuntimeError(modelRuntime.getError());
     const registryProviders = new Set(allAvailable.map((model) => model.provider));
     // Explicit models arrays are authoritative. A normalized provider alias is
     // only used when the registry did not preserve the models.json provider key.
@@ -292,6 +298,13 @@ async function loadModels(cwd?: string): Promise<ModelsData> {
     thinkingLevelPins: scope.thinkingLevelPins,
     modelScopeWarnings: scope.warnings,
   };
+  // 配置本身有问题：列表为空时按总失败下发（**故意不带 `modelList`**，否则客户端会用空数组
+  // 覆盖上一份好列表）；列表还在（内置 provider 有凭据）时只挂提示。
+  if (modelsConfigError) {
+    return modelList.length === 0
+      ? withSafeModelLoadFailure(emptyModelsData(), modelsConfigError)
+      : withSafeModelLoadFailure(result, modelsConfigError);
+  }
   // 走过 compat 兜底时告诉客户端：列表可能不全、思考等级可能不准。
   return withModelRuntimeError(result, catalogError);
 }

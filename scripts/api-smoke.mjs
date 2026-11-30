@@ -1101,6 +1101,32 @@ try {
     );
   }
 
+  // --- 15ag: an invalid models.json must explain itself on the READ path ---
+  // pi does not throw on a schema-invalid models.json: it drops the whole file and
+  // `getAvailable()` returns an empty list. `lib/models-config-diagnostic.test.mjs`
+  // proves the classifier recognises the SDK's wording; only this probe proves
+  // `/api/models` actually asks for it. The PUT-side validator never sees this case.
+  {
+    const diag = await withCookie("/api/smoke/models-config-diagnostic");
+    let diagBody = {};
+    try { diagBody = JSON.parse(diag.text); } catch { /* keep empty */ }
+    check(
+      "15ag an invalid models.json reports a reason and never ships an empty modelList",
+      diag.status === 200 && diagBody.invalidHasError === true && diagBody.invalidOmitsList === true,
+      `${diag.status} ${diag.text.slice(0, 200)}`,
+    );
+    check(
+      "15ag an unusable provider is reported too",
+      diag.status === 200 && diagBody.providerHasError === true,
+      `providerError=${JSON.stringify(diagBody.providerError)}`,
+    );
+    check(
+      "15ag a valid models.json is unaffected and no probe path leaks",
+      diag.status === 200 && diagBody.validNoError === true && diagBody.noPathLeak === true,
+      `validModelCount=${diagBody.validModelCount} noPathLeak=${diagBody.noPathLeak}`,
+    );
+  }
+
   // --- 15ab: `automation_create` is gated on the runner switch (§2.2 of the F12 contract) ---
   // The tool is *installed* only when `ANNOVIBE_AUTOMATION_RUNNER !== "0"`, and this server
   // runs with it off (see `startServer()`). The gate therefore has to hold at the
@@ -2583,7 +2609,7 @@ const failed = report.filter((r) => !r.ok);
 // stops running (an early `return`, a fixture that failed to seed, a renamed branch)
 // otherwise reads as "all green" — the failure count is 0 either way. Adding or removing
 // an assertion means updating this number, and the docs that quote it.
-const expectedChecks = 124;
+const expectedChecks = 127;
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);
 }

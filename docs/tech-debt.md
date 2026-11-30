@@ -1852,27 +1852,38 @@ HTTP 侧的 `deferMedia=1` 对这条通道**完全不适用**。实测一张 400
 
 **出处**：2026-11-30 全面审查 R6（审核意见 §4.7 把目标从「队列高水位」收窄到 `message_end` 图片载荷）。
 
-## 50. 磁盘上非法的 models.json 读起来是「一个模型都没有」，没有任何解释
+## 50. ~~磁盘上非法的 models.json 读起来是「一个模型都没有」，没有任何解释~~ ✅ 已修复（未发版）
 
-**现状**：`models.json` 里一个类型写错（实测 `"contextWindow": "32000"` 写成字符串）会让
-`GET /api/models` 返回 `models: {}` / `modelList: []` / `defaultModel: null`，**不带 `modelError`**；
-`GET /api/debug-models` 的 `errors` 也是 `[]`；`GET /api/models-config` 不返回 `configError`。
-同一个字段改成数字后立刻恢复正常。用户看到的是空模型菜单，没有任何线索指向那个文件。
+> **状态：已落地** —— `/api/models` 现在读 `modelRuntime.getError()`，把 pi 自己的结论翻译成一句
+> 固定提示；列表为空时按总失败下发（**不带 `modelList`**）。见下方「现状（已修复）」。
 
-我们自己的 `lib/models-config-validate.ts` **认得**这个错（`checkNumbers(... isPositiveInteger)`），
-但它只挂在 **PUT** 路径（`lib/models-config-write.ts`）上；读路径不经过它。
+**现状（已修复）**：`models.json` 里一个类型写错（实测 `"contextWindow": "32000"` 写成字符串）曾让
+`GET /api/models` 返回 `models: {}` / `modelList: []` / `defaultModel: null`，**不带 `modelError`**，
+用户看到的是空模型菜单，没有任何线索指向那个文件。根因不是「校验没跑」，而是 **pi 在这种文件上
+不抛错**：`ModelConfig.load()` 校验失败就整份配置作废，`getAvailable()` 正常返回空列表，而我们
+只把抛错当失败。
 
-**这不是 1.7 引入的回归**：1.7 的 changelog 说这类问题以前只表现为 `Model "…" not found` /
-`No API key found`，而 1.7 起 `createAgentSessionServices()` 会把它作为 warning 放进
-`diagnostics`。也就是说升级刚提供了修它的材料，我们还没接。
+- `lib/models-config-diagnostic.ts`（纯函数、零 import）把 `ModelRuntime.getError()` 的原文分成三类：
+  文件级（`Failed to load/parse models.json:` / `Invalid models.json schema:`）、provider 合成级
+  （`Provider "…":`）、以及**瞬时**的 `Availability refresh:`（网络 / OAuth 刷新，不清空列表 ⇒ 不出提示）。
+  availability 段排在最后，先整段切掉再判定，否则它的错误文本里一行 `Provider "x": …` 会被误判。
+  认不出来的非 availability 错误 **fail-closed**，给一句笼统但真实的话。
+- 文案固定、不带路径（SDK 原文里有 `File: /abs/path` 与字段路径），符合 `modelError` 的既有契约。
+- **没有**复用 `validateModelsConfigFields()`：那份规则故意与 SDK schema 不等价（contextWindow 只收整数、
+  cost 非负是额外约束，`models[].input` 的枚举外值交给 sanitize），当读路径判据会两头出错 ——
+  pi 能加载的文件被说成非法，pi 拒绝的文件被说成没事。
+- `lib/models-cache.ts` 新增 `ModelsCatalogFailure` / `ModelsPayload`：总失败快照「故意不带 modelList」
+  这件事以前只存在于 route 的外层 catch，类型上表达不出来。
 
-**触发条件**：用户手改 `models.json`，或旧版本写下的文件被新 schema 判为非法。
+**验收（已满足）**：`lib/models-config-diagnostic.test.mjs` 10 例（含对着**装着的** SDK 源码钉住四个
+错误前缀的契约例 —— 上游改措辞先红这条）；`test:api` **15ag** 三条走真路由
+（`/api/smoke/models-config-diagnostic` 临时改写 `PI_CODING_AGENT_DIR`，结束后恢复并清缓存）。
+**阴性对照实测**：删掉 route 里那一行 `classifyModelsRuntimeError(modelRuntime.getError())`，
+`npm test` **1449 全绿**，而 15ag 三条全红且 `invalidOmitsList: false` —— 也就是说旧行为不仅无解释，
+还真的下发 `modelList: []` 去覆盖客户端上一份好列表。
 
-**验收**：读路径也要说话。两条路可选，做其中一条即可：
-① `/api/models` 消费 SDK 的 `diagnostics`，把非法文件映射成 `modelError`（**注意**：
-按 AGENTS.md，全失败响应**不得**带 `modelList`，否则客户端会清掉一份好列表）；
-② `GET /api/models-config` 在读之后跑一遍 `validateModelsConfigFields()`，把 issues 作为
-`configError` 返回（复用现成规则，不新增 schema 知识）。
-无论哪条，都要有一条断言证明「非法文件 → 用户看得见的原因」，且**不能**只在 PUT 上测。
+**残留**：`GET /api/models-config` 仍不返回 `configError`（编辑器里看不到原因，只有 composer 的 banner 说）。
+`GET /api/debug-models` 的 `errors` 同样仍是 `[]`。两处都不影响「用户看得见原因」这条验收，
+真要补就在编辑器 GET 里复用同一个分类器（需要一次 `ModelRuntime.create()`，成本要单独衡量）。
 
 **出处**：2026-12-01 pi SDK 1.7.0 真实模型回归（`docs/pi-1.7-upgrade-notes.md`）。

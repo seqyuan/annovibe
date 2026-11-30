@@ -24,6 +24,16 @@ export interface ModelsData {
 }
 
 /**
+ * 加载**整体**失败的快照：**故意不带 `modelList`**。
+ *
+ * 客户端拿到 `modelList: []` 会用空数组覆盖上一次的好数据，所以总失败只下发可以安全合并的
+ * 派生集合 + 一句固定提示。以前这个形状只出现在 route 的外层 catch 里，类型上表达不出来。
+ */
+export type ModelsCatalogFailure = Omit<ModelsData, "modelList"> & { modelError: string };
+
+export type ModelsPayload = ModelsData | ModelsCatalogFailure;
+
+/**
  * 模型目录**部分**不可用（走了 compat 兜底，列表仍可能可用）时的固定文案。
  * 整体不可用另有 `MODEL_CATALOG_EMPTY`，两者不要混用。
  *
@@ -79,8 +89,8 @@ export function modelsCacheKey(agentDir: string, cwd?: string | null): string {
 }
 
 interface ModelsCacheState {
-  entries: Map<string, { data: ModelsData; expiresAt: number }>;
-  inFlight: Map<string, Promise<ModelsData>>;
+  entries: Map<string, { data: ModelsPayload; expiresAt: number }>;
+  inFlight: Map<string, Promise<ModelsPayload>>;
   generation: number;
 }
 
@@ -127,8 +137,8 @@ export function invalidateModelsCache(): void {
  */
 export function loadModelsWithCache(
   key: string,
-  loader: () => Promise<ModelsData>,
-): Promise<ModelsData> {
+  loader: () => Promise<ModelsPayload>,
+): Promise<ModelsPayload> {
   const state = getState();
   const cached = state.entries.get(key);
   if (cached) {
