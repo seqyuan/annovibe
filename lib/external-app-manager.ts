@@ -1,8 +1,9 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "child_process";
 import { createServer } from "net";
-import { existsSync, mkdirSync } from "fs";
+import { existsSync, mkdirSync, readFileSync } from "fs";
 import { join, resolve } from "path";
 import { assertExternalAppPaths, ExternalAppInputError, scrubExternalAppEnv } from "./external-app-guard.ts";
+import { getAllowedFileRoots } from "./file-access.ts";
 import { randomBytes } from "crypto";
 import { promisify } from "util";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -179,32 +180,85 @@ function titleForApp(appType: ExternalAppType): string {
   return appType === "h5adexp" ? "H5AD Exp" : "stexp";
 }
 
-function assertProjectFile(appType: ExternalAppType, cwdInput: string, filePathInput: string): { cwd: string; filePath: string } {
+function assertProjectFile(
+  appType: ExternalAppType,
+  cwdInput: string,
+  filePathInput: string,
+  allowedRoots: Iterable<string>,
+): { cwd: string; filePath: string } {
   if (!hasAllowedExtension(appType, filePathInput)) {
     throw new ExternalAppInputError(
       400,
       `Only ${extensionLabelForApp(appType)} files can be opened with ${titleForApp(appType)}.`,
     );
   }
-  return assertExternalAppPaths(cwdInput, filePathInput);
+  return assertExternalAppPaths(cwdInput, filePathInput, allowedRoots);
+}
+
+/**
+ * 本地兄弟 checkout 的锚点 —— **不再是 `process.cwd()`**。
+ *
+ * 这里要找的只有一种布局：开发本仓时 `h5adexp` / `stexp` 的源码就在隔壁。用 cwd 当锚点，
+ * 全局安装的语义完全变了：cwd 是用户启动服务的**任意**目录，于是
+ * 「工程父目录里恰好有个 `h5adexp/`」会让 `node <父目录>/h5adexp/bin/h5adexp.mjs` 被 spawn，
+ * R 侧同理 `install.packages(<父目录>/stexp)`。那不是意图，只是一次路径猜中 ——
+ * 与 `next.config.mjs` 那条「全局安装时 cwd 是任意目录，不要用它」的规则同一个错误。
+ *
+ * 所以只在**能证明 cwd 就是本仓源码 checkout** 时才认可兄弟目录：`package.json` 的 `name`
+ * 必须是本包，且目录里有 `.git`。判据是可验证的事实，不是一次巧合；另开一个显式后门
+ * `ANNOVIBE_DEV_SIBLINGS_ROOT`，给多仓分开检出的开发者。
+ *
+ * `null` = 不探兄弟目录，直接走 PATH。`resolveH5adexpCommand()` 的报错文案会告诉用户
+ * 怎么装、或者怎么指路，所以这条降级不是静默的。
+ */
+const DEV_CHECKOUT_PACKAGE_NAMES = new Set(["annovibe", "@seqyuan/annovibe"]);
+let cachedSiblingRoot: string | null | undefined;
+
+function computeDevSiblingCheckoutRoot(): string | null {
+  const explicit = process.env.ANNOVIBE_DEV_SIBLINGS_ROOT?.trim();
+  if (explicit) return resolve(explicit);
+  try {
+    const cwd = process.cwd();
+    const manifest = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")) as { name?: unknown };
+    if (typeof manifest?.name !== "string" || !DEV_CHECKOUT_PACKAGE_NAMES.has(manifest.name)) return null;
+    if (!existsSync(join(cwd, ".git"))) return null;
+    return resolve(cwd, "..");
+  } catch {
+    // 没有 package.json / 不是 JSON / 无权限：不猜，交给 PATH。
+    return null;
+  }
+}
+
+function devSiblingCheckoutRoot(): string | null {
+  if (cachedSiblingRoot === undefined) cachedSiblingRoot = computeDevSiblingCheckoutRoot();
+  return cachedSiblingRoot;
 }
 
 function resolveH5adexpCommand(): { command: string; argsPrefix: string[] } {
-  const localBin = resolve(process.cwd(), "..", "h5adexp", "bin", "h5adexp.mjs");
-  if (existsSync(localBin)) {
+  const siblingRoot = devSiblingCheckoutRoot();
+  const localBin = siblingRoot ? resolve(siblingRoot, "h5adexp", "bin", "h5adexp.mjs") : null;
+  if (localBin && existsSync(localBin)) {
     return { command: process.execPath, argsPrefix: [localBin] };
   }
   const pathDirs = (process.env.PATH ?? "").split(process.platform === "win32" ? ";" : ":").filter(Boolean);
   const commandNames = process.platform === "win32" ? ["h5adexp.cmd", "h5adexp.exe", "h5adexp"] : ["h5adexp"];
   const found = pathDirs.some((dir) => commandNames.some((name) => existsSync(join(dir, name))));
   if (!found) {
-    throw new Error("h5adexp is not installed or not available on PATH. Install it with `npm install -g h5adexp`, or keep a local ../h5adexp checkout next to annovibe.");
+    throw new Error(
+      "h5adexp is not installed or not available on PATH. Install it with `npm install -g h5adexp`. "
+      + "When developing alongside a local checkout, set ANNOVIBE_DEV_SIBLINGS_ROOT to the directory "
+      + "containing `h5adexp/` and restart (the value is resolved once per process). "
+      + "The current working directory is deliberately never used for this.",
+    );
   }
   return { command: "h5adexp", argsPrefix: [] };
 }
 
 function localStexpPackageDir(): string | null {
-  const localDir = resolve(process.cwd(), "..", "stexp");
+  // 与 `resolveH5adexpCommand()` 同一个锚点：为什么不能用 cwd 见 `devSiblingCheckoutRoot()`。
+  const siblingRoot = devSiblingCheckoutRoot();
+  if (!siblingRoot) return null;
+  const localDir = resolve(siblingRoot, "stexp");
   return existsSync(join(localDir, "DESCRIPTION")) ? localDir : null;
 }
 
@@ -290,7 +344,10 @@ export async function startExternalApp(input: {
   origin?: string | null;
 }): Promise<ExternalAppInstance> {
   const appType = input.appType;
-  const { cwd, filePath } = assertProjectFile(appType, input.cwd, input.filePath);
+  // 根集合在这里取一次：`assertExternalAppPaths()` 需要它来**真正**判定 cwd 是否可访问
+  // （它自己不再拿 `[cwd]` 和自己比 —— 那是恒真式，见 lib/external-app-guard.ts）。
+  const allowedRoots = await getAllowedFileRoots();
+  const { cwd, filePath } = assertProjectFile(appType, input.cwd, input.filePath, allowedRoots);
   const key = appKey({ appType, cwd, filePath, sessionId: input.sessionId });
   const existing = [...registry().values()].find((app) =>
     appKey({ appType: app.appType, cwd: app.cwd, filePath: app.filePath, sessionId: app.sessionId }) === key

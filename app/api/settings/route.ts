@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { readAnnoVibeSettings, writeAnnoVibeSettings } from "@/lib/annovibe-settings";
 import { apiErrorResponse } from "@/lib/api-error";
+import { DANGLING_LINK_MESSAGE, isDanglingLinkWriteError } from "@/lib/atomic-file";
 
 export const dynamic = "force-dynamic";
 
@@ -25,6 +26,10 @@ export async function PUT(req: Request) {
     });
     return NextResponse.json({ success: true, settings: next });
   } catch (error) {
+    // `annovibe-settings.json` 如果是失效符号链接：用户能修，给 409 + 可操作文案。
+    if (isDanglingLinkWriteError(error)) {
+      return NextResponse.json({ error: DANGLING_LINK_MESSAGE, code: "DANGLING_LINK" }, { status: 409 });
+    }
     return apiErrorResponse(error, { context: "PUT /api/settings" });
   }
 }

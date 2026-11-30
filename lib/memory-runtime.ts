@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readFileSync } from "fs";
 import { dirname, join } from "path";
 import { getAgentDir, withFileMutationQueue } from "@earendil-works/pi-coding-agent";
+import { isDanglingLinkWriteError, writeFileAtomicResolvingLinksSync } from "./atomic-file.ts";
 import {
   getCanonicalProjectMemoryPath,
   getProjectMemoryPath,
@@ -95,6 +96,22 @@ function getProjectMemoryDir(cwd: string): string {
   return join(getAgentDir(), MEMORY_DIR, encodeProjectKey(cwd));
 }
 
+/**
+ * 记忆库的写盘失败不允许把绝对路径带进模型上下文。
+ *
+ * 这四条路径（append / replace / 建首行 / 追加 Markdown）都会被 `memory` 工具直接调用，
+ * 抛出去的错误消息就是**工具错误结果**，会进模型上下文与聊天记录。原语的
+ * `refusing to write through a dangling symlink: /abs/path` 对日志是对的，对上下文不是：
+ * 它既暴露路径，又没说人能做什么。因此在这里换成一句不含路径、可操作的话；
+ * 其余错误原样抛出（它们是真正的 5xx，不是正常路径上会发生的事）。
+ */
+function rethrowWithoutPath(error: unknown): never {
+  if (isDanglingLinkWriteError(error)) {
+    throw new Error("project memory file is a dangling symbolic link; repair or remove the link");
+  }
+  throw error;
+}
+
 function getProjectMemoryFile(cwd: string): string {
   return join(getProjectMemoryDir(cwd), MEMORY_FILE);
 }
@@ -183,7 +200,13 @@ async function appendRecord(cwd: string, record: MemoryRecord): Promise<void> {
   await withFileMutationQueue(filePath, async () => {
     const existing = existsSync(filePath) ? readFileSync(filePath, "utf8") : "";
     const payload = `${existing}${existing.endsWith("\n") || existing.length === 0 ? "" : "\n"}${JSON.stringify(record)}\n`;
-    writeFileSync(filePath, payload, "utf8");
+    // 原子替换：这一段是「读全文 → 拼一条 → 整文件覆盖」。`writeFileSync` 先截断再写，
+    // 进程死在中间（或 ENOSPC）留下的是一个没有记忆的项目。
+    try {
+      writeFileAtomicResolvingLinksSync(filePath, payload);
+    } catch (error) {
+      rethrowWithoutPath(error);
+    }
   });
 }
 
@@ -194,7 +217,11 @@ async function replaceRecords(cwd: string, nextRecords: MemoryRecord[]): Promise
     const payload = nextRecords.length > 0
       ? `${nextRecords.map((record) => JSON.stringify(record)).join("\n")}\n`
       : "";
-    writeFileSync(filePath, payload, "utf8");
+    try {
+      writeFileAtomicResolvingLinksSync(filePath, payload);
+    } catch (error) {
+      rethrowWithoutPath(error);
+    }
   });
 }
 
@@ -272,7 +299,11 @@ function ensureFileWithHeader(filePath: string, header: string): { content: stri
   ensureParentDir(filePath);
   if (!existsSync(filePath)) {
     const initial = `${header}\n\n`;
-    writeFileSync(filePath, initial, "utf8");
+    try {
+      writeFileAtomicResolvingLinksSync(filePath, initial);
+    } catch (error) {
+      rethrowWithoutPath(error);
+    }
     return { content: initial, created: true };
   }
   return { content: readFileSync(filePath, "utf8"), created: false };
@@ -288,7 +319,11 @@ async function appendMarkdownEntry(filePath: string, header: string, entry: stri
       return;
     }
     const suffix = ensured.content.trimEnd().length > 0 ? "\n\n" : "";
-    writeFileSync(filePath, `${ensured.content.trimEnd()}${suffix}${normalizedEntry}\n`, "utf8");
+    try {
+      writeFileAtomicResolvingLinksSync(filePath, `${ensured.content.trimEnd()}${suffix}${normalizedEntry}\n`);
+    } catch (error) {
+      rethrowWithoutPath(error);
+    }
   });
   return { created };
 }

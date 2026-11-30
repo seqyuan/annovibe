@@ -2,20 +2,22 @@
 
 > 当前基线（2026-11-11）
 >
-> - AnnoVibe `0.8.221`（… + §32 + **§33 收尾**：删掉 `lib/im/` 三个死文件；死代码扫描收尾）—— `main` == `origin/main`
-> - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.3`；React 19
+> - AnnoVibe `0.8.222`（在途批次收尾：symlink 原子写 / SKILL.md frontmatter 开关 / external-app 守卫 + §34/§35 关闭 + next 16.4.6）
+> - pi SDK `1.4.0`（真实模型回归通过，见 `docs/pi-1.4-upgrade-notes.md`）；`next` `16.4.6`；React 19
 > - **CI runner 钉在 `ubuntu-24.04`，且 Chromium 不依赖 apt**（2026-11-11 连续三次
 >   `Temporary failure resolving azure.archive.ubuntu.com`：`ubuntu-latest` 已滚到 `ubuntu-26.04`
 >   预览镜像，钉回 LTS 也不解决 ⇒ 问题在 apt 的 archive 主机名。现在 `npx playwright install chromium`
 >   先跑，失败才退回 `--with-deps`；另加一步 `Verify Chromium launches`，否则"装上了但缺库"
 >   要到十几分钟后的冒烟里才以某个 check 失败的形式露头）
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1349** / `node scripts/audit-prod.mjs`（通过，1 条
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1380** / `node scripts/audit-prod.mjs`（通过，1 条
 >   minimatch allowlist）；`npm audit --omit=dev` 报 **3 moderate**（同一条 advisory
->   `GHSA-G3HV-75WG-M249`，上游无 fix，**不是 0**）；全量 `npm audit --include=dev` 为 **29 项**
->   （0C/3H/18M/8L；剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`，需 major 6.x）
-> - `npm test` **1349/1349**、`npm run test:api` **114/114**、浏览器冒烟 **86/86**（`--many 300` 时 **89/89**）。
->   三项是 0.8.202 的**实测值**（旧稿里 103 是推算值、30e–30j 从未执行；这次在克隆里构建后实跑，
->   顺带确认 30e–30j 通过）：本机有在服务的实例，构建与浏览器验证都在克隆里做（见 `docs/tech-debt.md` §22）。
+>   `GHSA-G3HV-75WG-M249`，上游无 fix，**不是 0**）；全量 `npm audit --include=dev` 为 **19 项**
+>   （0C/2H/9M/8L，2026-11-30 实测；剩余 high 是 `linkify-it` ×2，`pdfjs-dist` 已升 6.x 清零）
+> - `npm test` **1380**、`npm run test:api` **116/116**、浏览器冒烟 **86/86**（`--many 300` 时 **89/89**）。
+>   三项均为 2026-11-30 在克隆（`/tmp/annovibe-verify-08222`）里的**实测值**（next 16.4.6 构建；
+>   test:api 的 14b/14c 是 0.8.222 新增断言）。`npm test` 的 1380 于 2026-11-30 在工作区**整跑实测**
+>   （1369 + `lib/atomic-file.test.mjs` 的 11 个用例）。
+>   本机有在服务的实例，构建与浏览器验证都在克隆里做（见 `docs/tech-debt.md` §22）。
 >   断言数以脚本实际输出为准；增删断言时同一 commit 改本文与 `docs/prompts/00-context-primer.md`
 
 ## 本轮（0.8.207）：工作台与自动化的**契约重写** + 工作包 A

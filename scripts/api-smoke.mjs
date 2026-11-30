@@ -620,6 +620,58 @@ try {
     `${skillWrite.status} ${skillWrite.text.slice(0, 80)}`,
   );
 
+  // --- skills PATCH refuses an unsafe frontmatter shape (409, closed-set code) ---
+  const badShapeDir = join(agentDir, "skills", "badshape");
+  mkdirSync(badShapeDir, { recursive: true });
+  const badShapeFile = join(badShapeDir, "SKILL.md");
+  const badShapeContent =
+    "---\nname: badshape\ndescription: api smoke fixture with a non-scalar toggle value\ndisable-model-invocation: [yes]\n---\n\n# badshape\n";
+  writeFileSync(badShapeFile, badShapeContent, "utf8");
+  const badShapeWrite = await withCookie(
+    "/api/skills",
+    { "content-type": "application/json" },
+    "PATCH",
+    { cwd, filePath: badShapeFile, disableModelInvocation: true },
+  );
+  let badShapeBody = {};
+  try { badShapeBody = JSON.parse(badShapeWrite.text); } catch { /* keep empty */ }
+  check(
+    "14b PATCH /api/skills non-scalar frontmatter value -> 409 value-not-scalar, file untouched",
+    badShapeWrite.status === 409 &&
+      badShapeBody.code === "value-not-scalar" &&
+      typeof badShapeBody.error === "string" && badShapeBody.error.length > 0 &&
+      readFileSync(badShapeFile, "utf8") === badShapeContent,
+    `${badShapeWrite.status} ${badShapeWrite.text.slice(0, 80)}`,
+  );
+
+  // --- PUT /api/soul refuses a dangling SOUL.md link (409 DANGLING_LINK, link survives) ---
+  // The skills route cannot reach its DANGLING_LINK branch (the membership guard's
+  // realpath fails first -> 403); soul/harness write directly, so this is the
+  // reachable surface for the dangling-link contract.
+  const soulPath = join(agentDir, "SOUL.md");
+  const soulOriginal = existsSync(soulPath) ? readFileSync(soulPath, "utf8") : null;
+  if (existsSync(soulPath)) rmSync(soulPath);
+  symlinkSync(join(agentDir, "missing-soul-target.md"), soulPath);
+  const danglingSoul = await withCookie(
+    "/api/soul",
+    { "content-type": "application/json" },
+    "PUT",
+    { content: "should not land\n" },
+  );
+  let danglingSoulBody = {};
+  try { danglingSoulBody = JSON.parse(danglingSoul.text); } catch { /* keep empty */ }
+  check(
+    "14c PUT /api/soul dangling link -> 409 DANGLING_LINK, link not replaced, target not created",
+    danglingSoul.status === 409 &&
+      danglingSoulBody.code === "DANGLING_LINK" &&
+      /dangling symbolic link/.test(String(danglingSoulBody.error ?? "")) &&
+      lstatSync(soulPath).isSymbolicLink() &&
+      !existsSync(join(agentDir, "missing-soul-target.md")),
+    `${danglingSoul.status} ${danglingSoul.text.slice(0, 80)}`,
+  );
+  rmSync(soulPath);
+  if (soulOriginal !== null) writeFileSync(soulPath, soulOriginal, "utf8");
+
   check("15 no cookie GET /api/debug-models -> 401", (await noAuth("/api/debug-models")).status === 401);
 
   // --- a diagnostic endpoint must not rebuild ModelRuntime on every request ---

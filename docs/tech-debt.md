@@ -45,7 +45,8 @@
 31. ~~`components/ToolPanel.tsx` 没有渲染点（死代码）~~ ✅ 已修复（0.8.219）
 32. ~~`components/ProjectContext.tsx` 没有渲染点（死代码）~~ ✅ 已修复（0.8.220）
 33. ~~`lib/im/` 里三个文件是死代码（400 行）~~ ✅ 已修复（0.8.221）
-34. [`@types/ws` 是孤儿 devDependency](#34-typesws-是孤儿-devdependency)
+34. ~~`@types/ws` 是孤儿 devDependency~~ ✅ 已修复（0.8.222）
+35. ~~`SkillsConfig` 的 `saveError` 是裸字符串，迟到响应会挂到新选中项上~~ ✅ 已修复（0.8.222）
 30. ~~`normalizeTask` 的 `state` 兜底是 `active`（fail-open）~~ ✅ 已修复（0.8.217）
 
 > §17–§23 已全部关闭，保留是给"后来者以为它还没修"的人一个明确的终点。
@@ -164,10 +165,13 @@ cwd-a/cwd-b 本身不含 trust-requiring 资源，`requiresTrust` 仍为 false�
 被打进 client bundle（`.next/static/chunks/*.js` 两者都命中）。我们的门禁 `node scripts/audit-prod.mjs`
 跑的是 `--omit=dev`，**结构上看不见**这些包：
 
-- prod：**3 moderate**，全部来自 `GHSA-G3HV-75WG-M249`（minimatch 传递链，上游无 fix，已白名单）；
-- 全量 `npm audit --include=dev`：**28 项 = 0C/2H/18M/8L**（2026-10-31 升 `pdfjs-dist@6.4.299` 后；
-  升级前是 29 项 = 0C/3H/18M/8L，去重后 5 条 advisory）；剩余 high 只有 `linkify-it` ×2
-  （`pdfjs-dist` 的 `GHSA-HQ66-CQWQ-W95J` 已随 6.x 清零，见下 pdfjs 段）。
+- prod：**3 moderate**，全部来自 `GHSA-G3HV-75WG-M249`（minimatch 传递链，已白名单；
+  **2026-11-30 起上游 fix 已存在**：`fixAvailable` 指向 `pi-coding-agent@1.7.0`，白名单的复审条件
+  已触发，随 SDK 升级（review-followup v2 WP3）删除）；**另有 7 条 next moderate（2026-11 通告，
+  fix 16.4.6）一度让 `audit-prod` 变红 —— next 16.4.6 升级因此从 WP2 提前到 0.8.222**；
+- 全量 `npm audit --include=dev`：**19 项 = 0C/2H/9M/8L**（2026-11-30 实测，去重 11 条 advisory）；
+  剩余 high 只有 `linkify-it` ×2（`pdfjs-dist` 的 `GHSA-HQ66-CQWQ-W95J` 已随 6.x 清零，见下 pdfjs 段）；
+  新增 1 条 low（KaTeX prototype pollution，`fixAvailable: false`）。
 - 0.8.160 前的处置：`npm audit fix --include=dev` 把 `mermaid 11.15.0 → 11.17.2`、
   `dompurify 3.4.11 → 3.4.17`、`js-yaml → 4.3.2`（只动 `package-lock.json`），实测生产构建 +
   `test:api` 60/60 + `smoke:ui` 43/43 + 浏览器内 mermaid 渲染通过。
@@ -191,6 +195,7 @@ cwd-a/cwd-b 本身不含 trust-requiring 资源，`requiresTrust` 仍为 false�
 |---|---|---|---|
 | 2026-10-31 | `env -u NODE_ENV npm audit --include=dev`；`env -u NODE_ENV node scripts/audit-prod.mjs`；`env -u NODE_ENV npm audit --omit=dev` | 全量 **29 项 = 0C/3H/18M/8L**，去重 **5 条 advisory**（下表）；`audit-prod` **通过**（1 条白名单 `GHSA-G3HV-75WG-M249`）；`--omit=dev` **3 moderate = 同一条 minimatch** | 无新增 advisory，不动 mermaid/dompurify（0.8.160 前的 patch 升级仍有效）；`pdfjs-dist` 的 high 继续开，首次给出 6.x 评估（见下，结论「待执行 + 前置断言」） |
 | 2026-10-31 | 补两条 PDF 浏览器断言后：`env -u NODE_ENV npm i -D pdfjs-dist@6.4.299`；`env -u NODE_ENV npm audit --include=dev`；`node scripts/audit-prod.mjs`；副本内 `npm run build` + `scripts/ui-fixture.sh` + `npm run smoke:ui`（43/43、`--many 300` 46/46）+ `npm run test:api`（60/60） | 全量 **28 项 = 0C/2H/18M/8L**（少的那条 high 就是 `GHSA-HQ66-CQWQ-W95J`）；`audit-prod` **通过**（白名单不变，1 条 minimatch）；`tsc` / `npm test` 613 / `lint` 全绿；浏览器内两条 PDF 路径 PASS（预览 `ink=1544/484704`、附件 `· text`） | **`pdfjs-dist` 已升到 `6.4.299`**（`legacy/build/*` 入口与 `getDocument`/`render`/`getTextContent` 签名均未变，组件零改动）；`@napi-rs/canvas` 随之 `0.1.100 → 1.1.0`（node-only 可选依赖，不进浏览器包）；剩余 high 只等 `ansi-to-react`/`linkify-it` 上游 |
+| 2026-11-30 | `env -u NODE_ENV npm audit --include=dev`；`env -u NODE_ENV node scripts/audit-prod.mjs`；`env -u NODE_ENV npm audit --omit=dev` | 全量 **19 项 = 0C/2H/9M/8L**，去重 **11 条 advisory**（2 high linkify-it、1 low KaTeX `fixAvailable:false`、minimatch + 7 条 next moderate）；`audit-prod` **红**：7 条 next moderate 未白名单（2026-11 通告，fix 16.4.6）；minimatch 的 `fixAvailable` 变为 `pi-coding-agent@1.7.0`（`isSemVerMajor:false`） | **next 16.4.3 → 16.4.6 提前到 0.8.222**（原排在 review-followup v2 WP2；门禁红不能发版）；minimatch 白名单保留到 SDK 1.7.0 升级（WP3）后删除——复审条件已触发；KaTeX low 无 fix，观察；linkify-it ×2 处置不变（不降 ansi-to-react 大版本） |
 
 去重后（advisory 视角，**28** 是**包**视角；`pdfjs-dist` 那条已随 6.4.299 消除）：
 
@@ -1332,7 +1337,6 @@ runner 拿到 wrapper 后**无论新建还是复用**都 `send({ type: "set_tool
   **不要**因为组件没了就去删路由。
 
 ## 33. ~~`lib/im/` 里三个文件是死代码（400 行）~~ ✅ 已修复（0.8.221）
-34. [`@types/ws` 是孤儿 devDependency](#34-typesws-是孤儿-devdependency)
 
 **现状**：`lib/im/wecom.ts`（342 行）、`lib/im/reply-clean.ts`（25 行）、`lib/im/cancel-commands.ts`（33 行）
 **零消费者**：指向它们的 import / `require` / `export … from` 是 0 条；从 77 个 route、8 个页面、
@@ -1396,7 +1400,7 @@ gateway 保留"。
   那些是「文件活着但符号多余」与「对外 API 合同待产品决定」，判定口径和死代码不是一回事。
 - 本次不动 `AGENTS.md`：它的文件地图里没有 `lib/im/*` 这一级条目。
 
-## 34. `@types/ws` 是孤儿 devDependency
+## 34. ~~`@types/ws` 是孤儿 devDependency~~ ✅ 已修复（0.8.222）
 
 **现状**：`package.json` 的 `devDependencies` 里有 `@types/ws`，但仓库内**已经没有 TypeScript 文件
 引用 `ws`** —— 唯一的消费者是 §33 删掉的 `lib/im/wecom.ts`（`import WebSocket from "ws"`）。
@@ -1410,3 +1414,20 @@ gateway 保留"。
 `scripts/check-npm-pack.mjs` 的 `ALLOWED_RUNTIME_DEPENDENCIES` 都依赖它。
 
 **出处**：`docs/tech-debt.md` §33 的审核记录（2026-11-11）。
+
+## 35. ~~`SkillsConfig` 的 `saveError` 是裸字符串，迟到响应会挂到新选中项上~~ ✅ 已修复（0.8.222）
+
+**现状**：`components/SkillsConfig.tsx` 的 `saveError` 只存一句话，没有记它属于哪个技能。
+`toggle()` 的 PATCH 在飞行中时切到另一个技能：`[selected]` 的 effect 已经清过一次，随后旧请求的
+`setSaveError(d.error)` 落在**新选中项**的详情头上，而不会再有 `selected` 变化来清它 —— 读者会以为
+当前这个 SKILL.md 有 frontmatter 形状问题（409 的两句话都是"这个文件哪里不对"）。另有绘制时序问题：
+`useEffect` 在绘制之后跑，切过去的第一帧仍显示上一个技能的红字。
+
+**触发条件**：技能列表里连续切换选中项，且上一项有一个 PATCH 在飞行（本地 npx 慢、或网络抖动）。
+单技能、无并发的正常使用不会出现。
+
+**验收**：`saveError` 存 `{ filePath, message }`，渲染时只在 `filePath === selected` 时显示；
+`SkillDetail` 的 prop 随之改成该形状。手验：点开技能 A 的开关（请求未回）→ 立刻切到 B →
+B 的详情头**不出现** A 的 409 文案；切回 A 时也不残留。
+
+**出处**：2026-11-13 的 P1 落地审核（第三轮），`components/SkillsConfig.tsx:165-172` 与 `:829-872`。

@@ -107,7 +107,7 @@ function SkillDetail({
   cwd: string;
   onToggle: (skill: Skill) => void;
   toggling: boolean;
-  saveError: string | null;
+  saveError: { filePath: string; message: string } | null;
   update?: SkillUpdateResult;
   updating: boolean;
   updateError: string | null;
@@ -162,9 +162,17 @@ function SkillDetail({
           loading={toggling}
           onToggle={() => onToggle(skill)}
         />
-        {saveError && (
-          <span style={{ fontSize: 12, color: "#f87171", flexShrink: 0 }}>
-            {saveError}
+        {saveError && saveError.filePath === skill.filePath && (
+          <span
+            title={saveError.message}
+            style={{
+              fontSize: 12, color: "#f87171", flexShrink: 0,
+              // 409 文案可以很长（`DANGLING_LINK_MESSAGE` / frontmatter 拒绝）：不夹住就会把
+              // 开关挤出可视区。`flexShrink: 0` + `maxWidth` 两者都需要 —— 前者防压扁，后者防溢出。
+              maxWidth: 240, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+            }}
+          >
+            {saveError.message}
           </span>
         )}
       </div>
@@ -791,7 +799,7 @@ export function SkillsConfig({
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [toggling, setToggling] = useState<Set<string>>(new Set());
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<{ filePath: string; message: string } | null>(null);
   const [addMode, setAddMode] = useState(false);
   const [updates, setUpdates] = useState<Record<string, SkillUpdateResult>>({});
   const [checking, setChecking] = useState(false);
@@ -828,6 +836,9 @@ export function SkillsConfig({
 
   useEffect(() => {
     setUpdateError(null);
+    // 上一个技能的 409（frontmatter 形状 / 失效链接）不能挂在当前技能的详情头上 ——
+    // 那会让人以为当前这个文件有问题。
+    setSaveError(null);
   }, [selected]);
 
   const toggle = useCallback(async (skill: Skill) => {
@@ -846,7 +857,7 @@ export function SkillsConfig({
       });
       const d = (await res.json()) as { success?: boolean; error?: string };
       if (!res.ok || d.error) {
-        setSaveError(d.error ?? `HTTP ${res.status}`);
+        setSaveError({ filePath: skill.filePath, message: d.error ?? `HTTP ${res.status}` });
         return;
       }
       setSkills((prev) =>
@@ -857,7 +868,7 @@ export function SkillsConfig({
         ),
       );
     } catch (e) {
-      setSaveError(String(e));
+      setSaveError({ filePath: skill.filePath, message: String(e) });
     } finally {
       setToggling((s) => {
         const n = new Set(s);

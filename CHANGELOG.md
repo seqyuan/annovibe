@@ -1,4 +1,46 @@
 # Changelog
+## v0.8.222 — 2026-11-30
+
+「替用户编辑单文件」路径的写盘安全 + 错误卫生（在途批次收尾），关闭 **§34 / §35**，
+next 升 **16.4.6**（安全门禁变红，从 WP2 提前）。施工依据：
+`docs/plans/2026-11-30-review-followup-v2.md`（v1 经代码级审核作废，偏离记录在 v2 末尾）。
+
+**写穿符号链接的原子写**（`lib/atomic-file.ts`）：
+- 新原语 `writeFileAtomicResolvingLinksSync()`：`rename` 落在链接上会把 dotfiles 链接换成普通
+  文件、目标永远停旧版且无报错；新原语解析链接并 rename 到其目标，链接存活。
+  **dangling link 拒绝写**（`DANGLING_LINK` 稳定码 → 路由 409 + 可操作文案，不压 500）。
+- 接入 soul / harness / settings / skills 路由、`lib/annovibe-settings.ts`、`lib/memory-runtime.ts`
+  （后者另把错误里的绝对路径剥掉——工具错误会进模型上下文与转录）。
+- 新专属单测 `lib/atomic-file.test.mjs`（11 条）：穿链接 / 多级链接 / dangling 拒绝且不建目标 /
+  ENOTDIR 同判 / ELOOP **不**误报为 dangling / 显式 umask 下 0600 / 无 mode 保留目标 mode /
+  与 `writeFileAtomicSync` 的对照。
+
+**SKILL.md frontmatter 手术式开关**：新纯模块 `lib/skill-frontmatter-toggle.ts`（BOM / CRLF /
+行尾注释 / 重复 key / 跨行值 / 混合换行；形状不安全拒绝而非重写，20 条单测）；
+`PATCH /api/skills` 授权先于存在性探测（堵 403/404 存在性探测器）。
+
+**external-app 守卫修复**：`assertExternalAppPaths` 原来是恒真的假防线
+（`isExistingFilePathAllowed(cwd,[cwd])`），改为必填 `allowedRoots`；兄弟 checkout 锚点不再信
+任意 cwd（需 package.json name + .git 证明）；两处 spawn 走 `scrubExternalAppEnv()`（6 个宿主密钥名）。
+
+**错误卫生与 UI**：skills update 5xx 走 `apiErrorResponse`（不再把绝对路径送浏览器）；
+`GlobalFileEditor` 修「保存失败显示已保存」；**§35**：`SkillsConfig` 的 `saveError` 改
+`{ filePath, message }` + 渲染期门控——迟到的 PATCH 响应不再挂到新选中项头上（含第一帧时序）。
+**§34**：删孤儿 devDependency `@types/ws`（运行时 `ws` 保留，gateway 在用）。
+
+**next 16.4.3 → 16.4.6**（dependencies 与 eslint-config-next 同钉）：2026-11 的 7 条 next moderate
+让 `audit-prod` 在 16.4.3 上**红**，fix 即 16.4.6，故从 WP2 提前到本版。季度全量审计复核：
+**19 项 = 0C/2H/9M/8L**（去重 11 条 advisory；剩余 high 仅 linkify-it ×2，新增 1 条 KaTeX low 无 fix）；
+minimatch 的 `fixAvailable` 已指向 `pi-coding-agent@1.7.0`——白名单复审条件触发，随 SDK 升级（WP3）删除。
+
+**api-smoke +2 断言（114 → 116）**：14b skills PATCH 非 scalar frontmatter → 409 `value-not-scalar`
+且文件不被改；14c `PUT /api/soul` dangling link → 409 `DANGLING_LINK`、链接不被替换、目标不被创建
+（skills 路由的 DANGLING_LINK 分支被成员白名单的 realpath 挡在前面不可达，soul 才是真实可达面）。
+
+**门禁**（克隆 `/tmp/annovibe-verify-08222`，next 16.4.6 构建）：`tsc` / lint 绿；
+`npm test` **1380/1380**（1369 + atomic-file 11，整跑实测）；`audit-prod` 通过（1 条 minimatch 白名单）；
+冒烟 **86/86**（`--many 300` 时 **89/89**）；`test:api` **116/116**。
+
 ## v0.8.221 — 2026-11-12
 
 内部清理，无用户可见变化：删掉 `lib/im/` 里三个**被复制走的实现**（关闭 **§33**，400 行）。

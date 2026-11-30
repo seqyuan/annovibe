@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
-import { existsSync, readFileSync, writeFileSync } from "fs";
-import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
+import { readFileSync } from "fs";
 import { loadSkillsWithInstallInfo } from "@/lib/skills-service";
 import { isLoadedSkillPath } from "@/lib/skills-path-guard";
 import { apiErrorResponse } from "@/lib/api-error";
+import { FRONTMATTER_TOGGLE_MESSAGE, toggleFrontmatterBoolean } from "@/lib/skill-frontmatter-toggle";
+import { DANGLING_LINK_MESSAGE, isDanglingLinkWriteError, writeFileAtomicResolvingLinksSync } from "@/lib/atomic-file";
 
 export const dynamic = "force-dynamic";
 
@@ -37,8 +38,10 @@ export async function PATCH(req: Request) {
     if (typeof filePath !== "string" || !filePath.trim()) {
       return NextResponse.json({ error: "filePath required" }, { status: 400 });
     }
-    if (!existsSync(filePath)) return NextResponse.json({ error: "file not found" }, { status: 404 });
 
+    // 授权先于存在性探测（同 `/api/file-tree/rename|delete`）：`isLoadedSkillPath()`
+    // 自己会把不存在的路径判成“不在加载集合里” → 403，所以这里不再先回 404。
+    // 否则「根外 + 不存在」= 404、“根外 + 存在”= 403，两个状态码拼起来就是一个存在性探测器。
     const { skills } = await loadSkillsWithInstallInfo(cwd);
     if (!isLoadedSkillPath(filePath, skills)) {
       return NextResponse.json(
@@ -48,26 +51,29 @@ export async function PATCH(req: Request) {
     }
 
     const content = readFileSync(filePath, "utf8");
-    const key = "disable-model-invocation";
-
-    // Use parseFrontmatter to check current value, then do a surgical line edit
-    // to preserve the original YAML formatting of all other fields.
-    const { frontmatter } = parseFrontmatter<Record<string, unknown>>(content);
-    const alreadySet = Boolean(frontmatter[key]);
-
-    let updated = content;
-    if (disableModelInvocation && !alreadySet) {
-      // Add key after the opening --- line
-      updated = content.replace(/^---\r?\n/, `---\n${key}: true\n`);
-      // If no frontmatter exists, create one
-      if (updated === content) updated = `---\n${key}: true\n---\n${content}`;
-    } else if (!disableModelInvocation && alreadySet) {
-      // Remove the key line entirely
-      updated = content.replace(new RegExp(`^${key}\\s*:.*\\r?\\n`, "m"), "");
+    // 逐行的“手术式”编辑在 `lib/skill-frontmatter-toggle.ts`（纯函数，含 BOM / CRLF /
+    // 行尾注释 / 重复 key / 跨行值 / 混合换行）。这里只负责：定位不到或形状不安全就**拒绝**（409），
+    // 不猜、不重写整个文件。失败原因各自一句（闭集，见 FRONTMATTER_TOGGLE_MESSAGE）。
+    const toggled = toggleFrontmatterBoolean(content, "disable-model-invocation", disableModelInvocation === true);
+    if (!toggled.ok) {
+      return NextResponse.json(
+        { error: FRONTMATTER_TOGGLE_MESSAGE[toggled.reason], code: toggled.reason },
+        { status: 409 },
+      );
     }
-
-    writeFileSync(filePath, updated, "utf8");
-    return NextResponse.json({ success: true });
+    if (toggled.changed) {
+      // 原子替换 + 写穿符号链接（共享 skills 仓的人常把 SKILL.md 做成链接）。
+      try {
+        writeFileAtomicResolvingLinksSync(filePath, toggled.content);
+      } catch (error) {
+        // “链接坏了”是用户能修的状态：409 + 可操作文案，不要压成 500。
+        if (isDanglingLinkWriteError(error)) {
+          return NextResponse.json({ error: DANGLING_LINK_MESSAGE, code: "DANGLING_LINK" }, { status: 409 });
+        }
+        throw error;
+      }
+    }
+    return NextResponse.json({ success: true, changed: toggled.changed });
   } catch (e) {
     return apiErrorResponse(e, { context: "PATCH /api/skills" });
   }

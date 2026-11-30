@@ -11,10 +11,11 @@ Lint: `npm run lint`
 Test: `npm test` (Node's built-in runner over `lib/**/*.test.mjs`)
 **Never run `next build` during dev** — pollutes `.next/` and breaks `npm run dev`.
 
-Current baseline (`0.8.221`, `main` == `origin/main`): `npm test` **1349**,
-`npm run test:api` **114**, `npm run smoke:ui` **86** (**89** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+Current baseline (`0.8.222`): `npm test` **1380**,
+`npm run test:api` **116**, `npm run smoke:ui` **86** (**89** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
-`docs/NEXT-SESSION-HANDOFF.md` in the same commit.
+`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1380` measured 2026-11-30 on the working
+tree: the 1369 of `0.8.221` + 11 cases in `lib/atomic-file.test.mjs`.)
 
 ## Next Work
 
@@ -34,7 +35,8 @@ Still valid process prompts: `docs/prompts/03-regression-verification.md` / `04-
 
 The pi SDK is on `1.4.0` (see “Model runtime (pi 1.4)” below); the 1.4 upgrade shipped in
 `0.8.140` after a live-model regression pass (`docs/pi-1.4-upgrade-notes.md`). `next` is on
-`16.4.3` (upgraded for the security advisories that affect `proxy.ts`).
+`16.4.6` (upgraded for the security advisories that affect `proxy.ts`; 16.4.6 also clears the
+seven 2026-11 moderates that made `audit-prod` red on 16.4.3).
 
 ## Docs Index
 
@@ -188,7 +190,10 @@ lib/
   models-cache.ts     60s TTL + in-flight coalescing for /api/models
   workspace-tab-model.ts pure tab open/close/active-tab transitions (+ unit tests)
   provider-listing.ts capability-driven API-key / OAuth provider lists
-  atomic-file.ts      temp + rename + 0600 writes
+  atomic-file.ts      temp + rename + 0600 writes; `writeFileAtomicResolvingLinksSync()` also
+                      writes *through* a symlink (dotfiles) and refuses a dangling one (`DANGLING_LINK`)
+  skill-frontmatter-toggle.ts  pure "toggle one boolean in SKILL.md frontmatter": BOM/CRLF/comments
+                      preserved, refuses non-scalar or mixed-EOL frontmatter instead of rewriting it
   request-security.ts Host/Origin checks
   provider-listing.ts capability-driven auth provider lists
   tool-execution-progress.ts latest line from tool_execution_update
@@ -263,6 +268,17 @@ old invisible auto-fork. Manual “Fork from here” and the suggestion both cal
 target silently became `0644` (this shipped in 0.8.175 and CI caught it — the dev machine's umask is `002`,
 so the local run was green). Any test that asserts a permission bit must set the umask explicitly
 (`lib/session-reparent.test.mjs`) instead of assuming the runner's default.
+
+### A rename replaces a symlink — write through it instead
+`rename` lands on the **path**, so atomically replacing `SOUL.md -> dotfiles/…/SOUL.md` swapped the link for a
+plain file and left the linked copy stale, with no error anywhere. That is why every “edit this one file for the
+user” path (persona / harness / settings / `MEMORY.md` / `SKILL.md` / memory JSONL) goes through
+`writeFileAtomicResolvingLinksSync()`: it resolves the link and renames onto its target, so the link survives.
+A **dangling** link is refused (`DANGLING_LINK`, surfaced as 409 + `DANGLING_LINK_MESSAGE` by the routes) rather
+than “helpfully” replaced — `existsSync()` is false for it, so the naive path looks like “file not created yet”.
+Same rule, second implementation: `lib/models-config-target.ts` (models.json predates the helper). A memory-tool
+failure is re-thrown **without** the absolute path (`lib/memory-runtime.ts`), because a tool error message lands
+in the model's context and in the transcript.
 
 ### Reparenting children on delete
 `DELETE /api/sessions/[id]` re-attaches direct children by rewriting **only their first JSONL line**, and that
@@ -942,7 +958,7 @@ the same cwd. A bare `existsSync()` is never an authorization check.
 `/api/files`, `/api/file-tree/*`, `/api/file-watch`, and `/api/images/upload` authorize through `lib/file-access.ts`; never add a route-local `startsWith` check. Roots = session cwds + project registry + `~/pi-cwd-*` + explicit `allowFileRoot()`. Existing paths use `isExistingFilePathAllowed()` (realpath, symlink-safe); new paths use `isNewFilePathAllowed()` (lexical target + realpath of nearest existing ancestor).
 `upsertProject()` and `POST /api/agent/new` call `allowFileRoot()` so a newly selected project is browsable immediately.
 The project picker is the one intentional exception: `GET`/`POST /api/projects/browse` and `POST /api/projects {create:true}` are `session`-class and bypass the roots by design (an allow-list could never admit a brand-new location). That contract is pinned by `scripts/api-smoke.mjs`.
-`/api/file-tree/delete|reveal|rename` are **entry** operations: they authorize with `isFileEntryAllowed()` and act through `lib/file-tree-entry-ops.ts` (`lstat` + `unlink`/`renameSync`) so the last segment is never resolved — resolving it would turn “remove/rename this link” into “remove/rename the link target”. Rename additionally refuses any occupied destination (`lstat` conflict check) instead of overwriting it.
+`/api/file-tree/delete|reveal|rename` are **entry** operations: they authorize with `isFileEntryAllowed()` and act through `lib/file-tree-entry-ops.ts` (`lstat` + `unlink`/`renameSync`) so the last segment is never resolved — resolving it would turn “remove/rename this link” into “remove/rename the link target”. Rename additionally refuses any occupied destination (`lstat` conflict check) instead of overwriting it. **Authorization runs before the existence probe** in all three (and in `PATCH /api/skills`): `isFileEntryAllowed()` answers for a missing path too, so a path outside the roots is 403 whether or not it exists. Probing first made 403-vs-404 an existence oracle, which is exactly what the rename route's comment already forbade.
 `file-tree/write|mkdir` first normalize with `canonicalizeAuthorizedWritePath()` (a symlinked project root otherwise fails with `ELOOP`) and then enter `mkdirNoFollow`’s strict no-follow walk.
 Security-relevant realpath calls go through `realpathForSecurity()` (`lib/realpath.ts`), which uses `fs.realpathSync.native`. The plain `fs.realpathSync` folds `..` **lexically** before following a symlink (`root/link/../x` with `link -> outside` reports `root/x`), while `open`/`lstat`/`unlink` follow the kernel and hit `outside/x` — using it for authorization lets a delete/rename escape the roots.
 

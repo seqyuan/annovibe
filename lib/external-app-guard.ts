@@ -27,10 +27,18 @@ export const EXTERNAL_APP_ENV_DENY = [
 export function assertExternalAppPaths(
   cwdInput: string,
   filePathInput: string,
+  allowedRoots: Iterable<string>,
 ): { cwd: string; filePath: string } {
   const cwd = resolve(cwdInput);
   const filePath = resolve(filePathInput);
-  if (!isExistingFilePathAllowed(cwd, [cwd])) {
+  // 这里曾经是 `isExistingFilePathAllowed(cwd, [cwd])` —— 拿 cwd 和它自己比包含关系，
+  // 除了证明「这个目录存在」之外什么都没证明，看起来却像一道授权检查。真正拦住越界
+  // 一直靠调用方（`POST /api/apps` 的 `assertProjectWriteAllowed`），于是这个假防线
+  // 只会让下一个调用方以为它已经授权过了。
+  //
+  // `allowedRoots` 是**必填**参数（安全开关不给默认值，同 `buildSubagentCeiling()` 的
+  // `projectTrusted`）：少传一次会变成编译错误，而不是一次静默的放行。
+  if (!isExistingFilePathAllowed(cwd, allowedRoots)) {
     throw new ExternalAppInputError(403, EXTERNAL_APP_OUTSIDE_MESSAGE);
   }
   try {

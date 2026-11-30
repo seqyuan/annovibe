@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from "fs";
+import { mkdirSync, readFileSync, existsSync } from "fs";
 import { dirname, join } from "path";
 import { homedir } from "os";
 import { getCanonicalGlobalSoulPath, getGlobalSoulPath } from "@/lib/context-files";
 import { apiErrorResponse } from "@/lib/api-error";
+import { DANGLING_LINK_MESSAGE, isDanglingLinkWriteError, writeFileAtomicResolvingLinksSync } from "@/lib/atomic-file";
 
 function getAgentDir(): string {
   const agentDir = process.env.PI_CODING_AGENT_DIR
@@ -38,7 +39,17 @@ export async function PUT(req: Request) {
     }
     const path = getCanonicalGlobalSoulPath(getAgentDir());
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, body.content, "utf-8");
+    // 人设文件是用户唯一的一份，`writeFileSync` 先截断再写：进程死在中途就变成空文件。
+    // 写穿符号链接（`SOUL.md -> dotfiles/...`）而不是把链接换掉。
+    try {
+      writeFileAtomicResolvingLinksSync(path, body.content);
+    } catch (writeError) {
+      // 失效符号链接是用户能修的状态：409 + 可操作文案，而不是 500。
+      if (isDanglingLinkWriteError(writeError)) {
+        return NextResponse.json({ error: DANGLING_LINK_MESSAGE, code: "DANGLING_LINK" }, { status: 409 });
+      }
+      throw writeError;
+    }
     return NextResponse.json({ success: true });
   } catch (error) {
     return apiErrorResponse(error, { context: "PUT /api/soul" });

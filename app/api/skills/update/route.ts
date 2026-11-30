@@ -4,7 +4,7 @@ import { buildSkillUpdateArgs } from "@/lib/skill-updates";
 import { loadSkillsWithInstallInfo } from "@/lib/skills-service";
 import type { SkillInstallScope } from "@/lib/skill-lock";
 import { getAllowedFileRoots, isExistingFilePathAllowed } from "@/lib/file-access";
-import { errorDetail } from "@/lib/api-error-message";
+import { apiErrorResponse } from "@/lib/api-error";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -81,11 +81,20 @@ export async function POST(req: Request) {
       const detail = error as { stdout?: string; stderr?: string; message?: string; killed?: boolean; signal?: string };
       const failed = cleanOutput(`${detail.stdout ?? ""}${detail.stderr ?? ""}`);
       const timedOut = detail.killed || detail.signal === "SIGTERM" || /timed out|timeout/i.test(detail.message ?? "");
+      // npm 的 stdout/stderr 是用户必须看见的域答案（AGENTS.md 允许 `expose` 的那一类），
+      // 但 `error.message` 不是：execFile 的它长成 `Command failed: /usr/lib/…/npx-cli.js …`，
+      // 里面是一条绝对路径。没有输出可展示时只回固定文案，真实原因进服务端日志。
+      // 无条件留一行日志：`!failed` 里记不下“超时”这一类（execFile 超时也会带上已产生的输出，
+      // 于是 failed 非空、日志就整条消失）。只记结构化字段，不记 `message`（它含绝对路径）。
+      console.error(
+        "[api] skills update failed:",
+        { timedOut: Boolean(timedOut), hasOutput: Boolean(failed), signal: detail.signal ?? null },
+      );
       return NextResponse.json(
         {
           error: timedOut
             ? `Skill update timed out after ${Math.round(UPDATE_TIMEOUT_MS / 60000)} minutes.\n${tailOutput(failed)}`
-            : failed || detail.message || String(error),
+            : failed || "Skill update failed. See the server log for the underlying error.",
         },
         { status: 500 },
       );
@@ -109,9 +118,8 @@ export async function POST(req: Request) {
       output: tailOutput(output),
     });
   } catch (error) {
-    return NextResponse.json(
-      { error: errorDetail(error) },
-      { status: 500 },
-    );
+    // 5xx 一律经 `apiErrorResponse`：真实消息进服务端日志，客户端拿稳定文案
+    // （这条路由以前直回 `errorDetail(error)`，把绝对路径/模块名送给浏览器）。
+    return apiErrorResponse(error, { context: "POST /api/skills/update" });
   }
 }

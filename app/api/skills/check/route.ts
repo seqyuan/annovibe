@@ -3,7 +3,7 @@ import { checkSkillUpdates } from "@/lib/skill-updates";
 import { loadSkillsWithInstallInfo } from "@/lib/skills-service";
 import type { SkillInstallScope } from "@/lib/skill-lock";
 import { getAllowedFileRoots, isExistingFilePathAllowed } from "@/lib/file-access";
-import { errorDetail } from "@/lib/api-error-message";
+import { apiErrorResponse } from "@/lib/api-error";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -52,9 +52,8 @@ export async function POST(req: Request) {
     });
     return NextResponse.json({ updates }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    return NextResponse.json(
-      { error: errorDetail(error) },
-      { status: 500 },
-    );
+    // 5xx 经 `apiErrorResponse`（真实消息只进服务端日志）：这条路由以前直回
+    // `errorDetail(error)`，与 AGENTS.md 的“Never return String(error)”相反。
+    return apiErrorResponse(error, { context: "POST /api/skills/check" });
   }
 }

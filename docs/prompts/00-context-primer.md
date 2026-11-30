@@ -17,25 +17,25 @@
 6. 与你任务相关的那条提示词（`docs/prompts/05`–`11` 是已关闭的 0.9 包，仅作历史；
    `03-regression-verification` / `04-release` 仍有效）
 
-## 当前基线（2026-11-09）
+## 当前基线（2026-11-30）
 
-- AnnoVibe `0.8.201`（`package.json`；`v0.8.201` 已打 tag 并发布）
+- AnnoVibe `0.8.222`（`package.json`；`v0.8.222` 已打 tag）
   ——`main` == `origin/main`；最近 14 版（0.8.173–0.8.186）的净收益与三条事故教训见
   `docs/NEXT-SESSION-HANDOFF.md` 顶部
-- pi SDK `1.4.0`、next `16.4.3`、React 19
+- pi SDK `1.4.0`、next `16.4.6`、React 19
 - 门禁（改完必须全绿），CI 在 PR 与 main push 上跑同一套（`.github/workflows/release-preflight.yml`）：
 
 ```bash
 node_modules/.bin/tsc --noEmit     # 3–5s
 npm run lint                       # 0 warning（不接受新增警告）
-npm test                           # 1349 个用例，全部是 lib/**/*.test.mjs
+npm test                           # 1380 个用例，全部是 lib/**/*.test.mjs
 node scripts/audit-prod.mjs        # 生产审计门禁：通过（1 条 minimatch allowlist：传递依赖无 fix）
 ```
 
 依赖审计现状（**不再是 0**）：`npm audit --omit=dev` 报 **3 moderate**，全部来自同一条 advisory
 `GHSA-G3HV-75WG-M249`（`minimatch` 传递链：pi-coding-agent / pi-kernel-plot，上游无 fix），已在
-`scripts/audit-prod.mjs` 白名单中（带原因与复审条件）；全量 `npm audit --include=dev` 为 **29 项**
-（0C/3H/18M/8L），剩余 high 是 `linkify-it` ×2 与 `pdfjs-dist`（需 major 6.x，本轮不做）。
+`scripts/audit-prod.mjs` 白名单中（带原因与复审条件）；全量 `npm audit --include=dev` 为 **19 项**
+（0C/2H/9M/8L，2026-11-30 实测），剩余 high 是 `linkify-it` ×2（`pdfjs-dist` 已升 6.x 清零）。
 本机导出了 `NODE_ENV=production`，裸 `npm audit` 会跳过 devDependencies（盲点见 `docs/tech-debt.md`）。
 
 浏览器冒烟（生产构建，不要用 dev 模式）：
@@ -45,13 +45,14 @@ npm run build
 PI_CODING_AGENT_DIR=/tmp/ui-test ANNOVIBE_ENABLE_SMOKE=1 node_modules/.bin/next start -p 31234 -H 0.0.0.0 &
 scripts/ui-fixture.sh              # 两个假 provider + 两个项目 + 一个空会话
 npm run smoke:ui                   # 86 项检查（含请求循环、shell 模式、斜杠菜单打字过滤、工作台状态条（1 次探针 + 折叠零轮询 + 自动化行）、技能徽章（选中不插文本、发送才展开）、文件标签、模型菜单搜索/空态、headers 占位符、subagent 运行钻取：面板懒加载 / 详情分页 / 无 view=full，子 agent 控制面：能力门控 / stop→stopping / 成本行，能力上限提示：dry-run 必须说“未强制” / enforce+not-synced 必须是 warn 且不是“已强制”，子 agent 层级视图：容器行无 agent 芯片 / 缩进 depth / +N not shown，以及任务会话的时钟标记）
-npm run test:api                   # 114 项凭据/写边界/分页/fork/branch/agent-new/file-tree/Host 闸门/deferred media/subagent 控制面断言（自己起 31299）
+npm run test:api                   # 116 项凭据/写边界/分页/fork/branch/agent-new/file-tree/Host 闸门/deferred media/subagent 控制面断言（自己起 31299；14b frontmatter 409 / 14c soul dangling 409 为 0.8.222 新增）
                                    #   30e–30j + 22j–22l 已实测（0.8.202 在克隆里构建后跑过：106/106）
 scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 89 项（含分页）
 ```
 
-断言数以脚本实际输出为准（上面的 1349 / 114 / 86 / 89 是当前基线值，三项全部实测：本机有在服务的
-实例，构建与浏览器验证都在克隆里做，见 `docs/tech-debt.md` §22）。脚本里增删断言时，
+断言数以脚本实际输出为准：`test:api` 116 与冒烟 86 / 89 是 2026-11-30 克隆里实测值（有在服务的实例，构建与浏览器
+验证都在克隆里做，见 `docs/tech-debt.md` §22）；`1380` 于 2026-11-30 在工作区整跑实测
+（1369 + `lib/atomic-file.test.mjs` 的 11 个用例）。脚本里增删断言时，
 同一 commit 更新本节与 `docs/NEXT-SESSION-HANDOFF.md` 的数字。
 
 ## 代码地图（2026-10-31 规模；行数只作量级参考，不要当断言）

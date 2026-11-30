@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readFileSync } from "fs";
 import { dirname, join } from "path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { writeFileAtomicResolvingLinksSync } from "./atomic-file.ts";
 import { SUBAGENT_CEILING_MODES, type SubagentCeilingMode } from "./subagent-ceiling-model.ts";
 
 export interface AnnoVibeSettings {
@@ -138,6 +139,8 @@ export function writeAnnoVibeSettings(next: Partial<AnnoVibeSettings>): AnnoVibe
   const path = getSettingsPath();
   const dir = dirname(path);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  writeFileSync(path, JSON.stringify(settings, null, 2), "utf8");
+  // 原子替换：设置文件是“读旧值 → 合并 → 写全量”，截断式写入在中途死掉会把所有设置
+  // （包括 fork 开关与 subagent ceiling 模式）一起丢掉。写穿符号链接的理由见 atomic-file.ts。
+  writeFileAtomicResolvingLinksSync(path, JSON.stringify(settings, null, 2));
   return settings;
 }
