@@ -1,4 +1,4 @@
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { defineTool, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createKernelLiteCore, type ExecuteKernelRunResult, type KernelArtifact, type KernelLanguage, type KernelLiteCoreService } from "@seqyuan/kernel-lite-core";
 import { readFile, stat } from "fs/promises";

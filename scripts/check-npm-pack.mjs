@@ -47,6 +47,10 @@ const ALLOWED_RUNTIME_DEPENDENCIES = new Set([
   "qrcode",
   "react",
   "react-dom",
+  // pi-ai 1.5 stopped re-exporting TypeBox; the three tool extensions build their
+  // parameter schemas with it directly. Pinned to the version pi-coding-agent
+  // itself depends on so there is one copy in the tree.
+  "typebox",
   "ws",
 ]);
 

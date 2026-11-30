@@ -18,25 +18,16 @@
 import { execFileSync } from "node:child_process";
 
 /**
- * Advisories accepted for now.
+ * Advisories accepted for now — empty.
  *
- * - GHSA-g3hv-75wg-m249 (npm source id 1244012): minimatch < 11.0.1, "potential
- *   denial of service via globparts amplification". Reached only through
- *   `@earendil-works/pi-coding-agent` (which pins minimatch 10.x) and
- *   `@seqyuan/pi-kernel-plot`. A top-level `overrides` pin to 11.x would change
- *   the SDK's own glob behaviour, so it is not safe to force from here.
- *
- *   This entry is an **explicit, dated exception**, not a "no fix available"
- *   exemption: since 2026-11-30 `npm audit` reports a fix path
- *   (`@earendil-works/pi-coding-agent@1.7.0`, not a semver-major bump). The
- *   default rule above therefore no longer licenses it on its own. It stays
- *   only until the pi SDK 1.7.0 upgrade lands, and must be deleted in that
- *   commit. Re-review trigger: the SDK upgrade, or 2027-01-31, whichever first.
- *   Recorded in `docs/tech-debt.md` §4.
+ * The one entry that used to live here (GHSA-G3HV-75WG-M249, minimatch < 11.0.1)
+ * was an explicit, dated exception whose trigger was the pi SDK 1.7.0 upgrade.
+ * That upgrade landed and pi-coding-agent now pins minimatch 11.0.3, so the
+ * exception is gone rather than renewed. Add an entry only when npm reports
+ * **no fix available** and the dependency is transitive, with a reason and a
+ * re-review trigger; lower this list by upgrading, never by relaxing the gate.
  */
-const ALLOWED_ADVISORIES = new Map([
-  ["GHSA-G3HV-75WG-M249", "minimatch DoS via globparts; fix exists via pi-coding-agent@1.7.0 — explicit exception until the SDK upgrade (review by 2027-01-31)"],
-]);
+const ALLOWED_ADVISORIES = new Map();
 
 const SEVERITY_ORDER = ["info", "low", "moderate", "high", "critical"];
 

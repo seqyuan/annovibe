@@ -28,17 +28,22 @@
 ```bash
 node_modules/.bin/tsc --noEmit     # 3–5s
 npm run lint                       # 0 warning（不接受新增警告）
-npm test                           # 1434 个用例，全部是 lib/**/*.test.mjs
-node scripts/audit-prod.mjs        # 生产审计门禁：通过（1 条 minimatch 显式例外，带复审期限）
+npm test                           # 1439 个用例，全部是 lib/**/*.test.mjs
+node scripts/audit-prod.mjs        # 生产审计门禁：通过（白名单为空，prod 0 vulnerabilities）
 ```
 
-依赖审计现状（**不再是 0**）：`npm audit --omit=dev` 报 **3 moderate**，全部来自同一条 advisory
-`GHSA-G3HV-75WG-M249`（`minimatch` 传递链：pi-coding-agent / pi-kernel-plot）。**2026-11-30 起
-npm 报出了 fix 路径**（`@earendil-works/pi-coding-agent@1.7.0`，非 semver-major），所以白名单条目
-不再符合「无 fix」的默认规则，已改写成**带复审期限的显式例外**（SDK 升级或 2027-01-31，先到为准），
-必须在 SDK 升级那个 commit 里删掉；见 `docs/tech-debt.md` §4。全量 `npm audit --include=dev` 为 **19 项**
-（0C/2H/9M/8L，2026-11-30 实测），剩余 high 是 `linkify-it` ×2（`pdfjs-dist` 已升 6.x 清零）。
-本机导出了 `NODE_ENV=production`，裸 `npm audit` 会跳过 devDependencies（盲点见 `docs/tech-debt.md`）。
+依赖审计现状（2026-12-01，pi SDK 1.7.0 升级后）：`npm audit --omit=dev` **0 vulnerabilities**，
+`scripts/audit-prod.mjs` 的白名单**已清空** —— 最后一条 `GHSA-G3HV-75WG-M249`（minimatch 传递链）
+是带复审期限的显式例外，触发条件就是这次升级，已在同一个 commit 删除（`pi-coding-agent` 1.7.0
+自己钉了 minimatch 11.0.3）。`lib/sdk-pin.test.mjs` 有一条断言钉住它不许续期。
+全量 `npm audit --include=dev` 为 **17 项**（0C/2H/7M/8L），剩余 high 是 `linkify-it` 与经它的
+`ansi-to-react`。本机导出了 `NODE_ENV=production`，裸 `npm audit` 会跳过 devDependencies
+（盲点见 `docs/tech-debt.md` §4）。
+
+pi SDK 三个包精确钉在 **1.7.0** 且必须同版（`lib/sdk-pin.test.mjs`）。**pi-ai 1.5 起主入口不再
+re-export TypeBox**：`Type` 改从直接依赖 `typebox`（钉 pi-coding-agent 自己那一版）导入，
+涉及 `lib/memory-extension.ts` / `lib/plot-kernel-extension.ts` / `lib/automation-tool-extension.ts`。
+SDK 文档说「扩展可以继续从 pi-ai 导入 Type」只对**经 pi 扩展加载器**的文件成立，这三个走 Next 编译。
 
 浏览器冒烟（生产构建，不要用 dev 模式）：
 
@@ -53,11 +58,11 @@ scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 91 项�
 ```
 
 断言数以脚本实际输出为准：`test:api` 124 与冒烟 88 / 91 是 2026-12-01 克隆里实测值（有在服务的实例，构建与浏览器
-验证都在克隆里做，见 `docs/tech-debt.md` §22）；`1434` 于 2026-12-01 在工作区整跑实测
+验证都在克隆里做，见 `docs/tech-debt.md` §22）；`1439` 于 2026-12-01 在工作区整跑实测
 （1380 + `lib/widget-message-policy.test.mjs` 的 8 个 + `lib/prompt-admission.test.mjs` 的 6 个
 + `lib/command-env.test.mjs` 的 8 个 + `lib/command-env-runtime.test.mjs` 的 4 个
 + `lib/node-engine-floor.test.mjs` 的 5 个 + `lib/cli-stop-policy.test.mjs` 的 7 个 + `lib/ci-gates.test.mjs` 的 8 个
-+ `lib/agent-event-wire.test.mjs` 的 7 个 + `lib/api-auth.test.mjs` 的 1 个）。脚本里增删断言时，
++ `lib/agent-event-wire.test.mjs` 的 7 个 + `lib/api-auth.test.mjs` 的 1 个 + `lib/sdk-pin.test.mjs` 的 5 个）。脚本里增删断言时，
 同一 commit 更新本节与 `docs/NEXT-SESSION-HANDOFF.md` 的数字。
 
 ## 代码地图（2026-10-31 规模；行数只作量级参考，不要当断言）

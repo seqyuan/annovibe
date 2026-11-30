@@ -14,14 +14,14 @@ Node floor is `>=22.19.0` (pi SDK's own `engines`). `.nvmrc` is the **one** sour
 `.npmrc`'s `engine-strict=true` and every CI `setup-node` (`node-version-file`) read it —
 `lib/node-engine-floor.test.mjs` fails if a step hard-codes `node-version:` again.
 
-Current baseline (`0.8.222` + 未发版热修): `npm test` **1434**,
+Current baseline (`0.8.222` + 未发版热修): `npm test` **1439**,
 `npm run test:api` **124**, `npm run smoke:ui` **88** (**91** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
-`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1434` measured 2026-12-01 on the working
+`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1439` measured 2026-12-01 on the working
 tree: the 1380 of `0.8.222` + 8 in `lib/widget-message-policy.test.mjs` + 6 in `lib/prompt-admission.test.mjs`
 + 8 in `lib/command-env.test.mjs` + 4 in `lib/command-env-runtime.test.mjs`
 + 5 in `lib/node-engine-floor.test.mjs` + 7 in `lib/cli-stop-policy.test.mjs` + 8 in `lib/ci-gates.test.mjs`
-+ 7 in `lib/agent-event-wire.test.mjs` + 1 in `lib/api-auth.test.mjs`.)
++ 7 in `lib/agent-event-wire.test.mjs` + 1 in `lib/api-auth.test.mjs` + 5 in `lib/sdk-pin.test.mjs`.)
 
 ## Next Work
 
@@ -39,10 +39,21 @@ Historical — 0.9 work packages A–G are **CLOSED**; do not start work from th
 
 Still valid process prompts: `docs/prompts/03-regression-verification.md` / `04-release.md`.
 
-The pi SDK is on `1.4.0` (see “Model runtime (pi 1.4)” below); the 1.4 upgrade shipped in
-`0.8.140` after a live-model regression pass (`docs/pi-1.4-upgrade-notes.md`). `next` is on
-`16.4.6` (upgraded for the security advisories that affect `proxy.ts`; 16.4.6 also clears the
-seven 2026-11 moderates that made `audit-prod` red on 16.4.3).
+The pi SDK is on `1.7.0` (see “Model runtime” below); the 1.4 upgrade shipped in `0.8.140`
+after a live-model regression pass (`docs/pi-1.4-upgrade-notes.md`). All three
+`@earendil-works/*` packages are **exact-pinned and must stay on the same version** — they are
+one monorepo release, and a half-upgrade can typecheck green and fail at runtime
+(`lib/sdk-pin.test.mjs`). `next` is on `16.4.6` (upgraded for the security advisories that affect
+`proxy.ts`; 16.4.6 also clears the seven 2026-11 moderates that made `audit-prod` red on 16.4.3).
+
+**pi-ai 1.5 stopped re-exporting TypeBox.** `Type` now comes from a direct `typebox` dependency,
+pinned to the exact version `pi-coding-agent` itself depends on (two copies would not share
+schema brands). The SDK docs say extensions may keep importing `Type` from `@earendil-works/pi-ai`
+— that is true only for files loaded by pi's own extension loader, which maps the specifier to a
+compat entry. `lib/memory-extension.ts` / `lib/plot-kernel-extension.ts` /
+`lib/automation-tool-extension.ts` are compiled by Next, so they must import `typebox` directly.
+Adding it to `dependencies` means adding it to `ALLOWED_RUNTIME_DEPENDENCIES` in
+`scripts/check-npm-pack.mjs` in the same commit.
 
 ## Docs Index
 
@@ -456,7 +467,7 @@ Every delta is O(delta) instead of O(message), and the 200-event replay buffer s
 `lib/streaming-message.ts` assembles the streaming assistant message on the client. It also accepts the older
 cumulative snapshot form, so raw/legacy events still render. `message_end` remains authoritative and replaces the
 assembled message. `lib/stream-session-manager.ts` separately accumulates text/tool calls from the same deltas.
-**Upgrade status**: pi SDK `1.4.0` is in place (see the 0.84 note kept for history). `message_update` still carries `assistantMessageEvent.partial`;
+**Upgrade status**: pi SDK `1.7.0` is in place (the 1.4 note below is kept for history). `message_update` still carries `assistantMessageEvent.partial`;
 `projectClientEvent()` keeps stripping it so the wire format stays delta-only. `agent_settled` is now forwarded.
 
 **`message_end` is the one whole-message frame, so it carries an image budget.** A tool result with an
@@ -727,7 +738,7 @@ Three modules own the file, and each one exists because the naive version was wr
 "GET response PUT back verbatim"), and a missing header still means an unconditional write, so
 scripts and old clients are unaffected.
 
-### Model runtime (pi 1.4, introduced in 0.84)
+### Model runtime (`ModelRuntime`, introduced in pi 1.4 / 0.84; unchanged in 1.7)
 `ModelRuntime` replaces `AuthStorage` / `ModelRegistry.create(authStorage)`:
 
 - per-request: `const modelRuntime = await ModelRuntime.create()`; `getModels()` is sync,
@@ -989,11 +1000,11 @@ The CI audit gate is `node scripts/audit-prod.mjs`, not a bare `npm audit --audi
 It keeps "any production advisory fails" as the default and exempts individual advisory IDs
 only when npm reports **no fix available** and the dependency is transitive. Every exemption
 carries a reason and an explicit re-review trigger (e.g. "when pi-coding-agent ships minimatch >= 11.0.1");
-lower the list by upgrading, never by relaxing the gate. The one entry currently in it
-(`GHSA-G3HV-75WG-M249`) **no longer qualifies under that default rule** — since 2026-11-30 npm reports a
-fix path (`pi-coding-agent@1.7.0`) — so it is written as an explicit, dated exception that must be deleted
-in the SDK-upgrade commit (`docs/tech-debt.md` §4). The full-tree audit blind spot (bundled
-devDependencies such as mermaid/DOMPurify ship inside `.next`) is tracked in `docs/tech-debt.md`.
+lower the list by upgrading, never by relaxing the gate. **The list is empty** and production
+audits clean: the last entry (`GHSA-G3HV-75WG-M249`, minimatch) was a dated exception whose trigger
+was the pi SDK 1.7.0 upgrade, and it was deleted in that commit — `lib/sdk-pin.test.mjs` fails if
+it comes back. The full-tree audit blind spot (bundled devDependencies such as mermaid/DOMPurify
+ship inside `.next`) is tracked in `docs/tech-debt.md` §4.
 
 `npm run smoke:pack` (`scripts/pack-install-smoke.mjs`) is the only gate that runs the
 **installed** package: `npm pack` → real `npm install` into a throwaway prefix → boot →

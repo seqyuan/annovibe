@@ -173,13 +173,13 @@ cwd-a/cwd-b 本身不含 trust-requiring 资源，`requiresTrust` 仍为 false�
 被打进 client bundle（`.next/static/chunks/*.js` 两者都命中）。我们的门禁 `node scripts/audit-prod.mjs`
 跑的是 `--omit=dev`，**结构上看不见**这些包：
 
-- prod：**3 moderate**，全部来自 `GHSA-G3HV-75WG-M249`（minimatch 传递链，已白名单；
-  **2026-11-30 起上游 fix 已存在**：`fixAvailable` 指向 `pi-coding-agent@1.7.0`，白名单的复审条件
-  已触发，随 SDK 升级（review-followup v2 WP3）删除）；**另有 7 条 next moderate（2026-11 通告，
-  fix 16.4.6）一度让 `audit-prod` 变红 —— next 16.4.6 升级因此从 WP2 提前到 0.8.222**；
-- 全量 `npm audit --include=dev`：**19 项 = 0C/2H/9M/8L**（2026-11-30 实测，去重 11 条 advisory）；
-  剩余 high 只有 `linkify-it` ×2（`pdfjs-dist` 的 `GHSA-HQ66-CQWQ-W95J` 已随 6.x 清零，见下 pdfjs 段）；
-  新增 1 条 low（KaTeX prototype pollution，`fixAvailable: false`）。
+- prod：**0 vulnerabilities**（2026-12-01，pi SDK 1.7.0 升级后实测）。曾经的两批都已清零：
+  `GHSA-G3HV-75WG-M249`（minimatch 传递链）随 `pi-coding-agent@1.7.0` 钉 minimatch 11.0.3 消失，
+  `scripts/audit-prod.mjs` 的显式例外**已在同一个 commit 删除**（白名单现在是空的）；
+  7 条 next moderate 随 next 16.4.6 消失（0.8.222）；
+- 全量 `npm audit --include=dev`：**17 项 = 0C/2H/7M/8L**（2026-12-01 实测）；
+  剩余 high 只有 `linkify-it` 与经它的 `ansi-to-react`（`pdfjs-dist` 的 `GHSA-HQ66-CQWQ-W95J`
+  已随 6.x 清零，见下 pdfjs 段）；1 条 low 是 KaTeX prototype pollution（`fixAvailable: false`）。
 - 0.8.160 前的处置：`npm audit fix --include=dev` 把 `mermaid 11.15.0 → 11.17.2`、
   `dompurify 3.4.11 → 3.4.17`、`js-yaml → 4.3.2`（只动 `package-lock.json`），实测生产构建 +
   `test:api` 60/60 + `smoke:ui` 43/43 + 浏览器内 mermaid 渲染通过。
@@ -191,8 +191,8 @@ cwd-a/cwd-b 本身不含 trust-requiring 资源，`requiresTrust` 仍为 false�
 **明确不做**：
 
 - 不为「保险」升 `mermaid` **大版本**（渲染行为变化面远大于收益）；
-- 不给 `minimatch` 加顶层 `overrides` 硬升（会改 pi 自身的 glob 行为；白名单里已写原因与复审条件）；
-- 不因为「prod 是 3 moderate」就下调 `--audit-level`。
+- 不给 `minimatch` 加顶层 `overrides` 硬升（会改 pi 自身的 glob 行为）——这条现在只是历史记录，SDK 1.7.0 自己钉了 11.0.3；
+- 不因为「prod 曾经是 3 moderate」就下调 `--audit-level`；prod 现在是 0，任何新 advisory 都该直接红。
 
 **验收**：每次季度复核在本文追加一行「日期 / 命令 / 结果 / 处置」；白名单条目只能靠升级删除，
 不能靠放宽条件。
@@ -205,6 +205,7 @@ cwd-a/cwd-b 本身不含 trust-requiring 资源，`requiresTrust` 仍为 false�
 | 2026-10-31 | 补两条 PDF 浏览器断言后：`env -u NODE_ENV npm i -D pdfjs-dist@6.4.299`；`env -u NODE_ENV npm audit --include=dev`；`node scripts/audit-prod.mjs`；副本内 `npm run build` + `scripts/ui-fixture.sh` + `npm run smoke:ui`（43/43、`--many 300` 46/46）+ `npm run test:api`（60/60） | 全量 **28 项 = 0C/2H/18M/8L**（少的那条 high 就是 `GHSA-HQ66-CQWQ-W95J`）；`audit-prod` **通过**（白名单不变，1 条 minimatch）；`tsc` / `npm test` 613 / `lint` 全绿；浏览器内两条 PDF 路径 PASS（预览 `ink=1544/484704`、附件 `· text`） | **`pdfjs-dist` 已升到 `6.4.299`**（`legacy/build/*` 入口与 `getDocument`/`render`/`getTextContent` 签名均未变，组件零改动）；`@napi-rs/canvas` 随之 `0.1.100 → 1.1.0`（node-only 可选依赖，不进浏览器包）；剩余 high 只等 `ansi-to-react`/`linkify-it` 上游 |
 | 2026-11-30 | `env -u NODE_ENV npm audit --include=dev`；`env -u NODE_ENV node scripts/audit-prod.mjs`；`env -u NODE_ENV npm audit --omit=dev` | 全量 **19 项 = 0C/2H/9M/8L**，去重 **11 条 advisory**（2 high linkify-it、1 low KaTeX `fixAvailable:false`、minimatch + 7 条 next moderate）；`audit-prod` **红**：7 条 next moderate 未白名单（2026-11 通告，fix 16.4.6）；minimatch 的 `fixAvailable` 变为 `pi-coding-agent@1.7.0`（`isSemVerMajor:false`） | **next 16.4.3 → 16.4.6 提前到 0.8.222**（原排在 review-followup v2 WP2；门禁红不能发版）；minimatch 白名单保留到 SDK 1.7.0 升级（WP3）后删除——复审条件已触发；KaTeX low 无 fix，观察；linkify-it ×2 处置不变（不降 ansi-to-react 大版本） |
 | 2026-11-30（方案审核复核） | 同上三条 + `npm audit --include=dev --json` 读 `vulnerabilities.minimatch.fixAvailable` | 全量 **18 项 = 0C/2H/8M/8L**（next 升级后少了一条 moderate）；`audit-prod` **通过**（1 条白名单）；`fixAvailable` 确认为 `{ name: "@earendil-works/pi-coding-agent", version: "1.7.0", isSemVerMajor: false }` | **白名单理由改写**：`scripts/audit-prod.mjs` 不再声称「no fix available」（那已不属实，且违反本文「只有无修复才豁免」的规则），改为**带复审期限的显式例外**（SDK 1.7.0 升级即删，最迟 2027-01-31）。README 的对应描述同步 |
+| 2026-12-01（pi SDK 1.7.0 升级） | `npm audit --omit=dev`；`node scripts/audit-prod.mjs`；`npm audit --include=dev --json` | prod **0 vulnerabilities**；`audit-prod` **通过，0 条白名单**；全量 **17 项 = 0C/2H/7M/8L** | **删除 `GHSA-G3HV-75WG-M249` 的显式例外**（复审触发条件就是这次升级，`pi-coding-agent` 已钉 minimatch 11.0.3）；新增 `lib/sdk-pin.test.mjs` 一条断言钉住「例外不许续期」；linkify-it ×2 处置不变 |
 
 去重后（advisory 视角，**28** 是**包**视角；`pdfjs-dist` 那条已随 6.4.299 消除）：
 
