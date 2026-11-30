@@ -1695,3 +1695,27 @@ shell 模式输出必须是 `TOKEN=[]` / `PWD_ENV=[]`，且 `PATH=[<agentDir>/bi
 用户只接管 `bash` 时，我们的 `powershell` 覆盖也会一起消失，届时要拆成两条扩展）。
 
 **出处**：2026-11-30 R2 施工时的实测残余（v2 WP2「残余面（记录不做）」）。
+
+## 44. ~~Node 版本没有声明，CI 与本机各自写死~~ ✅ 已修复（2026-11-30 热修，未发版）
+
+**原状**：`package.json` 没有 `engines`，仓库没有 `.nvmrc` / `.npmrc`，四个 `actions/setup-node`
+步骤各自写 `node-version: "22"`。于是「这个包要什么 Node」只存在于口头：用户 `npm i -g` 之后
+在 Node 18 上启动，拿到的是运行期报错而不是一句版本声明；本机默认 shell 的 node 恰好就是
+18.19.1，`npm test` 的 `--experimental-strip-types` 在它上面直接起不来，症状看起来像「命令坏了」。
+
+**修法**：一个来源 `.nvmrc`（`22`），三处消费它 ——
+- `package.json` / `package-lock.json` 的 `engines.node: ">=22.19.0"`（**下界取自 pi SDK 自己的
+  `engines`**，不是猜的：`@earendil-works/pi-coding-agent` 声明 `>=22.19.0`，Next 16 只要 `>=20.9`）；
+- `.npmrc` 的 `engine-strict=true` —— 否则 `engines` 只是一行警告，装得上、跑不动；
+- 四个 setup-node 步骤改成 `node-version-file: ".nvmrc"`，不再各自写死。
+
+**验收**：`lib/node-engine-floor.test.mjs` 五条（下界形状 / 不低于 SDK 下界 / `.nvmrc` 满足下界 /
+每个 setup-node 都读 `.nvmrc` 且不再出现 `node-version:` / `engine-strict` 打开）。
+实施前五条全红，实施后全绿；`npm test` 1406 → **1411**。
+
+**顺带实测到的一个环境陷阱**：主树 `node_modules/next` 是 **16.4.3**，而 `package.json` /
+`package-lock.json` 已是 **16.4.6**（克隆 `/tmp/annovibe-verify-08222` 里是 16.4.6）。
+主树只跑 `tsc` / `lint` / `npm test` 时这份漂移是**静默**的。规则不变：黑盒门禁一律在克隆里
+`npm ci` 之后跑；升级依赖那一批必须在主树也装一次，否则纯模块测试测的是旧 SDK。
+
+**出处**：2026-11-30 全面审查 R12（`docs/plans/2026-11-30-comprehensive-review-and-remediation-plan-review1.md` §4.9）。

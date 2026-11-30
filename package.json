@@ -6,6 +6,9 @@
   "bin": {
     "annovibe": "bin/pi-web.js"
   },
+  "engines": {
+    "node": ">=22.19.0"
+  },
   "files": [
     "bin",
     ".next",
