@@ -1719,3 +1719,30 @@ shell 模式输出必须是 `TOKEN=[]` / `PWD_ENV=[]`，且 `PATH=[<agentDir>/bi
 `npm ci` 之后跑；升级依赖那一批必须在主树也装一次，否则纯模块测试测的是旧 SDK。
 
 **出处**：2026-11-30 全面审查 R12（`docs/plans/2026-11-30-comprehensive-review-and-remediation-plan-review1.md` §4.9）。
+
+## 45. ~~`annovibe stop` 在 Windows 上报成功却什么都没停~~ ✅ 已修复（2026-11-30 热修，未发版）
+
+**原状**：进程身份有三个来源 —— `/proc/<pid>/cmdline`、`ps`、`lsof` —— Windows 上一个都没有。
+`getProcessSummary()` 于是返回 `{cmdline:"", cwd:""}`，`looksLikeAnnoVibeProcess()` 把
+「查不出来」读成「确认不是 annovibe」，state 里的候选 pid 全被 skip；`verifiedCount = 0`、
+`stopped` 保持 `true` → **删掉 state、退出 0**，而服务还在跑。`findListeningPids()` 在
+Windows 上无条件返回 `[]`（那是「没查」，不是「没有」），所以端口兜底也补不上。
+`restart` 因此会「停成功」再去 start，撞 EADDRINUSE。
+
+**修法**：把「无法确认」与「确认不是」分成两个判定，落在 `bin/stop-policy.cjs`（纯 CJS，
+`bin/` 整体发布，`npm test` 用 `createRequire` 直接加载）：
+- `classifyStopCandidate()` → `stop` / `skip` / **`unverified`**（只有 win32 会给出第三个）；
+- `canConfirmNoListener()` —— 无 state 分支不再猜「already stopped」；
+- `unverified` 一律**保留 state 文件**、非零退出，并打印 `taskkill /PID <pid>` 的手动指引。
+
+macOS / Linux 行为**逐字不变**（有身份来源 → 仍是 skip）。
+
+**验收**：`lib/cli-stop-policy.test.mjs` 七条（三平台分类 / 端口可确认性 / 退出码 /
+两处接线 / `bin` 仍在 `files` 里）。另做了运行时对照，用 `-r` 预载把 `process.platform`
+改成 `win32`，state 指向一个活着的无关 pid：
+- 修复后：`cannot verify pid … ; keeping …/annovibe.json`，**exit 1**，state 保留，进程存活；
+- 阴性对照（把分类改回 `looksLikeAnnoVibe ? stop : skip`）：**exit 0**，state 被删，进程仍存活
+  —— 即原来的假成功。
+- Linux 真实运行：无关 pid → `does not look like annovibe; not stopping it` + exit 0（未变）。
+
+**出处**：2026-11-30 全面审查 R10（审核意见把范围收窄到 Windows 分支）。

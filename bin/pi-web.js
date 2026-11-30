@@ -14,6 +14,12 @@ const { parseArgs } = require("util");
 const bcrypt = require("bcryptjs");
 const https = require("https");
 const { randomBytes } = require("crypto");
+const {
+  classifyStopCandidate,
+  canConfirmNoListener,
+  stopExitCode,
+  UNVERIFIED_STOP_HINT,
+} = require("./stop-policy.cjs");
 
 const pkgDir = path.join(__dirname, "..");
 const nextDir = path.join(pkgDir, ".next");
@@ -609,6 +615,14 @@ async function stopManagedServer(quiet = false) {
   if (!state) {
     const portStop = await stopVerifiedPortListeners(port, quiet);
     if (portStop.found) return portStop.stopped ? 0 : 1;
+    if (!canConfirmNoListener(process.platform)) {
+      // 端口查询在这个平台上根本没跑，"already stopped" 会是一句猜测。
+      if (!quiet) {
+        console.error(`annovibe stop: no state file, and this platform cannot list port ${port} listeners.`);
+        console.error(UNVERIFIED_STOP_HINT);
+      }
+      return 1;
+    }
     if (!quiet) console.log("annovibe stop: already stopped");
     return 0;
   }
@@ -622,9 +636,18 @@ async function stopManagedServer(quiet = false) {
   let stopped = true;
   let verifiedCount = 0;
   const stoppedPids = [];
+  const unverifiedPids = [];
   for (const pid of candidatePids) {
     const info = getProcessSummary(pid);
-    if (!looksLikeAnnoVibeProcess(info)) {
+    const verdict = classifyStopCandidate({
+      platform: process.platform,
+      looksLikeAnnoVibe: looksLikeAnnoVibeProcess(info),
+    });
+    if (verdict === "unverified") {
+      unverifiedPids.push(pid);
+      continue;
+    }
+    if (verdict === "skip") {
       logSkippedProcess(info);
       continue;
     }
@@ -654,7 +677,7 @@ async function stopManagedServer(quiet = false) {
     // ignore errors reading IM gateway state
   }
 
-  if (stopped) {
+  if (stopped && unverifiedPids.length === 0) {
     removeState();
     if (!quiet) {
       if (verifiedCount > 0) {
@@ -663,11 +686,17 @@ async function stopManagedServer(quiet = false) {
         console.log("annovibe stop: state was stale; cleaned up");
       }
     }
-    if (!imGatewayStopped) return 1;
-    return 0;
+    return stopExitCode({ stopped: imGatewayStopped, unverifiedCount: 0 });
   }
-  if (!quiet) console.error(`annovibe stop: failed to stop annovibe process${verifiedCount === 1 ? "" : "es"}`);
-  return 1;
+  if (!quiet) {
+    if (unverifiedPids.length > 0) {
+      console.error(`annovibe stop: cannot verify pid${unverifiedPids.length === 1 ? "" : "s"} ${unverifiedPids.join(", ")} on ${process.platform}; keeping ${stateFile}.`);
+      console.error(UNVERIFIED_STOP_HINT);
+    } else {
+      console.error(`annovibe stop: failed to stop annovibe process${verifiedCount === 1 ? "" : "es"}`);
+    }
+  }
+  return stopExitCode({ stopped, unverifiedCount: unverifiedPids.length });
 }
 
 async function startManagedServerWithPort(overridePort, overrideHost) {
