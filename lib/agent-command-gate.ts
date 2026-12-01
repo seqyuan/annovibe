@@ -23,13 +23,14 @@ export const IDLE_GATED_COMMANDS = [
   "compact",
   "set_tools",
   "append_message",
+  "set_context_budget",
 ] as const;
 
 export type GatedCommand = (typeof IDLE_GATED_COMMANDS)[number];
 
 const IDLE_GATED = new Set<string>(IDLE_GATED_COMMANDS);
 
-/** True only for the seven commands that must run on an idle session. */
+/** True only for the commands that must run on an idle session. */
 export function commandRequiresIdle(command: string): boolean {
   return IDLE_GATED.has(command);
 }

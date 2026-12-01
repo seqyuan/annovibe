@@ -10,6 +10,7 @@ import {
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { apiErrorResponse } from "@/lib/api-error";
 import { ModelSelectionError } from "@/lib/model-selection-error";
+import { ContextBudgetError } from "@/lib/context-budget";
 import { ModelPersistError } from "@/lib/rpc-manager";
 import { isSubagentControlError } from "@/lib/subagent-control-commands";
 import { isPromptAdmissionError } from "@/lib/prompt-admission";
@@ -25,6 +26,27 @@ function directoryExists(path: string): boolean {
 }
 
 // POST /api/agent/[id] - Send a command to an existing session
+/**
+ * A budget change is applied by **rebuilding the wrapper**, not by mutating the
+ * live model: `setModel()` resets the session's thinking level (measured —
+ * `_getThinkingLevelForModelSwitch`), and writing `contextWindow` on the catalog
+ * object would leak to every other session using that model.
+ *
+ * `destroy()` fans `session_detached` to SSE listeners, so the browser
+ * reconnects and the next start injects the cloned model. Same precedent as a
+ * project-trust change. Called **after** the command result is in hand so the
+ * caller still gets its answer.
+ */
+function maybeRestartForBudget(
+  wrapper: { destroy: () => void },
+  body: { type: string },
+  result: unknown,
+): void {
+  if (body.type !== "set_context_budget") return;
+  if (!result || typeof result !== "object" || (result as { requiresRestart?: unknown }).requiresRestart !== true) return;
+  wrapper.destroy();
+}
+
 export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
@@ -38,6 +60,7 @@ export async function POST(
     const existing = getRpcSession(id);
     if (existing?.isAlive()) {
       const result = await existing.send(body);
+      maybeRestartForBudget(existing, body, result);
       return NextResponse.json({ success: true, data: result });
     }
 
@@ -72,6 +95,7 @@ export async function POST(
     const { session } = await startRpcSession(id, filePath, cwd);
     const result = await session.send(body);
 
+    maybeRestartForBudget(session, body, result);
     return NextResponse.json({ success: true, data: result });
   } catch (error) {
     if (isSessionBusyError(error)) {
@@ -103,6 +127,15 @@ export async function POST(
     if (error instanceof ModelSelectionError) {
       return apiErrorResponse(error, {
         context: "POST /api/agent/[id] set_model",
+        status: error.status,
+        code: error.code,
+        expose: true,
+      });
+    }
+    // 预算输入非法是用户可修复的输入问题，422 而不是 500。文案是固定串，不回显值/路径。
+    if (error instanceof ContextBudgetError) {
+      return apiErrorResponse(error, {
+        context: "POST /api/agent/[id] set_context_budget",
         status: error.status,
         code: error.code,
         expose: true,

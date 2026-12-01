@@ -30,6 +30,12 @@ export interface SessionMeta {
   initialKernel?: "r" | "python";
   initialKernelId?: string;
   initialKernelDisplayName?: string;
+  /**
+   * Session-level context budget in tokens (already clamped to the model's
+   * window at write time, re-clamped at injection time). Absent = follow the
+   * model. Only ever shrinks the working window — see `lib/context-budget.ts`.
+   */
+  contextBudget?: number;
 }
 
 export interface SessionMetaWriteOptions {
@@ -200,5 +206,9 @@ export function normalizeMeta(value: unknown): SessionMeta | null {
   const initialKernel = record.initialKernel === "r" || record.initialKernel === "python" ? record.initialKernel : undefined;
   const initialKernelId = typeof record.initialKernelId === "string" && record.initialKernelId ? record.initialKernelId : undefined;
   const initialKernelDisplayName = typeof record.initialKernelDisplayName === "string" && record.initialKernelDisplayName ? record.initialKernelDisplayName : undefined;
-  return { sessionKind, lastToolNames, createdBy, createdAt, initialSourcePath, initialKernel, initialKernelId, initialKernelDisplayName };
+  // 只接受正整数；非法值退化为「跟随模型」而不是拒绝整份 meta（老文件仍要能读）。
+  const contextBudget = typeof record.contextBudget === "number" && Number.isFinite(record.contextBudget) && record.contextBudget > 0
+    ? Math.floor(record.contextBudget)
+    : undefined;
+  return { sessionKind, lastToolNames, createdBy, createdAt, initialSourcePath, initialKernel, initialKernelId, initialKernelDisplayName, contextBudget };
 }

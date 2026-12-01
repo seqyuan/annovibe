@@ -28,6 +28,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   ContextBreakdown,
+  type ContextPanelBudget,
   type ContextPanelCompact,
   type ContextPanelThinking,
   type ContextUsageLike,
@@ -56,6 +57,7 @@ interface Props {
   systemPrompt?: string | null;
   thinking?: ContextPanelThinking;
   compact?: ContextPanelCompact;
+  budget?: ContextPanelBudget;
   isMobile: boolean;
   mobileSheetStyle?: CSSProperties;
   mobileSheetBackdropStyle?: CSSProperties;
@@ -67,6 +69,7 @@ export function ContextRing({
   systemPrompt,
   thinking,
   compact,
+  budget,
   isMobile,
   mobileSheetStyle,
   mobileSheetBackdropStyle,
@@ -254,6 +257,7 @@ export function ContextRing({
           sessionStats={sessionStats}
           thinking={thinking}
           compact={compact}
+          budget={budget}
           anchor={anchor}
           isMobile={isMobile}
           mobileSheetStyle={mobileSheetStyle}

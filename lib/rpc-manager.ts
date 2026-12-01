@@ -77,6 +77,8 @@ import {
   measureSkillsSection,
   type PromptSectionChars,
 } from "./prompt-sections";
+import { clampContextBudget, ContextBudgetError, withContextBudget } from "./context-budget";
+import type { Api, Model } from "@earendil-works/pi-ai";
 
 const localRequire = createRequire(import.meta.url);
 
@@ -1128,6 +1130,13 @@ export class AgentSessionWrapper {
             : null,
           systemPrompt,
           systemPromptSections,
+          // 会话预算（已钳制的绝对 tokens）与模型**声明**的窗口分开报：UI 要显示
+          // 「模型上限 …」，而 contextUsage.contextWindow 报的是生效后的窗口。
+          contextBudget: getSessionMeta(this.sessionId)?.contextBudget ?? null,
+          modelContextWindow: (this.modelRuntime.getModel(
+            (model as { provider?: string } | undefined)?.provider ?? "",
+            (model as { id?: string } | undefined)?.id ?? "",
+          ) as { contextWindow?: number } | undefined)?.contextWindow ?? null,
           thinkingLevel: this.inner.thinkingLevel ?? "off",
           extensionStatuses: [...this.extensionStatuses.entries()].map(([key, text]) => ({ key, text })),
           extensionWidgets: [...this.extensionWidgets.entries()].map(([key, widget]) => ({
@@ -1368,6 +1377,42 @@ export class AgentSessionWrapper {
         return null;
       }
 
+      case "set_context_budget": {
+        this.assertCommandIdle(type);
+        // 只缩不涨，钳制在 `clampContextBudget` 一处。`null` = 跟随模型。
+        const modelWindow = (this.inner.model as { contextWindow?: number } | undefined)?.contextWindow ?? 0;
+        // 注意：当前模型可能**已经**带着上一次预算（克隆过），所以钳制的基准必须
+        // 是模型**声明**的窗口，否则预算只能一路变小、永远改不回去。
+        const declared = this.modelRuntime.getModel(
+          (this.inner.model as { provider?: string } | undefined)?.provider ?? "",
+          (this.inner.model as { id?: string } | undefined)?.id ?? "",
+        ) as { contextWindow?: number } | undefined;
+        const baseWindow = declared?.contextWindow ?? modelWindow;
+        const requested = command.budget;
+        if (requested !== null && requested !== undefined && typeof requested !== "number") {
+          throw new ContextBudgetError();
+        }
+        const budget = clampContextBudget(requested ?? null, baseWindow);
+        // `updateSessionMeta` no-ops when the session has no meta file yet (a
+        // pi-CLI session, a fixture). Creating one here is the difference between
+        // "saved" and "I set it and nothing happened".
+        if (getSessionMeta(this.sessionId)) {
+          await updateSessionMeta(this.sessionId, { contextBudget: budget ?? undefined });
+        } else {
+          await setSessionMeta(this.sessionId, {
+            sessionKind: "chat",
+            lastToolNames: this.inner.getActiveToolNames(),
+            createdBy: "manual",
+            createdAt: new Date().toISOString(),
+            contextBudget: budget ?? undefined,
+          }, { cwd: this.cwd });
+        }
+        // 不就地改 model，也不调 setModel：实测 `setModel()` 会
+        // `_getThinkingLevelForModelSwitch()` —— 把用户本会话选的推理强度重置回默认。
+        // 改预算不应该顺手改掉推理强度，所以走**重建 wrapper**（trust 变更同款先例）。
+        return { budget, modelWindow: baseWindow, requiresRestart: true };
+      }
+
       case "abort_compaction": {
         this.inner.abortCompaction();
         return null;
@@ -1526,8 +1571,14 @@ export class AgentSessionWrapper {
     // 切换前的模型只用于 notice（`setModel()` 会就地改写 state.model）。
     const previousModel = this.inner.model;
     const persist = options.persist === true;
+    // 会话预算跟着模型走：换模型的瞬间就要按**新模型的窗口**重新钳制，否则一个
+    // 为 200K 模型设的 100K 预算会在换到 128K 模型后继续生效（那不是用户要的），
+    // 而一个 50K 预算换到 32K 模型上就变成了放大。`withContextBudget` 只缩不涨，
+    // 且克隆——`getModel()` 给的是共享目录对象，就地改写会污染别的会话。
+    const budget = getSessionMeta(this.sessionId)?.contextBudget ?? null;
+    const scopedModel = withContextBudget(model as unknown as Model<Api>, budget) as unknown as ModelLike;
     try {
-      await (this.inner as unknown as PersistableModelSession).setModel(model, { persist });
+      await (this.inner as unknown as PersistableModelSession).setModel(scopedModel, { persist });
     } catch (error) {
       // pi 在拿不到凭据时抛内部消息；能识别就换成可操作文案，识别不了原样抛。
       // 只记 `name`：上游 message 可能带路径甚至 key 片段（安全审核建议）。
@@ -1952,6 +2003,41 @@ function buildFinalBaseSystemPrompt(input: {
   return { prompt, sections };
 }
 
+/**
+ * The model this session's transcript selects, resolved against the live catalog.
+ *
+ * Mirrors pi's own `getSessionContextSettings` (last `model_change` **or**
+ * assistant message wins — an assistant reply records the model that actually
+ * answered, which can differ from the last explicit switch). Used only to apply
+ * a session context budget at creation; returning undefined means "let the SDK
+ * choose", which is today's behaviour byte for byte.
+ */
+function resolveBranchModel(
+  sessionManager: AgentSessionLike["sessionManager"],
+  modelRuntime: { getModel(provider: string, modelId: string): unknown },
+): Model<Api> | undefined {
+  let selected: { provider: string; modelId: string } | null = null;
+  try {
+    for (const entry of sessionManager.getBranch() as unknown[]) {
+      if (!entry || typeof entry !== "object") continue;
+      const record = entry as { type?: unknown; provider?: unknown; modelId?: unknown; message?: unknown };
+      if (record.type === "model_change" && typeof record.provider === "string" && typeof record.modelId === "string") {
+        selected = { provider: record.provider, modelId: record.modelId };
+        continue;
+      }
+      if (record.type !== "message" || !record.message || typeof record.message !== "object") continue;
+      const message = record.message as { role?: unknown; provider?: unknown; model?: unknown };
+      if (message.role === "assistant" && typeof message.provider === "string" && typeof message.model === "string") {
+        selected = { provider: message.provider, modelId: message.model };
+      }
+    }
+  } catch {
+    return undefined;
+  }
+  if (!selected) return undefined;
+  return modelRuntime.getModel(selected.provider, selected.modelId) as Model<Api> | undefined;
+}
+
 function branchHasWidgetOutput(sessionManager: AgentSessionLike["sessionManager"]): boolean {
   try {
     const entries = sessionManager.getBranch() as unknown[];
@@ -2235,6 +2321,24 @@ export async function startRpcSession(
       if (scope.scopedModels.length > 0) scopedModels = scope.scopedModels;
     }
 
+    // Session-level context budget. **Not** the scopedModels path: measured on
+    // pi 1.7.0, `createAgentSession` passes a hard-coded `scopedModels: []` to
+    // `findInitialModel`, and that function only honours scoped models when
+    // `!isContinuing` — so scopedModels can never change the active model's
+    // limits here (tech-debt §52). The supported lever is the explicit `model`
+    // option, which takes precedence over the transcript's restored model.
+    //
+    // Resolving the model ourselves is the price of that lever, so the rule
+    // mirrors the SDK's own `getSessionContextSettings`: last model_change or
+    // assistant message wins. When nothing resolves we pass no model at all and
+    // the SDK picks exactly as before — the budget then lands on the next start
+    // or on `set_model` (which clamps too), never silently on a wrong model.
+    const sessionBudget = sessionId ? getSessionMeta(sessionId)?.contextBudget ?? null : null;
+    const budgetModel = sessionBudget !== null
+      ? resolveBranchModel(sessionManager, services.modelRuntime)
+      : undefined;
+    const budgetedModel = budgetModel ? withContextBudget(budgetModel, sessionBudget) : undefined;
+
     // Create with the full tool set and narrow afterwards. Passing a narrow
     // allowlist at creation also narrows the prompt's tool snippets, and pi
     // never regenerates them — so a later `set_tools(["read"])` would activate
@@ -2244,6 +2348,7 @@ export async function startRpcSession(
       services,
       sessionManager,
       ...(scopedModels ? { scopedModels } : {}),
+      ...(budgetedModel && budgetedModel !== budgetModel ? { model: budgetedModel } : {}),
     });
 
     attachSystemPromptBox(inner, promptBox);

@@ -25,6 +25,7 @@ import { formatTokenCount } from "@/lib/format-tokens";
 import { composerLevelsFor, THINKING_LEVEL_DESC, type ComposerThinkingLevel } from "@/lib/thinking-levels";
 import { describeThinkingAvailability } from "@/lib/thinking-hints";
 import { contextRingPressure, CONTEXT_RING_COLORS, ringPercentLabel } from "@/lib/context-ring";
+import { CONTEXT_BUDGET_TIERS, budgetForTier } from "@/lib/context-budget";
 
 export interface ContextPanelThinking {
   level: ComposerThinkingLevel | undefined;
@@ -33,6 +34,16 @@ export interface ContextPanelThinking {
   onChange?: (level: ComposerThinkingLevel) => void;
   onRemember?: (level: ComposerThinkingLevel) => void;
   /** Idle-gated (`set_thinking_level`): disabled while the agent runs. */
+  disabled?: boolean;
+}
+
+export interface ContextPanelBudget {
+  /** 模型**声明**的窗口（不是生效后的）——未知时控件禁用。 */
+  modelWindow: number | null;
+  /** 当前覆盖（已钳制的绝对 tokens）；null = 跟随模型。 */
+  budget: number | null;
+  onChange?: (budget: number | null) => void;
+  /** Idle-gated (`set_context_budget`)。 */
   disabled?: boolean;
 }
 
@@ -65,6 +76,7 @@ interface Props {
   sessionStats: SessionStatsLike | null;
   thinking?: ContextPanelThinking;
   compact?: ContextPanelCompact;
+  budget?: ContextPanelBudget;
   /**
    * Desktop upward anchor: trigger's viewport top + right offset, plus the
    * viewport height measured at the same instant. The ring re-measures all
@@ -94,6 +106,7 @@ export function ContextBreakdown({
   sessionStats,
   thinking,
   compact,
+  budget,
   anchor,
   isMobile,
   mobileSheetStyle,
@@ -326,11 +339,51 @@ export function ContextBreakdown({
         </>
       )}
 
-      {/* ③ context budget — read-only until session-level overrides land */}
-      {contextUsage && contextUsage.contextWindow > 0 && (
+      {/* ③ context budget — 只缩不涨；相对档位对任何模型都成立 */}
+      {budget && (budget.modelWindow ?? 0) > 0 && (
         <>
           <div style={sectionTitleStyle}>上下文预算</div>
-          <Row label="跟随模型" value={formatTokenCount(contextUsage.contextWindow)} />
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }} role="radiogroup" aria-label="上下文预算">
+            {CONTEXT_BUDGET_TIERS.map((tier) => {
+              const tierBudget = budgetForTier(tier, budget.modelWindow);
+              const isActive = tierBudget === null
+                ? budget.budget === null
+                : budget.budget === tierBudget;
+              const label = tier === 1 ? "跟随模型" : `${Math.round(tier * 100)}%`;
+              return (
+                <button
+                  key={tier}
+                  type="button"
+                  role="radio"
+                  aria-checked={isActive}
+                  data-context-budget-tier={tier}
+                  disabled={budget.disabled === true || !budget.onChange}
+                  title={tierBudget === null
+                    ? `模型上限 ${formatTokenCount(budget.modelWindow ?? 0)}`
+                    : `${formatTokenCount(tierBudget)}（模型上限 ${formatTokenCount(budget.modelWindow ?? 0)}）`}
+                  onClick={() => { if (!isActive) budget.onChange?.(tierBudget); }}
+                  style={{
+                    padding: "3px 8px", fontSize: 11, fontFamily: "var(--font-mono)", borderRadius: 6,
+                    border: `1px solid ${isActive ? "var(--accent)" : "var(--border)"}`,
+                    background: isActive ? "var(--bg-selected)" : "var(--bg)",
+                    color: isActive ? "var(--text)" : "var(--text-muted)",
+                    cursor: budget.disabled ? "not-allowed" : "pointer",
+                    opacity: budget.disabled ? 0.5 : 1,
+                  }}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+          <div style={{ marginTop: 4, fontSize: 10, color: "var(--text-dim)" }}>
+            模型上限 {formatTokenCount(budget.modelWindow ?? 0)}
+            {budget.budget !== null && ` · 当前 ${formatTokenCount(budget.budget)}`}
+            {" · 只缩不涨，提前压缩"}
+          </div>
+          {budget.disabled && (
+            <div style={{ marginTop: 2, fontSize: 10, color: "var(--text-dim)" }}>运行中不可改，空闲后生效</div>
+          )}
         </>
       )}
 

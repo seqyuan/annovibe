@@ -9,20 +9,21 @@
 >   预览镜像，钉回 LTS 也不解决 ⇒ 问题在 apt 的 archive 主机名。现在 `npx playwright install chromium`
 >   先跑，失败才退回 `--with-deps`；另加一步 `Verify Chromium launches`，否则"装上了但缺库"
 >   要到十几分钟后的冒烟里才以某个 check 失败的形式露头）
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1472** / `node scripts/audit-prod.mjs`（通过，
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1485** / `node scripts/audit-prod.mjs`（通过，
 >   **1 allowlisted / 0 blocking**）；`npm audit --omit=dev` 报 **1 条 advisory / 3 个包（critical）**
 >   —— `GHSA-GHV9-86VM-4V8M`（cross-spawn < 7.1.0，仅 Windows 批处理 spawn），pi SDK 1.7.0 精确钉
 >   7.0.6、npm 唯一的 fix 是破坏性降级 SDK，故记为**带复审触发的显式例外**（§51；SDK 钉
 >   cross-spawn >= 7.1.0 时删）。minimatch 那条例外已随 1.7.0 升级删除（§4），`sdk-pin` 只钉它
 >   不许回来；全量 `npm audit --include=dev`
 >   为 **17 项**（0C/2H/7M/8L，2026-12-01 实测；剩余 high 是 `linkify-it` 与经它的 `ansi-to-react`）
-> - `npm test` **1472**、`npm run test:api` **129/129**、浏览器冒烟 **103/103**（`--many 300` 时 **106/106**）。
+> - `npm test` **1485**、`npm run test:api` **133/133**、浏览器冒烟 **103/103**（`--many 300` 时 **106/106**）。
 >   冒烟 +15 是上下文圆环断言（环触发器 / SVG / hover 预览 / click 固定抗移出 / **宽限期内回移触发钮预览不关** /
 >   向上弹出 / 面板含推理强度与压缩 / **推理强度可用性提示渲染** / 空闲可压缩 / off 档可选 / Esc 关闭 / 移动端环
 >   / **面板跟随触发钮：输入框增高、视口缩放**）；
 >   `npm test` 的 +15 是 `lib/context-ring.test.mjs` 8 例（6 几何/语义 + 2 条源码守卫）
 >   + `lib/prompt-sections.test.mjs` 9 例 + `lib/context-breakdown.test.mjs` 新增 6 例（合计 1449 → 1472）。
->   `test:api` +2 是 15ah/15ai（分段实测的接线与精确记账）；冒烟再 +2 是面板跟随触发钮。
+>   `test:api` +2 是 15ah/15ai（分段实测的接线与精确记账），再 +4 是 15aj–15am（会话预算真的改了
+>   运行时窗口 / 只缩不涨 / 422）；冒烟再 +2 是面板跟随触发钮。`npm test` 再 +13 是 `lib/context-budget.test.mjs`。
 >   三项均为 2026-12-01 在克隆（`/tmp/annovibe-verify-08224`）里的**实测值**（next 16.4.6 构建；
 >   test:api 的 14b/14c 是 0.8.222 新增断言，15ac 两条是准入窗口栅栏，15af 两条是 SSE 图片预算，15ag 三条是非法 models.json 的读路径解释）。
 >   新增的两条冒烟断言与两条单测守卫做过**负控**：退回修复后恰好它们变红（冒烟 99/101）。

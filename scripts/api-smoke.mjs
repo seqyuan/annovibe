@@ -1553,7 +1553,87 @@ try {
       promptLength > 0 && sum === promptLength,
       `sum=${sum} promptLength=${promptLength} sections=${JSON.stringify(sections)}`,
     );
+
+  // 15aj–15am: session-level context budget. The pure clamp is unit-tested, but
+  // the acceptance condition in tech-debt §52 is stronger: a probe must prove the
+  // override actually changes `get_state.contextUsage.contextWindow`. A UI that
+  // merely displays a number would pass every unit test and ship nothing — that
+  // is exactly how the design's original scopedModels injection point was wrong.
+    const budgetState = jsonOf(sectionState ?? { text: "{}" }).state ?? {};
+    const declaredWindow = budgetState.modelContextWindow;
+    const half = typeof declaredWindow === "number" && declaredWindow > 8192
+      ? Math.floor(declaredWindow / 2)
+      : null;
+    const setBudget = half !== null
+      ? await withCookie(
+        `/api/agent/${encodeURIComponent(sectionId)}`,
+        { "content-type": "application/json" },
+        "POST",
+        { type: "set_context_budget", budget: half },
+      )
+      : null;
+    const setBody = jsonOf(setBudget ?? { text: "{}" });
+    check(
+      "15aj set_context_budget clamps and reports the applied value",
+      setBudget?.status === 200 && setBody.data?.budget === half && setBody.data?.requiresRestart === true,
+      `${setBudget?.status} declared=${declaredWindow} asked=${half} got=${JSON.stringify(setBody.data)}`,
+    );
+
+    // The wrapper was destroyed by the route; this GET starts a fresh one, which
+    // is where the cloned model is injected. If the injection were missing, the
+    // window here would still be the model's declared one.
+    // Neither `GET /api/agent/[id]` nor `?includeState` starts a wrapper — both
+    // only read a live one. A **POST** goes through `startRpcSession()`, which is
+    // where the cloned model is injected, so `POST get_state` is the probe that
+    // actually observes the injection (and costs no model call).
+    const afterState = jsonOf(await withCookie(
+      `/api/agent/${encodeURIComponent(sectionId)}`,
+      { "content-type": "application/json" },
+      "POST",
+      { type: "get_state" },
+    )).data ?? {};
+    check(
+      "15ak the budget actually changes contextUsage.contextWindow (not just a UI number)",
+      half !== null && afterState.contextUsage?.contextWindow === half
+        && afterState.modelContextWindow === declaredWindow
+        && afterState.contextBudget === half,
+      `window=${afterState.contextUsage?.contextWindow} expected=${half} declared=${afterState.modelContextWindow} budget=${afterState.contextBudget}`,
+    );
+
+    // Only shrink: an over-window request is refused as an override, not clamped
+    // up to the window (which would be a second spelling of "no override").
+    const grow = await withCookie(
+      `/api/agent/${encodeURIComponent(sectionId)}`,
+      { "content-type": "application/json" },
+      "POST",
+      { type: "set_context_budget", budget: (declaredWindow ?? 0) * 4 },
+    );
+    const growState = jsonOf(await withCookie(
+      `/api/agent/${encodeURIComponent(sectionId)}`,
+      { "content-type": "application/json" },
+      "POST",
+      { type: "get_state" },
+    )).data ?? {};
+    check(
+      "15al an over-window budget is refused, never grows the window",
+      grow.status === 200 && jsonOf(grow).data?.budget === null
+        && growState.contextUsage?.contextWindow === declaredWindow,
+      `${grow.status} budget=${JSON.stringify(jsonOf(grow).data)} window=${growState.contextUsage?.contextWindow} declared=${declaredWindow}`,
+    );
+
+    const badBudget = await withCookie(
+      `/api/agent/${encodeURIComponent(sectionId)}`,
+      { "content-type": "application/json" },
+      "POST",
+      { type: "set_context_budget", budget: "64000" },
+    );
+    check(
+      "15am a non-numeric budget -> 422 CONTEXT_BUDGET_INVALID",
+      badBudget.status === 422 && jsonOf(badBudget).code === "CONTEXT_BUDGET_INVALID",
+      `${badBudget.status} ${JSON.stringify(jsonOf(badBudget)).slice(0, 90)}`,
+    );
   }
+
   // --- file-tree symlink escape: the entry is authorized, never its target (R2) ---
   // `escape` lives inside the allowed project root and points outside it. Both
   // delete and rename must be refused with 403 (`Access denied`), and the file
@@ -2653,7 +2733,7 @@ const failed = report.filter((r) => !r.ok);
 // stops running (an early `return`, a fixture that failed to seed, a renamed branch)
 // otherwise reads as "all green" — the failure count is 0 either way. Adding or removing
 // an assertion means updating this number, and the docs that quote it.
-const expectedChecks = 129;
+const expectedChecks = 133;
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);
 }

@@ -70,6 +70,11 @@ interface Props {
   sessionStats?: { tokens: { input: number; output: number; cacheRead: number; cacheWrite: number } } | null;
   /** 当前系统提示原文，圆环面板分桶粗估用。 */
   systemPrompt?: string | null;
+  /** 模型声明的窗口（不是生效后的），圆环面板「上下文预算」节用。 */
+  modelContextWindow?: number | null;
+  /** 当前会话预算覆盖；null = 跟随模型。 */
+  contextBudget?: number | null;
+  onContextBudgetChange?: (budget: number | null) => void;
   toolPreset?: ToolPreset;
   onToolPresetChange?: (preset: ToolPreset) => void;
   memoryTools?: MemoryToolName[];
@@ -371,7 +376,7 @@ function useIsMobile(breakpoint = 768): boolean {
 
 export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   onSend, onAbort, onSteer, onFollowUp, isStreaming, onBash, bashRunning, model, modelNames, modelList, onModelChange,
-  onCompact, onAbortCompaction, isCompacting, compactError, compactInfo, contextUsage, sessionStats, systemPrompt, toolPreset, onToolPresetChange,
+  onCompact, onAbortCompaction, isCompacting, compactError, compactInfo, contextUsage, sessionStats, systemPrompt, modelContextWindow, contextBudget, onContextBudgetChange, toolPreset, onToolPresetChange,
   memoryTools, onMemoryToolsChange,
   thinkingLevel, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
   modelError, modelScopeWarnings, onReloadModels,
@@ -1261,6 +1266,12 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         onRemember: onRememberThinking,
         disabled: isStreaming,
       } : undefined}
+      budget={{
+        modelWindow: modelContextWindow ?? contextUsage?.contextWindow ?? null,
+        budget: contextBudget ?? null,
+        onChange: onContextBudgetChange,
+        disabled: isStreaming,
+      }}
       compact={onCompact ? {
         onCompact,
         onAbort: onAbortCompaction,

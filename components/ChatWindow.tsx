@@ -208,6 +208,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     data, loading, error, messages, entryIds, streamState,
     agentRunning, modelNames, modelList, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, memoryTools, thinkingLevel, slashCommands,
     retryInfo, queuedMessages, contextUsage, forkingEntryId,
+    contextBudget, modelContextWindow, onContextBudgetChange,
     isCompacting, compactError, compactInfo, displayModel: displayModelValue, sessionStats,
     agentPhase, agentError, agentErrorDetail, agentErrorHint,
     modelError, modelScopeWarnings, modelActionError, modelActionNotice,
@@ -547,6 +548,9 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       contextUsage={contextUsage}
       sessionStats={sessionStats}
       systemPrompt={contextUsage?.systemPrompt ?? null}
+      modelContextWindow={modelContextWindow}
+      contextBudget={contextBudget}
+      onContextBudgetChange={session || isNew ? onContextBudgetChange : undefined}
       toolPreset={toolPreset}
       onToolPresetChange={session || isNew ? handleToolPresetChange : undefined}
       memoryTools={memoryTools}

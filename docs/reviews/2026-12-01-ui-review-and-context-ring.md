@@ -8,10 +8,10 @@
   截图与审计脚本留存于 `/Volumes/data/tmp-review/`（`shots/`、`shoot.mjs`、`rich_session.py`）。
   所有数字均为 DOM 实测，非目测。
 - 状态：**第①步已实施 + 落地后 review 已修正**（圆环 + 面板 + 压缩 + 思考搬移，2026-12-01 提交；
-  同日第四轮 review 改 4 处、撤回 1 条误报，见 **§8**；第五轮清理待做项，见 **§9**）。
-  最新门禁实测（克隆 `/tmp/annovibe-verify-08224`）：tsc / lint 0 warning / `npm test` **1472** /
-  `smoke:ui` **103/103** / `--many 300` **106/106** / `test:api` **129/129**。
-  第②步（5 段分桶）**已实施**（§9）；第③步（会话级预算覆盖）的设计稿经实测推翻，待重新裁决（§9 / tech-debt §52）。
+  同日第四轮 review 改 4 处、撤回 1 条误报，见 **§8**；第五轮清理待做项，见 **§9**；第六轮实施待做项③，见 **§10**）。
+  最新门禁实测（克隆 `/tmp/annovibe-verify-08224`）：tsc / lint 0 warning / `npm test` **1485** /
+  `smoke:ui` **103/103** / `--many 300` **106/106** / `test:api` **133/133**。
+  第②步（5 段分桶）**已实施**（§9）；第③步（会话级预算覆盖）**已按修正设计实施**（§10 / tech-debt §52，含一处活体抓到的回复截断缺陷）。
   另：门禁期间发现上游 cross-spawn critical advisory（与本次改动无关），见 `docs/tech-debt.md` §51。
 
 ---
@@ -461,3 +461,28 @@ tokens/window`，形状上像两个来源。**实测不成立**：SDK 的 `token
 **门禁（克隆 `/tmp/annovibe-verify-08224` 实测）**：tsc / lint 0 warning ·
 `npm test` **1472** · `test:api` **129/129** · `smoke:ui` **103/103** · `--many 300` **106/106** ·
 audit-prod 绿（1 allowlisted）。四条新断言全部负控过。
+
+### 10. 待做项③ 实施（2026-12-01 第六轮，船长授权真实凭据活体验证）
+
+§9 判定「设计稿的 scopedModels 注入点不可用」后，按**修正设计**实施完成。机制与验收全文见
+`docs/tech-debt.md` §52（已关闭）。要点：
+
+- 注入点是**显式 `options.model`**（克隆后），不是 scopedModels；`resolveBranchModel()` 镜像
+  pi 自己的 `getSessionContextSettings` 规则挑模型，`applyModelSelection()` 换模型时按新窗口重钳。
+- 中途改走 **idle-gated `set_context_budget` + 重建 wrapper**，不用 `setModel()`——实测它会
+  重置本会话的推理强度。
+- 客户端改完用 **POST `get_state`** 取回生效值：GET 与 `?includeState` 都只读活着的 wrapper。
+- UI：相对档位「跟随模型 / 50% / 25%」+ 常显「模型上限 …」，运行中禁用。自定义输入未做。
+
+**活体验证抓到一处单测与 API 探针都看不见的真缺陷**：缩小 `contextWindow` 会连带饿死**回复**。
+pi-ai `clampMaxTokensToContext()` 用同一个窗口算回复预算，窗口 4096 + 输入 ~939 ⇒ `max_tokens: 1`，
+assistant `stopReason: "length"`。据此把 `MIN_CONTEXT_BUDGET` 定为 32768，并规定抬到下限后
+若 ≥ 模型窗口就返回 `null`。修正后同一脚本回答完整。
+
+**「提前压缩」是直接观测到的，不是推断**：隔离 agent dir + deepseek-v4-flash，同设置同会话——
+预算 32768 / reserve 32000 ⇒ 阈值 768 < tokens ~1000 ⇒ 压缩触发；取消预算 ⇒ 窗口 1000000
+⇒ 阈值 968000 ⇒ 压缩不触发。凭据只读副本到 throwaway dir，验证后 shredding 删除；
+`~/.pi/agent` 与在服务的 30141 实例未被写入（已核对 projects / sessions / session-meta）。
+
+**门禁（克隆实测）**：tsc / lint 0 warning · `npm test` **1485** · `test:api` **133/133** ·
+`smoke:ui` **103/103** · `--many 300` **106/106** · audit-prod 绿（1 allowlisted）。

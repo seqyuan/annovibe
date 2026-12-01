@@ -87,6 +87,7 @@ import {
 // 而那种情况不会发生。
 import { automationToolsEnabled } from "@/lib/automation-tool-gate";
 import { parsePromptSectionChars, type PromptSectionChars } from "@/lib/prompt-sections";
+import { parseContextBudget } from "@/lib/context-budget";
 
 export interface SessionData {
   sessionId: string;
@@ -390,6 +391,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [contextUsage, setContextUsage] = useState<{ percent: number | null; contextWindow: number; tokens: number | null } | null>(null);
   const [systemPrompt, setSystemPrompt] = useState<string | null>(null);
   const [promptSections, setPromptSections] = useState<PromptSectionChars | null>(null);
+  const [contextBudget, setContextBudget] = useState<number | null>(null);
+  const [modelContextWindow, setModelContextWindow] = useState<number | null>(null);
   const [forkingEntryId, setForkingEntryId] = useState<string | null>(null);
   const [currentModelOverride, setCurrentModelOverride] = useState<{ provider: string; modelId: string } | null>(null);
   const [pendingModel, setPendingModel] = useState<{ provider: string; modelId: string } | null>(null);
@@ -662,6 +665,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null;
             systemPrompt?: string;
             systemPromptSections?: unknown;
+            contextBudget?: unknown;
+            modelContextWindow?: unknown;
             thinkingLevel?: string;
             queuedMessages?: { steering?: string[]; followUp?: string[] } | null;
             extensionStatuses?: ExtensionStatusItem[];
@@ -1054,6 +1059,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null;
           systemPrompt?: string;
           systemPromptSections?: unknown;
+          contextBudget?: unknown;
+          modelContextWindow?: unknown;
           isCompacting?: boolean;
           thinkingLevel?: string;
           queuedMessages?: { steering?: string[]; followUp?: string[] } | null;
@@ -1165,7 +1172,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const refreshRuntimeState = useCallback((sid: string) => {
     fetch(`/api/agent/${encodeURIComponent(sid)}`)
       .then((r) => r.json())
-      .then((d: { running?: boolean; state?: { contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null; systemPrompt?: string; systemPromptSections?: unknown; isCompacting?: boolean } }) => {
+      .then((d: { running?: boolean; state?: { contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null; systemPrompt?: string; systemPromptSections?: unknown; contextBudget?: unknown; modelContextWindow?: unknown; isCompacting?: boolean } }) => {
         if (d.state?.contextUsage !== undefined) setContextUsage(d.state.contextUsage ?? null);
         if (d.state?.systemPrompt !== undefined) setSystemPrompt(d.state.systemPrompt ?? null);
         if (d.state?.systemPromptSections !== undefined) setPromptSections(parsePromptSectionChars(d.state.systemPromptSections));
@@ -1878,6 +1885,36 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, []);
 
+  /**
+   * 会话级上下文预算。服务端只缩不涨并钳制，回来的是**已钳制**的值。
+   *
+   * 服务端应用它的方式是**重建 wrapper**（`setModel()` 会重置推理强度，就地改
+   * 目录对象会污染别的会话），所以这里发完命令要重新拉一次 state —— SSE 会收到
+   * `session_detached` 并重连，但 state 的刷新不能等那个往返。
+   */
+  const handleContextBudgetChange = useCallback(async (budget: number | null) => {
+    const sid = sessionIdRef.current;
+    if (!sid) return;
+    try {
+      const res = await sendAgentCommand(sid, { type: "set_context_budget", budget });
+      const applied = parseContextBudget((res as { budget?: unknown } | null)?.budget);
+      setContextBudget(applied);
+      // 服务端刚把 wrapper 销毁了。**GET 与 ?includeState 都只读活着的 wrapper**，
+      // 只有 POST 会经 startRpcSession() 重建并注入克隆模型 —— 所以这里用
+      // POST get_state 主动重建并取回真实生效值，不等 SSE 重连的时序。
+      const state = await sendAgentCommand<{
+        contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null;
+        contextBudget?: unknown;
+        modelContextWindow?: unknown;
+      }>(sid, { type: "get_state" });
+      if (state?.contextUsage !== undefined) setContextUsage(state.contextUsage ?? null);
+      setContextBudget(parseContextBudget(state?.contextBudget));
+      setModelContextWindow(parseContextBudget(state?.modelContextWindow));
+    } catch (e) {
+      console.error("Failed to set context budget:", e);
+    }
+  }, []);
+
   const handleToolPresetChange = useCallback(async (preset: ToolPreset) => {
     setToolPresetState(preset);
     const toolNames = mergePresetAndMemoryTools(preset, memoryTools, { automation: automationToolsEnabled() });
@@ -1995,6 +2032,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           if (agentState.state.contextUsage !== undefined) setContextUsage(agentState.state.contextUsage ?? null);
           if (agentState.state.systemPrompt !== undefined) setSystemPrompt(agentState.state.systemPrompt ?? null);
           if (agentState.state.systemPromptSections !== undefined) setPromptSections(parsePromptSectionChars(agentState.state.systemPromptSections));
+          if (agentState.state.contextBudget !== undefined) setContextBudget(parseContextBudget(agentState.state.contextBudget));
+          if (agentState.state.modelContextWindow !== undefined) setModelContextWindow(parseContextBudget(agentState.state.modelContextWindow));
           if (agentState.state.queuedMessages !== undefined) setQueuedMessages(normalizeQueuedMessages(agentState.state.queuedMessages));
           applyExtensionState(agentState.state);
           if (agentState.state.isBashRunning) beginBash("");
@@ -2333,6 +2372,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     extensionStatuses, extensionWidgets, extensionSubagentSnapshot, extensionDialog, extensionNotices,
     bashLive, bashRunning,
     contextUsage: contextUsageWithSystemPrompt, systemPrompt, forkingEntryId,
+    contextBudget, modelContextWindow, onContextBudgetChange: handleContextBudgetChange,
     isCompacting, compactError, compactInfo, currentModel, displayModel, sessionStats,
     agentPhase, agentError, agentErrorDetail, agentErrorHint,
     isNew,

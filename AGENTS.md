@@ -14,10 +14,12 @@ Node floor is `>=22.19.0` (pi SDK's own `engines`). `.nvmrc` is the **one** sour
 `.npmrc`'s `engine-strict=true` and every CI `setup-node` (`node-version-file`) read it —
 `lib/node-engine-floor.test.mjs` fails if a step hard-codes `node-version:` again.
 
-Current baseline (`0.8.226`): `npm test` **1472**,
-`npm run test:api` **129**, `npm run smoke:ui` **103** (**106** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+Current baseline (`0.8.226` + session budget): `npm test` **1485**,
+`npm run test:api` **133**, `npm run smoke:ui` **103** (**106** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
-`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1472` = the 1457 of `0.8.225` + 9 in
+`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1485` = the 1472 below + 13 in `lib/context-budget.test.mjs`; `133` = 129 + 15aj–15am,
+the four probes that prove a session budget really changes the runtime window.
+`1472` = the 1457 of `0.8.225` + 9 in
 `lib/prompt-sections.test.mjs` + 6 in `lib/context-breakdown.test.mjs`; `129` = 127 + 15ah/15ai,
 the two probes that prove the prompt-section breakdown is **wired**, not just computed.
 The 1457 was measured 2026-12-01 in the clone
@@ -1378,3 +1380,30 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+### Session context budget: only shrink, and the floor is measured
+`lib/context-budget.ts` + `SessionMeta.contextBudget` + the `set_context_budget` command. A budget
+says "compact earlier than the model's real limit"; it is **not** a window override in the growing
+direction. Invariants, each bought with a measurement:
+- **The injection point is the explicit `model` option, NOT `scopedModels`.** `createAgentSession`
+  passes a hard-coded `scopedModels: []` to `findInitialModel`, and that function only honours scoped
+  models when `!isContinuing` — so scopedModels can never change the active model's limits on this
+  path (tech-debt §52 has the three source citations). `resolveBranchModel()` mirrors pi's own
+  `getSessionContextSettings` (last `model_change` **or** assistant message wins) to pick the model
+  to clone; `applyModelSelection()` re-clamps against the **new** model's window on every switch.
+- **Clone, never mutate.** `modelRuntime.getModel()` hands out a shared catalog object; writing
+  `contextWindow` on it changes the window for every other session using that model.
+- **`MIN_CONTEXT_BUDGET` is 32768 because a live run said so.** pi-ai's `clampMaxTokensToContext()`
+  derives the **reply** budget from the same window (`room = window - input - max(4096, input*0.15)`,
+  floored at 1). A 4096 budget with ~939 input produced `max_tokens: 1` and `stopReason: "length"`.
+  No unit test or state probe can see that. Raising to the floor must return `null` when the floor
+  reaches the model's window — otherwise a small-window model gets an unusable "override".
+- **Applying a change rebuilds the wrapper; it never calls `setModel()`.** `setModel()` runs
+  `_getThinkingLevelForModelSwitch()` and resets the session's thinking level to the default — a
+  budget change must not silently change reasoning effort.
+- **After the rebuild, refresh with `POST get_state`.** Neither `GET /api/agent/[id]` nor
+  `?includeState` starts a wrapper; both only read a live one, so they answer `{running:false}` /
+  `state: {}` right after the destroy. Only a POST goes through `startRpcSession()`.
+- **The acceptance probe is `test:api` 15ak**: the override must change
+  `get_state.contextUsage.contextWindow` while `modelContextWindow` stays at the declared value.
+  Deleting the injection line turns exactly that probe red with every unit test still green.

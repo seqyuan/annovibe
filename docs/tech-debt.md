@@ -1928,7 +1928,7 @@ SDK 真的出了干净 bump 后，这行不再说 BREAKING downgrade，过期胉
 **出处**：2026-12-01 上下文圆环工作包门禁实测（克隆构建，`/Volumes/data/tmp-review`）；
 加固与文档修正来自同日的 review（克隆 `/tmp/annovibe-verify-08224`）。
 
-## 52. 会话级上下文预算覆盖：设计稿的注入点经实测**不可用**，需重新裁决
+## 52. ~~会话级上下文预算覆盖：设计稿的注入点不可用~~ ✅ 已按修正设计实施（含一处活体抓到的真缺陷）
 
 **现状**：`docs/reviews/2026-12-01-ui-review-and-context-ring.md` §6.2 方案 (b) 写的是
 「`ScopedModel.model` 是完整 `Model` 对象，会话创建时克隆并改写 `contextWindow` 注入
@@ -1954,14 +1954,38 @@ SDK 真的出了干净 bump 后，这行不再说 BREAKING downgrade，过期胉
 - 另一条「提前压缩」的杠杆 `reserveTokens` 是 **全局 / 按模型** 的 settings
   （`getCompactionTokenSetting`），**没有会话级**，改它会影响所有用该模型的会话。
 
-**触发条件（什么时候做）**：需要船长对**修正后的设计**点头再动工。它不再是「面板加个控件」，
-而是：显式 model 注入 + 每会话持久化（session-meta）+ 空闲重建 + 换模型时重新钳制 +
-「只缩不涨」的 `min(用户值, 模型声明窗口)`。安全约束见 review §6.2/§6.3（相对档位 25/50/100%，
-不做固定 300K/600K/1M）。
+**裁决与实施（2026-12-01，船长授权用真实凭据做活体验证）**：按修正后的设计**已实施**。
 
-**验收**：预算覆盖不得超过模型声明窗口（纯函数单测）；运行中控件 disabled；窗口未知时禁用且有提示；
-**并要有一条 API 探针证明覆盖真的改变了 `get_state.contextUsage.contextWindow`**——
-只在 UI 上显示一个数字不算数（本条 debt 的成因就是「看起来接上了、其实没接」）。
+- 纯函数 `lib/context-budget.ts`：`clampContextBudget` 只缩不涨；相对档位 1 / 0.5 / 0.25
+  （`budgetForTier`），1 永远是 `null`；`withContextBudget` **克隆**而非就地改写
+  （`getModel()` 给的是共享目录对象）。
+- 持久化：`SessionMeta.contextBudget`。
+- 注入：`startRpcSession` 用 `resolveBranchModel()`（镜像 SDK 的 `getSessionContextSettings`：
+  最后一条 `model_change` 或 assistant 消息胜出）解析出模型，克隆后作为**显式 `model`** 传入；
+  `applyModelSelection()` 也按新模型窗口重新钳制，覆盖换模型与新会话首次 `set_model`。
+- 中途改：`set_context_budget`（idle-gated）落盘后由路由**重建 wrapper**。
+  **不用 `setModel()`**：实测它会 `_getThinkingLevelForModelSwitch()`，把用户本会话选的
+  推理强度重置回默认——改预算不该顺手改掉推理强度。
+- 客户端改完用 **POST `get_state`** 主动重建并取回生效值：**GET 与 `?includeState` 都只读
+  活着的 wrapper**，不会启动，靠它们刷新会读到空 state。
 
-**出处**：2026-12-01 待做项清理时读 SDK 源码实测（`dist/core/sdk.js`、`model-resolver.js`、
-`agent-session.js`、`settings-manager.js`）。**未实施**，面板的「上下文预算」节仍是只读「跟随模型」。
+**活体验证抓到的真缺陷（单测与 API 探针都看不见）**：缩小 `contextWindow` 会连带**饿死回复**。
+pi-ai 的 `clampMaxTokensToContext()` 用同一个窗口算回复预算
+（`room = window - input - max(4096, input*0.15)`，再 `max(1, room)`）。实测窗口 4096、输入 ~939
+⇒ `max_tokens: 1`，assistant `stopReason: "length"`，回答被截成一个 token。
+因此 `MIN_CONTEXT_BUDGET` 定为 **32768**（覆盖 pi 的 4096 安全边际 + 压缩 reserve 16384 + 可用回答），
+且抬到下限后若 ≥ 模型窗口则返回 `null`（小窗口模型的诚实答案是「跟随模型」）。
+修正后同一活体脚本回答完整（`stopReason: stop`）。
+
+**验收（全部实测）**：
+- `test:api` **15aj–15am**：钳制并回报生效值 / **覆盖真的改了 `contextUsage.contextWindow`**
+  （524288 vs 声明 1048576）/ 超窗口请求被拒不放大 / 非数值 422。
+  负控：删掉显式 model 注入那一行 ⇒ 15ak 变红（窗口仍是 1048576 而 meta 说 524288）。
+- **真实模型活体**（deepseek-v4-flash，隔离 agent dir）：同设置同会话，预算 32768 + reserve 32000
+  ⇒ 阈值 768 < tokens ~1000 ⇒ **压缩触发**（`compaction` 条目 +1）；取消预算 ⇒ 窗口 1000000
+  ⇒ 阈值 968000 ⇒ **压缩不再触发**。这是「提前压缩」的直接观测，不是推断。
+
+**剩余**：无阻塞项。UI 目前只给相对档位（自定义输入未做，`clampContextBudget` 已支持任意值）。
+
+**出处**：2026-12-01 读 SDK 源码实测（`dist/core/sdk.js`、`model-resolver.js`、`agent-session.js`、
+`settings-manager.js`、`pi-ai/dist/api/simple-options.js`）+ 隔离 agent dir 的真实模型活体验证。
