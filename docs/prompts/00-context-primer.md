@@ -28,7 +28,7 @@
 ```bash
 node_modules/.bin/tsc --noEmit     # 3–5s
 npm run lint                       # 0 warning（不接受新增警告）
-npm test                           # 1499 个用例，全部是 lib/**/*.test.mjs
+npm test                           # 1501 个用例，全部是 lib/**/*.test.mjs
 node scripts/audit-prod.mjs        # 生产审计门禁：通过（1 allowlisted / 0 blocking）
 ```
 
@@ -57,15 +57,15 @@ npm run build
 PI_CODING_AGENT_DIR=/tmp/ui-test ANNOVIBE_ENABLE_SMOKE=1 node_modules/.bin/next start -p 31234 -H 0.0.0.0 &
 scripts/ui-fixture.sh              # 两个假 provider + 两个项目 + 一个空会话
 npm run smoke:ui                   # 103 项检查（含请求循环、shell 模式、斜杠菜单打字过滤、工作台状态条（1 次探针 + 折叠零轮询 + 自动化行）、技能徽章（选中不插文本、发送才展开）、文件标签、模型菜单搜索/空态、headers 占位符、subagent 运行钻取：面板懒加载 / 详情分页 / 无 view=full，子 agent 控制面：能力门控 / stop→stopping / 成本行，能力上限提示：dry-run 必须说“未强制” / enforce+not-synced 必须是 warn 且不是“已强制”，子 agent 层级视图：容器行无 agent 芯片 / 缩进 depth / +N not shown，widget 桥：加载即调用 __widgetSendMessage 只填输入框且零 prompt POST，以及任务会话的时钟标记、上下文圆环：hover 预览 / click 固定抗移出 / **宽限期内回移触发钮预览不关** / 向上弹出 / 面板含推理强度与压缩按钮 / **推理强度可用性提示渲染** / **面板跟随触发钮（输入框增高 / 视口缩放）** / 模型菜单不再列推理强度 / 移动端环）
-npm run test:api                   # 134 项凭据/写边界/分页/fork/branch/agent-new/file-tree/Host 闸门/deferred media/subagent 控制面断言（自己起 31299；14b frontmatter 409 / 14c soul dangling 409 为 0.8.222 新增；15ac 两条是准入窗口栅栏，15ad 两条是 destroy→SDK dispose，15ae 两条是子进程 env 净化，15af 两条是 SSE 图片预算，15ag 三条是非法 models.json 的读路径解释，15ah/15ai 两条是系统提示分段实测的接线与精确记账，15aj–15am 四条是会话预算真的改了运行时窗口，15an 是图片缩放上限落到活模型上）
+npm run test:api                   # 136 项凭据/写边界/分页/fork/branch/agent-new/file-tree/Host 闸门/deferred media/subagent 控制面断言（自己起 31299；14b frontmatter 409 / 14c soul dangling 409 为 0.8.222 新增；15ac 两条是准入窗口栅栏，15ad 两条是 destroy→SDK dispose，15ae 两条是子进程 env 净化，15af 两条是 SSE 图片预算，15ag 三条是非法 models.json 的读路径解释，15ah/15ai 两条是系统提示分段实测的接线与精确记账，15aj–15am 四条是会话预算真的改了运行时窗口，15an 是图片缩放上限落到活模型上，15ao/15ap 是改名语义与活 wrapper 改名竞态）
                                    #   30e–30j + 22j–22l 已实测（0.8.202 在克隆里构建后跑过：106/106）
 scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 106 项（含分页）
 ```
 
-断言数以脚本实际输出为准：`test:api` **134/134** 与冒烟 **103/103** / **106/106** 是 2026-12-01 在克隆
+断言数以脚本实际输出为准：`test:api` **136/136** 与冒烟 **103/103** / **106/106** 是 2026-12-01 在克隆
 `/tmp/annovibe-verify-08224` 里实测值（有在服务的实例，构建与浏览器验证都在克隆里做，见
 `docs/tech-debt.md` §22）；新增的两条冒烟断言做过**负控**：退回对应修复后恰好这两条变红（99/101）。
-`npm test` **1499** = 1487 + `lib/image-limits.test.mjs` 12 例；1487 = 1485 + 2 例（让路语义 / 双胞胎防漂移）；1485 = 1472 + `lib/context-budget.test.mjs` 13 例；1472 = 1457 + `lib/prompt-sections.test.mjs` 9 例 + `lib/context-breakdown.test.mjs` 新增 6 例；
+`npm test` **1501** = 1499 + 2（改名读侧一致 / reducer 事件）；1499 = 1487 + `lib/image-limits.test.mjs` 12 例；1487 = 1485 + 2 例（让路语义 / 双胞胎防漂移）；1485 = 1472 + `lib/context-budget.test.mjs` 13 例；1472 = 1457 + `lib/prompt-sections.test.mjs` 9 例 + `lib/context-breakdown.test.mjs` 新增 6 例；
 1457 = 1449 + context-ring 8 例（6 几何/语义 + 2 条源码守卫）；1449 的构成：
 （1380 + `lib/widget-message-policy.test.mjs` 的 8 个 + `lib/prompt-admission.test.mjs` 的 6 个
 + `lib/command-env.test.mjs` 的 8 个 + `lib/command-env-runtime.test.mjs` 的 4 个

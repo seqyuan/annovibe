@@ -417,6 +417,21 @@ export async function PATCH(
     if (!filePath) {
       return NextResponse.json({ error: "Session not found" }, { status: 404 });
     }
+    // 有活 wrapper 时**必须**经它改名：wrapper 自己持有一份内存里的 leafId / fileEntries，
+    // 这里再 `SessionManager.open()` 就是第二个写者对同一个文件 append —— 两边各自按
+    // 自己那份（已经过时的）叶子写 parentId，文件里出现两条 parentId 相同的条目
+    // （实测「分叉点: 1」）。后果不是难看，是**丢对话**：会话树里多出一个假分支，
+    // wrapper 之后写的消息挂在旧叶子上，导航到 session_info 那个分支就看不到后续回复。
+    const existing = getRpcSession(id);
+    if (existing?.isAlive()) {
+      // `set_session_name` 内部已经 `invalidateCachedSessionContext` +
+      // `bumpSessionIndex`，这里再补一次就是双 bump（侧栏多刷一次列表）。
+      await existing.send({ type: "set_session_name", name: name.trim() });
+      return NextResponse.json({ ok: true });
+    }
+    // 没有活 wrapper 时裸路径是安全的：文件此时没有第二个写者，也就没有竞态。
+    // 为了改名去 `startRpcSession()` 要付一整个 AgentSession 的代价（模型目录、
+    // 扩展、技能、trust 全量加载），只为追加一行 100B 的 session_info，不值得。
     const sm = SessionManager.open(filePath);
     const sessionCwd = sm.getCwd();
     sm.appendSessionInfo(name.trim());

@@ -96,14 +96,21 @@ function readFileTail(filePath: string, maxBytes: number): string {
 
 /**
  * Extract the latest session name from raw JSONL tail text.
- * Session names are written as `session_info` entries appended at the end of
- * the file (pi's `setSessionName`/`appendSessionInfo`), so the head-only fast
- * scan can never see them. Walk the tail lines backwards and keep the last
- * `session_info` with a name — mirroring `SessionManager.getSessionName()`'s
- * "latest wins" semantics. The first line of the tail may be truncated mid-
- * entry by the byte window; skip it and keep walking backwards.
+ *
+ * 名字是 append 在文件**末尾**的 `session_info` 条目（pi 的 `setSessionName`），所以只扫头部
+ * 的快速路径永远看不到它。规则是「**最新**一条 `session_info` 决定」，**包括空白那一条**：
+ * 空白 = 显式清掉标题（`getSessionName()` 对空名字返回 `undefined`），**不能**越过它去
+ * 复活一个更早的标题 —— 旧版本在这里 `continue`，于是「清掉标题」在侧栏里看起来像「改回来了」。
+ *
+ * 它必须是这三个实现的**同一个规则**，不是三种意见：
+ *  - `getSessionNameFromEntries()`（`lib/session-name.ts`，解析后的 entries）
+ *  - SDK `SessionManager.getSessionName()`（真值来源，从后往前遇到第一条就返回）
+ *  - 本函数（原始文本行）。
+ * 改任一处的语义就要同时改另两处；`lib/session-name.test.mjs` 用同一个 fixture 交叉钉住它们。
+ *
+ * tail 的第一行可能被字节窗口截断，截断行 `JSON.parse` 会抛 —— 跳过即可。
  */
-function extractSessionNameFromTail(tailText: string): string | undefined {
+export function extractSessionNameFromTail(tailText: string): string | undefined {
   const lines = tailText.split("\n");
   for (let i = lines.length - 1; i >= 1; i--) {
     const line = lines[i].trim();
@@ -111,8 +118,8 @@ function extractSessionNameFromTail(tailText: string): string | undefined {
     try {
       const entry = JSON.parse(line) as Record<string, unknown>;
       if (entry.type !== "session_info") continue;
-      const name = entry.name;
-      if (typeof name === "string" && name.trim()) return name.trim();
+      const name = typeof entry.name === "string" ? entry.name.trim() : "";
+      return name || undefined;
     } catch {
       // skip malformed/truncated lines
     }

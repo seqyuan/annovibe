@@ -256,6 +256,23 @@ writeSessionFixture(forkSessionId, forkStamp, [
   },
 ]);
 
+// 15ao 的 fixture：**两条** `session_info`（历史遗留的改名竞态文件就是这个形状）。
+// 读侧的三个实现（`extractSessionNameFromTail` / `sessionNameFromSkeletons` /
+// `getSessionNameFromEntries`）都依赖「最新一条赢」，而这条语义只写在注释里 ——
+// 用数据钉住，SDK 或读侧逻辑变卦时探针会红。
+const doubleNameSessionId = randomUUID();
+const doubleNameStamp = new Date(Date.now() - 25_000).toISOString();
+const doubleNameModelEntryId = randomUUID().slice(0, 8);
+const doubleNameUserEntryId = randomUUID().slice(0, 8);
+const doubleNameFirstInfoId = randomUUID().slice(0, 8);
+writeSessionFixture(doubleNameSessionId, doubleNameStamp, [
+  { type: "session", version: 3, id: doubleNameSessionId, timestamp: doubleNameStamp, cwd },
+  { type: "model_change", id: doubleNameModelEntryId, parentId: null, timestamp: doubleNameStamp, provider: "alpha", modelId: "alpha-fast" },
+  { type: "message", id: doubleNameUserEntryId, parentId: doubleNameModelEntryId, timestamp: doubleNameStamp, message: { role: "user", content: "renamed twice" } },
+  { type: "session_info", id: doubleNameFirstInfoId, parentId: doubleNameUserEntryId, timestamp: doubleNameStamp, name: "first-title" },
+  { type: "session_info", id: randomUUID().slice(0, 8), parentId: doubleNameFirstInfoId, timestamp: doubleNameStamp, name: "second-title" },
+]);
+
 // Two assistant entries sharing one `parentId`: `?leafId=` must pick the branch.
 const branchSessionId = randomUUID();
 const branchStamp = new Date(Date.now() - 20_000).toISOString();
@@ -1668,6 +1685,111 @@ try {
         && imageLimits?.jpegQuality === 82,
       `limits=${JSON.stringify(imageLimits)}`,
     );
+
+    // 15ao: 「最后一条 `session_info` 赢」是读侧的既有语义，而不是本包的发明：
+    // 旧版 PATCH 的双写会在文件里留下两条 session_info（或两条同父条目），所以
+    // 历史文件天然就可能是这个形状，容错必须成立。三个读法各覆盖一遍：
+    // `?infoOnly=1`（tail skeleton）、完整 GET（`getSessionNameFromEntries`）、
+    // 侧栏列表（`extractSessionNameFromTail`）。
+    // 注意这里只钉**非空名字**的「最新一条赢」；「空白 = 清掉标题」那个 case 用目录 fixture
+    // 跑不了（要一条空白 session_info 同时跨三条读法），改由 unit test
+    // `lib/session-name.test.mjs`（`getSessionNameFromEntries` × `extractSessionNameFromTail`
+    // 同一个 fixture 交叉断言）钉住。
+    const doubleNameInfo = await withCookie(`/api/sessions/${doubleNameSessionId}?infoOnly=1`);
+    const doubleNameFull = await withCookie(`/api/sessions/${doubleNameSessionId}`);
+    const doubleNameList = await withCookie(`/api/sessions?cwd=${encodeURIComponent(cwd)}`);
+    const listedDouble = Array.isArray(jsonOf(doubleNameList).sessions)
+      ? jsonOf(doubleNameList).sessions.find((session) => session?.id === doubleNameSessionId)
+      : undefined;
+    check(
+      "15ao with two session_info entries the LAST one is the displayed name",
+      jsonOf(doubleNameInfo).info?.name === "second-title"
+        && jsonOf(doubleNameFull).info?.name === "second-title"
+        && listedDouble?.name === "second-title",
+      `info=${JSON.stringify(jsonOf(doubleNameInfo).info?.name)} `
+        + `full=${JSON.stringify(jsonOf(doubleNameFull).info?.name)} `
+        + `list=${JSON.stringify(listedDouble?.name)}`,
+    );
+
+    // 15ap: 改名竞态。PATCH 在**活 wrapper 存在时自己 `SessionManager.open()`** 就是
+    // 第二个写者对同一个文件 append：两边各自按自己那份（已经过时的）叶子写 parentId，
+    // 文件里就会出现两条同父条目 —— 会话树多一个假分支，wrapper 之后发的消息挂在旧叶上，
+    // 导航到 session_info 那个分支就看不到后续对话（丢对话，不只是难看）。
+    //
+    // 探针形状是有意选的：光 PATCH 一下看不出区别（那一刻两个写者的叶子恰好还是同一条），
+    // 所以先用 `POST get_state` 把 wrapper 弄活，PATCH 之后再用 `append_message` 让 wrapper
+    // 再 append 一次（custom message，不触发模型调用，fixture 的 example.invalid 永远也接不通），
+    // 这时裸路径就会写出「一个 parentId → 两个子条目」。断言分成两半：
+    // ① 新增的 session_info 恰好 1 条且名字正确；② 没有分叉点（实测裸路径是 `分叉点: 1`）。
+    const RENAME_TITLE = "renamed-under-live-wrapper";
+    const renameCreated = await withCookie(
+      "/api/agent/new",
+      { "content-type": "application/json" },
+      "POST",
+      { cwd, message: "rename race probe", deferPrompt: true },
+      120000,
+    );
+    const renameId = jsonOf(renameCreated).sessionId;
+    const renameState = typeof renameId === "string"
+      ? await withCookie(
+        `/api/agent/${encodeURIComponent(renameId)}`,
+        { "content-type": "application/json" },
+        "POST",
+        { type: "get_state" },
+        90000,
+      )
+      : null;
+    const renameFile = typeof jsonOf(renameState ?? { text: "{}" }).data?.sessionFile === "string"
+      ? jsonOf(renameState ?? { text: "{}" }).data.sessionFile
+      : "";
+    const renamePatch = typeof renameId === "string"
+      ? await withCookie(
+        `/api/sessions/${encodeURIComponent(renameId)}`,
+        { "content-type": "application/json" },
+        "PATCH",
+        { name: RENAME_TITLE },
+      )
+      : null;
+    // 让 wrapper 再写一次：这是让「两只写者」变成**可观测**的那一步。
+    const renameAppend = typeof renameId === "string"
+      ? await withCookie(
+        `/api/agent/${encodeURIComponent(renameId)}`,
+        { "content-type": "application/json" },
+        "POST",
+        { type: "append_message", message: "post-rename marker", customType: "rename-probe" },
+        90000,
+      )
+      : null;
+    const renameEntries = renameFile && existsSync(renameFile)
+      ? readFileSync(renameFile, "utf8").trimEnd().split("\n").map((line) => {
+        try { return JSON.parse(line); } catch { return null; }
+      }).filter(Boolean)
+      : [];
+    const renameInfos = renameEntries.filter((entry) => entry.type === "session_info" && entry.name === RENAME_TITLE);
+    const renameMarkerWritten = renameEntries.some(
+      (entry) => entry.type === "custom_message" && entry.customType === "rename-probe",
+    );
+    // 分叉点 = 同一个非空 parentId 有两个以上子条目。线性会话里不可能出现。
+    const childCounts = new Map();
+    for (const entry of renameEntries) {
+      if (!entry.parentId) continue;
+      childCounts.set(entry.parentId, (childCounts.get(entry.parentId) ?? 0) + 1);
+    }
+    const forkPoints = [...childCounts.values()].filter((count) => count > 1).length;
+    check(
+      "15ap PATCH on a live wrapper renames in-place (1 session_info, no fork point)",
+      renameCreated.status === 200
+        && renameState?.status === 200
+        && renameFile.length > 0
+        && renamePatch?.status === 200
+        && renameAppend?.status === 200
+        && renameMarkerWritten
+        && renameInfos.length === 1
+        && forkPoints === 0,
+      `create=${renameCreated.status} state=${renameState?.status} patch=${renamePatch?.status} `
+        + `append=${renameAppend?.status} marker=${renameMarkerWritten} infos=${renameInfos.length} `
+        + `forkPoints=${forkPoints} entries=${renameEntries.length}`,
+    );
   }
 
   // --- file-tree symlink escape: the entry is authorized, never its target (R2) ---
@@ -2769,7 +2891,7 @@ const failed = report.filter((r) => !r.ok);
 // stops running (an early `return`, a fixture that failed to seed, a renamed branch)
 // otherwise reads as "all green" — the failure count is 0 either way. Adding or removing
 // an assertion means updating this number, and the docs that quote it.
-const expectedChecks = 134;
+const expectedChecks = 136;
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);
 }

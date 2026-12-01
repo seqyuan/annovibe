@@ -1434,8 +1434,11 @@ export class AgentSessionWrapper {
       }
 
       case "set_session_name": {
-        const name = (command.name as string | undefined)?.trim();
-        if (!name) throw new Error("Session name cannot be empty");
+        // 空名字是**合法状态**（= 清掉标题），不是错误：SDK 的 `getSessionName()` 对空名字
+        // 返回 `undefined`，UI 于是回落到首条消息。原先把空名字当错误拒绝，等于让
+        // 「清标题」这条路径必然 500。缺字段仍然拒绝 —— 那是调用方写错了，不是清标题。
+        if (typeof command.name !== "string") throw new Error("Session name must be a string");
+        const name = command.name.trim();
         (this.inner as unknown as AgentSession).setSessionName(name);
         invalidateCachedSessionContext(this.sessionId);
         void bumpSessionIndexBySessionId(this.sessionId);

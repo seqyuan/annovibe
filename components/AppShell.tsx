@@ -184,6 +184,16 @@ export function AppShell() {
     setTimeout(() => titleInputRef.current?.select(), 0);
   }, [selectedSession]);
 
+  /**
+   * 标题变了（`session_info_changed`）：本页改名、另一个标签页改名、自动命名都是同一条事件。
+   * 除了更新顶栏，还要 `refreshKey` 让侧栏那一行重拉 —— 否则另一个标签页改的名字在本页
+   * 永远看不见（只能手动刷新）。
+   */
+  const handleSessionRenamed = useCallback((name: string | null) => {
+    setSelectedSession((current) => (current ? { ...current, name: name ?? undefined } : current));
+    setRefreshKey((key) => key + 1);
+  }, []);
+
   const handleSaveTitle = useCallback(async () => {
     if (titleEditCanceledRef.current) {
       titleEditCanceledRef.current = false;
@@ -198,18 +208,29 @@ export function AppShell() {
     const fallbackTitle = sessionEditableTitle(selectedSession);
     setEditingTitle(false);
     if (name === (selectedSession.name ?? "") || (!selectedSession.name && name === fallbackTitle)) return;
+    // 失败必须看得见、草稿不能丢。原来这里是一个空 `catch`：保存失败时编辑框已经收起、
+    // 本地标题没变、也没有任何提示 —— 用户以为改成功了（review §2.5 的「静默失败」）。
+    // 失败时把用户打的字放回编辑框重新展开，提示复用自动命名的错误位（顶栏那个按钮）。
     try {
       const res = await fetch(`/api/sessions/${encodeURIComponent(selectedSession.id)}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name }),
       });
-      if (res.ok) {
-        setSelectedSession((prev) => prev && prev.id === selectedSession.id ? { ...prev, name } : prev);
-        setRefreshKey((k) => k + 1);
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+        const reason = typeof body?.error === "string" && body.error.trim() ? body.error : `HTTP ${res.status}`;
+        throw new Error(reason);
       }
-    } catch {
-      // keep the local title unchanged if saving fails
+      setSelectedSession((prev) => prev && prev.id === selectedSession.id ? { ...prev, name } : prev);
+      setRefreshKey((k) => k + 1);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      if (autoNameTimerRef.current) clearTimeout(autoNameTimerRef.current);
+      setAutoNameStatus({ kind: "error", message: `Title not saved: ${reason}` });
+      autoNameTimerRef.current = setTimeout(() => setAutoNameStatus({ kind: "idle" }), 5000);
+      setTitleDraft(name);
+      setEditingTitle(true);
     }
   }, [selectedSession, titleDraft]);
 
@@ -644,6 +665,7 @@ export function AppShell() {
               onAgentEnd={handleAgentEnd}
               onSessionCreated={handleSessionCreated}
               onSessionForked={handleSessionForked}
+              onSessionRenamed={handleSessionRenamed}
               modelsRefreshKey={modelsRefreshKey}
               chatInputRef={chatInputRef}
               onBranchDataChange={handleBranchDataChange}

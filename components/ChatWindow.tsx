@@ -41,6 +41,8 @@ interface Props {
   onAgentEnd?: () => void;
   onSessionCreated?: (session: SessionInfo) => void;
   onSessionForked?: (newSessionId: string) => void;
+  /** 标题变了（`session_info_changed`）；`null` = 标题被清掉。 */
+  onSessionRenamed?: (name: string | null) => void;
   modelsRefreshKey?: number;
   chatInputRef?: React.RefObject<ChatInputHandle | null>;
   onBranchDataChange?: (tree: SessionTreeNode[], activeLeafId: string | null, onLeafChange: (leafId: string | null) => void) => void;
@@ -174,7 +176,7 @@ function VersionBadge({ status }: { status: VersionStatus | null }) {
   );
 }
 
-export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked, modelsRefreshKey, chatInputRef, onBranchDataChange, forkSettings, activeFilePath, onOpenFileAtLine, onOpenModelsSettings }: Props) {
+export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked, onSessionRenamed, modelsRefreshKey, chatInputRef, onBranchDataChange, forkSettings, activeFilePath, onOpenFileAtLine, onOpenModelsSettings }: Props) {
   // File context state (P2: active file as chat context)
   const [fileContextDismissed, setFileContextDismissed] = useState(false);
   const effectiveFilePath = activeFilePath && !fileContextDismissed ? activeFilePath : null;
@@ -229,6 +231,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
   } = useAgentSession({
     chatInputRef,
     session, newSessionCwd, onAgentEnd: handleAgentEndWithNotification, onSessionCreated, onSessionForked,
+    onSessionRenamed,
     modelsRefreshKey, onBranchDataChange,
     subagentControlRef,
   });

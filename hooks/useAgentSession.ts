@@ -244,6 +244,15 @@ export interface UseAgentSessionOptions {
   setNewSessionModel?: (model: { provider: string; modelId: string } | null) => void;
   setToolPreset?: (preset: ToolPreset) => void;
   setMemoryTools?: (tools: MemoryToolName[]) => void;
+  /**
+   * 标题变化的通知（`session_info_changed`：本页改名、另一个标签页改名、自动命名）。
+   * `null` = 标题被清掉。
+   *
+   * 存进 ref 再调用，**不进**依赖数组：`handleAgentEvent` 是零依赖 `useCallback`，
+   * 调用方几乎必然传一个内联箭头，列进依赖就会每帧重建并连带重跑会话 effect
+   * （AGENTS「Hook callbacks must be identity-stable」）。
+   */
+  onSessionRenamed?: (name: string | null) => void;
 }
 
 export type ThinkingLevelOption = ComposerThinkingLevel;
@@ -286,6 +295,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   } = opts;
 
   const isNew = session === null && newSessionCwd !== null;
+
+  const onSessionRenamedRef = useRef(opts.onSessionRenamed);
+  onSessionRenamedRef.current = opts.onSessionRenamed;
 
   const [data, setData] = useState<SessionData | null>(null);
   const [loading, setLoading] = useState(!isNew);
@@ -1312,6 +1324,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         case "delegate-subagent":
           // 控制面事件只交给面板的 hook：不改运行态、不重载、不碰流式缓冲。
           subagentControlRef?.current?.handleEvent(effect.event);
+          break;
+        case "session-renamed":
+          // 只通知，不重载：`session_info` 不投影出消息（`contextProducingIds()` 按
+          // 「产生 ≥1 条消息」过滤），所以 `entryIds` 不会漂、文件也不需要重读。
+          // 顶栏与侧栏那一行由 AppShell 更新。
+          onSessionRenamedRef.current?.(effect.name);
           break;
         case "completed-message":
           acceptCompletedMessage(effect.sessionId, effect.message, effect.entryId);

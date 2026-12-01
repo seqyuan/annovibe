@@ -71,7 +71,14 @@ export type AgentEventEffect =
    */
   | { type: "delegate-subagent"; event: AgentEvent }
   /** `message_end` arrived: the hook appends it with its dedup caches. */
-  | { type: "completed-message"; message: AgentMessage; entryId: string | null; sessionId: string | null };
+  | { type: "completed-message"; message: AgentMessage; entryId: string | null; sessionId: string | null }
+  /**
+   * `session_info_changed`：标题变了（本页改名、另一个标签页改名、自动命名都走这条）。
+   * `null` = 标题被清掉（空 session_info），由上层回落到首条消息。
+   *
+   * 不是运行态事件：`session_info` 不投影出消息，所以既不重载也不需要重新对齐 `entryIds`。
+   */
+  | { type: "session-renamed"; name: string | null };
 
 export interface AgentEventState {
   /** Whether a run is currently in flight. */
@@ -279,6 +286,14 @@ export function reduceAgentEvent(
         return { patch: { phase: { kind: "waiting_model" } }, streamAction: { type: "reset" }, effects };
       }
       return { patch: {}, effects };
+    }
+
+    case "session_info_changed": {
+      // SDK 在 `setSessionName()` 里 append 之后发这条，名字取的是
+      // `getSessionName()` —— 空/纯空白 ⇒ `undefined`（标题被清掉）。归一成
+      // `string | null`，让上层只需要处理两种状态。
+      const name = typeof event.name === "string" && event.name.trim() ? event.name.trim() : null;
+      return { patch: {}, effects: [{ type: "session-renamed", name }] };
     }
 
     case "session_detached": {
