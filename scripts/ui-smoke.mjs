@@ -980,6 +980,116 @@ try {
     chipError || chipText,
   );
 
+  // --- 粘贴超大图：浏览器端降采样（方案 C-2） ---
+  //
+  // 整条链路只在浏览器里存在：`createImageBitmap` → canvas → `toBlob`。`lib/image-downscale.test.mjs`
+  // 只证明「该不该缩」，缩不缩得动、chip 上有没有标记，只有渲染器能答。所以在这里生成一张
+  // 3000×2000 的 PNG（超长边，但体积不大 —— 触发的是**像素**那条规则），用真实的 paste 事件
+  // 喂给 composer，然后断言三件事：
+  //   1. 附件 chip 上出现「已压缩」（可见的字，不是 tooltip）；
+  //   2. 缩略图本身已经换成了缩后的图（naturalWidth ≤ 1568，`previewUrl` 取自缩后的 blob，
+  //      所以「所见即所发」）；原图是 3000px，这条没缩就必然红；
+  //   3. 真正会 POST 出去的 base64 < 2MB（直接量 blob，不真发 prompt —— 那会起一个不可达
+  //      fixture provider 上的 run，把后面的断言拖进重试状态）。
+  let imageDownscaleOk = false;
+  let imageDownscaleDetail = "";
+  try {
+    const generated = await page.evaluate(async () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 3000;
+      canvas.height = 2000;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return { error: "no 2d context" };
+      // 渐变 + 色块：解码后像素够大，PNG 也不会小到能走「体积 ≤2MB」那条 keep 分支。
+      const gradient = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+      gradient.addColorStop(0, "#123a5a");
+      gradient.addColorStop(0.5, "#7ad1c0");
+      gradient.addColorStop(1, "#f0b429");
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = "#0b1020";
+      for (let i = 0; i < 24; i += 1) ctx.fillRect(i * 120, i * 80, 300, 90);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (!blob) return { width: canvas.width, height: canvas.height, error: "toBlob returned null" };
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      let binary = "";
+      for (let i = 0; i < bytes.length; i += 8192) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      }
+      return { width: canvas.width, height: canvas.height, bytes: bytes.length, b64: btoa(binary) };
+    });
+    if (generated.error) throw new Error(generated.error);
+
+    const pasted = await page.evaluate(({ b64, name }) => {
+      const binary = atob(b64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      const file = new File([bytes], name, { type: "image/png" });
+      const transfer = new DataTransfer();
+      transfer.items.add(file);
+      const textarea = document.querySelector("textarea");
+      if (!textarea) return { error: "composer textarea not found" };
+      textarea.focus();
+      // 真走 `onPaste` → `processFiles` → `processImageFiles`，与用户粘贴同一条路。
+      textarea.dispatchEvent(new ClipboardEvent("paste", {
+        clipboardData: transfer,
+        bubbles: true,
+        cancelable: true,
+      }));
+      return { size: file.size };
+    }, { b64: generated.b64, name: "big-screenshot.png" });
+    if (pasted.error) throw new Error(pasted.error);
+
+    // 降采样是异步的（createImageBitmap + 至多两次 toBlob），轮询 chip 而不是 sleep。
+    const badge = page.locator("[data-image-compressed]").first();
+    const measure = async () => {
+      if ((await badge.count()) === 0) return null;
+      return page.evaluate(async () => {
+        const node = document.querySelector("[data-image-compressed]");
+        const chip = node?.parentElement;
+        const img = chip?.querySelector("img");
+        if (!node || !img) return { error: "no img in the attachment chip" };
+        let blobBytes = 0;
+        try {
+          blobBytes = (await (await fetch(img.src)).blob()).size;
+        } catch (error) {
+          return { error: `blob unreadable: ${String(error).slice(0, 60)}` };
+        }
+        return {
+          marker: (node.textContent ?? "").trim(),
+          naturalWidth: img.naturalWidth,
+          naturalHeight: img.naturalHeight,
+          blobBytes,
+        };
+      });
+    };
+    const measured = await pollUntil(
+      measure,
+      (value) => Boolean(value) && !value.error && (value.naturalWidth ?? 0) > 0 && (value.blobBytes ?? 0) > 0,
+      20000,
+    );
+    const seen = measured.value ?? {};
+    const base64Bytes = Math.ceil((seen.blobBytes ?? 0) / 3) * 4;
+    imageDownscaleOk = !measured.timedOut
+      && !seen.error
+      && seen.marker === "已压缩"
+      && Math.max(seen.naturalWidth ?? 0, seen.naturalHeight ?? 0) <= 1568
+      && base64Bytes < 2 * 1024 * 1024;
+    imageDownscaleDetail = seen.error
+      ? seen.error
+      : `source=${generated.width}x${generated.height}/${generated.bytes}B pasted=${pasted.size}B "${seen.marker}" chip=${seen.naturalWidth}x${seen.naturalHeight} payload=${(base64Bytes / 1024 / 1024).toFixed(2)}MB`;
+  } catch (error) {
+    imageDownscaleDetail = `threw: ${String(error).replace(/\s+/g, " ").slice(0, 160)}`;
+  }
+  await page.screenshot({ path: `${SHOTS}/34-image-downscale.png` });
+  check("a pasted oversized image is downscaled and marked 已压缩", imageDownscaleOk, imageDownscaleDetail);
+  // 收尾：附件留在 composer 里会跟着后面的检查一起发出去，摘掉它。
+  await page.evaluate(() => {
+    const badge = document.querySelector("[data-image-compressed]");
+    badge?.parentElement?.querySelector("button")?.click();
+  }).catch(() => {});
+  await page.waitForTimeout(300);
+
   // --- project trust: the banner appears only for an untrusted project ---
   // tech-debt §3's last missing browser assertion. cwd-c carries `.agents/skills`
   // (one of the resources that require trust) and has no trust entry; cwd-a has no
@@ -2361,7 +2471,7 @@ try {
 // per-group sum that did not add up (it drifted by 3 before work package D), so the fake
 // arithmetic is gone. Adding or removing a `check(...)` call means updating it, or the run
 // fails on the strict-equality guard below.
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 106 : 103;
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 107 : 104;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);

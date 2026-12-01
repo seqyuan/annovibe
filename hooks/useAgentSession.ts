@@ -266,7 +266,7 @@ export interface ChatInputHandle {
   insertIfEmpty: (content: string) => void;
   setText?: (text: string) => void;
   addImages: (files: File[]) => void;
-  addBase64Images?: (images: Array<{ data: string; mimeType: string }>) => void;
+  addBase64Images?: (images: Array<{ data: string; mimeType: string; compressed?: boolean }>) => void;
   addFiles: (files: File[]) => void;
   /** Prompt recovery: hand the skill chip back to the composer. */
   restoreSkill?: (skill: ComposerSkill) => void;
@@ -276,6 +276,8 @@ export interface AttachedImage {
   data: string;
   mimeType: string;
   previewUrl: string;
+  /** UI-only「已压缩」标记（见 `lib/image-downscale.ts`）；不进发给 `/api/agent` 的 image block。 */
+  compressed?: boolean;
 }
 
 export interface AttachedDocument {
@@ -1564,7 +1566,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         chatInputRef.current.insertIfEmpty(skill ? stripPromptSkillPrefix(message, skill) : message);
       }
       if (chatInputRef?.current && images?.length) {
-        chatInputRef.current.addBase64Images?.(images.map(({ data, mimeType }) => ({ data, mimeType })));
+        chatInputRef.current.addBase64Images?.(
+          images.map(({ data, mimeType, compressed }) => ({ data, mimeType, compressed })),
+        );
       }
       if (chatInputRef?.current && skill) {
         chatInputRef.current.restoreSkill?.(skill);

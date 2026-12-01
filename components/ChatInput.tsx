@@ -21,11 +21,18 @@ import {
   type AtQueryMatch,
   type FileIndexEntry,
 } from "@/lib/file-fuzzy";
+import { needsJpegFallback, planImageDownscale } from "@/lib/image-downscale";
 
 export interface AttachedImage {
   data: string;   // base64, no prefix
   mimeType: string;
   previewUrl: string; // object URL for display
+  /**
+   * 这张图不再是用户选的原文件：粘贴时为了不超 10MB 上传上限而重编码过（见
+   * `lib/image-downscale.ts`）。纯 UI 标记，**不进线上格式** —— 发给 `/api/agent` 的
+   * image block 仍然只有 `data` / `mimeType`。
+   */
+  compressed?: boolean;
 }
 
 export interface AttachedDocument {
@@ -117,7 +124,7 @@ export interface ChatInputHandle {
   insertIfEmpty: (text: string) => void;
   setText: (text: string) => void;
   addImages: (files: File[]) => void;
-  addBase64Images: (images: Array<{ data: string; mimeType: string }>) => void;
+  addBase64Images: (images: Array<{ data: string; mimeType: string; compressed?: boolean }>) => void;
   addFiles: (files: File[]) => void;
   restoreSkill: (skill: ComposerSkill) => void;
 }
@@ -244,6 +251,86 @@ function formatDocSize(bytes: number): string {
 }
 
 const DOCUMENT_TEXT_MAX_CHARS = 60_000;
+
+/** 缩完 PNG 仍太大时退 JPEG 的画质（`canvas.toBlob` 的 quality）。 */
+const JPEG_FALLBACK_QUALITY = 0.85;
+
+interface DownscaledImage {
+  blob: Blob;
+  mimeType: string;
+}
+
+/**
+ * 在 base64 之前把超大图缩掉。
+ *
+ * 为什么要这么早：`/api/images/upload` 单图上限 10MB，而 base64 化就已经是文件体积的
+ * 1.33 倍（一张 8MB 截图 = 11MB 的 JS 字符串）。等发送时被 413 拒掉，用户已经打完字了。
+ * 判断哪些图要缩是 `lib/image-downscale.ts` 的纯函数（有单测），这里只做像素操作。
+ *
+ * 返回 `null` = 用原文件。**任何失败都走这条路并只 warn 一行**：缩图是为了省带宽，
+ * 不该变成「这张图粘不上」的理由。
+ */
+async function downscaleImageFile(file: File): Promise<DownscaledImage | null> {
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(file);
+  } catch (error) {
+    // SVG 在多数浏览器里 createImageBitmap 直接抛，OOM 也落这里。
+    console.warn("[composer] 图片无法解码，按原文件附图", error);
+    return null;
+  }
+  try {
+    const plan = planImageDownscale({ bytes: file.size, width: bitmap.width, height: bitmap.height });
+    if (plan.action === "keep") return null;
+    // 只缩不放：体积超限但像素本来就不大的图按 1:1 重编码（换编码本身就能变小）。
+    const scale = Math.min(1, plan.maxEdge / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const context = canvas.getContext("2d");
+    if (!context) return null;
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    // 先试 PNG：截图与带透明的图必须保住 alpha。
+    const png = await canvasToBlob(canvas, "image/png");
+    if (!png) return null;
+    if (!needsJpegFallback(png.size)) return { blob: png, mimeType: "image/png" };
+    // PNG 缩完还是太大才退 JPEG：这一步**真的丢东西** —— alpha 通道（透明处被底色吃掉）
+    // 与画质。所以附件 chip 上要显示「已压缩」，不能静默降质。
+    const jpeg = await canvasToBlob(canvas, "image/jpeg", JPEG_FALLBACK_QUALITY);
+    return jpeg ? { blob: jpeg, mimeType: "image/jpeg" } : { blob: png, mimeType: "image/png" };
+  } catch (error) {
+    console.warn("[composer] 图片降采样失败，按原文件附图", error);
+    return null;
+  } finally {
+    bitmap.close();
+  }
+}
+
+function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<Blob | null> {
+  return new Promise((resolve) => canvas.toBlob((blob) => resolve(blob), type, quality));
+}
+
+/** FileReader 读 base64（去掉 `data:` 前缀）。读失败 reject，与改动前同一行为。 */
+function readImageBase64(source: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve((reader.result as string).split(",")[1]);
+    reader.onerror = reject;
+    reader.readAsDataURL(source);
+  });
+}
+
+/** 一张待附图：超大的先缩，缩成功就标 `compressed`（缩略图也用缩后的 blob，所见即所发）。 */
+async function prepareAttachedImage(file: File): Promise<AttachedImage> {
+  const downscaled = await downscaleImageFile(file);
+  const source: Blob = downscaled?.blob ?? file;
+  return {
+    data: await readImageBase64(source),
+    mimeType: downscaled?.mimeType ?? file.type,
+    previewUrl: URL.createObjectURL(source),
+    ...(downscaled ? { compressed: true } : {}),
+  };
+}
 
 function truncateDocumentText(text: string): { text: string; truncated: boolean } {
   const clean = text.replace(/\r\n/g, "\n").replace(/\n{4,}/g, "\n\n\n").trim();
@@ -563,12 +650,14 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     },
     addBase64Images(images) {
       // Restore attachments after a failed send (prompt recovery).
+      // 已经是 base64，**不再走降采样**；只把「已压缩」标记带回来，否则重试后标记会消失。
       setAttachedImages((prev) => [
         ...prev,
         ...images.map((image) => ({
           data: image.data,
           mimeType: image.mimeType,
           previewUrl: `data:${image.mimeType};base64,${image.data}`,
+          ...(image.compressed ? { compressed: true } : {}),
         })),
       ]);
     },
@@ -585,21 +674,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const processImageFiles = useCallback(async (files: File[]) => {
     const imageFiles = files.filter((f) => f.type.startsWith("image/"));
     if (!imageFiles.length) return;
-    const newImages = await Promise.all(
-      imageFiles.map(
-        (file) =>
-          new Promise<AttachedImage>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => {
-              const result = reader.result as string;
-              const base64 = result.split(",")[1];
-              resolve({ data: base64, mimeType: file.type, previewUrl: URL.createObjectURL(file) });
-            };
-            reader.onerror = reject;
-            reader.readAsDataURL(file);
-          })
-      )
-    );
+    const newImages = await Promise.all(imageFiles.map(prepareAttachedImage));
     setAttachedImages((prev) => [...prev, ...newImages]);
   }, []);
 
@@ -1524,6 +1599,22 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                       <line x1="1" y1="1" x2="7" y2="7" /><line x1="7" y1="1" x2="1" y2="7" />
                     </svg>
                   </button>
+                  {/* 「已压缩」必须是**看得见**的字，不能只藏在 tooltip 里：这张图已经
+                      不是用户选的那个文件（降采样，可能还退了 JPEG 丢了 alpha）。 */}
+                  {img.compressed && (
+                    <span
+                      data-image-compressed
+                      title="这张图超过了上传上限，已在粘贴时缩小/重编码后再附上"
+                      style={{
+                        position: "absolute", bottom: 3, left: 3,
+                        padding: "0 3px", borderRadius: 3,
+                        background: "rgba(0,0,0,0.62)", color: "#fff",
+                        fontSize: 9, lineHeight: "12px",
+                      }}
+                    >
+                      已压缩
+                    </span>
+                  )}
                 </div>
               ))}
               {attachedDocs.map((doc, i) => (
