@@ -18,16 +18,28 @@
 import { execFileSync } from "node:child_process";
 
 /**
- * Advisories accepted for now — empty.
+ * Advisories accepted for now — one dated entry (cross-spawn, see below).
  *
- * The one entry that used to live here (GHSA-G3HV-75WG-M249, minimatch < 11.0.1)
- * was an explicit, dated exception whose trigger was the pi SDK 1.7.0 upgrade.
- * That upgrade landed and pi-coding-agent now pins minimatch 11.0.3, so the
- * exception is gone rather than renewed. Add an entry only when npm reports
- * **no fix available** and the dependency is transitive, with a reason and a
- * re-review trigger; lower this list by upgrading, never by relaxing the gate.
+ * The minimatch entry (GHSA-G3HV-75WG-M249) was deleted when the pi SDK 1.7.0
+ * upgrade landed; `lib/sdk-pin.test.mjs` fails if THAT one comes back. Add an
+ * entry only when the dependency is transitive and no acceptable fix exists
+ * (a "fix" that downgrades the exact-pinned SDK is not a fix), with a reason
+ * and a re-review trigger; lower this list by upgrading, never by relaxing
+ * the gate.
  */
-const ALLOWED_ADVISORIES = new Map();
+const ALLOWED_ADVISORIES = new Map([
+  [
+    "GHSA-GHV9-86VM-4V8M",
+    "cross-spawn < 7.1.0 Windows batch-file command injection, pinned at exactly 7.0.6 by "
+    + "@earendil-works/pi-coding-agent 1.7.0 and pi-mcp (transitive; the SDK's exact pin forbids a "
+    + "normal bump). npm's only computed fix is a BREAKING downgrade to pi-coding-agent 0.75.3, "
+    + "which violates the three-package exact-pin invariant (lib/sdk-pin.test.mjs). Attack surface "
+    + "is Windows .bat/.cmd spawning; deployments here are Linux, where the path is unreachable. "
+    + "RE-REVIEW TRIGGER: delete this entry when the pi SDK pins cross-spawn >= 7.1.0 (or a "
+    + "top-level override to 7.1.x is measured against the SDK's spawn paths). Added 2026-12-01, "
+    + "docs/tech-debt.md §51.",
+  ],
+]);
 
 const SEVERITY_ORDER = ["info", "low", "moderate", "high", "critical"];
 

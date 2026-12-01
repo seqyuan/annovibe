@@ -1008,10 +1008,13 @@ The CI audit gate is `node scripts/audit-prod.mjs`, not a bare `npm audit --audi
 It keeps "any production advisory fails" as the default and exempts individual advisory IDs
 only when npm reports **no fix available** and the dependency is transitive. Every exemption
 carries a reason and an explicit re-review trigger (e.g. "when pi-coding-agent ships minimatch >= 11.0.1");
-lower the list by upgrading, never by relaxing the gate. **The list is empty** and production
-audits clean: the last entry (`GHSA-G3HV-75WG-M249`, minimatch) was a dated exception whose trigger
-was the pi SDK 1.7.0 upgrade, and it was deleted in that commit — `lib/sdk-pin.test.mjs` fails if
-it comes back. The full-tree audit blind spot (bundled devDependencies such as mermaid/DOMPurify
+lower the list by upgrading, never by relaxing the gate. **The list carries one dated entry**
+(`GHSA-GHV9-86VM-4V8M`, cross-spawn < 7.1.0): pi SDK 1.7.0 pins cross-spawn at exactly 7.0.6,
+npm's only computed "fix" is a breaking SDK downgrade, and the attack surface is Windows-only
+batch spawning (Linux deployments never reach it). Re-review trigger: the SDK pins
+cross-spawn >= 7.1.0 — see `docs/tech-debt.md` §51. The previous entry (`GHSA-G3HV-75WG-M249`,
+minimatch) was deleted when the pi SDK 1.7.0 upgrade landed; `lib/sdk-pin.test.mjs` fails if
+**that one** comes back (it pins the minimatch ID, not a blanket ban on documented exceptions). The full-tree audit blind spot (bundled devDependencies such as mermaid/DOMPurify
 ship inside `.next`) is tracked in `docs/tech-debt.md` §4.
 
 `npm run smoke:pack` (`scripts/pack-install-smoke.mjs`) is the only gate that runs the

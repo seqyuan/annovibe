@@ -1897,7 +1897,13 @@ HTTP 侧的 `deferMedia=1` 对这条通道**完全不适用**。实测一张 400
 （`lib/sdk-pin.test.mjs`），不可接受。已修补版本存在（7.1.0+，最新 7.1.2 / 8.0.0）。
 本工作包 diff **零依赖变更**，该红与 UI 改动无关，未动的 0.8.223 基线今天跑同样红。
 
-**触发条件（什么时候做）**：三选一，由人裁决，不许静默放宽门禁：
+**裁决（2026-12-01，船长批准）**：走第 3 条——`scripts/audit-prod.mjs` 已加带复审触发的显式例外
+（理由含「npm 的唯一 fix 是破坏性降级 SDK」与「攻击面仅 Windows，部署为 Linux」）。
+`lib/sdk-pin.test.mjs` 的断言从「白名单不许有任何 GHSA」收窄为「minimatch 那条
+（GHSA-G3HV-75WG-M249）不许回来」——与 AGENTS 的既有表述对齐，别的带触发例外是门禁脚本
+自己文档化的机制。**关闭条件**：pi SDK 钉 cross-spawn >= 7.1.0 时删例外（或 override 实测后删）。
+
+**原三选一（留档）**：
 1. pi SDK 发布钉 `cross-spawn >= 7.1.0` 的新版 → 升级（正路，minimatch 例外的同款收场）；
 2. 顶层 `overrides: { "cross-spawn": "7.1.2" }` —— spawn 工具补丁级升级，语义风险低，
    但 AGENTS 对 minimatch 的警告（override 改 SDK 行为）要求先实测 SDK 的 spawn 路径；
