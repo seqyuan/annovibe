@@ -130,7 +130,7 @@ export async function GET(
       const useFullCache = !!cachedForTail
         && cacheCompatible
         && shouldUseFullContextCache(cachedForTail.leafId, requestedLeafId);
-      const page = resolveSessionTailPage({
+      const page = await resolveSessionTailPage({
         filePath,
         cachedFull: useFullCache && cachedForTail ? {
           messages: cachedForTail.context.messages,

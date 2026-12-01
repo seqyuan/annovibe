@@ -18,6 +18,13 @@ import {
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 
 export const JSONL_CHUNK_BYTES = 256 * 1024;
+/**
+ * 让路节流阈值：8ms 约等于 60Hz 下的半帧，所以一次冷开的同步阻塞上限是
+ * 「阈值 + 读一块（JSONL_CHUNK_BYTES）的时间」。实测本机 51MB 会话单次扫描
+ * 100–130ms（整个 tail page 约 190ms），同步跑会把 Next 的单线程堵死这么久；
+ * 让路只改变谁在用这段时间，不改变扫描结果。
+ */
+export const YIELD_AFTER_MS = 8;
 export const SKELETON_INLINE_MAX_BYTES = 64 * 1024;
 export const SKELETON_PREFIX_BYTES = 8 * 1024;
 export const ALIGN_MAX_EXTRA = 40;
@@ -43,6 +50,8 @@ export interface BackwardReadStats {
   reachedStart: boolean;
   maxRetainedBytes: number;
   chunkBytes: number;
+  /** 让路次数。`readLinesBackwardSync` 恒为 0；不参与任何预算判断。 */
+  yields?: number;
 }
 
 export interface EntrySkeleton {
@@ -121,6 +130,8 @@ export interface ResolveTailInput {
   limit: number;
   mapMessage?: (message: LooseMessage) => LooseMessage;
   chunkBytes?: number;
+  /** 让路节流（ms）。未设置时用 `YIELD_AFTER_MS`；测试用 0 强制每块让路。 */
+  yieldAfterMs?: number;
   leafId?: string | null;
   /** 与 cachedFull 对应的叶子。请求了另一支叶子时不能切片这份缓存。 */
   cachedLeafId?: string | null;
@@ -177,11 +188,21 @@ function lastNewline(buf: Buffer): number {
   return -1;
 }
 
-export function readLinesBackward(
+/** 每读完一块就是一个让路点。调用方决定这个点要不要 `await`。 */
+type BackwardScanStep = "chunk";
+
+/**
+ * 倒读的扫描循环本体，每读完一块 `yield` 一次。
+ *
+ * 一份实现、两个外壳：同步版直接 `next()`，异步版在让路点上 `await setImmediate()`。
+ * 同步替身若自己再抄一遍 absorb / 巨行逻辑，两份迟早会漂（行边界与摘要解析都不好测）。
+ * `onLine` 保持同步：文件可能在扫描途中被写，逐行异步化会让「同一行的字节」失去同一时刻的含义。
+ */
+function* scanBackwardSteps(
   filePath: string,
   onLine: (line: BackwardLine) => "stop" | "continue",
   options?: { chunkBytes?: number },
-): BackwardReadStats {
+): Generator<BackwardScanStep, BackwardReadStats, void> {
   const chunkBytes = options?.chunkBytes ?? JSONL_CHUNK_BYTES;
   const fd = openSync(filePath, "r");
   let maxRetainedBytes = 0;
@@ -281,7 +302,9 @@ export function readLinesBackward(
       return { type: "continue" };
     };
 
-    const scanHuge = (lineEnd: number): { stop: boolean; reachedStart: boolean } => {
+    function* scanHuge(
+      lineEnd: number,
+    ): Generator<BackwardScanStep, { stop: boolean; reachedStart: boolean }, void> {
       while (cursor > 0) {
         const readLen = Math.min(chunkBytes, cursor);
         const start = cursor - readLen;
@@ -291,6 +314,7 @@ export function readLinesBackward(
         bytesRead += n;
         if (n !== readLen) throw new Error(`short read of ${filePath}`);
         cursor = start;
+        yield "chunk";
         const nl = lastNewline(chunk);
         if (nl < 0) {
           if (cursor === 0) {
@@ -306,14 +330,14 @@ export function readLinesBackward(
         const absorbed = absorb(left, start);
         if (absorbed.type === "stop") return { stop: true, reachedStart: cursor === 0 && carry.buf.length === 0 };
         if (absorbed.type === "huge") {
-          const nested = scanHuge(absorbed.lineEnd);
+          const nested = yield* scanHuge(absorbed.lineEnd);
           return nested;
         }
         return { stop: false, reachedStart: false };
       }
       const decision = emitHuge(0, lineEnd);
       return { stop: decision === "stop", reachedStart: true };
-    };
+    }
 
     while (cursor > 0) {
       const readLen = Math.min(chunkBytes, cursor);
@@ -324,6 +348,7 @@ export function readLinesBackward(
       bytesRead += n;
       if (n !== readLen) throw new Error(`short read of ${filePath}`);
       cursor = start;
+      yield "chunk";
       const absorbed = absorb(chunk, start);
       while (absorbed.type === "huge") {
         const lineEnd = absorbed.lineEnd;
@@ -332,7 +357,7 @@ export function readLinesBackward(
           emitHuge(0, lineEnd);
           return finish(bytesRead, true);
         }
-        const scanned = scanHuge(lineEnd);
+        const scanned = yield* scanHuge(lineEnd);
         if (scanned.stop || scanned.reachedStart) return finish(bytesRead, scanned.reachedStart);
         break;
       }
@@ -348,6 +373,50 @@ export function readLinesBackward(
     return finish(bytesRead, true);
   } finally {
     closeSync(fd);
+  }
+}
+
+/**
+ * 倒读一行行 JSONL，直到 `onLine` 返回 "stop" 或走回文件头。
+ *
+ * 冷开大会话（50MB 级）时这趟扫描读的是整份文件，所以要分片让路：累计经过
+ * `YIELD_AFTER_MS` 就让一次事件循环，别的请求才能插进来。让路不改变结果 ——
+ * 仍然一路走到文件头（见文件头注释：在 compaction 停会丢更早的 thinkingLevel）。
+ */
+export async function readLinesBackward(
+  filePath: string,
+  onLine: (line: BackwardLine) => "stop" | "continue",
+  options?: { chunkBytes?: number; yieldAfterMs?: number },
+): Promise<BackwardReadStats> {
+  const yieldAfterMs = options?.yieldAfterMs ?? YIELD_AFTER_MS;
+  const scan = scanBackwardSteps(filePath, onLine, options);
+  let yields = 0;
+  let lastYieldAt = Date.now();
+  for (;;) {
+    const step = scan.next();
+    if (step.done) return { ...step.value, yields };
+    // 0 等价于「每块都让路」，测试用它在小 fixture 上把让路路径跑满。
+    if (Date.now() - lastYieldAt < yieldAfterMs) continue;
+    yields += 1;
+    await new Promise<void>((resolve) => { setImmediate(resolve); });
+    lastYieldAt = Date.now();
+  }
+}
+
+/**
+ * `readLinesBackward` 的同步版，只有 `lib/subagent-timeline.ts` 用：子 agent 时间线
+ * 有 4MB 读预算、通常读一块 256KB 就停，让路没有收益。**不要**拿它扫整份会话文件
+ * （能到 50MB，那正是必须让路的读法）。
+ */
+export function readLinesBackwardSync(
+  filePath: string,
+  onLine: (line: BackwardLine) => "stop" | "continue",
+  options?: { chunkBytes?: number },
+): BackwardReadStats {
+  const scan = scanBackwardSteps(filePath, onLine, options);
+  for (;;) {
+    const step = scan.next();
+    if (step.done) return { ...step.value, yields: 0 };
   }
 }
 
@@ -686,16 +755,16 @@ function sessionNameFromSkeletons(skeletons: readonly EntrySkeleton[]): string |
  * A long line whose 8KB prefix lacks id/type/role/firstKeptEntryId sets `fallback`
  * and is not read into the heap.
  */
-export function readSessionSkeleton(
+export async function readSessionSkeleton(
   filePath: string,
-  options?: { chunkBytes?: number },
-): SkeletonRead {
+  options?: { chunkBytes?: number; yieldAfterMs?: number },
+): Promise<SkeletonRead> {
   const newestFirst: EntrySkeleton[] = [];
   let header: SessionHeaderFields | null = null;
   let fallback = false;
   let bodyBytesParsed = 0;
 
-  const lineStats = readLinesBackward(filePath, (line) => {
+  const lineStats = await readLinesBackward(filePath, (line) => {
     if (line.bytes && line.byteLength <= SKELETON_INLINE_MAX_BYTES) {
       let parsed: Record<string, unknown>;
       try {
@@ -1400,6 +1469,8 @@ function assembleSkeletonPage(
       reachedStart: true,
       maxRetainedBytes: extraRetained,
       chunkBytes,
+      // 这一次调用没有扫文件（骨架缓存命中 / 只 pread 了需要的行）。
+      yields: 0,
     };
 
   return {
@@ -1455,6 +1526,7 @@ function sliceFullCache(input: ResolveTailInput): ResolveTailResult {
       reachedStart: true,
       maxRetainedBytes: 0,
       chunkBytes: input.chunkBytes ?? JSONL_CHUNK_BYTES,
+      yields: 0,
     },
     cacheWrite: "none",
     source: "full-cache",
@@ -1480,7 +1552,7 @@ function fallbackResult(read: SkeletonRead): ResolveTailResult {
   };
 }
 
-export function resolveSessionTailPage(input: ResolveTailInput): ResolveTailResult {
+export async function resolveSessionTailPage(input: ResolveTailInput): Promise<ResolveTailResult> {
   if (input.cachedFull && shouldUseFullContextCache(input.cachedLeafId, input.leafId)) {
     return sliceFullCache(input);
   }
@@ -1490,7 +1562,10 @@ export function resolveSessionTailPage(input: ResolveTailInput): ResolveTailResu
   if (hit) {
     return assembleSkeletonPage(hit.skeletons, hit.header, hit.name, input, "skeleton-cache", hit.fileSize, true);
   }
-  const read = readSessionSkeleton(input.filePath, { chunkBytes: input.chunkBytes });
+  const read = await readSessionSkeleton(input.filePath, {
+    chunkBytes: input.chunkBytes,
+    yieldAfterMs: input.yieldAfterMs,
+  });
   if (read.fallback) return fallbackResult(read);
   rememberSkeleton(input.filePath, key, {
     skeletons: read.skeletons,

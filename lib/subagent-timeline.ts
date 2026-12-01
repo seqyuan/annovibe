@@ -12,8 +12,9 @@
  *
  * Three invariants:
  *
- * 1. **Bounded read, not bounded file.** `readLinesBackward()` reads 256 KB
- *    chunks from the tail; the projection stops at the first of: enough items,
+ * 1. **Bounded read, not bounded file.** `readLinesBackwardSync()` reads 256 KB
+ *    chunks from the tail (the sync variant: same chunk loop, no yield points —
+ *    this projection stops inside the first chunk or two); the projection stops at the first of: enough items,
  *    `MAX_TIMELINE_CHARS` of preview text, `MAX_TIMELINE_BYTES_READ` of consumed
  *    lines. A 40-item page of an 734 KB child session costs one chunk.
  *    Limitation, deliberately not hidden: a single line larger than the chunk
@@ -56,7 +57,7 @@
 
 import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import { readLinesBackward, scanTopLevelFields } from "./session-tail.ts";
+import { readLinesBackwardSync, scanTopLevelFields } from "./session-tail.ts";
 import type { BackwardLine, BackwardReadStats, ScanResult } from "./session-tail.ts";
 
 /** Default preview length, in characters, after whitespace collapsing. */
@@ -413,7 +414,7 @@ export function projectTimeline(
   };
 
   const onLine = (line: BackwardLine): "stop" | "continue" => {
-    // +1 for the newline that `readLinesBackward` does not count. This is the
+    // +1 for the newline that `readLinesBackwardSync` does not count. This is the
     // data consumed by the page; `stats.bytesRead` additionally includes the
     // unused head of the last chunk, so it can only be larger.
     consumedBytes += line.byteLength + 1;
@@ -435,7 +436,7 @@ export function projectTimeline(
       return stateAfterLine();
     }
 
-    // Over 64 KB: `readLinesBackward` handed us a bounded prefix instead.
+    // Over 64 KB: `readLinesBackwardSync` handed us a bounded prefix instead.
     const scan = scanTopLevelFields(line.prefix ?? "");
     if ((scan.fields.type ?? "") === "session") {
       reachedHead = true;
@@ -447,7 +448,7 @@ export function projectTimeline(
 
   let stats: BackwardReadStats;
   try {
-    stats = readLinesBackward(filePath, onLine);
+    stats = readLinesBackwardSync(filePath, onLine);
   } catch {
     // Permission change, short read, file removed mid-scan: degrade, never throw.
     return degradedProjection("unreadable");

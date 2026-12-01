@@ -89,7 +89,7 @@ try {
   const fileSize = Buffer.byteLength(body);
 
   clearSessionTailCacheForTests();
-  const page = resolveSessionTailPage({ filePath: file, offset: 0, limit: 50 });
+  const page = await resolveSessionTailPage({ filePath: file, offset: 0, limit: 50 });
   check(tailReadWithinBudget(page.stats, fileSize, hugeBytes, JSONL_CHUNK_BYTES), "cold tail exceeded the byte budget");
   check(page.stats.bodyBytesParsed < hugeBytes, "huge line body was parsed");
   check(page.stats.maxRetainedBytes <= JSONL_CHUNK_BYTES + 8 * 1024, "maxRetainedBytes exceeded one chunk plus an 8KB prefix");
@@ -101,7 +101,7 @@ try {
     "tail page JSON is larger than 256KB",
   );
 
-  const warm = resolveSessionTailPage({ filePath: file, offset: 0, limit: 50 });
+  const warm = await resolveSessionTailPage({ filePath: file, offset: 0, limit: 50 });
   check(warm.source === "skeleton-cache", `warm source ${warm.source}`);
   check(warm.stats.bytesRead < 64 * 1024, `warm bytesRead ${warm.stats.bytesRead}`);
   const hugeRetained = retainedSkeletonBytes();
@@ -133,8 +133,8 @@ try {
   writeFileSync(manyFile, manyBody);
   const manySize = Buffer.byteLength(manyBody);
   clearSessionTailCacheForTests();
-  const manyCold = resolveSessionTailPage({ filePath: manyFile, offset: 0, limit: 50 });
-  const manyWarm = resolveSessionTailPage({ filePath: manyFile, offset: 0, limit: 50 });
+  const manyCold = await resolveSessionTailPage({ filePath: manyFile, offset: 0, limit: 50 });
+  const manyWarm = await resolveSessionTailPage({ filePath: manyFile, offset: 0, limit: 50 });
   const manyRetained = retainedSkeletonBytes();
   check(manyCold.source === "scan", `many cold source ${manyCold.source}`);
   check(manyWarm.source === "skeleton-cache", `many warm source ${manyWarm.source}`);
@@ -146,11 +146,11 @@ try {
   );
   check(manyRetained <= MAX_SKELETON_BYTES, `many-file cache ${manyRetained} exceeded the byte budget`);
   writeFileSync(manyFile, `${manyBody}{"type":"session_info","id":"extra","parentId":"${manyParent}","timestamp":"2026-01-01T00:04:00.000Z","name":"v2"}\n`);
-  resolveSessionTailPage({ filePath: manyFile, offset: 0, limit: 50 });
+  await resolveSessionTailPage({ filePath: manyFile, offset: 0, limit: 50 });
   const manyVersions = listSkeletonCacheForTests().filter((item) => item.filePath === manyFile);
   check(manyVersions.length === 1, `same path kept ${manyVersions.length} skeleton versions`);
 
-  const cached = resolveSessionTailPage({
+  const cached = await resolveSessionTailPage({
     filePath: file,
     cachedFull: {
       messages: page.messages,
@@ -186,7 +186,7 @@ try {
 
   console.log("manualFirstPaintMs=1800");
   console.log("manualLoadEarlier=50,100,150");
-  console.log(`coldBytesRead=${page.stats.bytesRead} fileSize=${fileSize} bodyBytesParsed=${page.stats.bodyBytesParsed} maxRetainedBytes=${page.stats.maxRetainedBytes}`);
+  console.log(`coldBytesRead=${page.stats.bytesRead} fileSize=${fileSize} bodyBytesParsed=${page.stats.bodyBytesParsed} maxRetainedBytes=${page.stats.maxRetainedBytes} coldYields=${page.stats.yields}`);
   console.log(`retainedSkeletonBytes=${manyRetained} manyFileSize=${manySize} hugeLineRetained=${hugeRetained}`);
 } finally {
   rmSync(dir, { recursive: true, force: true });
