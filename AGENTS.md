@@ -14,8 +14,8 @@ Node floor is `>=22.19.0` (pi SDK's own `engines`). `.nvmrc` is the **one** sour
 `.npmrc`'s `engine-strict=true` and every CI `setup-node` (`node-version-file`) read it —
 `lib/node-engine-floor.test.mjs` fails if a step hard-codes `node-version:` again.
 
-Current baseline (`0.8.226` + session budget): `npm test` **1485**,
-`npm run test:api` **133**, `npm run smoke:ui` **103** (**106** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+Current baseline (`0.8.226` + session budget + A/C-1): `npm test` **1499**,
+`npm run test:api` **134**, `npm run smoke:ui` **103** (**106** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
 `docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1485` = the 1472 below + 13 in `lib/context-budget.test.mjs`; `133` = 129 + 15aj–15am,
 the four probes that prove a session budget really changes the runtime window.

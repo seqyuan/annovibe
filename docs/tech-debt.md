@@ -1989,3 +1989,55 @@ pi-ai 的 `clampMaxTokensToContext()` 用同一个窗口算回复预算
 
 **出处**：2026-12-01 读 SDK 源码实测（`dist/core/sdk.js`、`model-resolver.js`、`agent-session.js`、
 `settings-manager.js`、`pi-ai/dist/api/simple-options.js`）+ 隔离 agent dir 的真实模型活体验证。
+
+## 53. 骨架缓存命中时，页面装配仍是一次性同步阻塞（~54ms）
+
+**现状**：0.8.227 的 A 包让**冷扫**分片让路了（51MB 会话：整趟 130ms → 最长连续阻塞 9.1ms），
+但**骨架缓存命中**那条路径没有 yield 点。实测（同一份 51MB 会话，instrument = 调用前挂一个
+0ms 定时器，看它在调用结束后多久才触发 —— 这个工具比 `setInterval` 统计可靠，
+本机第一次用 `setInterval` 测出「0ms」是假绿）：
+
+- 冷扫：`total 184ms`，最长阻塞 **9.1ms**（让路 13 次）✓
+- 骨架缓存命中：`total 54ms`，**全部 53.9ms 连续阻塞** ✗
+
+**成因**：`assembleSkeletonPage()` 里对可见页需要的每个 skeleton 做 `pread + JSON.parse(整行)`，
+再 `projectProducingMessages()`。这些行里有 4.5MB 的 inline base64 图片（见 §0/§C-1），
+`JSON.parse` 要为它们分配 4.5MB 的 JS 字符串，即便紧接着 `applyContextDeferral` 就把它们剥掉。
+
+**触发条件**：只在**已经打开过的会话**（进程内骨架 LRU：16 文件 / 8MB）二次打开时走这条。
+54ms ≈ 3 帧，单用户本地工具可接受，所以没有立即修。
+
+**验收**：把 `assembleSkeletonPage` 的条目循环也分片（每条目一个让路点），
+用同一个 0ms 定时器 instrument 断言命中路径最长阻塞 < 16ms。
+
+**出处**：2026-12-02 A 包实测（`/tmp/probe-order.mjs`：run0 冷扫 9.1ms / run1 命中 53.9ms）。
+
+## 54. 全新会话的**第一次** `startRpcSession()` 拿不到图片缩放上限（首轮仍可能写 4.5MB 图）
+
+**现状**：图片缩放上限（C-1）的注入点是「解析出会话模型 → 克隆 → 作为显式 `model` 传给
+`createAgentSessionFromServices()`」。而 `resolveBranchModel()` 只能从**转录**里解模型
+（最后一条 `model_change` 或 assistant 消息），`resolveDefaultModel()` 只读 settings 的默认模型。
+一个既没有转录模型、settings 里也没有默认模型的会话，第一次启动时我们**不传 `model`**，
+SDK 自己按 `findInitialModel()` 挑一个目录模型 —— 那个模型身上带着 pi-ai 目录数据预置的
+`2000 / 2000 / 4718592 / 80`。实测（同一台机器、同一个目录模型）：
+
+- 被 wrapper 重启过一轮之后（pi 在创建时已写入 `model_change`，第二次启动能解出模型）：`1568 / 1MB / 82` ✓
+- 未覆盖的那条路径（全新会话第一次启动）：`2000 / 4718592 / 80` ✗
+
+也就是**首轮**仍可能 `read` 出一张 4.5MB 的 inline PNG —— 那正是 51MB 会话的来源。
+注入规则本身（只看用户 `models.json` 的声明，忽略目录预置）没问题，缺的是「模型还没解出来」这一刻。
+
+**触发条件**：全新会话（转录里没有 `model_change` / assistant 消息）**且** settings 没有默认模型，
+两者同时成立，且只影响**第一次**启动的那一轮。Web UI 建会话会带 `provider`/`modelId`
+（`lib/session-create.ts` 随后走 `set_model` → `applyModelSelection()`，覆盖生效），
+任何被恢复的会话都能从转录解出模型，所以这条路径在浏览器里不可达；它能被 CLI 建的会话、
+脚本、以及 api-smoke 的 fixture（`POST /api/agent/new` 不带模型）走到。
+
+**验收**：一条 15an 等价的探针跑在**真正的全新会话**上（第一次 `startRpcSession`，不重启），
+断言 `get_state.modelImageResizeLimits` 是 1MB / 1568px；负控（去掉注入那一行）必须变红。
+`test:api` 15an 覆盖不到它：那条探针读的是 15aj 重建过之后的那次启动（见
+`scripts/api-smoke.mjs` 15an 的注释）。
+
+**出处**：2026-12-02 C-1 修正实测。进程内 harness（真实 `startRpcSession()` + `POST get_state`，
+隔离 agent dir）：目录模型首启 `2000/4718592/80`，重启后 `1568/1000000/82`；
+负控去掉 `withImageResizeLimits()` 调用后重启路径回到 `2000/4718592/80`。

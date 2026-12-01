@@ -1632,6 +1632,42 @@ try {
       badBudget.status === 422 && jsonOf(badBudget).code === "CONTEXT_BUDGET_INVALID",
       `${badBudget.status} ${JSON.stringify(jsonOf(badBudget)).slice(0, 90)}`,
     );
+
+    // 15an: 图片缩放上限必须真的落到会话的**活模型**上（不是只算了一下）。
+    // 这条探针治的是本机实测的 51MB 会话：49MB 是 36 张 `read` 来的 2000px inline PNG，
+    // 而 SDK 默认单图上限就是 4.5MB —— 那是这 49MB 的来源。用户图与工具结果图共用
+    // `model.inputLimits.images.resize` 这一个旋钮，所以它同时管住两条路。
+    //
+    // **这里必须看到 1MB / 1568px，不能是 2000px / 4.5MB。** 后者是 pi-ai 目录数据
+    // （`providers/data/*.json`）给每个视觉模型预置的值，不是用户的选择；第一版按
+    // 「模型已声明 resize 就尊重」写，于是对所有有目录条目的模型都是空操作，这条探针
+    // 实测报的就是 `{"maxBytes":4718592,…}`。规则因此改成**只看用户 models.json 的
+    // 声明**（`userDeclaredImageResize()`）。
+    //
+    // fixture 的 models.json 里没有任何 inputLimits，所以 1MB / 1568px 只能是
+    // `startRpcSession()` 注入的；删掉 `withImageResizeLimits()` 那一行，这里就回到
+    // 目录的 2000px / 4.5MB（负控实测）。
+    //
+    // **这条断言看到的是那次会话的第二次启动。** `POST get_state` 走活着的 wrapper，而 15aj
+    // 已经把它重建过一轮：pi 在创建时就写下了 `model_change`，所以重启用 `resolveBranchModel()`
+    // 能解出模型。一个既没有转录模型、也没有 settings 默认模型的全新会话，**第一次**启动
+    // 解不出模型、注入不进（首轮仍是目录的 4.5MB）—— 这条探针故意不覆盖那个 case，
+    // 缺口记在 `docs/tech-debt.md` §54。
+    const imageState = jsonOf(await withCookie(
+      `/api/agent/${encodeURIComponent(sectionId)}`,
+      { "content-type": "application/json" },
+      "POST",
+      { type: "get_state" },
+    )).data ?? {};
+    const imageLimits = imageState.modelImageResizeLimits;
+    check(
+      "15an the session model carries the injected image resize limits (1MB / 1568px)",
+      imageLimits?.maxBytes === 1_000_000
+        && imageLimits?.maxWidth === 1568
+        && imageLimits?.maxHeight === 1568
+        && imageLimits?.jpegQuality === 82,
+      `limits=${JSON.stringify(imageLimits)}`,
+    );
   }
 
   // --- file-tree symlink escape: the entry is authorized, never its target (R2) ---
@@ -2733,7 +2769,7 @@ const failed = report.filter((r) => !r.ok);
 // stops running (an early `return`, a fixture that failed to seed, a renamed branch)
 // otherwise reads as "all green" — the failure count is 0 either way. Adding or removing
 // an assertion means updating this number, and the docs that quote it.
-const expectedChecks = 133;
+const expectedChecks = 134;
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);
 }

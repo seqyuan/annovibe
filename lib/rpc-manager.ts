@@ -78,6 +78,14 @@ import {
   type PromptSectionChars,
 } from "./prompt-sections";
 import { clampContextBudget, ContextBudgetError, withContextBudget } from "./context-budget";
+import {
+  parseImageResizeLimits,
+  userDeclaredImageResize,
+  withImageResizeLimits,
+  type ImageLimitModelShape,
+  type ImageResizeLimits,
+} from "./image-limits";
+import { readModelsJsonBestEffort } from "./models-config-write";
 import type { Api, Model } from "@earendil-works/pi-ai";
 
 const localRequire = createRequire(import.meta.url);
@@ -1138,6 +1146,13 @@ export class AgentSessionWrapper {
             (model as { id?: string } | undefined)?.id ?? "",
           ) as { contextWindow?: number } | undefined)?.contextWindow ?? null,
           thinkingLevel: this.inner.thinkingLevel ?? "off",
+          // 生效的图片缩放上限（注入后的）。与 `modelContextWindow` 相反：那个读
+          // `modelRuntime`（要模型**声明**的窗口，不是被会话预算钳小的那个），这里读
+          // 活着的会话模型（要看**真正生效**的值）。只给四个数字字段，无路径无自由文本。
+          modelImageResizeLimits: parseImageResizeLimits(
+            (model as { inputLimits?: { images?: { resize?: unknown } } } | undefined)
+              ?.inputLimits?.images?.resize,
+          ),
           extensionStatuses: [...this.extensionStatuses.entries()].map(([key, text]) => ({ key, text })),
           extensionWidgets: [...this.extensionWidgets.entries()].map(([key, widget]) => ({
             key,
@@ -1575,8 +1590,13 @@ export class AgentSessionWrapper {
     // 为 200K 模型设的 100K 预算会在换到 128K 模型后继续生效（那不是用户要的），
     // 而一个 50K 预算换到 32K 模型上就变成了放大。`withContextBudget` 只缩不涨，
     // 且克隆——`getModel()` 给的是共享目录对象，就地改写会污染别的会话。
+    // 图片缩放上限同一条路径：换模型后必须按**新模型**重算（用户为它声明了就按用户的，
+    // 没声明就还是我们的默认），否则切模型会悄悄回到目录的 4.5MB 单图上限。
     const budget = getSessionMeta(this.sessionId)?.contextBudget ?? null;
-    const scopedModel = withContextBudget(model as unknown as Model<Api>, budget) as unknown as ModelLike;
+    const scopedModel = withSessionModelOverrides(model as unknown as Model<Api>, {
+      budget,
+      userImageResize: readUserImageResize(getAgentDir(), model),
+    }) as unknown as ModelLike;
     try {
       await (this.inner as unknown as PersistableModelSession).setModel(scopedModel, { persist });
     } catch (error) {
@@ -2038,6 +2058,63 @@ function resolveBranchModel(
   return modelRuntime.getModel(selected.provider, selected.modelId) as Model<Api> | undefined;
 }
 
+/**
+ * 应用会话级的模型覆盖（上下文预算 + 图片缩放上限），一次克隆里给全。
+ *
+ * 两个覆盖必须走同一条路径：`withContextBudget` 在没有预算时返回原对象，所以「有预算才
+ * 克隆」的老写法会让图片上限永远注入不进去。两次克隆合并成一次，代价只是一个浅拷贝，
+ * 而 `getModel()` 的共享目录对象一个字段都不动（见 `lib/context-budget.ts` /
+ * `lib/image-limits.ts` 各自的「克隆不就地改」说明）。
+ *
+ * `userImageResize` 必须是调用方从**用户 models.json** 算出来的：模型对象上的
+ * `inputLimits.images.resize` 分不出人和库（目录数据给每个视觉模型都预置了 2000/4.5MB），
+ * 所以「模型已声明就尊重」等于永远空操作。见 `lib/image-limits.ts` 文件头。
+ */
+function withSessionModelOverrides<T extends ImageLimitModelShape & { contextWindow?: number }>(
+  model: T,
+  options: { budget: number | null; userImageResize: Partial<ImageResizeLimits> | null },
+): T {
+  return withImageResizeLimits(withContextBudget(model, options.budget), {
+    userDeclared: options.userImageResize,
+  });
+}
+
+/**
+ * 读用户 models.json 里针对某个模型的图片缩放声明（没声明 = `null`）。
+ *
+ * **每次 start / 换模型读一次，不进每轮 `before_agent_start`：** 这是为会话**选模型**时
+ * 才需要的一个只读快照，放推进热路径只会给每一轮加一次 fs 读 + JSON.parse。
+ * `readModelsJsonBestEffort()` 自己不吃异常（读不出来就 `{ providers: {} }`），所以配置
+ * 文件坏了只该退回默认值，不该让会话启动失败。
+ */
+function readUserImageResize(
+  agentDir: string,
+  model: { provider: string; id: string },
+): Partial<ImageResizeLimits> | null {
+  return userDeclaredImageResize(
+    readModelsJsonBestEffort(join(agentDir, "models.json")),
+    model.provider,
+    model.id,
+  );
+}
+
+/**
+ * settings 里的默认模型，镜像 pi `findInitialModel` 的第 2 步。
+ *
+ * 只做第 2 步（saved default），**不做**第 3 步（"first available model"）：第 3 步是
+ * 「用户没有指定时随便挑一个」，我们替 SDK 挑只会让行为偏离 `pi` CLI；返回 `undefined`
+ * 就等于「这一步没有答案」，SDK 自己会走完整个优先级链。
+ */
+function resolveDefaultModel(
+  settingsManager: SettingsManager,
+  modelRuntime: { getModel(provider: string, modelId: string): unknown },
+): Model<Api> | undefined {
+  const provider = settingsManager.getDefaultProvider();
+  const modelId = settingsManager.getDefaultModel();
+  if (!provider || !modelId) return undefined;
+  return modelRuntime.getModel(provider, modelId) as Model<Api> | undefined;
+}
+
 function branchHasWidgetOutput(sessionManager: AgentSessionLike["sessionManager"]): boolean {
   try {
     const entries = sessionManager.getBranch() as unknown[];
@@ -2321,23 +2398,41 @@ export async function startRpcSession(
       if (scope.scopedModels.length > 0) scopedModels = scope.scopedModels;
     }
 
-    // Session-level context budget. **Not** the scopedModels path: measured on
-    // pi 1.7.0, `createAgentSession` passes a hard-coded `scopedModels: []` to
-    // `findInitialModel`, and that function only honours scoped models when
-    // `!isContinuing` — so scopedModels can never change the active model's
-    // limits here (tech-debt §52). The supported lever is the explicit `model`
-    // option, which takes precedence over the transcript's restored model.
+    // Session-level model overrides: the context budget and the image resize limits.
+    // **Not** the scopedModels path: measured on pi 1.7.0, `createAgentSession`
+    // passes a hard-coded `scopedModels: []` to `findInitialModel`, and that
+    // function only honours scoped models when `!isContinuing` — so scopedModels
+    // can never change the active model's limits here (tech-debt §52). The
+    // supported lever is the explicit `model` option, which takes precedence over
+    // the transcript's restored model.
     //
     // Resolving the model ourselves is the price of that lever, so the rule
-    // mirrors the SDK's own `getSessionContextSettings`: last model_change or
-    // assistant message wins. When nothing resolves we pass no model at all and
-    // the SDK picks exactly as before — the budget then lands on the next start
-    // or on `set_model` (which clamps too), never silently on a wrong model.
+    // mirrors the SDK's own `getSessionContextSettings` (last model_change or
+    // assistant message wins), then pi's `findInitialModel` step 2 (settings
+    // default). Nothing resolved ⇒ pass no model at all and the SDK picks exactly
+    // as before — we never invent a model the user did not configure.
+    //
+    // 图片上限必须**总是**注入，所以这里不再用 `sessionBudget !== null` 去判：
+    // `withContextBudget` 在没有预算时返回原对象，旧写法下没有预算的会话就根本不会
+    // 走到克隆这一步，图片上限永远进不去。
     const sessionBudget = sessionId ? getSessionMeta(sessionId)?.contextBudget ?? null : null;
-    const budgetModel = sessionBudget !== null
-      ? resolveBranchModel(sessionManager, services.modelRuntime)
+    const branchModel = resolveBranchModel(sessionManager, services.modelRuntime)
+      ?? resolveDefaultModel(settingsManager, services.modelRuntime);
+    const overriddenModel = branchModel
+      ? withSessionModelOverrides(branchModel, {
+          budget: sessionBudget,
+          userImageResize: readUserImageResize(agentDir, branchModel),
+        })
       : undefined;
-    const budgetedModel = budgetModel ? withContextBudget(budgetModel, sessionBudget) : undefined;
+    // **安全闸：只有已配置凭据的模型才能显式传给 SDK。**
+    // SDK 自己的兜底（sdk.js:90-105）“restored model has no auth → 记一条
+    // modelFallbackMessage 并回退到默认模型” 只在 **没有传 `model`** 时才会跑。
+    // 把一个没凭据的模型传进去，会把一次优雅回退变成硬失败（每次 prompt 都报缺少凭据，
+    // 且用户看不到任何回退提示）——这是本包唯一的回归风险，别删这一行。
+    const modelHasAuth = branchModel
+      ? services.modelRuntime.hasConfiguredAuth(branchModel.provider)
+      : false;
+    const injectedModel = modelHasAuth ? overriddenModel : undefined;
 
     // Create with the full tool set and narrow afterwards. Passing a narrow
     // allowlist at creation also narrows the prompt's tool snippets, and pi
@@ -2348,7 +2443,7 @@ export async function startRpcSession(
       services,
       sessionManager,
       ...(scopedModels ? { scopedModels } : {}),
-      ...(budgetedModel && budgetedModel !== budgetModel ? { model: budgetedModel } : {}),
+      ...(injectedModel ? { model: injectedModel } : {}),
     });
 
     attachSystemPromptBox(inner, promptBox);
