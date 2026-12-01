@@ -1914,4 +1914,16 @@ HTTP 侧的 `deferMedia=1` 对这条通道**完全不适用**。实测一张 400
 **验收**：`node scripts/audit-prod.mjs` 绿，且白名单条目（若走 3）带明确复审触发；
 不许用降级 SDK 或 `--force` 路由。
 
-**出处**：2026-12-01 上下文圆环工作包门禁实测（克隆构建，`/Volumes/data/tmp-review`）。
+**后续加固（2026-12-01 review）**：白名单只按 advisory **id** 匹配，不重查 `fixAvailable`，
+所以一条**触发条件已经满足**的例外会静默续期。现在 ALLOWED 行额外打印 npm 当前的
+`fixAvailable`（`fixAvailable now → cross-spawn: npm suggests @earendil-works/pi-coding-agent@0.75.3 (BREAKING)`）——
+SDK 真的出了干净 bump 后，这行不再说 BREAKING downgrade，过期胉目可见。
+**故意不做硬门禁**：「算出来的 fix 是否可接受」是人的判断（降级 SDK 不算 fix），
+写成断言只会把「no fix available」那句措辞再发明一遍。AGENTS 的规则句已同步改成
+「no **acceptable** fix exists」（原句「only when npm reports no fix available」与本例外相矛盾）。
+同时修正了两份**首读文档**的事实错误：`docs/prompts/00-context-primer.md` 与本文同目录的
+`NEXT-SESSION-HANDOFF.md` 当时仍写「白名单为空 / prod 0 vulnerabilities」，而实测是
+**1 条 advisory / 3 个包 critical**。
+
+**出处**：2026-12-01 上下文圆环工作包门禁实测（克隆构建，`/Volumes/data/tmp-review`）；
+加固与文档修正来自同日的 review（克隆 `/tmp/annovibe-verify-08224`）。

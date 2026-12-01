@@ -1,4 +1,32 @@
 # Changelog
+## v0.8.225 — 2026-12-01
+
+上下文圆环落地后的 review 修正（`docs/reviews/2026-12-01-ui-review-and-context-ring.md` §8）。
+
+- **hover 预览的第三条路径**：移出触发钮后在 400ms 宽限期内**回移**，面板不再被关掉。
+  `handleTriggerEnter` 在 `open` 为真时直接 `return`，没清已武装的关闭定时器；定时器照常
+  触发，而指针正停在钮上、`mouseenter` 不会再触发 ⇒ 只能移开再移入才重开。面板自己的
+  `onPanelEnter` 本来就清定时器，触发钮这条缺了同一行。
+- **推理强度可用性提示接回面板**（`data-thinking-availability-hint`）。它随 effort pane 删除而丢失，
+  `lib/thinking-hints.ts` 一度成零引用死模块（它的 5 个单测还在跑，所以“全绿”掩盖了这件事）。
+  真正的损失不是死代码：`composerLevelsFor(null)` 对**未声明**档位的模型返回全部 7 档，
+  没那行灰字时用户选 `high` 会被 pi 静默钳掉而 UI 毫无表示。
+- **审计门禁**：AGENTS 的规则句从「only when npm reports **no fix available**」改为「no **acceptable**
+  fix exists」——原句与 cross-spawn 例外相矛盾（npm **报了** fix，只是 fix 是破坏性降级 SDK）。
+  `audit-prod` 的 ALLOWED 行现在额外打印 npm 当前的 `fixAvailable`：白名单只按 advisory id 匹配、
+  不重查该字段，触发条件满足后会**静默续期**，打印它才能让过期例外可见（故意不做硬门禁：
+  “算出来的 fix 是否可接受”是人的判断）。两份**首读文档**（primer / handoff）当时仍写
+  「白名单为空 / prod 0 vulnerabilities」，而实测是 **1 条 advisory / 3 个包 critical**，已修正。
+- 杂项：`contextUsageForTopBar` → `contextUsageWithSystemPrompt`（提升通道已删，名字与注释同步）；
+  压缩中的按钮文案不再说「Agent 运行中」；AGENTS File Map / primer 代码图补上两个新组件、
+  删掉已不存在的 `TopBarSessionStats`；两个新组件补 EOF 换行。
+- **一条误报被撤回**：“环与面板条用两套百分比会分叉”不成立。SDK 的 `tokens` 是 `Math.ceil`
+  逐条求和（整数），对 7 种真实窗口穷举全部整数 token：压力档与标签分叉均为 **0**。不改那块代码。
+- 门禁实测（克隆 `/tmp/annovibe-verify-08224`，next 16.4.6 生产构建）：`tsc` / lint 0 warning ·
+  `npm test` **1457**（+2 源码守卫）· `smoke:ui` **101/101**（+2 渲染断言）· `--many 300` **104/104** ·
+  `test:api` **127/127** · `audit-prod` 绿（1 allowlisted / 0 blocking）。四条新断言均做过**负控**：
+  退回对应修复后恰好它们变红（冒烟 99/101）。
+
 ## v0.8.224 — 2026-12-01
 
 - **上下文圆环**（`docs/reviews/2026-12-01-ui-review-and-context-ring.md` §7）：composer 模型座右侧的

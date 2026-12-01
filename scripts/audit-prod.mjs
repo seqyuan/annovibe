@@ -73,12 +73,38 @@ function collectAdvisories(report) {
         severity: via.severity ?? "unknown",
         url: via.url ?? "",
         packages: new Set(),
+        fixes: new Map(),
       };
       entry.packages.add(packageName);
+      // npm's own verdict on how this package could be fixed. Kept per package
+      // because an advisory can reach several of them with different answers.
+      entry.fixes.set(packageName, describeFix(vulnerability.fixAvailable));
       advisories.set(id, entry);
     }
   }
   return advisories;
+}
+
+/**
+ * npm's `fixAvailable` as one readable line.
+ *
+ * The allow-list matches on the advisory **id alone** and does not re-check this
+ * field, so an entry whose re-review trigger has already fired keeps passing
+ * silently. Printing the current answer next to the reason is what makes that
+ * visible: once the SDK ships a real bump, the line stops saying "downgrade" and
+ * the exemption is obviously stale. Deliberately NOT a hard gate — deciding
+ * whether a computed fix is *acceptable* is a human judgement (a breaking SDK
+ * downgrade is not a fix), and encoding that here would just re-create the
+ * "no fix available" wording this entry had to contradict.
+ */
+function describeFix(fixAvailable) {
+  if (fixAvailable === true) return "fix available";
+  if (!fixAvailable) return "no fix available";
+  if (typeof fixAvailable !== "object") return String(fixAvailable);
+  const name = fixAvailable.name ?? "?";
+  const version = fixAvailable.version ?? "?";
+  const breaking = fixAvailable.isSemVerMajor ? " (BREAKING)" : "";
+  return `npm suggests ${name}@${version}${breaking}`;
 }
 
 /** "https://github.com/advisories/GHSA-…" → "GHSA-…" */
@@ -104,9 +130,14 @@ function main() {
   }
 
   for (const advisory of allowed) {
+    const fixes = [...advisory.fixes.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([pkg, fix]) => `${pkg}: ${fix}`)
+      .join("; ");
     console.log(
       `ALLOWED ${advisory.id} [${advisory.severity}] ${advisory.title} — ${advisory.packages}\n`
-      + `        ${ALLOWED_ADVISORIES.get(advisory.id)}`,
+      + `        ${ALLOWED_ADVISORIES.get(advisory.id)}\n`
+      + `        fixAvailable now → ${fixes}`,
     );
   }
 

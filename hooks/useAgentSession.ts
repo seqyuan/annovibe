@@ -2300,13 +2300,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, []);
 
   /**
-   * 顶层栏的上下文面板要用系统提示原文做字符数粗估（`lib/context-breakdown.ts`）。
+   * composer 上下文圆环的面板要用系统提示原文做字符数粗估（`lib/context-breakdown.ts`）。
    *
-   * `ChatWindow` 只把 `contextUsage` 这一个对象经 `onContextUsageChange` 传给 `AppShell`，
-   * 所以把 `systemPrompt` 挂在这个对象上一起过桥（服务端 state 里两者本来就在同一份 payload
-   * 里返回）。对 `contextUsage` 的既有消费者是透明新增字段，不影响 tokens/percent 判定。
+   * 把 `systemPrompt` 挂在 `contextUsage` 同一个对象上传出（服务端 state 里两者本来就在
+   * 同一份 payload 里返回），`ChatWindow` 只需透传一个通道。对 `contextUsage` 的既有
+   * 消费者是透明新增字段，不影响 tokens/percent 判定。
+   *
+   * 历史：这份数据曾经经 `onContextUsageChange` 提升到 `AppShell` 喂顶栏统计条；
+   * 0.8.224 删掉那条提升通道（压力只有一个表面），现在直接 ChatWindow → ChatInput。
    */
-  const contextUsageForTopBar = useMemo(
+  const contextUsageWithSystemPrompt = useMemo(
     () => (contextUsage ? { ...contextUsage, systemPrompt } : null),
     [contextUsage, systemPrompt],
   );
@@ -2321,7 +2324,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     modelActionNotice: modelActionNoticeState?.text ?? null,
     extensionStatuses, extensionWidgets, extensionSubagentSnapshot, extensionDialog, extensionNotices,
     bashLive, bashRunning,
-    contextUsage: contextUsageForTopBar, systemPrompt, forkingEntryId,
+    contextUsage: contextUsageWithSystemPrompt, systemPrompt, forkingEntryId,
     isCompacting, compactError, compactInfo, currentModel, displayModel, sessionStats,
     agentPhase, agentError, agentErrorDetail, agentErrorHint,
     isNew,

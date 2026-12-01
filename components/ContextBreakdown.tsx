@@ -22,6 +22,7 @@ import { useEffect, useRef, type CSSProperties } from "react";
 import { buildContextBreakdown } from "@/lib/context-breakdown";
 import { formatTokenCount } from "@/lib/format-tokens";
 import { composerLevelsFor, THINKING_LEVEL_DESC, type ComposerThinkingLevel } from "@/lib/thinking-levels";
+import { describeThinkingAvailability } from "@/lib/thinking-hints";
 import { contextRingPressure, CONTEXT_RING_COLORS, ringPercentLabel } from "@/lib/context-ring";
 
 export interface ContextPanelThinking {
@@ -136,6 +137,11 @@ export function ContextBreakdown({
   const headlinePercent = ringPercentLabel(contextUsage?.percent ?? null);
 
   const levels = thinking ? composerLevelsFor(thinking.availableLevels) : [];
+  // 档位列表是模型相关的，而 `composerLevelsFor(null)` 对**未声明**档位的模型返回全部 7 档。
+  // 没有这一行灰字，用户选 `high` 会被 pi 静默钳掉而 UI 毫无表示（0.8.203「状态词假装事实」
+  // 的同一类错误）。它原本在已删除的 effort pane 里，随思考强度一起搬过来——
+  // `lib/thinking-hints.ts` 因此重新有唯一消费者，不是死模块。
+  const thinkingAvailability = thinking ? describeThinkingAvailability(thinking.availableLevels) : null;
   const activeLevel = thinking?.level ?? "auto";
   const compactDisabled = !compact?.onCompact || compact.disabled === true || compact.isCompacting === true;
 
@@ -231,6 +237,19 @@ export function ContextBreakdown({
       {thinking?.onChange && (
         <>
           <div style={sectionTitleStyle}>推理强度</div>
+          {thinkingAvailability?.hint && (
+            <div
+              data-thinking-availability-hint={thinkingAvailability.kind}
+              style={{
+                marginBottom: 4, fontSize: 10, lineHeight: 1.45,
+                // unknown 比 unsupported 更淡：前者只是「没声明」，后者是「明确不支持」。
+                color: thinkingAvailability.kind === "unsupported" ? "var(--text-muted)" : "var(--text-dim)",
+                opacity: thinkingAvailability.kind === "unknown" ? 0.75 : 1,
+              }}
+            >
+              {thinkingAvailability.hint}
+            </div>
+          )}
           <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }} role="radiogroup" aria-label="推理强度">
             {levels.map((level) => {
               const isActive = activeLevel === level;
@@ -313,7 +332,11 @@ export function ContextBreakdown({
             data-context-compact-button="1"
             disabled={compactDisabled}
             onClick={() => compact.onCompact!()}
-            title={compact.disabled ? "Agent 运行中，空闲后才能压缩" : "摘要早期对话以释放上下文（会消耗少量 token）"}
+            title={compact.isCompacting
+              ? "正在压缩，请等待完成"
+              : compact.disabled
+                ? "Agent 运行中，空闲后才能压缩"
+                : "摘要早期对话以释放上下文（会消耗少量 token）"}
             style={{
               display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
               width: "100%", minHeight: 32, padding: "6px 10px",

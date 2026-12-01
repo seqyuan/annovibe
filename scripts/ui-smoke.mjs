@@ -226,6 +226,16 @@ try {
   await page.waitForTimeout(650);
   const ringPanel = page.locator('[role="dialog"][aria-label="上下文窗口"]');
   check("hover opens ring preview", (await ringPanel.count()) > 0);
+  // Third hover path: leave the trigger and come BACK inside the 400ms close
+  // grace. The preview must stay open — `handleTriggerEnter` used to return
+  // early while `open`, leaving the armed close timer to fire with the pointer
+  // sitting on the trigger (and `mouseenter` never fires again). Wait past the
+  // grace so a regression is observed, not raced.
+  await page.mouse.move(5, 5);
+  await page.waitForTimeout(120);
+  await page.mouse.move(ringBox.x + ringBox.width / 2, ringBox.y + ringBox.height / 2);
+  await page.waitForTimeout(700);
+  check("re-entering the trigger inside the grace keeps the preview open", (await ringPanel.count()) > 0);
   await ring.first().click();
   await page.mouse.move(5, 5);
   await page.waitForTimeout(700);
@@ -238,6 +248,16 @@ try {
   );
   const ringPanelText = await ringPanel.first().innerText();
   check("ring panel carries 推理强度 (single entry)", ringPanelText.includes("推理强度"));
+  // The fixture models declare no `reasoning`, so pi offers only ["off"] — the
+  // panel must SAY the model takes no reasoning parameter instead of silently
+  // offering levels it will clamp. `composerLevelsFor(null)` returns all seven
+  // for an undeclared model, which is why the hint is not optional.
+  const availabilityHint = ringPanel.locator("[data-thinking-availability-hint]");
+  check(
+    "ring panel shows the thinking availability hint",
+    (await availabilityHint.count()) > 0
+      && (await availabilityHint.first().getAttribute("data-thinking-availability-hint")) === "unsupported",
+  );
   check("ring panel carries 压缩上下文", ringPanelText.includes("压缩上下文"));
   const compactBtn = ringPanel.locator("[data-context-compact-button]");
   check("compact button enabled while idle", (await compactBtn.count()) > 0 && await compactBtn.first().isEnabled());
@@ -2294,7 +2314,7 @@ try {
 // per-group sum that did not add up (it drifted by 3 before work package D), so the fake
 // arithmetic is gone. Adding or removing a `check(...)` call means updating it, or the run
 // fails on the strict-equality guard below.
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 102 : 99;
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 104 : 101;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);

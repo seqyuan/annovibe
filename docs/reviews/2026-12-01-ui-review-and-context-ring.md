@@ -7,9 +7,11 @@
   （1440 / 700 / 390px，明暗双主题）。在服务的 30141 实例未受影响。
   截图与审计脚本留存于 `/Volumes/data/tmp-review/`（`shots/`、`shoot.mjs`、`rich_session.py`）。
   所有数字均为 DOM 实测，非目测。
-- 状态：**第①步已实施**（圆环 + 面板 + 压缩 + 思考搬移，2026-12-01 提交）。
-  门禁实测：tsc / lint 0 warning / `npm test` **1455**（+6）/ `smoke:ui` **99/99**（+11）/
-  `--many 300` **102/102** / `test:api` **127/127**。第②步（5 段分桶）与第③步（会话级预算覆盖）未实施。
+- 状态：**第①步已实施 + 落地后 review 已修正**（圆环 + 面板 + 压缩 + 思考搬移，2026-12-01 提交；
+  同日第四轮 review 改 4 处、撤回 1 条误报，见 **§8**）。
+  最新门禁实测（克隆 `/tmp/annovibe-verify-08224`）：tsc / lint 0 warning / `npm test` **1457**（+8）/
+  `smoke:ui` **101/101**（+13）/ `--many 300` **104/104** / `test:api` **127/127**。
+  第②步（5 段分桶）与第③步（会话级预算覆盖）未实施。
   另：门禁期间发现上游 cross-spawn critical advisory（与本次改动无关），见 `docs/tech-debt.md` §51。
 
 ---
@@ -362,3 +364,47 @@ composer 不再单独展示（模型座变纯模型；`ComposerModelMenu` 的思
 移动布局：模型座在移动第一行全宽（`isMobile && renderModelSeat`），圆环坐该行右侧，
 顶栏不再有统计横滚 hack。悬停预览态（R9）在 composer 同样适用：面板在环上方，
 指针上移进入面板的路径短，宽限逻辑不变。
+### 8. 落地后 review（2026-12-01 第四轮）：4 处修正 + 1 条撤回
+
+第①步提交后逐条核验，改了 4 处、**撤回 1 条我自己报错的断言**。全部在克隆
+`/tmp/annovibe-verify-08224` 实测：`tsc` / lint 0 warning / `npm test` **1457** /
+`smoke:ui` **101/101**（`--many 300` **104/104**）/ `test:api` **127/127** / audit-prod 绿。
+
+**修正**
+
+1. **hover 的第三条路径漏了**（真 bug，可复现）。`handleTriggerEnter` 在 `open` 为真时
+   直接 `return`，没清已武装的关闭定时器：移出触发钮 → 400ms 内**回移** → 定时器照常在
+   400ms 后关掉面板，而指针正停在钮上，`mouseenter` 不会再触发 ⇒ 只能移开再移入才重开。
+   面板自己的 `onPanelEnter` 是清定时器的，触发钮这条缺了同一行。按原样复刻回调做状态机
+   模拟确认（`arm open → preview → arm close → CLOSE fired`，`open=false`）。
+   修法一行；`lib/context-ring.test.mjs` 加源码守卫 + `smoke:ui` 加一条渲染断言。
+2. **思考强度搬移掉了可用性提示**，`lib/thinking-hints.ts` 因此成了零引用死模块
+   （它的 5 个单测还在跑，所以「全绿」掩盖了这件事）。真正的损失不是死代码：
+   `composerLevelsFor(null)` 对**未声明**档位的模型返回全部 7 档，旧 effort pane 会显示
+   「该模型未声明可用档位，选择可能被忽略」/「不接受推理强度参数」。搬进面板后照列 7 个
+   chip，用户选 `high` 被 pi 静默钳掉而 UI 毫无表示——0.8.203「状态词假装事实」的同一类。
+   已把 hint 接进面板（`data-thinking-availability-hint`），模块重新有唯一消费者。
+3. **审计门禁的规则句与例外自相矛盾**：AGENTS 写「only when npm reports **no fix
+   available**」，而 cross-spawn 那条 npm **报了 fix**（只是 fix 是破坏性降级 SDK）。
+   脚本注释已诚实改成「no acceptable fix exists」，AGENTS 没跟。已同步，并写明
+   「降级 exact-pinned SDK 不算 fix」。另：白名单只按 id 匹配、不重查 `fixAvailable`，
+   触发条件满足后会**静默续期** ⇒ ALLOWED 行现在打印 npm 当前的 `fixAvailable`
+   （故意不做硬门禁：可接受性是人的判断）。见 tech-debt §51。
+4. **两份首读文档事实错误**：`00-context-primer.md` 与 `NEXT-SESSION-HANDOFF.md` 仍写
+   「白名单为空 / prod 0 vulnerabilities」，实测是 **1 条 advisory / 3 个包 critical**。
+   `eb862a3` 改了 AGENTS + tech-debt，恰好漏了这两份「每个新会话先读」的文件。已改。
+   顺带同步 AGENTS File Map（`TopBarSessionStats` 已删却仍在列、两个新组件没进地图）、
+   primer 代码图与 `component-split-plan` 的引用。
+
+**撤回：「同一个百分数两套算法会分叉」**
+
+我第一轮报了这条，理由是环用 `contextUsage.percent`、面板条用 `breakdown.percent =
+tokens/window`，形状上像两个来源。**实测不成立**：SDK 的 `tokens` 是 `Math.ceil` 逐条
+求和（整数，见 `estimateTokens` / `estimateContextTokens`），而 `Math.round` 与
+`toFixed(0)` 只在 .5 边界不同。对 7 种真实窗口（8k/32k/128k/200k/400k/1M/1048576）
+穷举全部整数 token：压力档分叉 **0**、标签分叉 **0**。只有构造小数 token 才分叉，
+不可达。**不改这块代码**——这条是「从代码形状推断、没实测就写进报告」的反面教材，
+正是本仓反复强调的 measured, not guessed。
+
+**未做（留档）**：面板锚点与视口高度只在开面板那一刻读一次，打开期间窗口缩放或输入框
+增高会错位；无断言覆盖。第②步（5 段分桶）与第③步（会话级预算覆盖，只缩不涨）仍未实施。

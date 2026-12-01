@@ -107,7 +107,17 @@ export function ContextRing({
   }, [open, pinned, clearTimers, close, measureAnchor]);
 
   const handleTriggerEnter = useCallback(() => {
-    if (isMobile || open) return;
+    if (isMobile) return;
+    if (open) {
+      // Re-entering the trigger inside the close grace must cancel the close,
+      // exactly like entering the panel does. Returning early here left the
+      // armed timer running: it fired 400ms later and closed the panel while
+      // the pointer sat ON the trigger — and `mouseenter` does not fire again,
+      // so the only way back was to leave and re-enter. Measured by replaying
+      // these callbacks: arm open → preview → arm close → close fires, open=false.
+      if (closeTimerRef.current) { clearTimeout(closeTimerRef.current); closeTimerRef.current = null; }
+      return;
+    }
     clearTimers();
     openTimerRef.current = setTimeout(openPreview, HOVER_OPEN_DELAY_MS);
   }, [isMobile, open, clearTimers, openPreview]);

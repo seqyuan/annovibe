@@ -112,7 +112,7 @@
 - `AppShell` 里仍有内联箭头回调传给 `ChatWindow`（fork/session 回调），拆分组件时可一并稳定化。
 - ~~`formatTokens` 仍有重复实现（`TopBarSessionStats`、`kernel state` 等），下次触碰时抽到
   `lib/format-tokens.ts`。~~ **已完成（0.8.157）**：`lib/format-tokens.ts` 的 `formatTokenCount`
-  是唯一实现（`TopBarSessionStats` / `ComposerModelMenu` / `ContextBreakdown` 均引用，带单测）；
-  不要再新增本地格式化副本。
+  是唯一实现（`ComposerModelMenu` / `ContextBreakdown` 均引用，带单测；原第三个引用方
+  `TopBarSessionStats` 已于 0.8.224 删除）；不要再新增本地格式化副本。
 - `useWorkspaceTabs` 的 `withTab` 返回原数组（避免无谓 re-render）并做了 `readonly → T[]` 断言；
   调用方不得修改返回值。

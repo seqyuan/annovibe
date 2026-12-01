@@ -14,11 +14,12 @@ Node floor is `>=22.19.0` (pi SDK's own `engines`). `.nvmrc` is the **one** sour
 `.npmrc`'s `engine-strict=true` and every CI `setup-node` (`node-version-file`) read it —
 `lib/node-engine-floor.test.mjs` fails if a step hard-codes `node-version:` again.
 
-Current baseline (`0.8.224`): `npm test` **1455**,
-`npm run test:api` **127**, `npm run smoke:ui` **99** (**102** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+Current baseline (`0.8.225`): `npm test` **1457**,
+`npm run test:api` **127**, `npm run smoke:ui` **101** (**104** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
-`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1455` measured 2026-12-01 on the working
-tree: the 1449 of `0.8.223` + 6 in `lib/context-ring.test.mjs`; the 1449 was
+`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1457` measured 2026-12-01 in the clone
+`/tmp/annovibe-verify-08224`: the 1449 of `0.8.223` + 8 in `lib/context-ring.test.mjs`
+— 6 geometry/semantics + 2 source guards for the hover re-enter race and the thinking hint; the 1449 was
 the 1380 of `0.8.222` + 8 in `lib/widget-message-policy.test.mjs` + 6 in `lib/prompt-admission.test.mjs`
 + 8 in `lib/command-env.test.mjs` + 4 in `lib/command-env-runtime.test.mjs`
 + 5 in `lib/node-engine-floor.test.mjs` + 7 in `lib/cli-stop-policy.test.mjs` + 8 in `lib/ci-gates.test.mjs`
@@ -208,6 +209,9 @@ lib/
   project-trust.ts    SDK ProjectTrustStore gating for project-local resources
   model-scope.ts      enabledModels glob/fuzzy matching + :thinkingLevel pins
   context-deferral.ts thinking/tool-image payload deferral (block indices preserved)
+  context-ring.ts     70/90 pressure thresholds + ring geometry (pure, unit-tested)
+  context-breakdown.ts  context bucket estimates (chars/4, labelled estimated)
+  thinking-hints.ts   describeThinkingAvailability() — unknown / unsupported / known, one grey line
   agent-event-wire.ts  server-side SSE projection (delta-only wire format)
   streaming-message.ts client delta reducer for streaming assistant messages
   draft-store.ts      per-session composer drafts (text only)
@@ -230,15 +234,17 @@ lib/
 
 components/
   AppShell.tsx        layout + URL state + right-panel composition
-  AppToolbar.tsx      top bar (title/export/auto-name/stats/theme/panel toggles); small children:
-                      SessionTitleEditor.tsx · AutoTitleButton.tsx · TopBarSessionStats.tsx
+  AppToolbar.tsx      top bar (title/export/auto-name/theme/panel toggles); small children:
+                      SessionTitleEditor.tsx · AutoTitleButton.tsx
   SessionSidebar.tsx  session tree + FileExplorer + paged "Load more"
   ChatWindow.tsx      chat orchestration (send/fork/navigate) + composer
   MessageList.tsx     scroll container, message loop, streaming bubble, minimap mount
   SubagentFloatingPanel.tsx  subagent status button + slide-over
   SubagentPanel.tsx   run list + control buttons + cost line (the P1 control surface)
   SubagentRunDetail.tsx  drill-down: child timeline / output / earlier pages
-  ChatInput.tsx       input bar + model/thinking/tools/compact controls + drafts/slash commands
+  ChatInput.tsx       input bar + model/tools controls + drafts/slash commands
+  ContextRing.tsx     composer context-pressure ring right of the model seat (hover preview / click pin)
+  ContextBreakdown.tsx  its panel: occupancy / thinking (single entry) / budget / consumption / compact
   ExtensionUi.tsx     extension status chips/widgets/notices/dialogs
   TurnWrittenFiles.tsx  per-turn written-file chips
   SessionMediaContext.tsx  sessionId context for deferred media fetches
@@ -985,13 +991,18 @@ the keyboard walk highlights row 0 on ArrowDown / the last row on End **and scro
 while Escape never inserts, and Enter on the highlighted row inserts the command. Two more cover the
 **widget bridge**: a fixture transcript widget that calls `__widgetSendMessage` on load must fill the
 composer and leave **zero** `type:"prompt"` POSTs (see "The widget bridge fills the composer" above).
-Eleven cover the **context ring** (`docs/reviews/2026-12-01-ui-review-and-context-ring.md` §7): the
+Thirteen cover the **context ring** (`docs/reviews/2026-12-01-ui-review-and-context-ring.md` §7): the
 trigger sits right of the model seat with an SVG progress circle; hover opens a preview and click pins
-it against hover-leave (the R9 race); the panel opens UPWARD and carries 推理强度 (single entry — the
-model menu root must NOT list it) and 压缩上下文; compact is enabled while idle; the `off` thinking chip
-selects; Esc closes; mobile renders the ring and its overflow menu lists no Thinking card.
+it against hover-leave (the R9 race); **re-entering the trigger inside the 400 ms close grace keeps the
+preview open** (the third hover path — an early `return` while `open` left the armed close timer to fire
+with the pointer on the trigger, and `mouseenter` never fires again); the panel opens UPWARD and carries
+推理强度 (single entry — the model menu root must NOT list it) and 压缩上下文; **the thinking availability
+hint renders** (`data-thinking-availability-hint="unsupported"` for the non-reasoning fixture models —
+without it the panel offers seven levels for a model that declared none and pi clamps them silently);
+compact is enabled while idle; the `off` thinking chip selects; Esc closes; mobile renders the ring and
+its overflow menu lists no Thinking card.
 Note the arithmetic at the end of the script is a comment only —
-`expectedChecks` (99 / 102 with `--many`) is the enforced number.
+`expectedChecks` (101 / 104 with `--many`) is the enforced number.
 Those `/smoke` checks exist because 0.8.173–0.176 shipped two defects — a `belowEditor` widget stuck
 above the composer and a umask-masked file mode — that no unit test or DOM-text assertion could see;
 only a rendered page did. Run it before/after touching `ChatInput`, `SessionSidebar`, `ModelsConfig` or the
@@ -1006,16 +1017,23 @@ deferred-media browser assertions are tracked in `docs/tech-debt.md` §3.
 
 The CI audit gate is `node scripts/audit-prod.mjs`, not a bare `npm audit --audit-level=low`.
 It keeps "any production advisory fails" as the default and exempts individual advisory IDs
-only when npm reports **no fix available** and the dependency is transitive. Every exemption
-carries a reason and an explicit re-review trigger (e.g. "when pi-coding-agent ships minimatch >= 11.0.1");
+only when the dependency is transitive and **no acceptable fix exists** — npm reporting a "fix"
+is not enough to disqualify an exemption: a fix that **downgrades the exact-pinned SDK** is not a
+fix (it violates the three-package pin, `lib/sdk-pin.test.mjs`), which is exactly the cross-spawn
+case below. Every exemption carries a reason and an explicit re-review trigger
+(e.g. "when pi-coding-agent ships minimatch >= 11.0.1");
 lower the list by upgrading, never by relaxing the gate. **The list carries one dated entry**
 (`GHSA-GHV9-86VM-4V8M`, cross-spawn < 7.1.0): pi SDK 1.7.0 pins cross-spawn at exactly 7.0.6,
 npm's only computed "fix" is a breaking SDK downgrade, and the attack surface is Windows-only
 batch spawning (Linux deployments never reach it). Re-review trigger: the SDK pins
 cross-spawn >= 7.1.0 — see `docs/tech-debt.md` §51. The previous entry (`GHSA-G3HV-75WG-M249`,
 minimatch) was deleted when the pi SDK 1.7.0 upgrade landed; `lib/sdk-pin.test.mjs` fails if
-**that one** comes back (it pins the minimatch ID, not a blanket ban on documented exceptions). The full-tree audit blind spot (bundled devDependencies such as mermaid/DOMPurify
-ship inside `.next`) is tracked in `docs/tech-debt.md` §4.
+**that one** comes back (it pins the minimatch ID, not a blanket ban on documented exceptions).
+The gate matches on the advisory **id alone** — it does not re-check `fixAvailable`, so an entry
+whose trigger has already fired keeps passing silently; the ALLOWED line therefore prints npm's
+current `fixAvailable` next to the reason, which is what makes a stale exemption visible.
+The full-tree audit blind spot (bundled devDependencies such as mermaid/DOMPurify ship inside
+`.next`) is tracked in `docs/tech-debt.md` §4.
 
 `npm run smoke:pack` (`scripts/pack-install-smoke.mjs`) is the only gate that runs the
 **installed** package: `npm pack` → real `npm install` into a throwaway prefix → boot →
@@ -1216,6 +1234,10 @@ level, the read-only context budget, session consumption and the compaction acti
   the data goes `ChatWindow → ChatInput` as plain props (no AppShell lift channel).
 - **Thinking has ONE entry point** (the ring panel). Do not re-add the effort pane to
   `ComposerModelMenu` or a Thinking card to `ComposerOverflowMenu` — two entries means two state surfaces.
+  The panel must keep `describeThinkingAvailability()`'s grey line (`lib/thinking-hints.ts`,
+  `data-thinking-availability-hint`): `composerLevelsFor(null)` returns **all seven** levels for a model
+  that never declared any, so without the hint the UI offers `high` and pi clamps it silently. Moving
+  thinking here orphaned that module once already — it has exactly one consumer again, keep it that way.
 - **The ring trigger is never disabled while streaming** (the panel shows live usage); only the
   controls inside are idle-gated (`set_thinking_level` / `compact` are `IDLE_GATED_COMMANDS`).
   This is the opposite of the model seat, which disables wholesale — do not copy that.
@@ -1226,6 +1248,11 @@ level, the read-only context budget, session consumption and the compaction acti
 - **Hover = preview, click = pinned** (R9): hover opens after 300ms and closes 400ms after the
   pointer leaves (entering the panel cancels); a click promotes to pinned, which survives
   hover-leave. One open flag + `pinned` — a single-state version closes a just-clicked panel.
+  **Re-entering the trigger inside the grace must also cancel the close** — an early `return` on
+  `open` left the timer armed, it fired with the pointer sitting on the trigger, and `mouseenter`
+  does not fire again (so the panel could only be reopened by leaving and re-entering). Pinned by a
+  source guard in `lib/context-ring.test.mjs` **and** a `smoke:ui` check; both were negative-controlled
+  (reverting the one line turns exactly those two red).
 - The panel opens **upward** (composer is at the viewport bottom); mobile uses the composer's
   bottom-sheet styles. Compaction error/info display lives HERE, not on the `/` slash trigger.
 
