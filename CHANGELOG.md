@@ -1,4 +1,21 @@
 # Changelog
+## v0.8.224 — 2026-12-01
+
+- **上下文圆环**（`docs/reviews/2026-12-01-ui-review-and-context-ring.md` §7）：composer 模型座右侧的
+  圆环取代顶栏统计条，成为唯一的压力表面。面板收进上下文占用 / 推理强度（**单一入口**，模型菜单
+  effort pane 与移动溢出菜单 Thinking 卡移除）/ 会话消耗 / 压缩上下文（错误与结果原位显示，`/` 钮
+  红点红染移除）。hover 预览 / click 固定双态（防「刚点开就被移出关闭」竞态）；`percent=null`
+  渲染「—」不谎报 0% 弧；70/90 阈值保留（不抄 ennote 85/95）；面板向上弹、移动端走底部抽屉。
+  `TopBarSessionStats` 删除，数据走 ChatWindow→ChatInput 直接 props，AppShell 净删两组状态回调。
+  第②步（5 段分桶）与第③步（会话级预算覆盖，只缩不涨）留待后续。
+- **审计门禁**：cross-spawn 上游 critical advisory（GHSA-GHV9-86VM-4V8M）记为**带复审触发的显式例外**——
+  pi SDK 1.7.0 精确钉 cross-spawn 7.0.6，npm 唯一能算出的 fix 是破坏性降级 SDK（违反三包同版钉住）；
+  攻击面仅 Windows .bat/.cmd spawn，Linux 部署不可达。复审触发：SDK 钉 cross-spawn >= 7.1.0 时删除
+  （`docs/tech-debt.md` §51）。`sdk-pin` 守卫从「白名单不许有任何 GHSA」收窄为「minimatch 那条不许回来」，
+  与 AGENTS 既有表述对齐。
+- 门禁实测：`npm test` **1455**（+6 `lib/context-ring.test.mjs`）· `smoke:ui` **99/99**（+11 圆环断言，
+  含 hover/click 竞态守卫）· `--many 300` **102/102** · `test:api` **127/127** · `audit-prod` 绿（1 allowlisted）。
+
 ## v0.8.223 — 2026-12-01
 
 全面审核（`docs/plans/2026-11-30-comprehensive-review-and-remediation-plan.md`）的第 0–3 批落地：

@@ -2,7 +2,7 @@
 
 > 当前基线（2026-11-11）
 >
-> - AnnoVibe `0.8.223`（全面审核第 0–3 批：widget 桥只填输入框 / 子进程 env 净化 / prompt 准入栅栏 / SSE 图片预算 / 发版门禁 + pi SDK 1.7.0 + §50 models.json 读路径）
+> - AnnoVibe `0.8.224`（上下文圆环取代顶栏统计条：压力/推理/压缩收进 composer 模型座右侧的一个面板 + cross-spawn 上游 advisory 带复审触发的显式例外；0.8.223 为全面审核第 0–3 批 + pi SDK 1.7.0 + §50）
 > - pi SDK `1.7.0`（真实模型回归通过，见 `docs/pi-1.7-upgrade-notes.md`）；`next` `16.4.6`；React 19
 > - **CI runner 钉在 `ubuntu-24.04`，且 Chromium 不依赖 apt**（2026-11-11 连续三次
 >   `Temporary failure resolving azure.archive.ubuntu.com`：`ubuntu-latest` 已滚到 `ubuntu-26.04`

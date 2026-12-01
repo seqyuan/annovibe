@@ -14,7 +14,7 @@ Node floor is `>=22.19.0` (pi SDK's own `engines`). `.nvmrc` is the **one** sour
 `.npmrc`'s `engine-strict=true` and every CI `setup-node` (`node-version-file`) read it —
 `lib/node-engine-floor.test.mjs` fails if a step hard-codes `node-version:` again.
 
-Current baseline (`0.8.223` + context-ring work): `npm test` **1455**,
+Current baseline (`0.8.224`): `npm test` **1455**,
 `npm run test:api` **127**, `npm run smoke:ui` **99** (**102** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
 `docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1455` measured 2026-12-01 on the working

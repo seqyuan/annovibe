@@ -19,7 +19,7 @@
 
 ## 当前基线（2026-12-01）
 
-- AnnoVibe `0.8.223`（`package.json`；`v0.8.223` 已打 tag）
+- AnnoVibe `0.8.224`（`package.json`；`v0.8.224` 已打 tag）
   ——`main` == `origin/main`；最近 14 版（0.8.173–0.8.186）的净收益与三条事故教训见
   `docs/NEXT-SESSION-HANDOFF.md` 顶部
 - pi SDK `1.7.0`（三包精确同版 + 直接依赖 `typebox`）、next `16.4.6`、React 19
