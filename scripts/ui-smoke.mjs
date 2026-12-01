@@ -2425,14 +2425,26 @@ try {
         await page.waitForTimeout(400);
       }
       // 探针回来之前 automation 还是 null（首屏不产出这一行），所以这里要等。
-      const collapsedWarnPoll = await pollUntil(
-        () => attrOf(automationStrip, "data-tone"),
-        (tone) => tone === "warn",
+      //
+      // **tone 与 text 必须成对读、成对判。** 原来是「先 poll 到 tone === "warn"，再单独
+      // 读一次 text」，两步之间存在一帧窗口：tone 已被判过，text 却被读在另一个渲染上，
+      // 结果是 `warn/空闲` 这种自相矛盾的一对（CI 在 0.8.227 上真红过一次，本地两次都绿）。
+      // 两个 await 之间仍可能跳帧，所以判据本身要求二者同时成立 —— 不一致就再 poll 一轮，
+      // 自我纠正；超时也把最后那一对打出来，下一次失败自带诊断。
+      const collapsedPoll = await pollUntil(
+        async () => ({
+          tone: await attrOf(automationStrip, "data-tone"),
+          text: await textOf(automationStrip),
+        }),
+        (value) => value.tone === "warn" && value.text.includes("上次运行失败"),
         20000,
         300,
       );
-      collapsedTone = collapsedWarnPoll.value;
-      collapsedText = await textOf(automationStrip);
+      collapsedTone = collapsedPoll.value.tone;
+      collapsedText = collapsedPoll.value.text;
+      if (collapsedPoll.timedOut) {
+        console.error(`workbench collapsed line never agreed: ${collapsedTone}/${oneLine(collapsedText)}`);
+      }
 
       // 展开：明细行是 `data-workbench-line="automation"`，detail 文本在同一个元素里。
       await automationStrip.click({ timeout: 5000 }).catch(() => {});
