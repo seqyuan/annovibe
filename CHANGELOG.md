@@ -1,4 +1,44 @@
 # Changelog
+## v0.8.227 — 2026-12-02
+
+Session 加载 / 改名 / 图片三件套（`docs/plans/2026-12-02-session-load-and-rename-and-image-plan.md`
+§8 是实施后回填：**B 包被实测否掉**、C-1 的规则改过一次、A 的理由改写了一次）。
+
+- **冷开大会话不再堵死事件循环**：51MB 会话的倒读扫描原先整趟同步执行（实测 100–132ms），
+  Next 是单线程，这段时间所有请求都在等。倒读循环抽成私有同步 generator（让路点 = 读完一块），
+  两个外壳驱动：async 版每累计 8ms `await setImmediate`，sync 版供有界读的子 agent 时间线用。
+  实测**最长连续阻塞 130ms → 9.1ms**，总时长不变。仪器用「0ms 定时器多久才触发」——
+  `setInterval` / `monitorEventLoopDelay` 在本机会假绿（两次测出 0ms）。
+- **图片缩放上限注入（1568px / 1MB）**：本机一个 51MB / 609 行的会话里 49MB 是 36 张 inline
+  base64 PNG，**全部来自 `read` 工具**读 2000px 的 plot —— pi 的默认单图上限就是 2000×2000/4.5MB。
+  `model.inputLimits.images.resize` 是唯一同时管用户 prompt 图与工具结果图的官方旋钮。
+  规则：**只尊重用户在 models.json 里的声明**（第一版按「模型已声明就尊重」写，而
+  2000/4718592/80 是 pi-ai 目录数据给每个视觉模型预置的默认值，于是那个版本对所有模型都是
+  空操作 —— API 探针第一次跑就报 `{"maxBytes":4718592,…}`）。
+  安全闸：只有 `hasConfiguredAuth(provider)` 为真才显式传模型，否则会把 SDK 的
+  「没凭据就回退并提示」变成每次 prompt 都硬失败。
+  实测：2000×1500 PNG 1.25MB → 638KB（pi 默认 1277KB）。
+  已知缺口（tech-debt §54）：新会话第一次启动若既无 transcript 模型又无 settings 默认，
+  那一个 turn 仍用 4.5MB；Web UI 与恢复会话都不受影响。
+- **改名收口到活 wrapper（治分叉丢对话）**：`PATCH /api/sessions/[id]` 原先裸
+  `SessionManager.open()` 再 append，与活 wrapper 形成两个写者各持一份过时的 `leafId` ——
+  文件里出现两条同父条目（实测「分叉点: 1」），会话树多一个假分支，导航过去就看不到后续回复。
+  现在有活 wrapper 时经它改名，没有时裸路径本来就安全；不为改名去起一个 AgentSession。
+  顺带：`set_session_name` 接受空串（清标题是合法状态，原来必然 500）；
+  `extractSessionNameFromTail` 与 `getSessionNameFromEntries`/SDK 对齐（清掉标题后侧栏
+  不再把旧名字捡回来）；`session_info_changed` 全链路转发（另一个标签页改名立刻可见）；
+  顶栏改名失败不再静默（错误提示 + 草稿放回编辑框）。
+- **粘贴超大图在浏览器端先缩**：`/api/images/upload` 单图上限 10MB，而原先读到 File 就直接
+  base64，超限要到**发送时**才 413。现在体积 ≤2MB 且长边 ≤1568 的图原样附图（与改动前逐字节
+  一致），超过才缩到长边 1568；PNG 仍超 1.5MB 才退 JPEG 并在 chip 上显示「已压缩」。
+  冒烟实测：3000×2000 / 6.1MB → 1568×1045 / 1.32MB。
+- **B 包（两段式首屏）取消**：实测本机 140 个会话的项目 `listSessionsForCwd` 冷 26ms / 温 8ms，
+  两段式省不到 20ms 却要引入跨请求状态机，收益不足。
+
+门禁（克隆实测）：tsc / lint 0 warning · `npm test` **1507** · `test:api` **136/136** ·
+`smoke:ui` **104/104** · `--many 300` **107/107** · `audit-prod` 绿（1 allowlisted）。
+新断言全部负控过；15ap 的负控由我在克隆里端到端复现（退回裸路径 → `forkPoints=1` 变红）。
+
 ## v0.8.226 — 2026-12-01
 
 上下文圆环待做项清理（`docs/reviews/2026-12-01-ui-review-and-context-ring.md` §9）：①② 落地，

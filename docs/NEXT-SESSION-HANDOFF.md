@@ -2,7 +2,7 @@
 
 > 当前基线（2026-11-11）
 >
-> - AnnoVibe `0.8.226`（圆环待做项清理：面板锚点每帧跟随触发钮 + 上下文分桶从 2 段粗估升为 5 段实测，见 review §9；**会话级预算覆盖未实施**——设计稿的 scopedModels 注入点经实测不可用，见 tech-debt §52。0.8.225 为落地后 review 修正）
+> - AnnoVibe `0.8.227`（session 加载 / 改名 / 图片三件套：冷扫分片让路（51MB 会话最长阻塞 130ms→9.1ms）、图片缩放上限注入（1568px/1MB，同时管用户图与 read 工具图）、改名收口到活 wrapper（治分叉丢对话）、粘贴超大图前端降采样；0.8.226 为圆环待做项清理 + 会话级上下文预算）
 > - pi SDK `1.7.0`（真实模型回归通过，见 `docs/pi-1.7-upgrade-notes.md`）；`next` `16.4.6`；React 19
 > - **CI runner 钉在 `ubuntu-24.04`，且 Chromium 不依赖 apt**（2026-11-11 连续三次
 >   `Temporary failure resolving azure.archive.ubuntu.com`：`ubuntu-latest` 已滚到 `ubuntu-26.04`

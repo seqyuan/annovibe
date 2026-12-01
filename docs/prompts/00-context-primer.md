@@ -19,7 +19,7 @@
 
 ## 当前基线（2026-12-01）
 
-- AnnoVibe `0.8.226`（`package.json`；`v0.8.226` 已打 tag）
+- AnnoVibe `0.8.227`（`package.json`；`v0.8.227` 已打 tag）
   ——`main` == `origin/main`；最近 14 版（0.8.173–0.8.186）的净收益与三条事故教训见
   `docs/NEXT-SESSION-HANDOFF.md` 顶部
 - pi SDK `1.7.0`（三包精确同版 + 直接依赖 `typebox`）、next `16.4.6`、React 19
@@ -32,7 +32,7 @@ npm test                           # 1507 个用例，全部是 lib/**/*.test.mj
 node scripts/audit-prod.mjs        # 生产审计门禁：通过（1 allowlisted / 0 blocking）
 ```
 
-依赖审计现状（2026-12-01，0.8.226 实测）：`npm audit --omit=dev` 报 **1 条 advisory / 3 个包
+依赖审计现状（2026-12-02，0.8.227 实测）：`npm audit --omit=dev` 报 **1 条 advisory / 3 个包
 （critical）** —— `GHSA-GHV9-86VM-4V8M`（cross-spawn < 7.1.0，Windows 批处理命令注入）。
 `scripts/audit-prod.mjs` 的白名单因此**挂着这一条带复审触发的显式例外**：pi SDK 1.7.0 精确钉
 cross-spawn 7.0.6，npm 唯一能算出的 fix 是**破坏性降级** SDK 到 0.75.3（违反三包同版钉住），
