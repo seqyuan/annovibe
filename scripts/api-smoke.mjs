@@ -1511,6 +1511,49 @@ try {
     `${newChildList.status} found=${!!listedChild} parent=${baseName(listedChild?.parentSessionId)}`,
   );
 
+  // 15ah/15ai: the context panel's 5-segment breakdown. The pure functions in
+  // `lib/prompt-sections.ts` / `lib/context-breakdown.ts` are unit-tested, but
+  // those tests only prove what the functions do — they cannot see whether
+  // `composePrompt()` actually records the sections and whether `get_state`
+  // actually ships them. Dropping either line keeps every unit test green while
+  // the panel silently falls back to one lump estimate (the 15af lesson).
+  //
+  // The invariant is exact accounting: the four buckets must sum to the length
+  // of the prompt they describe. `deferPrompt: true` stops before any model
+  // call, so the fixture provider is never contacted.
+  {
+    const sectionSession = await withCookie(
+      "/api/agent/new",
+      { "content-type": "application/json" },
+      "POST",
+      { cwd, message: "prompt section accounting probe", deferPrompt: true },
+      120000,
+    );
+    const sectionId = jsonOf(sectionSession).sessionId;
+    const sectionState = typeof sectionId === "string"
+      ? await withCookie(`/api/agent/${encodeURIComponent(sectionId)}`)
+      : null;
+    const sectionBody = jsonOf(sectionState ?? { text: "{}" });
+    const state = sectionBody.state ?? {};
+    const sections = state.systemPromptSections;
+    const promptLength = typeof state.systemPrompt === "string" ? state.systemPrompt.length : -1;
+    const keys = ["persona", "tools", "skills", "runtime"];
+    const sum = sections && typeof sections === "object"
+      ? keys.reduce((n, k) => n + (typeof sections[k] === "number" ? sections[k] : 0), 0)
+      : -1;
+    check(
+      "15ah get_state ships systemPromptSections (the breakdown is wired, not just computed)",
+      sectionState?.status === 200
+        && !!sections
+        && keys.every((k) => Number.isInteger(sections[k]) && sections[k] >= 0),
+      `create=${sectionSession.status}/${JSON.stringify(jsonOf(sectionSession)).slice(0, 120)} state=${sectionState?.status} sections=${JSON.stringify(sections)}`,
+    );
+    check(
+      "15ai the four sections account for the whole prompt exactly",
+      promptLength > 0 && sum === promptLength,
+      `sum=${sum} promptLength=${promptLength} sections=${JSON.stringify(sections)}`,
+    );
+  }
   // --- file-tree symlink escape: the entry is authorized, never its target (R2) ---
   // `escape` lives inside the allowed project root and points outside it. Both
   // delete and rename must be refused with 403 (`Access denied`), and the file
@@ -2597,6 +2640,7 @@ try {
       );
     }
   }
+
 } catch (error) {
   check("api smoke completed", false, error instanceof Error ? error.message : String(error));
 } finally {
@@ -2609,7 +2653,7 @@ const failed = report.filter((r) => !r.ok);
 // stops running (an early `return`, a fixture that failed to seed, a renamed branch)
 // otherwise reads as "all green" — the failure count is 0 either way. Adding or removing
 // an assertion means updating this number, and the docs that quote it.
-const expectedChecks = 127;
+const expectedChecks = 129;
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);
 }

@@ -20,6 +20,7 @@
 
 import { useEffect, useRef, type CSSProperties } from "react";
 import { buildContextBreakdown } from "@/lib/context-breakdown";
+import type { PromptSectionChars } from "@/lib/prompt-sections";
 import { formatTokenCount } from "@/lib/format-tokens";
 import { composerLevelsFor, THINKING_LEVEL_DESC, type ComposerThinkingLevel } from "@/lib/thinking-levels";
 import { describeThinkingAvailability } from "@/lib/thinking-hints";
@@ -49,6 +50,8 @@ export interface ContextUsageLike {
   percent: number | null;
   contextWindow: number;
   tokens: number | null;
+  /** 组合时记下的精确字符数分段；null/缺失 ⇒ 退回 2 段粗估（老服务端）。 */
+  sections?: PromptSectionChars | null;
 }
 
 export interface SessionStatsLike {
@@ -62,8 +65,12 @@ interface Props {
   sessionStats: SessionStatsLike | null;
   thinking?: ContextPanelThinking;
   compact?: ContextPanelCompact;
-  /** Desktop upward anchor: trigger's viewport top + right offset. */
-  anchor: { top: number; right: number };
+  /**
+   * Desktop upward anchor: trigger's viewport top + right offset, plus the
+   * viewport height measured at the same instant. The ring re-measures all
+   * three per frame while the panel is open, so this never goes stale.
+   */
+  anchor: { top: number; right: number; viewportHeight: number };
   isMobile: boolean;
   mobileSheetStyle?: CSSProperties;
   mobileSheetBackdropStyle?: CSSProperties;
@@ -102,6 +109,7 @@ export function ContextBreakdown({
     contextWindow: contextUsage?.contextWindow ?? 0,
     tokens: contextUsage?.tokens ?? 0,
     systemPrompt,
+    sections: contextUsage?.sections ?? null,
   });
 
   useEffect(() => {
@@ -135,6 +143,9 @@ export function ContextBreakdown({
   const usedColor = CONTEXT_RING_COLORS[contextRingPressure(tokensKnown ? pct * 100 : null)];
   const pctLabel = `${(pct * 100).toFixed(pct > 0 && pct < 0.1 ? 1 : 0)}%`;
   const headlinePercent = ringPercentLabel(contextUsage?.percent ?? null);
+  // 分段实测路径（服务端发了组合时的精确字符数）—— 文案跟着变，不能拿「粗估」
+  // 一笔抹掉已经精确的那一半。
+  const hasMeasuredSections = breakdown.segments.some((s) => s.chars !== undefined);
 
   const levels = thinking ? composerLevelsFor(thinking.availableLevels) : [];
   // 档位列表是模型相关的，而 `composerLevelsFor(null)` 对**未声明**档位的模型返回全部 7 档。
@@ -145,7 +156,9 @@ export function ContextBreakdown({
   const activeLevel = thinking?.level ?? "auto";
   const compactDisabled = !compact?.onCompact || compact.disabled === true || compact.isCompacting === true;
 
-  const vh = typeof window !== "undefined" ? (window.visualViewport?.height ?? window.innerHeight) : 0;
+  // Read from the anchor, not from `window` at render time: the two must come
+  // from the same measurement, or a resize between them tilts the panel.
+  const vh = anchor.viewportHeight;
   const desktopStyle: CSSProperties = {
     // fixed: the composer toolbar can scroll horizontally on mobile; fixed
     // escapes any ancestor overflow (kept from the old top-bar panel).
@@ -217,14 +230,24 @@ export function ContextBreakdown({
             <div style={{ width: `${pct * 100}%`, height: "100%", background: usedColor, transition: "width 0.2s" }} />
             <div style={{ flex: 1, height: "100%", background: "var(--bg-hover)" }} />
           </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 3 }} data-context-segments={breakdown.segments.length}>
             {breakdown.segments.map((segment) => (
-              <Row key={segment.key} label={segment.label} estimated={segment.estimated} value={formatTokenCount(segment.tokens)} />
+              <Row
+                key={segment.key}
+                label={segment.label}
+                estimated={segment.estimated}
+                value={formatTokenCount(segment.tokens)}
+                // The char count IS measured; the token figure is not. Showing
+                // the real number on hover keeps the estimate honest.
+                title={segment.chars !== undefined ? `${segment.chars.toLocaleString()} 字符（精确）· 4 字符 ≈ 1 token` : undefined}
+              />
             ))}
             <Row label="剩余" value={formatTokenCount(breakdown.remaining)} dim />
           </div>
           <div style={{ marginTop: 6, fontSize: 10, color: "var(--text-dim)" }}>
-            精确用量来自 pi 的 usage 统计；分桶为字符数粗估
+            {hasMeasuredSections
+              ? "总用量来自 pi 的 usage 统计；分段字符数精确，token 为 4 字符≈1 token 粗估"
+              : "精确用量来自 pi 的 usage 统计；分桶为字符数粗估"}
           </div>
         </>
       ) : (

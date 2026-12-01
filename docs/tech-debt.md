@@ -1927,3 +1927,41 @@ SDK 真的出了干净 bump 后，这行不再说 BREAKING downgrade，过期胉
 
 **出处**：2026-12-01 上下文圆环工作包门禁实测（克隆构建，`/Volumes/data/tmp-review`）；
 加固与文档修正来自同日的 review（克隆 `/tmp/annovibe-verify-08224`）。
+
+## 52. 会话级上下文预算覆盖：设计稿的注入点经实测**不可用**，需重新裁决
+
+**现状**：`docs/reviews/2026-12-01-ui-review-and-context-ring.md` §6.2 方案 (b) 写的是
+「`ScopedModel.model` 是完整 `Model` 对象，会话创建时克隆并改写 `contextWindow` 注入
+（scopedModels 路径）」。**2026-12-01 读 pi SDK 1.7.0 源码实测，这条路走不通**，三条独立证据：
+
+1. **`createAgentSession` 给 `findInitialModel` 传的是硬编码空数组**
+   （`dist/core/sdk.js:105`：`scopedModels: []`）。annovibe 走的
+   `createAgentSessionFromServices` → `createAgentSession`，所以 `options.scopedModels`
+   **根本不参与初始模型选择**——新旧会话都不参与。
+2. 即便参与，`findInitialModel` 也只在 `!isContinuing` 时用 `scopedModels[0]`
+   （`model-resolver.js:387`），而**每个已存在会话都是 continuing**。
+3. `scopedModels` 的 SDK 注释就是 “Scoped models for **cycling** (from --models flag)”；
+   它喂的是 `_scopedModels`（`cycleModel` 用），不是活动模型的 limits。
+   另外 annovibe 只在 `enabledModels.length > 0` 时才构造它，本身就是条件性的。
+
+**真正可用的杠杆（同样实测）**：
+- `createAgentSessionFromServices({ model })` 的**显式 `model`** 优先于会话恢复
+  （`sdk.js`：`if (!model && hasExistingSession && sessionModel)`），而
+  `_limitsModel()` 返回 `this.model`，`getContextUsage()` 与 `shouldCompact()` 都读它的
+  `contextWindow`。所以**克隆 Model 改写 contextWindow 后作为 `model` 传入**是可行的注入点。
+- 会话中途改：`setModel()` 会 `appendModelChange()`（**context-visible 条目**）并跑
+  `checkAuth`，所以中途改应走**空闲门控下重建 wrapper**（trust 变更已有先例），不是 `setModel`。
+- 另一条「提前压缩」的杠杆 `reserveTokens` 是 **全局 / 按模型** 的 settings
+  （`getCompactionTokenSetting`），**没有会话级**，改它会影响所有用该模型的会话。
+
+**触发条件（什么时候做）**：需要船长对**修正后的设计**点头再动工。它不再是「面板加个控件」，
+而是：显式 model 注入 + 每会话持久化（session-meta）+ 空闲重建 + 换模型时重新钳制 +
+「只缩不涨」的 `min(用户值, 模型声明窗口)`。安全约束见 review §6.2/§6.3（相对档位 25/50/100%，
+不做固定 300K/600K/1M）。
+
+**验收**：预算覆盖不得超过模型声明窗口（纯函数单测）；运行中控件 disabled；窗口未知时禁用且有提示；
+**并要有一条 API 探针证明覆盖真的改变了 `get_state.contextUsage.contextWindow`**——
+只在 UI 上显示一个数字不算数（本条 debt 的成因就是「看起来接上了、其实没接」）。
+
+**出处**：2026-12-01 待做项清理时读 SDK 源码实测（`dist/core/sdk.js`、`model-resolver.js`、
+`agent-session.js`、`settings-manager.js`）。**未实施**，面板的「上下文预算」节仍是只读「跟随模型」。

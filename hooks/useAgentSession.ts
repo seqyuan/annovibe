@@ -86,6 +86,7 @@ import {
 // 是“忽略”，于是多传一个名字无害；反过来（门禁在这里为 false、服务端已注册）才是有害的方向，
 // 而那种情况不会发生。
 import { automationToolsEnabled } from "@/lib/automation-tool-gate";
+import { parsePromptSectionChars, type PromptSectionChars } from "@/lib/prompt-sections";
 
 export interface SessionData {
   sessionId: string;
@@ -388,6 +389,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [retryInfo, setRetryInfo] = useState<{ attempt: number; maxAttempts: number; errorMessage?: string } | null>(null);
   const [contextUsage, setContextUsage] = useState<{ percent: number | null; contextWindow: number; tokens: number | null } | null>(null);
   const [systemPrompt, setSystemPrompt] = useState<string | null>(null);
+  const [promptSections, setPromptSections] = useState<PromptSectionChars | null>(null);
   const [forkingEntryId, setForkingEntryId] = useState<string | null>(null);
   const [currentModelOverride, setCurrentModelOverride] = useState<{ provider: string; modelId: string } | null>(null);
   const [pendingModel, setPendingModel] = useState<{ provider: string; modelId: string } | null>(null);
@@ -659,6 +661,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             isCompacting?: boolean;
             contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null;
             systemPrompt?: string;
+            systemPromptSections?: unknown;
             thinkingLevel?: string;
             queuedMessages?: { steering?: string[]; followUp?: string[] } | null;
             extensionStatuses?: ExtensionStatusItem[];
@@ -1050,6 +1053,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         state?: AgentRuntimeState & {
           contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null;
           systemPrompt?: string;
+          systemPromptSections?: unknown;
           isCompacting?: boolean;
           thinkingLevel?: string;
           queuedMessages?: { steering?: string[]; followUp?: string[] } | null;
@@ -1084,6 +1088,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
       if (d.state?.contextUsage !== undefined) setContextUsage(d.state.contextUsage ?? null);
       if (d.state?.systemPrompt !== undefined) setSystemPrompt(d.state.systemPrompt ?? null);
+      if (d.state?.systemPromptSections !== undefined) setPromptSections(parsePromptSectionChars(d.state.systemPromptSections));
       if (d.state?.isCompacting !== undefined) setIsCompacting(d.state.isCompacting);
       if (d.state?.thinkingLevel !== undefined) setThinkingLevel((d.state.thinkingLevel as ThinkingLevelOption) ?? "auto");
       if (d.state?.queuedMessages !== undefined) setQueuedMessages(normalizeQueuedMessages(d.state.queuedMessages));
@@ -1160,9 +1165,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const refreshRuntimeState = useCallback((sid: string) => {
     fetch(`/api/agent/${encodeURIComponent(sid)}`)
       .then((r) => r.json())
-      .then((d: { running?: boolean; state?: { contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null; systemPrompt?: string; isCompacting?: boolean } }) => {
+      .then((d: { running?: boolean; state?: { contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null; systemPrompt?: string; systemPromptSections?: unknown; isCompacting?: boolean } }) => {
         if (d.state?.contextUsage !== undefined) setContextUsage(d.state.contextUsage ?? null);
         if (d.state?.systemPrompt !== undefined) setSystemPrompt(d.state.systemPrompt ?? null);
+        if (d.state?.systemPromptSections !== undefined) setPromptSections(parsePromptSectionChars(d.state.systemPromptSections));
         if (d.state?.isCompacting !== undefined) setIsCompacting(d.state.isCompacting);
       })
       .catch(() => {});
@@ -1988,6 +1994,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           if (agentState.state.isCompacting !== undefined) setIsCompacting(agentState.state.isCompacting);
           if (agentState.state.contextUsage !== undefined) setContextUsage(agentState.state.contextUsage ?? null);
           if (agentState.state.systemPrompt !== undefined) setSystemPrompt(agentState.state.systemPrompt ?? null);
+          if (agentState.state.systemPromptSections !== undefined) setPromptSections(parsePromptSectionChars(agentState.state.systemPromptSections));
           if (agentState.state.queuedMessages !== undefined) setQueuedMessages(normalizeQueuedMessages(agentState.state.queuedMessages));
           applyExtensionState(agentState.state);
           if (agentState.state.isBashRunning) beginBash("");
@@ -2302,16 +2309,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   /**
    * composer 上下文圆环的面板要用系统提示原文做字符数粗估（`lib/context-breakdown.ts`）。
    *
-   * 把 `systemPrompt` 挂在 `contextUsage` 同一个对象上传出（服务端 state 里两者本来就在
-   * 同一份 payload 里返回），`ChatWindow` 只需透传一个通道。对 `contextUsage` 的既有
-   * 消费者是透明新增字段，不影响 tokens/percent 判定。
+   * 把 `systemPrompt` 与组合时记下的精确分段 `sections` 挂在 `contextUsage` 同一个
+   * 对象上传出（服务端 state 里三者本来就在同一份 payload 里返回），`ChatWindow` 只需
+   * 透传一个通道。对 `contextUsage` 的既有消费者是透明新增字段，不影响 tokens/percent 判定。
+   * `sections` 为 null 时面板退回 2 段粗估——老服务端不发它，那不是「空提示」的测量。
    *
    * 历史：这份数据曾经经 `onContextUsageChange` 提升到 `AppShell` 喂顶栏统计条；
    * 0.8.224 删掉那条提升通道（压力只有一个表面），现在直接 ChatWindow → ChatInput。
    */
   const contextUsageWithSystemPrompt = useMemo(
-    () => (contextUsage ? { ...contextUsage, systemPrompt } : null),
-    [contextUsage, systemPrompt],
+    () => (contextUsage ? { ...contextUsage, systemPrompt, sections: promptSections } : null),
+    [contextUsage, systemPrompt, promptSections],
   );
 
   return {

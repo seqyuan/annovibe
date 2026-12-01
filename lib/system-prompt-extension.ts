@@ -16,6 +16,7 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { PromptSectionChars } from "./prompt-sections";
 
 export interface SystemPromptBox {
   /** pi's own rendered prompt, captured when the session starts. */
@@ -38,12 +39,19 @@ export interface SystemPromptBox {
   getActiveToolNames?: () => string[];
   /** Last composed prompt; reported by `get_state`. */
   override: string | null;
+  /**
+   * Exact character counts of the parts of `override` we can attribute,
+   * recorded by the same compose call that produced it (never a startup
+   * snapshot). `null` until the first composition. Reported by `get_state` so
+   * the context panel can show a real breakdown instead of one lump estimate.
+   */
+  sections?: PromptSectionChars | null;
 }
 
 const BOX_KEY = Symbol.for("annovibe.systemPromptBox");
 
 export function createSystemPromptBox(): SystemPromptBox {
-  return { base: "", override: null };
+  return { base: "", override: null, sections: null };
 }
 
 export function attachSystemPromptBox(target: object, box: SystemPromptBox): void {

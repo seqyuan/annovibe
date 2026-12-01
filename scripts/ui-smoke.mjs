@@ -23,6 +23,20 @@ const SHOTS = process.env.UI_SMOKE_SHOTS || "/tmp/ui-shots";
 // Same default as scripts/ui-fixture.sh; set UI_FIXTURE_DIR to both or to neither.
 const FIXTURE = process.env.UI_FIXTURE_DIR || "/tmp/ui-test";
 const PDF_PATH = `${FIXTURE}/cwd-a/smoke.pdf`;
+/**
+ * Vertical gap between the ring panel's bottom edge and the trigger's top.
+ *
+ * "Panel is above the trigger" is NOT the invariant — a stale anchor leaves the
+ * panel above but drifting away (measured: 45px after the composer grew, 105px
+ * after a resize, both still "above"). The design pins `bottom = vh - top + 6`,
+ * so the honest assertion is that the 6px gap survives. Negative-controlled:
+ * removing the follow effect turns exactly the two gap checks red.
+ */
+function panelGapPx(panelBox, ringBox) {
+  if (!panelBox || !ringBox) return null;
+  return ringBox.y - (panelBox.y + panelBox.height);
+}
+
 const MODEL_SEAT = 'button[title="选择模型"]';
 const MENU = '[role="menu"][aria-label="模型"]';
 
@@ -246,6 +260,39 @@ try {
     !!panelBox && !!ringBox && panelBox.y + panelBox.height <= ringBox.y + 1,
     `panel bottom=${panelBox ? (panelBox.y + panelBox.height).toFixed(0) : "?"} ring top=${ringBox ? ringBox.y.toFixed(0) : "?"}`,
   );
+  // The panel must FOLLOW the trigger while it stays open. Measuring only at
+  // open time left it behind when the composer grew or the window resized. The
+  // composer-growth case is the one a ResizeObserver on the trigger cannot see:
+  // the trigger's own 28px box never changes size, only position.
+  const composerTa = page.locator("textarea").first();
+  // `fill`, not `keyboard.type`: a typed "\n" is Enter, which SENDS the prompt
+  // and remounts ChatInput under a new session key — the ring would vanish for
+  // reasons that have nothing to do with anchoring.
+  await composerTa.fill("line one\nline two\nline three\nline four\nline five");
+  await page.waitForTimeout(500);
+  const grownRing = await ring.first().boundingBox();
+  const grownPanel = await ringPanel.first().boundingBox();
+  check(
+    "ring panel follows the trigger when the composer grows",
+    panelGapPx(grownPanel, grownRing) !== null && panelGapPx(grownPanel, grownRing) <= 8,
+    `gap=${panelGapPx(grownPanel, grownRing)} ring top=${grownRing ? grownRing.y.toFixed(0) : "?"}`,
+  );
+  await composerTa.fill("");
+  await page.waitForTimeout(300);
+
+  const viewportBefore = page.viewportSize();
+  await page.setViewportSize({ width: viewportBefore.width, height: viewportBefore.height - 120 });
+  await page.waitForTimeout(400);
+  const resizedRing = await ring.first().boundingBox();
+  const resizedPanel = await ringPanel.first().boundingBox();
+  check(
+    "ring panel follows a viewport resize",
+    panelGapPx(resizedPanel, resizedRing) !== null && panelGapPx(resizedPanel, resizedRing) <= 8,
+    `gap=${panelGapPx(resizedPanel, resizedRing)} ring top=${resizedRing ? resizedRing.y.toFixed(0) : "?"}`,
+  );
+  await page.setViewportSize(viewportBefore);
+  await page.waitForTimeout(300);
+
   const ringPanelText = await ringPanel.first().innerText();
   check("ring panel carries 推理强度 (single entry)", ringPanelText.includes("推理强度"));
   // The fixture models declare no `reasoning`, so pi offers only ["off"] — the
@@ -2314,7 +2361,7 @@ try {
 // per-group sum that did not add up (it drifted by 3 before work package D), so the fake
 // arithmetic is gone. Adding or removing a `check(...)` call means updating it, or the run
 // fails on the strict-equality guard below.
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 104 : 101;
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 106 : 103;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);

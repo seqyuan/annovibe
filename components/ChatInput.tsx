@@ -7,6 +7,7 @@ import { browsePromptHistoryBackward, browsePromptHistoryForward, isBrowsingProm
 import { clearDraft, getDraft, setDraft } from "@/lib/draft-store";
 import type { SlashCommandInfo } from "@/lib/types";
 import { ContextRing } from "./ContextRing";
+import type { ContextUsageLike } from "./ContextBreakdown";
 import { ComposerModelMenu } from "@/components/ComposerModelMenu";
 import type { ComposerThinkingLevel } from "@/lib/thinking-levels";
 import type { ModelEntry } from "@/lib/models-types";
@@ -64,7 +65,7 @@ interface Props {
   compactError?: string | null;
   compactInfo?: string | null;
   /** 上下文用量（pi get_state）——驱动 composer 上下文圆环。 */
-  contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null;
+  contextUsage?: ContextUsageLike | null;
   /** 会话 token 消耗，圆环面板「会话消耗」节。 */
   sessionStats?: { tokens: { input: number; output: number; cacheRead: number; cacheWrite: number } } | null;
   /** 当前系统提示原文，圆环面板分桶粗估用。 */

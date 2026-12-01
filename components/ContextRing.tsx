@@ -40,6 +40,16 @@ const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 const HOVER_OPEN_DELAY_MS = 300;
 const HOVER_CLOSE_GRACE_MS = 400;
 
+/**
+ * Where the panel hangs. `viewportHeight` travels with the rect because the
+ * upward offset is derived from both — see the follow effect below.
+ */
+export interface RingAnchor {
+  top: number;
+  right: number;
+  viewportHeight: number;
+}
+
 interface Props {
   contextUsage: ContextUsageLike | null;
   sessionStats: SessionStatsLike | null;
@@ -63,7 +73,7 @@ export function ContextRing({
 }: Props) {
   const [open, setOpen] = useState(false);
   const [pinned, setPinned] = useState(false);
-  const [anchor, setAnchor] = useState({ top: 0, right: 8 });
+  const [anchor, setAnchor] = useState<RingAnchor>({ top: 0, right: 8, viewportHeight: 0 });
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -78,9 +88,51 @@ export function ContextRing({
   const measureAnchor = useCallback(() => {
     const rect = triggerRef.current?.getBoundingClientRect();
     if (rect) {
-      setAnchor({ top: rect.top, right: Math.max(8, window.innerWidth - rect.right) });
+      setAnchor({
+        top: rect.top,
+        right: Math.max(8, window.innerWidth - rect.right),
+        // Measured together with the rect: the panel's upward offset is
+        // `viewportHeight - top`, so a stale height misplaces it just as much
+        // as a stale top (mobile URL-bar collapse changes one, not the other).
+        viewportHeight: window.visualViewport?.height ?? window.innerHeight,
+      });
     }
   }, []);
+
+  /**
+   * Keep the panel glued to the trigger for as long as it is open.
+   *
+   * Measuring only at open time left the panel behind when the composer grew
+   * (multi-line input / an attachment chip) or the window resized. A
+   * `ResizeObserver` on the trigger does NOT fix that: it observes the box's
+   * **size**, and the trigger's own 28px box never changes — only its position
+   * does. Same for the toolbar. Rather than guess which ancestor to observe,
+   * re-measure per frame while open and commit only on an actual change: one
+   * `getBoundingClientRect` per frame, only while a panel is on screen, and it
+   * covers every cause (resize, scroll, composer growth, font load, animation).
+   */
+  useEffect(() => {
+    if (!open || isMobile) return;
+    let frame = 0;
+    const tick = () => {
+      const rect = triggerRef.current?.getBoundingClientRect();
+      if (rect) {
+        const next: RingAnchor = {
+          top: rect.top,
+          right: Math.max(8, window.innerWidth - rect.right),
+          viewportHeight: window.visualViewport?.height ?? window.innerHeight,
+        };
+        setAnchor((prev) => (
+          prev.top === next.top && prev.right === next.right && prev.viewportHeight === next.viewportHeight
+            ? prev
+            : next
+        ));
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [open, isMobile]);
 
   const openPreview = useCallback(() => {
     measureAnchor();

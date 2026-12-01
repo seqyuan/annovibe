@@ -19,7 +19,7 @@
 
 ## 当前基线（2026-12-01）
 
-- AnnoVibe `0.8.225`（`package.json`；`v0.8.225` 已打 tag）
+- AnnoVibe `0.8.226`（`package.json`；`v0.8.226` 已打 tag）
   ——`main` == `origin/main`；最近 14 版（0.8.173–0.8.186）的净收益与三条事故教训见
   `docs/NEXT-SESSION-HANDOFF.md` 顶部
 - pi SDK `1.7.0`（三包精确同版 + 直接依赖 `typebox`）、next `16.4.6`、React 19
@@ -28,11 +28,11 @@
 ```bash
 node_modules/.bin/tsc --noEmit     # 3–5s
 npm run lint                       # 0 warning（不接受新增警告）
-npm test                           # 1457 个用例，全部是 lib/**/*.test.mjs
+npm test                           # 1472 个用例，全部是 lib/**/*.test.mjs
 node scripts/audit-prod.mjs        # 生产审计门禁：通过（1 allowlisted / 0 blocking）
 ```
 
-依赖审计现状（2026-12-01，0.8.225 实测）：`npm audit --omit=dev` 报 **1 条 advisory / 3 个包
+依赖审计现状（2026-12-01，0.8.226 实测）：`npm audit --omit=dev` 报 **1 条 advisory / 3 个包
 （critical）** —— `GHSA-GHV9-86VM-4V8M`（cross-spawn < 7.1.0，Windows 批处理命令注入）。
 `scripts/audit-prod.mjs` 的白名单因此**挂着这一条带复审触发的显式例外**：pi SDK 1.7.0 精确钉
 cross-spawn 7.0.6，npm 唯一能算出的 fix 是**破坏性降级** SDK 到 0.75.3（违反三包同版钉住），
@@ -56,16 +56,17 @@ SDK 文档说「扩展可以继续从 pi-ai 导入 Type」只对**经 pi 扩展�
 npm run build
 PI_CODING_AGENT_DIR=/tmp/ui-test ANNOVIBE_ENABLE_SMOKE=1 node_modules/.bin/next start -p 31234 -H 0.0.0.0 &
 scripts/ui-fixture.sh              # 两个假 provider + 两个项目 + 一个空会话
-npm run smoke:ui                   # 101 项检查（含请求循环、shell 模式、斜杠菜单打字过滤、工作台状态条（1 次探针 + 折叠零轮询 + 自动化行）、技能徽章（选中不插文本、发送才展开）、文件标签、模型菜单搜索/空态、headers 占位符、subagent 运行钻取：面板懒加载 / 详情分页 / 无 view=full，子 agent 控制面：能力门控 / stop→stopping / 成本行，能力上限提示：dry-run 必须说“未强制” / enforce+not-synced 必须是 warn 且不是“已强制”，子 agent 层级视图：容器行无 agent 芯片 / 缩进 depth / +N not shown，widget 桥：加载即调用 __widgetSendMessage 只填输入框且零 prompt POST，以及任务会话的时钟标记、上下文圆环：hover 预览 / click 固定抗移出 / **宽限期内回移触发钮预览不关** / 向上弹出 / 面板含推理强度与压缩按钮 / **推理强度可用性提示渲染** / 模型菜单不再列推理强度 / 移动端环）
-npm run test:api                   # 127 项凭据/写边界/分页/fork/branch/agent-new/file-tree/Host 闸门/deferred media/subagent 控制面断言（自己起 31299；14b frontmatter 409 / 14c soul dangling 409 为 0.8.222 新增；15ac 两条是准入窗口栅栏，15ad 两条是 destroy→SDK dispose，15ae 两条是子进程 env 净化，15af 两条是 SSE 图片预算，15ag 三条是非法 models.json 的读路径解释）
+npm run smoke:ui                   # 103 项检查（含请求循环、shell 模式、斜杠菜单打字过滤、工作台状态条（1 次探针 + 折叠零轮询 + 自动化行）、技能徽章（选中不插文本、发送才展开）、文件标签、模型菜单搜索/空态、headers 占位符、subagent 运行钻取：面板懒加载 / 详情分页 / 无 view=full，子 agent 控制面：能力门控 / stop→stopping / 成本行，能力上限提示：dry-run 必须说“未强制” / enforce+not-synced 必须是 warn 且不是“已强制”，子 agent 层级视图：容器行无 agent 芯片 / 缩进 depth / +N not shown，widget 桥：加载即调用 __widgetSendMessage 只填输入框且零 prompt POST，以及任务会话的时钟标记、上下文圆环：hover 预览 / click 固定抗移出 / **宽限期内回移触发钮预览不关** / 向上弹出 / 面板含推理强度与压缩按钮 / **推理强度可用性提示渲染** / **面板跟随触发钮（输入框增高 / 视口缩放）** / 模型菜单不再列推理强度 / 移动端环）
+npm run test:api                   # 129 项凭据/写边界/分页/fork/branch/agent-new/file-tree/Host 闸门/deferred media/subagent 控制面断言（自己起 31299；14b frontmatter 409 / 14c soul dangling 409 为 0.8.222 新增；15ac 两条是准入窗口栅栏，15ad 两条是 destroy→SDK dispose，15ae 两条是子进程 env 净化，15af 两条是 SSE 图片预算，15ag 三条是非法 models.json 的读路径解释，15ah/15ai 两条是系统提示分段实测的接线与精确记账）
                                    #   30e–30j + 22j–22l 已实测（0.8.202 在克隆里构建后跑过：106/106）
-scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 104 项（含分页）
+scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 106 项（含分页）
 ```
 
-断言数以脚本实际输出为准：`test:api` **127/127** 与冒烟 **101/101** / **104/104** 是 2026-12-01 在克隆
+断言数以脚本实际输出为准：`test:api` **129/129** 与冒烟 **103/103** / **106/106** 是 2026-12-01 在克隆
 `/tmp/annovibe-verify-08224` 里实测值（有在服务的实例，构建与浏览器验证都在克隆里做，见
 `docs/tech-debt.md` §22）；新增的两条冒烟断言做过**负控**：退回对应修复后恰好这两条变红（99/101）。
-`npm test` **1457** 同克隆实测（1449 + context-ring 8 例：6 几何/语义 + 2 条源码守卫）；1449 的构成：
+`npm test` **1472** = 1457 + `lib/prompt-sections.test.mjs` 9 例 + `lib/context-breakdown.test.mjs` 新增 6 例；
+1457 = 1449 + context-ring 8 例（6 几何/语义 + 2 条源码守卫）；1449 的构成：
 （1380 + `lib/widget-message-policy.test.mjs` 的 8 个 + `lib/prompt-admission.test.mjs` 的 6 个
 + `lib/command-env.test.mjs` 的 8 个 + `lib/command-env-runtime.test.mjs` 的 4 个
 + `lib/node-engine-floor.test.mjs` 的 5 个 + `lib/cli-stop-policy.test.mjs` 的 7 个 + `lib/ci-gates.test.mjs` 的 8 个
@@ -76,17 +77,18 @@ scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 104 项
 
 ```
 app/            70 个 API route + App Router 页面
-components/     ModelsConfig 2618 · ChatInput 2460 · SessionSidebar 1462 · FileExplorer 1109 ·
+components/     ModelsConfig 2618 · ChatInput 2461 · SessionSidebar 1462 · FileExplorer 1109 ·
                 ChatWindow 934 · AppShell 835 · MessageList 361 · AppToolbar 238
-                + 已拆出：ComposerModelMenu 433 · ContextBreakdown 424（圆环面板：占用/推理/预算/
-                  消耗/压缩）· SessionTreeItem 272 · SidebarProjectSwitcher 253 · ContextRing 216
+                + 已拆出：ComposerModelMenu 433 · ContextBreakdown 447（圆环面板：占用/推理/预算/
+                  消耗/压缩）· SessionTreeItem 272 · SidebarProjectSwitcher 253 · ContextRing 268
                   （composer 压力环，hover 预览 / click 固定）· SubagentFloatingPanel 159 ·
                   SessionTitleEditor 135 · ComposerOverflowMenu 129 · AutoTitleButton 78
                   （`TopBarSessionStats` 已于 0.8.224 删除 —— 压力只有一个表面，不要复活）
-hooks/          useAgentSession 2348 · useExtensionUi 220 · useAgentStream 168 · useBashLive 129 ·
+hooks/          useAgentSession 2356 · useExtensionUi 220 · useAgentStream 168 · useBashLive 129 ·
                 useWorkspaceTabs 73
-lib/            rpc-manager 2305 · session-reader 637 · agent-event-model 394 ·
-                context-ring（70/90 阈值 + 环几何，纯函数）· context-breakdown（分桶粗估）·
+lib/            rpc-manager 2341 · session-reader 637 · agent-event-model 394 ·
+                context-ring（70/90 阈值 + 环几何，纯函数）· context-breakdown（5 段/2 段分桶）·
+                prompt-sections（组合时的精确字符数分段 + 线上闭集投影）·
                 thinking-levels / thinking-hints（档位与三态可用性提示）·
                 subagent-control（能力门控 / 动作矩阵 / stopping 状态机，纯函数）·
                 session-sidebar-model 118 · models-config-model 150 · workspace-tab-model 40 ·

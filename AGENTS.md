@@ -14,10 +14,13 @@ Node floor is `>=22.19.0` (pi SDK's own `engines`). `.nvmrc` is the **one** sour
 `.npmrc`'s `engine-strict=true` and every CI `setup-node` (`node-version-file`) read it —
 `lib/node-engine-floor.test.mjs` fails if a step hard-codes `node-version:` again.
 
-Current baseline (`0.8.225`): `npm test` **1457**,
-`npm run test:api` **127**, `npm run smoke:ui` **101** (**104** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+Current baseline (`0.8.226`): `npm test` **1472**,
+`npm run test:api` **129**, `npm run smoke:ui` **103** (**106** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
-`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1457` measured 2026-12-01 in the clone
+`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1472` = the 1457 of `0.8.225` + 9 in
+`lib/prompt-sections.test.mjs` + 6 in `lib/context-breakdown.test.mjs`; `129` = 127 + 15ah/15ai,
+the two probes that prove the prompt-section breakdown is **wired**, not just computed.
+The 1457 was measured 2026-12-01 in the clone
 `/tmp/annovibe-verify-08224`: the 1449 of `0.8.223` + 8 in `lib/context-ring.test.mjs`
 — 6 geometry/semantics + 2 source guards for the hover re-enter race and the thinking hint; the 1449 was
 the 1380 of `0.8.222` + 8 in `lib/widget-message-policy.test.mjs` + 6 in `lib/prompt-admission.test.mjs`
@@ -210,7 +213,8 @@ lib/
   model-scope.ts      enabledModels glob/fuzzy matching + :thinkingLevel pins
   context-deferral.ts thinking/tool-image payload deferral (block indices preserved)
   context-ring.ts     70/90 pressure thresholds + ring geometry (pure, unit-tested)
-  context-breakdown.ts  context bucket estimates (chars/4, labelled estimated)
+  context-breakdown.ts  context bucket estimates (5 measured sections + 1 subtraction, or 2-section fallback)
+  prompt-sections.ts  exact compose-time char counts per prompt section + closed-set wire projection
   thinking-hints.ts   describeThinkingAvailability() — unknown / unsupported / known, one grey line
   agent-event-wire.ts  server-side SSE projection (delta-only wire format)
   streaming-message.ts client delta reducer for streaming assistant messages
@@ -991,7 +995,7 @@ the keyboard walk highlights row 0 on ArrowDown / the last row on End **and scro
 while Escape never inserts, and Enter on the highlighted row inserts the command. Two more cover the
 **widget bridge**: a fixture transcript widget that calls `__widgetSendMessage` on load must fill the
 composer and leave **zero** `type:"prompt"` POSTs (see "The widget bridge fills the composer" above).
-Thirteen cover the **context ring** (`docs/reviews/2026-12-01-ui-review-and-context-ring.md` §7): the
+Fifteen cover the **context ring** (`docs/reviews/2026-12-01-ui-review-and-context-ring.md` §7): the
 trigger sits right of the model seat with an SVG progress circle; hover opens a preview and click pins
 it against hover-leave (the R9 race); **re-entering the trigger inside the 400 ms close grace keeps the
 preview open** (the third hover path — an early `return` while `open` left the armed close timer to fire
@@ -1000,9 +1004,12 @@ with the pointer on the trigger, and `mouseenter` never fires again); the panel 
 hint renders** (`data-thinking-availability-hint="unsupported"` for the non-reasoning fixture models —
 without it the panel offers seven levels for a model that declared none and pi clamps them silently);
 compact is enabled while idle; the `off` thinking chip selects; Esc closes; mobile renders the ring and
-its overflow menu lists no Thinking card.
+its overflow menu lists no Thinking card. Two more pin the panel **following its trigger** while open:
+the composer growing (multi-line input) and a viewport resize must both keep the panel directly above
+the ring. The composer case is the one a `ResizeObserver` on the trigger cannot see — the trigger's own
+28px box never changes size, only position — which is why the ring re-measures per frame while open.
 Note the arithmetic at the end of the script is a comment only —
-`expectedChecks` (101 / 104 with `--many`) is the enforced number.
+`expectedChecks` (103 / 106 with `--many`) is the enforced number.
 Those `/smoke` checks exist because 0.8.173–0.176 shipped two defects — a `belowEditor` widget stuck
 above the composer and a umask-masked file mode — that no unit test or DOM-text assertion could see;
 only a rendered page did. Run it before/after touching `ChatInput`, `SessionSidebar`, `ModelsConfig` or the
@@ -1255,6 +1262,32 @@ level, the read-only context budget, session consumption and the compaction acti
   (reverting the one line turns exactly those two red).
 - The panel opens **upward** (composer is at the viewport bottom); mobile uses the composer's
   bottom-sheet styles. Compaction error/info display lives HERE, not on the `/` slash trigger.
+- **The anchor is re-measured every frame while the panel is open**, not once at open time.
+  A `ResizeObserver` cannot replace this: it observes **size**, and the trigger's own 28px box never
+  changes size when the composer grows — only its position moves. `viewportHeight` is measured in the
+  same pass and travels inside `anchor`, because `bottom = vh - top + 6` derived from two different
+  moments tilts the panel. The smoke assertion is the **6px gap**, not "panel is above the trigger":
+  a stale anchor drifts 45–66px away and is still "above" (measured — the first version of that check
+  passed with the fix reverted).
+
+### The context breakdown has five measured sections and one subtraction
+`lib/prompt-sections.ts` + `get_state.systemPromptSections`. pi reports no per-section token accounting,
+but Annovibe **composes the prompt itself**, so the character counts are exact at compose time
+(`buildFinalBaseSystemPrompt` returns `{ prompt, sections }`; `composePrompt` adds `runtime` and writes
+`promptBox.sections` **per turn**, never a startup snapshot). Rules:
+- **Characters exact ≠ tokens exact.** Every token figure is `chars/4` and keeps the 估算 badge; the
+  exact char count rides in `segment.chars` (shown on hover). The panel footnote changes wording with
+  the path — do not let one "粗估" sentence disown the half that is measured.
+- The last row is **消息与其他**, not 对话: it is `used − system`, so it also carries tool schemas,
+  images and anything else unattributed. Calling it "conversation" would be a claim it cannot back.
+- The skills split matches pi's `<skills>` wrapper, which its own section loop emits
+  (`buildSystemPromptSections`). **Absent marker ⇒ 0, never a guess**, and a contract test against the
+  installed SDK notices an upstream rename instead of silently reporting "no skills" for ever.
+- `sections: null` (old server) falls back to the 2-segment estimate; **all-zero is a different thing**
+  (a measured empty prompt). `parsePromptSectionChars` is the closed-set wire projection.
+- **The wiring is proven by `test:api` 15ah/15ai, not by the unit tests.** Deleting the single
+  `promptBox.sections = sections;` line leaves all 1472 unit tests green while both probes go red
+  (measured). 15ai asserts exact accounting: the four buckets sum to the length of the prompt they describe.
 
 ### Prompt admission and queue visibility
 `send("prompt")` may return only after pi's synchronous validation + extension preflight accept the submission

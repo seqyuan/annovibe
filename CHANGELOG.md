@@ -1,4 +1,37 @@
 # Changelog
+## v0.8.226 — 2026-12-01
+
+上下文圆环待做项清理（`docs/reviews/2026-12-01-ui-review-and-context-ring.md` §9）：①② 落地，
+③ 的设计稿经实测推翻、未实施。
+
+- **面板锚点跟随触发钮**：锚点与视口高度原先只在开面板那一刻测一次，打开期间输入框增高
+  或窗口缩放会让面板错位。改为**开着时每帧重测、只在真变了才 setState**（一次 rect 读/帧，
+  仅面板在屏上时）。`ResizeObserver` 不能替代：它观察**尺寸**，而触发钮那个 28px 盒子从不改尺寸，
+  只改位置。`viewportHeight` 与 rect 同批测量并随 anchor 一起传（`bottom = vh - top + 6` 的两个
+  输入必须来自同一时刻）。
+- **上下文分桶从 2 段粗估升为 5 段**（`lib/prompt-sections.ts` + `get_state.systemPromptSections`）：
+  人格与记忆 / 工具与项目指令 / 技能 / 运行时指令 / 消息与其他。Annovibe 自己就在拼装系统提示，
+  所以四段的**字符数在组合时精确已知**，不需要 pi 提供任何新数据；按 turn 记录，不缓存启动快照。
+  三条 honesty 约定：**字符数精确 ≠ token 精确**（token 列仍 chars/4 粗估并保留「估算」徽章，
+  精确字符数放 hover，面板脚注随路径改词）；最后一段叫**「消息与其他」**而不是「对话」
+  （它是减法，还含工具 schema / 图片等未归因部分）；`sections` 缺失退回 2 段，**全 0 与 null 是两回事**。
+  技能拆分只认 pi 自己 section 循环发出的 `<skills>` 包裹，**无标记记 0、绝不猜**，并有一条对已安装
+  SDK 的契约断言，上游改名会被发现而不是永远静默退化成「没有技能」。
+- **未实施：会话级上下文预算覆盖**。review §6.2 方案 (b) 的 scopedModels 注入点经读 SDK 源码实测
+  **不可用**：`createAgentSession` 给 `findInitialModel` 传的是硬编码 `scopedModels: []`；即便传了
+  也只在 `!isContinuing` 时生效，而每个已存在会话都是 continuing；`scopedModels` 的语义本就是 cycling 用。
+  照稿实施会得到「新会话看似生效、每个 resumed 会话静默无效」。真正的杠杆是显式 `options.model`，
+  中途改需空闲重建 wrapper（`setModel()` 会写 context-visible 的 `model_change`）。已记
+  `docs/tech-debt.md` §52（含修正后的机制与验收要求），**待重新裁决**。面板「上下文预算」节仍为只读。
+- **四条新断言全部负控过**，其中两条的第一版是装饰性的，被负控拓了出来：
+  - 锚点断言初版只看「面板在触发钮上方」——去掉修复后仍然全绿（实测面板漂了 45px / 66px，
+    但方向仍在上方）。改成钉 **6px 间隙**后，去掉修复恰好这两条变红（101/103）。
+  - 分桶接线由 `test:api` **15ah/15ai** 证明，不由单测证明：删掉 `promptBox.sections = sections;`
+    **一行**，1472 个单测全绿而两条探针变红。15ai 断言精确记账：四段之和 == 它所描述的 prompt 长度。
+- 门禁实测（克隆 `/tmp/annovibe-verify-08224`，next 16.4.6 生产构建）：`tsc` / lint 0 warning ·
+  `npm test` **1472**（+9 prompt-sections、+6 context-breakdown）· `test:api` **129/129** ·
+  `smoke:ui` **103/103** · `--many 300` **106/106** · `audit-prod` 绿（1 allowlisted / 0 blocking）。
+
 ## v0.8.225 — 2026-12-01
 
 上下文圆环落地后的 review 修正（`docs/reviews/2026-12-01-ui-review-and-context-ring.md` §8）。

@@ -8,10 +8,10 @@
   截图与审计脚本留存于 `/Volumes/data/tmp-review/`（`shots/`、`shoot.mjs`、`rich_session.py`）。
   所有数字均为 DOM 实测，非目测。
 - 状态：**第①步已实施 + 落地后 review 已修正**（圆环 + 面板 + 压缩 + 思考搬移，2026-12-01 提交；
-  同日第四轮 review 改 4 处、撤回 1 条误报，见 **§8**）。
-  最新门禁实测（克隆 `/tmp/annovibe-verify-08224`）：tsc / lint 0 warning / `npm test` **1457**（+8）/
-  `smoke:ui` **101/101**（+13）/ `--many 300` **104/104** / `test:api` **127/127**。
-  第②步（5 段分桶）与第③步（会话级预算覆盖）未实施。
+  同日第四轮 review 改 4 处、撤回 1 条误报，见 **§8**；第五轮清理待做项，见 **§9**）。
+  最新门禁实测（克隆 `/tmp/annovibe-verify-08224`）：tsc / lint 0 warning / `npm test` **1472** /
+  `smoke:ui` **103/103** / `--many 300` **106/106** / `test:api` **129/129**。
+  第②步（5 段分桶）**已实施**（§9）；第③步（会话级预算覆盖）的设计稿经实测推翻，待重新裁决（§9 / tech-debt §52）。
   另：门禁期间发现上游 cross-spawn critical advisory（与本次改动无关），见 `docs/tech-debt.md` §51。
 
 ---
@@ -408,3 +408,56 @@ tokens/window`，形状上像两个来源。**实测不成立**：SDK 的 `token
 
 **未做（留档）**：面板锚点与视口高度只在开面板那一刻读一次，打开期间窗口缩放或输入框
 增高会错位；无断言覆盖。第②步（5 段分桶）与第③步（会话级预算覆盖，只缩不涨）仍未实施。
+
+### 9. 待做项清理（2026-12-01 第五轮）：①② 已落地，③ 的设计稿被实测推翻
+
+**① 面板锚点跟随 —— 已修**
+
+锚点与视口高度原先只在开面板那一刻读一次，打开期间输入框增高或窗口缩放会让面板错位。
+`ResizeObserver` 修不了：它观察**尺寸**，而触发钮自己那个 28px 盒子从不改尺寸，只改位置。
+改为**开着时每帧重测、只在真变了才 setState**（一次 `getBoundingClientRect`/帧，仅在面板在屏上时），
+覆盖所有成因。`viewportHeight` 与 rect 同批测量并随 anchor 一起传，避免两次测量之间缩放导致倾斜。
+
+**这两条断言的第一版是装饰性的，负控抓了出来。** 初版只断言「面板在触发钮上方」——
+去掉修复后它**仍然全绿**：实测面板漂移了 45px（输入框增高）/ 66px（视口缩放），但方向仍在上方。
+真正的不变量是 `bottom = vh - top + 6` 那个 **6px 间隙**。改成断言间隙 ≤8px 后，
+去掉修复恰好这两条变红（101/103），恢复后 gap=6/6。
+
+**② 5 段分桶 —— 已落地**
+
+`lib/prompt-sections.ts`（纯函数）+ 组合时旁路记录 + `get_state.systemPromptSections`：
+
+| 段 | 来源 | 精确性 |
+|---|---|---|
+| 人格与记忆 | SOUL/HARNESS/MEMORY 块 + 连接分隔符（取 base 的余量） | 字符数精确 |
+| 工具与项目指令 | pi 渲染的 prompt 减去 skills 段 | 字符数精确 |
+| 技能 | pi 的 `<skills>` 段（**有标记才拆，无标记记 0**） | 字符数精确 |
+| 运行时指令 | base 之后追加的 widget/plot/kernel/IM | 字符数精确 |
+| 消息与其他 | `used − 前四段估算` | **减法，不是测量** |
+
+三条 honesty 约定：
+- **字符数精确 ≠ token 精确**。token 列一律 chars/4 粗估并保留「估算」徽章；精确字符数放在 hover。
+  面板脚注随路径改词，不能拿「粗估」一笔抹掉已经精确的那一半。
+- 最后一段叫**「消息与其他」**而不是「对话」：它还含工具 schema、图片等未归因部分。
+- `sections` 缺失（老服务端）→ 退回 2 段；**全 0 与 null 是两回事**（前者是「测到了空提示」）。
+
+`<skills>` 标记由 pi 自己的 section 循环生成（`buildSystemPromptSections`），是结构不是散文；
+`lib/prompt-sections.test.mjs` 有一条**对已安装 SDK 的契约断言**，上游改名会被发现，
+而不是永远静默退化成「没有技能」。
+
+**接线由 API 探针证明，不由单测证明**：`test:api` 15ah/15ai。负控实测——删掉
+`promptBox.sections = sections;` **一行**，1472 个单测**全绿**，两条探针变红。
+15ai 断言的是精确记账：四段之和 == 它所描述的那份 prompt 的长度。
+
+**③ 会话级预算覆盖 —— 未实施，设计稿的注入点不可用**
+
+§6.2 方案 (b) 说「克隆 Model 注入 scopedModels」。**读 SDK 源码实测，这条路走不通**：
+`createAgentSession` 给 `findInitialModel` 传的是**硬编码 `scopedModels: []`**；
+即便传了也只在 `!isContinuing` 时生效，而每个已存在会话都是 continuing；
+`scopedModels` 的语义本就是「cycling 用」。真正的杠杆是**显式 `options.model`**。
+详见 `docs/tech-debt.md` §52（含修正后的机制与验收要求）。**需要重新裁决后再动工**，
+面板的「上下文预算」节保持只读「跟随模型」。
+
+**门禁（克隆 `/tmp/annovibe-verify-08224` 实测）**：tsc / lint 0 warning ·
+`npm test` **1472** · `test:api` **129/129** · `smoke:ui` **103/103** · `--many 300` **106/106** ·
+audit-prod 绿（1 allowlisted）。四条新断言全部负控过。
