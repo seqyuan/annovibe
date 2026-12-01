@@ -28,7 +28,7 @@
 ```bash
 node_modules/.bin/tsc --noEmit     # 3–5s
 npm run lint                       # 0 warning（不接受新增警告）
-npm test                           # 1449 个用例，全部是 lib/**/*.test.mjs
+npm test                           # 1455 个用例，全部是 lib/**/*.test.mjs
 node scripts/audit-prod.mjs        # 生产审计门禁：通过（白名单为空，prod 0 vulnerabilities）
 ```
 
@@ -51,14 +51,14 @@ SDK 文档说「扩展可以继续从 pi-ai 导入 Type」只对**经 pi 扩展�
 npm run build
 PI_CODING_AGENT_DIR=/tmp/ui-test ANNOVIBE_ENABLE_SMOKE=1 node_modules/.bin/next start -p 31234 -H 0.0.0.0 &
 scripts/ui-fixture.sh              # 两个假 provider + 两个项目 + 一个空会话
-npm run smoke:ui                   # 88 项检查（含请求循环、shell 模式、斜杠菜单打字过滤、工作台状态条（1 次探针 + 折叠零轮询 + 自动化行）、技能徽章（选中不插文本、发送才展开）、文件标签、模型菜单搜索/空态、headers 占位符、subagent 运行钻取：面板懒加载 / 详情分页 / 无 view=full，子 agent 控制面：能力门控 / stop→stopping / 成本行，能力上限提示：dry-run 必须说“未强制” / enforce+not-synced 必须是 warn 且不是“已强制”，子 agent 层级视图：容器行无 agent 芯片 / 缩进 depth / +N not shown，widget 桥：加载即调用 __widgetSendMessage 只填输入框且零 prompt POST，以及任务会话的时钟标记）
+npm run smoke:ui                   # 99 项检查（含请求循环、shell 模式、斜杠菜单打字过滤、工作台状态条（1 次探针 + 折叠零轮询 + 自动化行）、技能徽章（选中不插文本、发送才展开）、文件标签、模型菜单搜索/空态、headers 占位符、subagent 运行钻取：面板懒加载 / 详情分页 / 无 view=full，子 agent 控制面：能力门控 / stop→stopping / 成本行，能力上限提示：dry-run 必须说“未强制” / enforce+not-synced 必须是 warn 且不是“已强制”，子 agent 层级视图：容器行无 agent 芯片 / 缩进 depth / +N not shown，widget 桥：加载即调用 __widgetSendMessage 只填输入框且零 prompt POST，以及任务会话的时钟标记、上下文圆环：hover 预览 / click 固定抗移出 / 向上弹出 / 面板含推理强度与压缩按钮 / 模型菜单不再列推理强度 / 移动端环）
 npm run test:api                   # 127 项凭据/写边界/分页/fork/branch/agent-new/file-tree/Host 闸门/deferred media/subagent 控制面断言（自己起 31299；14b frontmatter 409 / 14c soul dangling 409 为 0.8.222 新增；15ac 两条是准入窗口栅栏，15ad 两条是 destroy→SDK dispose，15ae 两条是子进程 env 净化，15af 两条是 SSE 图片预算，15ag 三条是非法 models.json 的读路径解释）
                                    #   30e–30j + 22j–22l 已实测（0.8.202 在克隆里构建后跑过：106/106）
-scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 91 项（含分页）
+scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 102 项（含分页）
 ```
 
-断言数以脚本实际输出为准：`test:api` 127 与冒烟 88 / 91 是 2026-12-01 克隆里实测值（有在服务的实例，构建与浏览器
-验证都在克隆里做，见 `docs/tech-debt.md` §22）；`1449` 于 2026-12-01 在工作区整跑实测
+断言数以脚本实际输出为准：`test:api` 127 与冒烟 99 / 102 是 2026-12-01 克隆里实测值（有在服务的实例，构建与浏览器
+验证都在克隆里做，见 `docs/tech-debt.md` §22）；`1455` 于 2026-12-01 在工作区整跑实测（1449 + context-ring 6 例）；1449 的构成：
 （1380 + `lib/widget-message-policy.test.mjs` 的 8 个 + `lib/prompt-admission.test.mjs` 的 6 个
 + `lib/command-env.test.mjs` 的 8 个 + `lib/command-env-runtime.test.mjs` 的 4 个
 + `lib/node-engine-floor.test.mjs` 的 5 个 + `lib/cli-stop-policy.test.mjs` 的 7 个 + `lib/ci-gates.test.mjs` 的 8 个

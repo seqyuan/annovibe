@@ -666,15 +666,6 @@ span.linenumber {
   .topbar-branches-label {
     display: none !important;
   }
-  .topbar-session-stats {
-    order: 4;
-    flex: 1 1 0;
-    min-width: 0;
-    max-width: none;
-    overflow-x: auto;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
-  }
   .topbar-system-button {
     width: 30px;
     justify-content: center;
@@ -683,9 +674,6 @@ span.linenumber {
   }
   .topbar-system-label {
     display: none !important;
-  }
-  .topbar-session-stats::-webkit-scrollbar {
-    display: none;
   }
   .chat-input-toolbar {
     flex-wrap: wrap;
@@ -744,9 +732,6 @@ span.linenumber {
   }
   .settings-dialog-panel {
     flex: 1;
-  }
-  .chat-stats-center {
-    display: none !important;
   }
   .resize-handle {
     display: none !important;

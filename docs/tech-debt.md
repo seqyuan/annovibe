@@ -1887,3 +1887,25 @@ HTTP 侧的 `deferMedia=1` 对这条通道**完全不适用**。实测一张 400
 真要补就在编辑器 GET 里复用同一个分类器（需要一次 `ModelRuntime.create()`，成本要单独衡量）。
 
 **出处**：2026-12-01 pi SDK 1.7.0 真实模型回归（`docs/pi-1.7-upgrade-notes.md`）。
+
+## 51. cross-spawn 上游 critical advisory（GHSA-GHV9-86VM-4V8M）落在 pi SDK 的精确钉版上
+
+**现状**：2026-12-01 上下文圆环工作包跑门禁时，`node scripts/audit-prod.mjs` 首次变红：
+`cross-spawn 7.0.0–7.0.6` 的 Windows 批处理命令注入（critical）。pi SDK 1.7.0 的
+`pi-coding-agent` / `pi-mcp` 都**精确钉死 `cross-spawn: 7.0.6`**；npm 给的唯一 "fix" 是
+`npm audit fix --force` **降级**到 pi-coding-agent 0.75.3 —— 违反 SDK 三包同版精确钉住
+（`lib/sdk-pin.test.mjs`），不可接受。已修补版本存在（7.1.0+，最新 7.1.2 / 8.0.0）。
+本工作包 diff **零依赖变更**，该红与 UI 改动无关，未动的 0.8.223 基线今天跑同样红。
+
+**触发条件（什么时候做）**：三选一，由人裁决，不许静默放宽门禁：
+1. pi SDK 发布钉 `cross-spawn >= 7.1.0` 的新版 → 升级（正路，minimatch 例外的同款收场）；
+2. 顶层 `overrides: { "cross-spawn": "7.1.2" }` —— spawn 工具补丁级升级，语义风险低，
+   但 AGENTS 对 minimatch 的警告（override 改 SDK 行为）要求先实测 SDK 的 spawn 路径；
+3. 在 `scripts/audit-prod.mjs` 加**带复审期限的显式例外**（理由 + 触发条件「pi SDK 钉
+   cross-spawn >= 7.1.0 时删除」），形状同已删除的 minimatch 例外。注意 `lib/sdk-pin.test.mjs`
+   钉的是 GHSA-G3HV-75WG-M249 不许回来，不是禁止一切例外。
+
+**验收**：`node scripts/audit-prod.mjs` 绿，且白名单条目（若走 3）带明确复审触发；
+不许用降级 SDK 或 `--force` 路由。
+
+**出处**：2026-12-01 上下文圆环工作包门禁实测（克隆构建，`/Volumes/data/tmp-review`）。

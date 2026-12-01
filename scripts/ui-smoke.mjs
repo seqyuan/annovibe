@@ -23,8 +23,8 @@ const SHOTS = process.env.UI_SMOKE_SHOTS || "/tmp/ui-shots";
 // Same default as scripts/ui-fixture.sh; set UI_FIXTURE_DIR to both or to neither.
 const FIXTURE = process.env.UI_FIXTURE_DIR || "/tmp/ui-test";
 const PDF_PATH = `${FIXTURE}/cwd-a/smoke.pdf`;
-const MODEL_SEAT = 'button[title="选择模型与推理强度"]';
-const MENU = '[role="menu"][aria-label="模型与推理等级"]';
+const MODEL_SEAT = 'button[title="选择模型"]';
+const MENU = '[role="menu"][aria-label="模型"]';
 
 fs.mkdirSync(SHOTS, { recursive: true });
 
@@ -182,7 +182,7 @@ try {
   let menu = page.locator(MENU).first();
   check("menu opens", await menu.isVisible());
   check("root pane lists 模型", (await menu.getByText("模型", { exact: true }).count()) > 0);
-  check("root pane lists 推理强度", (await menu.getByText("推理强度", { exact: true }).count()) > 0);
+  check("root pane no longer lists 推理强度 (moved to the context ring)", (await menu.getByText("推理强度", { exact: true }).count()) === 0);
 
   await menu.getByRole("menuitem").filter({ hasText: "模型" }).first().click();
   await page.waitForTimeout(400);
@@ -213,6 +213,49 @@ try {
   await page.waitForTimeout(1500);
   const seatText = await page.locator(MODEL_SEAT).first().innerText();
   check("selecting a model updates the seat", seatText.includes("Alpha Pro"), seatText.replace(/\n/g, " "));
+
+  // --- context ring: the single pressure surface + thinking entry (review doc §7) ---
+  const ring = page.locator("[data-context-ring-trigger]");
+  check("context ring trigger exists", (await ring.count()) > 0);
+  check("ring renders an SVG progress circle", (await ring.locator("svg circle").count()) >= 2);
+  const ringBox = await ring.first().boundingBox();
+  // R9 dual channel: hover opens a PREVIEW; click PINS it. The pinned panel
+  // must survive the pointer leaving — a one-state implementation closes it
+  // via the hover-leave timer, which is the exact bug this pair pins down.
+  await page.mouse.move(ringBox.x + ringBox.width / 2, ringBox.y + ringBox.height / 2);
+  await page.waitForTimeout(650);
+  const ringPanel = page.locator('[role="dialog"][aria-label="上下文窗口"]');
+  check("hover opens ring preview", (await ringPanel.count()) > 0);
+  await ring.first().click();
+  await page.mouse.move(5, 5);
+  await page.waitForTimeout(700);
+  check("click pins panel against hover-leave", (await ringPanel.count()) > 0 && await ringPanel.first().isVisible());
+  const panelBox = await ringPanel.first().boundingBox();
+  check(
+    "ring panel opens UPWARD from the composer",
+    !!panelBox && !!ringBox && panelBox.y + panelBox.height <= ringBox.y + 1,
+    `panel bottom=${panelBox ? (panelBox.y + panelBox.height).toFixed(0) : "?"} ring top=${ringBox ? ringBox.y.toFixed(0) : "?"}`,
+  );
+  const ringPanelText = await ringPanel.first().innerText();
+  check("ring panel carries 推理强度 (single entry)", ringPanelText.includes("推理强度"));
+  check("ring panel carries 压缩上下文", ringPanelText.includes("压缩上下文"));
+  const compactBtn = ringPanel.locator("[data-context-compact-button]");
+  check("compact button enabled while idle", (await compactBtn.count()) > 0 && await compactBtn.first().isEnabled());
+  // thinking chip: local state flips even before a session exists (hook sets state first).
+  // `off` is used instead of `low`: the fixture models are non-reasoning, so pi only
+  // offers `off` — `auto` + `off` are the two chips guaranteed to exist.
+  const offChip = ringPanel.locator('button[role="radio"]', { hasText: /^off$/ });
+  if ((await offChip.count()) > 0) {
+    await offChip.first().click();
+    await page.waitForTimeout(400);
+    check("thinking chip selects off", (await offChip.first().getAttribute("aria-checked")) === "true");
+  } else {
+    check("thinking chip selects off", false, "off chip not rendered");
+  }
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(400);
+  check("Esc closes ring panel", (await page.locator('[role="dialog"][aria-label="上下文窗口"]').count()) === 0);
+  await page.screenshot({ path: `${SHOTS}/23b-context-ring.png` });
 
   // --- settings -> models config ---
   await page.locator('button[title="Settings"]').first().click();
@@ -1344,8 +1387,9 @@ try {
     await mobile.waitForTimeout(600);
     await mobile.screenshot({ path: `${SHOTS}/28-mobile-overflow.png` });
     const mtxt = (await mobile.innerText("body")).toLowerCase();
-    check("mobile overflow lists model/thinking/tools", ["model", "thinking", "tools"].every((k) => mtxt.includes(k)));
+    check("mobile overflow lists model/tools (thinking moved to ring)", ["model", "tools"].every((k) => mtxt.includes(k)));
   }
+  check("mobile context ring exists", (await mobile.locator("[data-context-ring-trigger]").count()) > 0);
   check("no mobile page errors", mobileErrors.length === 0, mobileErrors.slice(0, 2).join("; "));
 
   // --- fork + in-session branch: the browser paths behind `MessageView` /
@@ -2250,7 +2294,7 @@ try {
 // per-group sum that did not add up (it drifted by 3 before work package D), so the fake
 // arithmetic is gone. Adding or removing a `check(...)` call means updating it, or the run
 // fails on the strict-equality guard below.
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 91 : 88;
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 102 : 99;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);

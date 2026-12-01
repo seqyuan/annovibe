@@ -44,8 +44,6 @@ interface Props {
   modelsRefreshKey?: number;
   chatInputRef?: React.RefObject<ChatInputHandle | null>;
   onBranchDataChange?: (tree: SessionTreeNode[], activeLeafId: string | null, onLeafChange: (leafId: string | null) => void) => void;
-  onSessionStatsChange?: (stats: { tokens: { input: number; output: number; cacheRead: number; cacheWrite: number } } | null) => void;
-  onContextUsageChange?: (usage: { percent: number | null; contextWindow: number; tokens: number | null } | null) => void;
   forkSettings?: {
     enabled: boolean;
     suggestEnabled?: boolean;
@@ -176,7 +174,7 @@ function VersionBadge({ status }: { status: VersionStatus | null }) {
   );
 }
 
-export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked, modelsRefreshKey, chatInputRef, onBranchDataChange, onSessionStatsChange, onContextUsageChange, forkSettings, activeFilePath, onOpenFileAtLine, onOpenModelsSettings }: Props) {
+export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked, modelsRefreshKey, chatInputRef, onBranchDataChange, forkSettings, activeFilePath, onOpenFileAtLine, onOpenModelsSettings }: Props) {
   // File context state (P2: active file as chat context)
   const [fileContextDismissed, setFileContextDismissed] = useState(false);
   const effectiveFilePath = activeFilePath && !fileContextDismissed ? activeFilePath : null;
@@ -345,31 +343,6 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       }
     })();
   }, [forkConfig.enabled, forkConfig.autoTokens, forkConfig.minMessages, isNew, agentRunning, contextUsage?.tokens, forkVisibleCount, session?.id, forkToNewSession, buildHandoff]);
-
-  // Push session stats up to AppShell for the top bar.
-  // Compare scalar fields to avoid loops from new object identity each render.
-  const statsKey = sessionStats
-    ? `${sessionStats.tokens.input}|${sessionStats.tokens.output}|${sessionStats.tokens.cacheRead}|${sessionStats.tokens.cacheWrite}`
-    : null;
-  const sessionStatsRef = useRef(sessionStats);
-  sessionStatsRef.current = sessionStats;
-  useEffect(() => {
-    onSessionStatsChange?.(sessionStatsRef.current);
-  }, [statsKey, onSessionStatsChange]);
-  useEffect(() => () => { onSessionStatsChange?.(null); }, [onSessionStatsChange]);
-
-  // Push context usage up to AppShell as well.
-  // `systemPrompt` 也要进 key：上下文面板用它做字符数粗估，只改系统提示（tokens 不变）时
-  // 不重新推送会让估算值一直停留在旧的一份。
-  const ctxKey = contextUsage
-    ? `${contextUsage.percent ?? "null"}|${contextUsage.contextWindow}|${contextUsage.tokens ?? "null"}|${contextUsage.systemPrompt?.length ?? 0}`
-    : null;
-  const contextUsageRef = useRef(contextUsage);
-  contextUsageRef.current = contextUsage;
-  useEffect(() => {
-    onContextUsageChange?.(contextUsageRef.current);
-  }, [ctxKey, onContextUsageChange]);
-  useEffect(() => () => { onContextUsageChange?.(null); }, [onContextUsageChange]);
 
   const onDrop = useCallback((files: File[]) => {
     chatInputRef?.current?.addFiles(files);
@@ -571,6 +544,9 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       isCompacting={isCompacting}
       compactError={compactError}
       compactInfo={compactInfo}
+      contextUsage={contextUsage}
+      sessionStats={sessionStats}
+      systemPrompt={contextUsage?.systemPrompt ?? null}
       toolPreset={toolPreset}
       onToolPresetChange={session || isNew ? handleToolPresetChange : undefined}
       memoryTools={memoryTools}

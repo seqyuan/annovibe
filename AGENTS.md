@@ -14,11 +14,12 @@ Node floor is `>=22.19.0` (pi SDK's own `engines`). `.nvmrc` is the **one** sour
 `.npmrc`'s `engine-strict=true` and every CI `setup-node` (`node-version-file`) read it —
 `lib/node-engine-floor.test.mjs` fails if a step hard-codes `node-version:` again.
 
-Current baseline (`0.8.223`): `npm test` **1449**,
-`npm run test:api` **127**, `npm run smoke:ui` **88** (**91** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+Current baseline (`0.8.223` + context-ring work): `npm test` **1455**,
+`npm run test:api` **127**, `npm run smoke:ui` **99** (**102** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
-`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1449` measured 2026-12-01 on the working
-tree: the 1380 of `0.8.222` + 8 in `lib/widget-message-policy.test.mjs` + 6 in `lib/prompt-admission.test.mjs`
+`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1455` measured 2026-12-01 on the working
+tree: the 1449 of `0.8.223` + 6 in `lib/context-ring.test.mjs`; the 1449 was
+the 1380 of `0.8.222` + 8 in `lib/widget-message-policy.test.mjs` + 6 in `lib/prompt-admission.test.mjs`
 + 8 in `lib/command-env.test.mjs` + 4 in `lib/command-env-runtime.test.mjs`
 + 5 in `lib/node-engine-floor.test.mjs` + 7 in `lib/cli-stop-policy.test.mjs` + 8 in `lib/ci-gates.test.mjs`
 + 7 in `lib/agent-event-wire.test.mjs` + 1 in `lib/api-auth.test.mjs` + 5 in `lib/sdk-pin.test.mjs`
@@ -984,8 +985,13 @@ the keyboard walk highlights row 0 on ArrowDown / the last row on End **and scro
 while Escape never inserts, and Enter on the highlighted row inserts the command. Two more cover the
 **widget bridge**: a fixture transcript widget that calls `__widgetSendMessage` on load must fill the
 composer and leave **zero** `type:"prompt"` POSTs (see "The widget bridge fills the composer" above).
+Eleven cover the **context ring** (`docs/reviews/2026-12-01-ui-review-and-context-ring.md` §7): the
+trigger sits right of the model seat with an SVG progress circle; hover opens a preview and click pins
+it against hover-leave (the R9 race); the panel opens UPWARD and carries 推理强度 (single entry — the
+model menu root must NOT list it) and 压缩上下文; compact is enabled while idle; the `off` thinking chip
+selects; Esc closes; mobile renders the ring and its overflow menu lists no Thinking card.
 Note the arithmetic at the end of the script is a comment only —
-`expectedChecks` (88 / 91 with `--many`) is the enforced number.
+`expectedChecks` (99 / 102 with `--many`) is the enforced number.
 Those `/smoke` checks exist because 0.8.173–0.176 shipped two defects — a `belowEditor` widget stuck
 above the composer and a umask-masked file mode — that no unit test or DOM-text assertion could see;
 only a rendered page did. Run it before/after touching `ChatInput`, `SessionSidebar`, `ModelsConfig` or the
@@ -1197,6 +1203,28 @@ is what the host does with each message, so `components/WidgetRenderer.tsx` chec
 the wiring against a fixture widget that calls `__widgetSendMessage` **on load** — the composer must be
 filled and **zero** `type:"prompt"` POSTs may leave the page. The iframe-rendered half of that check is
 the negative control: without it the assertion also passes when the widget never ran.
+
+### The context ring is the one pressure surface — thinking lives inside it
+`components/ContextRing.tsx` sits in the composer **right of the model seat** (the old thinking
+seat's spot); its panel (`components/ContextBreakdown.tsx`) carries context occupancy, thinking
+level, the read-only context budget, session consumption and the compaction action. Design record:
+`docs/reviews/2026-12-01-ui-review-and-context-ring.md` (§7 is the placement ruling). Invariants:
+- **`TopBarSessionStats` is deleted — do not resurrect a top-bar stats strip.** One pressure surface;
+  the data goes `ChatWindow → ChatInput` as plain props (no AppShell lift channel).
+- **Thinking has ONE entry point** (the ring panel). Do not re-add the effort pane to
+  `ComposerModelMenu` or a Thinking card to `ComposerOverflowMenu` — two entries means two state surfaces.
+- **The ring trigger is never disabled while streaming** (the panel shows live usage); only the
+  controls inside are idle-gated (`set_thinking_level` / `compact` are `IDLE_GATED_COMMANDS`).
+  This is the opposite of the model seat, which disables wholesale — do not copy that.
+- **`percent === null` renders no fill + "—"**, never a 0% arc (a reported zero is a real zero;
+  an unreported budget is not). The trigger still renders in a brand-new session, because
+  thinking must stay reachable before pi reports usage. Thresholds are annovibe's **70/90**
+  (strictly greater), one source: `lib/context-ring.ts` (unit-tested; NOT ennote's 85/95).
+- **Hover = preview, click = pinned** (R9): hover opens after 300ms and closes 400ms after the
+  pointer leaves (entering the panel cancels); a click promotes to pinned, which survives
+  hover-leave. One open flag + `pinned` — a single-state version closes a just-clicked panel.
+- The panel opens **upward** (composer is at the viewport bottom); mobile uses the composer's
+  bottom-sheet styles. Compaction error/info display lives HERE, not on the `/` slash trigger.
 
 ### Prompt admission and queue visibility
 `send("prompt")` may return only after pi's synchronous validation + extension preflight accept the submission

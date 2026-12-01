@@ -6,6 +6,7 @@ import { MEMORY_TOOL_NAMES, type MemoryToolName, type ToolPreset } from "@/lib/t
 import { browsePromptHistoryBackward, browsePromptHistoryForward, isBrowsingPromptHistory, resetPromptHistoryBrowse } from "@/lib/composer-input-history";
 import { clearDraft, getDraft, setDraft } from "@/lib/draft-store";
 import type { SlashCommandInfo } from "@/lib/types";
+import { ContextRing } from "./ContextRing";
 import { ComposerModelMenu } from "@/components/ComposerModelMenu";
 import type { ComposerThinkingLevel } from "@/lib/thinking-levels";
 import type { ModelEntry } from "@/lib/models-types";
@@ -62,6 +63,12 @@ interface Props {
   isCompacting?: boolean;
   compactError?: string | null;
   compactInfo?: string | null;
+  /** 上下文用量（pi get_state）——驱动 composer 上下文圆环。 */
+  contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null;
+  /** 会话 token 消耗，圆环面板「会话消耗」节。 */
+  sessionStats?: { tokens: { input: number; output: number; cacheRead: number; cacheWrite: number } } | null;
+  /** 当前系统提示原文，圆环面板分桶粗估用。 */
+  systemPrompt?: string | null;
   toolPreset?: ToolPreset;
   onToolPresetChange?: (preset: ToolPreset) => void;
   memoryTools?: MemoryToolName[];
@@ -363,7 +370,7 @@ function useIsMobile(breakpoint = 768): boolean {
 
 export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   onSend, onAbort, onSteer, onFollowUp, isStreaming, onBash, bashRunning, model, modelNames, modelList, onModelChange,
-  onCompact, onAbortCompaction, isCompacting, compactError, compactInfo, toolPreset, onToolPresetChange,
+  onCompact, onAbortCompaction, isCompacting, compactError, compactInfo, contextUsage, sessionStats, systemPrompt, toolPreset, onToolPresetChange,
   memoryTools, onMemoryToolsChange,
   thinkingLevel, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
   modelError, modelScopeWarnings, onReloadModels,
@@ -380,7 +387,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
 }: Props, ref) {
   const [value, setValue] = useState<string>(() => getDraft(draftKey)?.value ?? "");
   const [modelDropdownOpen, setModelDropdownOpen] = useState(false);
-  const [modelMenuPane, setModelMenuPane] = useState<"root" | "model" | "effort">("root");
+  const [modelMenuPane, setModelMenuPane] = useState<"root" | "model">("root");
   const [modelDropdownRect, setModelDropdownRect] = useState<{ top: number; left: number; width: number } | null>(null);
   const [slashDropdownOpen, setSlashDropdownOpen] = useState(false);
   /** -1 = nothing highlighted yet (the menu opens by click; arrows start the walk). */
@@ -837,13 +844,9 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const canAdjustThinking = !!onThinkingLevelChange;
   const canAdjustTools = !!onToolPresetChange;
   const canAdjustMemory = !!onMemoryToolsChange;
-  const thinkingLabel = (() => {
-    const lvl = thinkingLevel ?? "auto";
-    if (lvl === "auto") return "Default";
-    if (!thinkingLevelMap) return lvl;
-    const mapped = thinkingLevelMap[lvl];
-    return mapped != null ? mapped : lvl;
-  })();
+  // 上下文圆环：思考强度的唯一入口在它的弹窗里，所以即使还没有用量数据
+  // （新会话）也要渲染——否则思考强度在新会话里无处可达。
+  const showContextRing = !!(contextUsage || sessionStats || canAdjustThinking || onCompact);
   const mobileModelSummary = currentName ?? "Select model";
   const mobileToolSummary = Object.entries(TOOL_PRESET_MAP).find(([, v]) => v === (toolPreset ?? "full"))?.[0] ?? "full";
   const mobileIconButtonSize = isMobile ? 26 : 32;
@@ -1220,11 +1223,6 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       mobileModelSummary={mobileModelSummary}
       groups={modelsByProvider}
       model={model}
-      canAdjustThinking={canAdjustThinking}
-      thinkingLabel={thinkingLabel}
-      thinkingLevel={thinkingLevel}
-      thinkingLevelMap={thinkingLevelMap}
-      availableThinkingLevels={availableThinkingLevels}
       onToggle={(anchor) => {
         if (anchor) setModelDropdownRect(anchor);
         setSlashDropdownOpen(false);
@@ -1238,11 +1236,38 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       onClose={() => { setModelDropdownOpen(false); setModelMenuPane("root"); }}
       onPaneChange={setModelMenuPane}
       onModelChange={onModelChange}
-      onThinkingLevelChange={onThinkingLevelChange}
       onSetModelAsDefault={onSetModelAsDefault}
-      onRememberThinking={onRememberThinking}
       modelActionNotice={modelActionNotice}
       onOpenModelsSettings={onOpenModelsSettings}
+    />
+  );
+
+  // 上下文圆环：坐在模型座右侧（原思考强度座的位置）。触发器流式期不禁用
+  // （面板要看实时用量），只禁用面板内的控件——与模型座行为相反。
+  const renderContextRing = () => (
+    <ContextRing
+      contextUsage={contextUsage ?? null}
+      sessionStats={sessionStats ?? null}
+      systemPrompt={systemPrompt}
+      isMobile={isMobile}
+      mobileSheetStyle={mobileSheetStyle}
+      mobileSheetBackdropStyle={mobileSheetBackdropStyle}
+      thinking={onThinkingLevelChange ? {
+        level: thinkingLevel,
+        availableLevels: availableThinkingLevels,
+        levelMap: thinkingLevelMap,
+        onChange: onThinkingLevelChange,
+        onRemember: onRememberThinking,
+        disabled: isStreaming,
+      } : undefined}
+      compact={onCompact ? {
+        onCompact,
+        onAbort: onAbortCompaction,
+        isCompacting,
+        error: compactError,
+        info: compactInfo,
+        disabled: isStreaming,
+      } : undefined}
     />
   );
 
@@ -1826,7 +1851,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   background: slashDropdownOpen ? "var(--bg-hover)" : "none",
                   border: "none",
                   borderRadius: mobileIconButtonRadius,
-                  color: compactError ? "#ef4444" : "var(--text-muted)",
+                  color: "var(--text-muted)",
                   cursor: isStreaming ? "not-allowed" : "pointer",
                   opacity: isStreaming ? 0.5 : 1,
                   fontSize: 15,
@@ -1837,27 +1862,14 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 onMouseEnter={(e) => {
                   if (isStreaming) return;
                   e.currentTarget.style.background = "var(--bg-hover)";
-                  e.currentTarget.style.color = compactError ? "#ef4444" : "var(--text)";
+                  e.currentTarget.style.color = "var(--text)";
                 }}
                 onMouseLeave={(e) => {
                   e.currentTarget.style.background = slashDropdownOpen ? "var(--bg-hover)" : "none";
-                  e.currentTarget.style.color = compactError ? "#ef4444" : "var(--text-muted)";
+                  e.currentTarget.style.color = "var(--text-muted)";
                 }}
               >
                 /
-                {compactError && (
-                  <span
-                    style={{
-                      position: "absolute",
-                      top: 7,
-                      right: 7,
-                      width: 5,
-                      height: 5,
-                      borderRadius: "50%",
-                      background: "#ef4444",
-                    }}
-                  />
-                )}
               </button>
               {slashDropdownOpen && (
                 <div
@@ -1928,39 +1940,11 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                       color: "var(--text-dim)",
                       textTransform: "uppercase",
                       letterSpacing: "0.07em",
-                      borderBottom: compactError ? "1px solid var(--border)" : "none",
+                      borderBottom: "none",
                     }}
                   >
                     Commands
                   </div>
-                  {compactError && (
-                    <div
-                      style={{
-                        padding: "7px 10px",
-                        fontSize: 11,
-                        color: "#ef4444",
-                        background: "rgba(239,68,68,0.06)",
-                        borderBottom: "1px solid var(--border)",
-                        lineHeight: 1.45,
-                      }}
-                    >
-                      {compactError}
-                    </div>
-                  )}
-                  {compactInfo && (
-                    <div
-                      style={{
-                        padding: "7px 10px",
-                        fontSize: 11,
-                        color: "#34d399",
-                        background: "rgba(52,211,153,0.06)",
-                        borderBottom: "1px solid var(--border)",
-                        lineHeight: 1.45,
-                      }}
-                    >
-                      {compactInfo}
-                    </div>
-                  )}
                   <div
                     className="slash-dropdown-scroll"
                     style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", overflowX: "hidden", overscrollBehavior: "contain" }}
@@ -2275,6 +2259,8 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             )}
             {/* Model + effort selector — mobile: full-width first row */}
             {isMobile && (canSelectModel || canAdjustThinking) && renderModelSeat()}
+            {/* Context ring sits right of the model seat (the old thinking seat's spot). */}
+            {isMobile && showContextRing && renderContextRing()}
 
 
             {/* Mobile: three dots after model seat */}
@@ -2286,11 +2272,9 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 cardButtonStyle={mobileCardButtonStyle}
                 iconColor={mobileOverflowIconColor}
                 canSelectModel={canSelectModel}
-                canAdjustThinking={canAdjustThinking}
                 canAdjustTools={canAdjustTools}
                 canAdjustMemory={canAdjustMemory}
                 mobileModelSummary={mobileModelSummary}
-                thinkingLabel={thinkingLabel}
                 mobileToolSummary={mobileToolSummary}
                 displayMemoryLabel={displayMemoryLabel}
                 memoryEnabled={activeMemoryTools.length > 0}
@@ -2302,13 +2286,13 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   setThinkingDropdownOpen(false);
                   setMobileOverflowOpen((v) => !v);
                 }}
-                onOpenModel={(pane) => {
+                onOpenModel={() => {
                   setMobileOverflowOpen(false);
                   setToolDropdownOpen(false);
                   setThinkingDropdownOpen(false);
                   setMemoryDropdownOpen(false);
                   setModelDropdownOpen(true);
-                  setModelMenuPane(pane);
+                  setModelMenuPane("model");
                 }}
                 onOpenTools={() => {
                   setMobileOverflowOpen(false);
@@ -2430,8 +2414,12 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             )}
 
 
-            {/* Model + effort selector — desktop (dsh-style single seat) */}
+            {/* Model selector — desktop (dsh-style single seat). Thinking moved into the ring. */}
             {!isMobile && (canSelectModel || canAdjustThinking) && renderModelSeat()}
+
+            {/* Context ring — right of the model seat (the old thinking seat's spot).
+                Never disabled while streaming; only the panel's controls are idle-gated. */}
+            {!isMobile && showContextRing && renderContextRing()}
 
             {isStreaming && (
               <button

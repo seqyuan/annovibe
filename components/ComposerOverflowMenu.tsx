@@ -1,11 +1,14 @@
 "use client";
 
 /**
- * Mobile composer overflow menu ("More"): model / thinking / tools / memory.
+ * Mobile composer overflow menu ("More"): model / tools / memory.
  *
  * Extracted from ChatInput. The parent keeps the open state (so its
  * outside-click handler can close it) and passes one callback per entry, which
  * is responsible for closing the other menus.
+ *
+ * Thinking USED to have a card here; it moved into the context ring's panel
+ * (single entry point, review doc §7). Do not re-add it.
  */
 
 import type { CSSProperties, RefObject } from "react";
@@ -17,16 +20,14 @@ export interface ComposerOverflowMenuProps {
   cardButtonStyle: CSSProperties;
   iconColor: string;
   canSelectModel: boolean;
-  canAdjustThinking: boolean;
   canAdjustTools: boolean;
   canAdjustMemory: boolean;
   mobileModelSummary: string;
-  thinkingLabel: string;
   mobileToolSummary: string;
   displayMemoryLabel: string;
   memoryEnabled: boolean;
   onToggle: () => void;
-  onOpenModel: (pane: "root" | "effort") => void;
+  onOpenModel: () => void;
   onOpenTools: () => void;
   onOpenMemory: () => void;
 }
@@ -38,11 +39,9 @@ export function ComposerOverflowMenu({
   cardButtonStyle,
   iconColor,
   canSelectModel,
-  canAdjustThinking,
   canAdjustTools,
   canAdjustMemory,
   mobileModelSummary,
-  thinkingLabel,
   mobileToolSummary,
   displayMemoryLabel,
   memoryEnabled,
@@ -93,24 +92,15 @@ export function ComposerOverflowMenu({
       }}
     >
       <div style={{ padding: "4px 6px 2px", fontSize: 10, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.07em" }}>More</div>
-      <div style={{ fontSize: 11, color: "var(--text-dim)", padding: "0 6px 4px" }}>模型、推理、工具等设置已收进这里。</div>
+      <div style={{ fontSize: 11, color: "var(--text-dim)", padding: "0 6px 4px" }}>模型、工具等设置已收进这里；推理强度在上下文圆环里。</div>
       <div style={{ display: "grid", gap: 4 }}>
         {canSelectModel && (
           <button
-            onClick={() => onOpenModel("root")}
+            onClick={() => onOpenModel()}
             style={cardButtonStyle}
           >
             <div style={{ fontSize: "10px", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Model</div>
             <div style={{ fontSize: 12, color: "var(--text)", marginTop: 2, wordBreak: "break-word", lineHeight: 1.35 }}>{mobileModelSummary}</div>
-          </button>
-        )}
-        {canAdjustThinking && (
-          <button
-            onClick={() => onOpenModel("effort")}
-            style={cardButtonStyle}
-          >
-            <div style={{ fontSize: "10px", color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Thinking</div>
-            <div style={{ fontSize: 12, color: "var(--text)", marginTop: 2 }}>{thinkingLabel}</div>
           </button>
         )}
         {canAdjustTools && (

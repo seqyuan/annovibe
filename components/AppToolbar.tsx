@@ -2,19 +2,8 @@
 
 import type { RefObject } from "react";
 import type { SessionInfo } from "@/lib/types";
-import { TopBarSessionStats } from "./TopBarSessionStats";
 import { SessionTitleEditor } from "./SessionTitleEditor";
 import { AutoTitleButton, type AutoNameStatus } from "./AutoTitleButton";
-
-interface SessionStats {
-  tokens: { input: number; output: number; cacheRead: number; cacheWrite: number };
-}
-
-interface ContextUsage {
-  percent: number | null;
-  contextWindow: number;
-  tokens: number | null;
-}
 
 interface UpdateStatus {
   label: string;
@@ -42,10 +31,6 @@ interface Props {
   onAutoName: () => void;
   updateStatus: UpdateStatus | null;
   updateCommand: string;
-  sessionStats: SessionStats | null;
-  contextUsage: ContextUsage | null;
-  /** 可选：当前系统提示原文，只给顶层栏的上下文面板做字符数粗估。 */
-  systemPrompt?: string | null;
   isDark: boolean;
   onToggleTheme: (origin: { x: number; y: number }) => void;
   rightPanelOpen: boolean;
@@ -73,9 +58,6 @@ export function AppToolbar({
   onAutoName,
   updateStatus,
   updateCommand,
-  sessionStats,
-  contextUsage,
-  systemPrompt,
   isDark,
   onToggleTheme,
   rightPanelOpen,
@@ -192,9 +174,6 @@ export function AppToolbar({
             >
               {updateStatus.label}
             </button>
-          )}
-          {showChat && (sessionStats || contextUsage) && (
-            <TopBarSessionStats sessionStats={sessionStats} contextUsage={contextUsage} systemPrompt={systemPrompt} />
           )}
           <button
             className="topbar-icon-button topbar-theme-toggle"

@@ -9,13 +9,14 @@
 >   预览镜像，钉回 LTS 也不解决 ⇒ 问题在 apt 的 archive 主机名。现在 `npx playwright install chromium`
 >   先跑，失败才退回 `--with-deps`；另加一步 `Verify Chromium launches`，否则"装上了但缺库"
 >   要到十几分钟后的冒烟里才以某个 check 失败的形式露头）
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1449** / `node scripts/audit-prod.mjs`（通过，
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1455** / `node scripts/audit-prod.mjs`（通过，
 >   **白名单为空**）；`npm audit --omit=dev` **0 vulnerabilities** —— pi SDK 已升 **1.7.0**，
 >   minimatch 例外随该 commit 删除（见 `docs/tech-debt.md` §4）；全量 `npm audit --include=dev`
 >   为 **17 项**（0C/2H/7M/8L，2026-12-01 实测；剩余 high 是 `linkify-it` 与经它的 `ansi-to-react`）
-> - `npm test` **1449**、`npm run test:api` **127/127**、浏览器冒烟 **88/88**（`--many 300` 时 **91/91**）。
+> - `npm test` **1455**、`npm run test:api` **127/127**、浏览器冒烟 **99/99**（`--many 300` 时 **102/102**）。
+>   冒烟 +11 是上下文圆环断言（环触发器 / SVG / hover 预览 / click 固定抗移出 / 向上弹出 / 面板含推理强度与压缩 / 空闲可压缩 / off 档可选 / Esc 关闭 / 移动端环）；`npm test` +6 是 `lib/context-ring.test.mjs`。
 >   三项均为 2026-12-01 在克隆（`/tmp/annovibe-verify-08222`）里的**实测值**（next 16.4.6 构建；
->   test:api 的 14b/14c 是 0.8.222 新增断言，15ac 两条是准入窗口栅栏，15af 两条是 SSE 图片预算，15ag 三条是非法 models.json 的读路径解释）。`npm test` 的 1449 于 2026-12-01 在工作区**整跑实测**
+>   test:api 的 14b/14c 是 0.8.222 新增断言，15ac 两条是准入窗口栅栏，15af 两条是 SSE 图片预算，15ag 三条是非法 models.json 的读路径解释）。`npm test` 的 1455 于 2026-12-01 在工作区**整跑实测**（1449 + context-ring 6 例）；1449 的构成：
 >   （1380 + widget 策略 8 例 + prompt 准入 6 例 + 子进程 env 12 例 + Node 版本闸门 5 例 + CLI stop 策略 7 例 + 门禁自身护栏 8 例
 >   + SSE 图片预算 7 例 + 冒烟探针凭证分类 1 例 + SDK 钉版守卫 5 例 + models.json 读路径诊断 10 例；
 >   冒烟 +2 是 widget 桥断言）。

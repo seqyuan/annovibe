@@ -1,19 +1,23 @@
 "use client";
 
 /**
- * Composer model + thinking-level seat.
+ * Composer model seat.
  *
  * Extracted from ChatInput (which had grown past 2400 lines). All menu state
  * (open, pane, anchor rect) and the outside-click/Esc coordination stay in the
- * parent — this component only renders the trigger, the three panes and the
- * mobile sheet, so behaviour is identical to the inline version.
+ * parent — this component only renders the trigger, the panes and the mobile
+ * sheet, so behaviour is identical to the inline version.
+ *
+ * Thinking level USED to live here (root row + effort pane). It moved into
+ * the context ring's panel (`ContextRing` / `ContextBreakdown`) — single entry
+ * point, see docs/reviews/2026-12-01-ui-review-and-context-ring.md §7. Do not
+ * re-add a thinking pane here: two entry points means two state surfaces.
  */
 
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
-import { THINKING_LEVEL_DESC, composerLevelsFor, type ComposerThinkingLevel } from "@/lib/thinking-levels";
+import { type ComposerThinkingLevel } from "@/lib/thinking-levels";
 import { formatTokenCount } from "@/lib/format-tokens";
 import { filterModelGroups } from "@/lib/model-menu-filter";
-import { describeThinkingAvailability } from "@/lib/thinking-hints";
 
 // 档位定义只在 lib/thinking-levels.ts 维护（与 pi 的 7 档对齐）。
 // 这里 re-export 类型，方便调用方继续从本组件取类型；新增档位请改那个文件。
@@ -35,11 +39,11 @@ export interface ComposerModelGroup {
   options: ComposerModelOption[];
 }
 
-export type ComposerMenuPane = "root" | "model" | "effort";
+export type ComposerMenuPane = "root" | "model";
 export interface ComposerMenuAnchor { top: number; left: number; width: number }
 
 // 上下文窗口的显示规则只有一处实现：`lib/format-tokens.ts` 的 `formatTokenCount`
-// （`1.0M` / `200k`）。状态栏 `components/TopBarSessionStats.tsx` 用的是同一套输出，
+// （`1.0M` / `200k`）。上下文面板 `components/ContextBreakdown.tsx` 用的是同一套输出，
 // 两处都不要再各写一份，否则同一个数字在两个地方位数不同。
 
 export interface ComposerModelMenuProps {
@@ -59,11 +63,6 @@ export interface ComposerModelMenuProps {
   mobileModelSummary: string;
   groups: ComposerModelGroup[];
   model: { provider: string; modelId: string } | null | undefined;
-  canAdjustThinking: boolean;
-  thinkingLabel: string;
-  thinkingLevel: ComposerThinkingLevel | undefined;
-  thinkingLevelMap?: Record<string, string | null> | null;
-  availableThinkingLevels?: string[] | null;
   /** Trigger click: parent closes the other menus, stores the anchor and toggles. */
   onToggle: (anchor: ComposerMenuAnchor | null) => void;
   /** 空态引导：跳转「设置 › 模型」。未传入时只显示文案，不渲染按钮。 */
@@ -71,17 +70,11 @@ export interface ComposerModelMenuProps {
   onClose: () => void;
   onPaneChange: (pane: ComposerMenuPane) => void;
   onModelChange?: (provider: string, modelId: string) => void;
-  onThinkingLevelChange?: (level: ComposerThinkingLevel) => void;
   /**
    * 「设为新会话默认模型」：把当前选中的模型写进项目 settings。
    * 未传入时不渲染这一行（smoke 页等调用点不需要它）。
    */
   onSetModelAsDefault?: (provider: string, modelId: string) => void;
-  /**
-   * 「记住该模型的推理强度」：把当前档位写进该模型的 settings。
-   * 未传入时不渲染这一行。
-   */
-  onRememberThinking?: (level: ComposerThinkingLevel) => void;
   /** 短命的成功提示（「已设为默认模型」一类），2s 后由 hook 清掉。 */
   /** 由 ChatInput 的 banner 区渲染；菜单本身不展示（点击即关闭）。保留字段以维持调用点兼容。 */
   modelActionNotice?: string | null;
@@ -102,19 +95,12 @@ export function ComposerModelMenu({
   mobileModelSummary,
   groups,
   model,
-  canAdjustThinking,
-  thinkingLabel,
-  thinkingLevel,
-  thinkingLevelMap,
-  availableThinkingLevels,
   onToggle,
   onClose,
   onPaneChange,
   onModelChange,
-  onThinkingLevelChange,
   onOpenModelsSettings,
   onSetModelAsDefault,
-  onRememberThinking,
 }: ComposerModelMenuProps) {
   // 模型搜索：只在模型较多时出现，pane/open 变化即清空（避免下次打开带着旧过滤）。
   const [modelQuery, setModelQuery] = useState("");
@@ -165,19 +151,6 @@ export function ComposerModelMenu({
   const seatFooterStyle: CSSProperties = {
     flex: "0 0 auto", marginTop: 2, paddingTop: 2, borderTop: "1px solid var(--border)",
   };
-  const effortLevels = composerLevelsFor(availableThinkingLevels);
-  // effort pane 顶部那行灰字：未知档位 / 明确不支持时才出现，`known` 时为 null。
-  const thinkingAvailability = describeThinkingAvailability(availableThinkingLevels);
-  const thinkingHintStyle: CSSProperties = {
-    flex: "0 0 auto", padding: "4px 10px 2px",
-    // `unknown` 比 `unsupported` 更淡：前者只是“没声明”，后者是“明确不支持”。
-    color: thinkingAvailability.kind === "unsupported" ? "var(--text-muted)" : "var(--text-dim)",
-    opacity: thinkingAvailability.kind === "unknown" ? 0.75 : 1,
-    fontSize: 11, lineHeight: "16px",
-  };
-  // 「记住该模型的推理强度」：`auto` 是 UI 伪档位（“沿用 pi 默认”），没有可落盘的值，
-  // 所以那一行只在选到具体档位时出现。
-  const canRememberThinking = !!onRememberThinking && !!thinkingLevel && thinkingLevel !== "auto";
   // 「设为新会话默认模型」需要两件事：有回调（调用点支持持久化）与当前已选中模型。
   const canSetModelAsDefault = !!onSetModelAsDefault && !!model;
 
@@ -192,7 +165,7 @@ export function ComposerModelMenu({
   // 否则两套机制会在同一次 commit 后先后抢焦点，autoFocus 永远是死代码）：
   // - 桌面端打开菜单 / 切 pane 时把焦点送进面板，否则 ↓ 落在页面上而不是菜单里；
   // - pane=model 且模型多到出现搜索框时，焦点直接给搜索框：打开菜单的意图十有八九是「找模型」；
-  // - 其余情况（推理强度 pane、模型少到没有搜索框）焦点落在第一项，↑↓ 立刻可用；
+  // - 其余情况（模型少到没有搜索框）焦点落在第一项，↑↓ 立刻可用；
   // - 移动端是底部抽屉，抢焦点会弹软键盘，一律不抢。
   // 搜索框获得焦点后 ↓ 由面板的 onKeyDown → moveSeatFocus 把焦点送进列表，不会卡在输入框。
   // deps 里不放 modelQuery：每敲一个字都抢焦点会让搜索框只能输入一个字。
@@ -238,19 +211,6 @@ export function ComposerModelMenu({
             <span style={{ flex: "0 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--text-dim)", fontSize: 13 }}>{mobileModelSummary}</span>
             {chevronIcon(14, { color: "var(--text-dim)" })}
           </button>
-          {canAdjustThinking && currentName && (
-            <button
-              onClick={() => onPaneChange("effort")}
-              role="menuitem"
-              style={seatCellStyle}
-              onMouseEnter={cellHover}
-              onMouseLeave={cellLeave}
-            >
-              <span style={{ flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>推理强度</span>
-              <span style={{ flex: "0 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--text-dim)", fontSize: 13 }}>{thinkingLabel}</span>
-              {chevronIcon(14, { color: "var(--text-dim)" })}
-            </button>
-          )}
         </>
       )}
       {pane === "model" && (
@@ -355,60 +315,6 @@ export function ComposerModelMenu({
           )}
         </>
       )}
-      {pane === "effort" && canAdjustThinking && (
-        <>
-          {thinkingAvailability.hint && (
-            <div style={thinkingHintStyle}>{thinkingAvailability.hint}</div>
-          )}
-          <div style={{ minHeight: 0, overflowY: "auto" }}>
-            {effortLevels.map((level) => {
-              const isActive = (thinkingLevel ?? "auto") === level;
-              const mappedValue = level !== "auto" ? thinkingLevelMap?.[level] : undefined;
-              const displayLabel = level === "auto"
-                ? "Default"
-                : mappedValue != null && mappedValue !== level ? mappedValue : level;
-              const showOriginal = level !== "auto" && mappedValue != null && mappedValue !== level;
-              return (
-                <button
-                  key={level}
-                  onClick={() => { closeMenu(); if (!isActive) onThinkingLevelChange?.(level); }}
-                  role="menuitemradio"
-                  aria-checked={isActive}
-                  style={seatOptionStyle}
-                  onMouseEnter={cellHover}
-                  onMouseLeave={cellLeave}
-                >
-                  <span style={{ display: "flex", flex: 1, flexDirection: "column", minWidth: 0 }}>
-                    <span style={{ overflow: "hidden", color: "inherit", fontSize: 14, lineHeight: "20px", fontWeight: 500, textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {displayLabel}
-                      {showOriginal && <span style={{ fontSize: 10, color: "var(--text-dim)", fontFamily: "var(--font-mono)", marginLeft: 5 }}>({level})</span>}
-                    </span>
-                    <span style={{ overflow: "hidden", color: "var(--text-dim)", fontSize: 12, lineHeight: "18px", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{THINKING_LEVEL_DESC[level]}</span>
-                  </span>
-                  <span style={{ display: "grid", placeItems: "center", flex: "0 0 18px", color: "var(--text)" }}>
-                    {isActive ? checkIcon(14) : null}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-          {canRememberThinking && (
-            <div style={seatFooterStyle}>
-              <button
-                onClick={() => { closeMenu(); onRememberThinking!(thinkingLevel!); }}
-                role="menuitem"
-                title="把当前档位写入该模型的设置，之后选到这个模型就用它"
-                style={seatCellStyle}
-                onMouseEnter={cellHover}
-                onMouseLeave={cellLeave}
-              >
-                <span style={{ flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>记住该模型的推理强度</span>
-                {chevronIcon(14, { color: "var(--text-dim)" })}
-              </button>
-            </div>
-          )}
-        </>
-      )}
       {/* 持久化动作的提示由 ChatInput 的 banner 区渲染：菜单点完即关闭，放在这里永远看不到。 */}
     </>
   );
@@ -424,7 +330,7 @@ export function ComposerModelMenu({
       <button
         onClick={openMenu}
         disabled={isStreaming}
-        title="选择模型与推理强度"
+        title="选择模型"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
@@ -457,9 +363,6 @@ export function ComposerModelMenu({
         }}
       >
         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>{currentName ?? "Select model"}</span>
-        {canAdjustThinking && currentName && (
-          <span style={{ flex: "0 0 auto", color: "var(--text-dim)" }}>{thinkingLabel}</span>
-        )}
         <svg
           width="12" height="12" viewBox="0 0 12 12" fill="none" style={{ flex: "0 0 auto", color: "var(--text-dim)", transform: open ? "rotate(180deg)" : "none", transition: "transform 120ms ease" }}
         >
@@ -471,7 +374,7 @@ export function ComposerModelMenu({
           id={panelId}
           ref={panelRef}
           role="dialog"
-          aria-label="模型与推理强度"
+          aria-label="模型"
           style={{ ...mobileSheetStyle, display: "flex", flexDirection: "column" }}
         >
           <div style={{ padding: "8px 12px 6px", borderBottom: "1px solid var(--border)", background: "var(--bg-panel)" }}>
@@ -493,10 +396,10 @@ export function ComposerModelMenu({
                 </button>
               )}
               <div style={{ fontSize: 10, fontWeight: 600, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.07em" }}>
-                {pane === "model" ? "Models" : pane === "effort" ? "推理强度" : "模型"}
+                {pane === "model" ? "Models" : "模型"}
               </div>
             </div>
-            <div style={{ fontSize: 12, color: "var(--text)", marginTop: 2 }}>{pane === "effort" ? thinkingLabel : mobileModelSummary}</div>
+            <div style={{ fontSize: 12, color: "var(--text)", marginTop: 2 }}>{mobileModelSummary}</div>
           </div>
           {panes}
         </div>
@@ -505,7 +408,7 @@ export function ComposerModelMenu({
           id={panelId}
           ref={panelRef}
           role="menu"
-          aria-label="模型与推理等级"
+          aria-label="模型"
           onKeyDown={(e) => {
             // 搜索框是单行输入：↑↓ 在输入框里没有光标意义，所以一并交给列表移动
             // （← → / Enter 等其它键不在这里拦，留给输入框自己处理）；
