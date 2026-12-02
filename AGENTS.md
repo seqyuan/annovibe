@@ -994,6 +994,17 @@ configured and not-enabled are always `muted` — the 0.8.203 lesson (`enforce` 
 was registered) applies to every status word in this codebase.
 
 ### Browser smoke test
+**The fixture is two directories, not one.** `UI_FIXTURE_DIR` (`/tmp/ui-test`) is the **agent dir**
+(skills, `trust.json`, `automations.json`, `sessions/`); the fixture *projects* live in
+`UI_FIXTURE_PROJECTS` (default `${UI_FIXTURE_DIR}-projects`). They must stay separate: the file API
+refuses every path inside the agent dir (`isAgentDirTarget()`, §56), so a project under it would make
+the workspace / file-index / file-tree assertions fail for the **wrong reason** — the assertions
+would still be green text, testing something else. `scripts/api-smoke.mjs` follows the same shape
+(`sandbox/agent` + `sandbox/cwd-*`), and `scripts/ui-fixture.sh --many` derives its own
+`<root>-projects`. Both fixture scripts are idempotent but **not** stateless about trust: the trust
+check clicks “Trust project”, so re-running `smoke:ui` against a stale fixture makes the banner
+disappear (re-run `ui-fixture.sh`, which rewrites `trust.json`).
+
 `npm run smoke:ui` (`scripts/ui-smoke.mjs`, Playwright + a production build) covers the composer
 menu, the session tree, the models config, shell mode, the `/smoke` extension strip (a `PI_*_JSON:`
 payload must render as a chip; a `belowEditor` widget must land below the composer) and the retry
@@ -1063,7 +1074,7 @@ a real fix (`ws` was a **direct** dependency → `^8.23.1`), and use a **same-ma
 entry when the dependency is exact-pinned by the SDK (`minimatch` 11.0.3 → 11.0.10, a patch, no
 SDK downgrade, no cross-major glob change). `lib/sdk-pin.test.mjs` now also pins *that*:
 an override may not be lower than the SDK's exact pin (the stale `undici: 8.12.3` did exactly
-that after the SDK moved to 8.12.4, and nothing was checking). Details in `docs/tech-debt.md` §53.
+that after the SDK moved to 8.12.4, and nothing was checking). Details in `docs/tech-debt.md` §55.
 The full-tree audit blind spot (bundled devDependencies such as mermaid/DOMPurify ship inside
 `.next`) is tracked in `docs/tech-debt.md` §4.
 

@@ -13,6 +13,9 @@ set -euo pipefail
 
 BASE="${UI_SMOKE_BASE:-http://127.0.0.1:31234}"
 ROOT="${UI_FIXTURE_DIR:-/tmp/ui-test}"
+# 工作区必须**在 agent 目录外面**：`lib/file-access.ts` 的 `isAgentDirTarget()` 把整个
+# agent 目录划成「不是工作区」（auth.json / web-auth.json / models.json 住在里面）。
+PROJ="${UI_FIXTURE_PROJECTS:-$ROOT-projects}"
 
 MANY=0
 while [ $# -gt 0 ]; do
@@ -22,8 +25,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-mkdir -p "$ROOT/cwd-a" "$ROOT/cwd-b" "${UI_SMOKE_SHOTS:-/tmp/ui-shots}"
-printf '# Fixture\n\nA file for the workspace-tab smoke.\n' > "$ROOT/cwd-a/README.md"
+mkdir -p "$PROJ/cwd-a" "$PROJ/cwd-b" "${UI_SMOKE_SHOTS:-/tmp/ui-shots}"
+printf '# Fixture\n\nA file for the workspace-tab smoke.\n' > "$PROJ/cwd-a/README.md"
 
 # A deterministic one-page PDF for the two browser-only pdf.js paths
 # (components/viewers/PdfViewer.tsx -> page.render({ canvas, viewport }) and
@@ -35,7 +38,7 @@ printf '# Fixture\n\nA file for the workspace-tab smoke.\n' > "$ROOT/cwd-a/READM
 #     time (the `node -e` idea spelled as a heredoc, same as the --many block);
 #     a hand-counted offset breaks the parse as soon as a byte moves;
 #   - idempotent: rerunning overwrites it. No npm dependency is involved.
-node - "$ROOT/cwd-a/smoke.pdf" <<'NODEPDF'
+node - "$PROJ/cwd-a/smoke.pdf" <<'NODEPDF'
 const fs = require("node:fs");
 const out = process.argv[2];
 const line = "Annovibe PDF smoke";
@@ -110,24 +113,24 @@ printf -- '---\nname: composer-chip-demo\ndescription: fixture skill for the com
 # the ProjectTrustBanner has something to show (tech-debt §3, the last browser
 # assertion that was still missing). cwd-a/cwd-b stay trust-free, so this must not
 # disturb their `GET /api/models` `projectTrusted` expectations.
-mkdir -p "$ROOT/cwd-c/.agents/skills/trust-demo"
+mkdir -p "$PROJ/cwd-c/.agents/skills/trust-demo"
 printf -- '---\nname: trust-demo\ndescription: fixture skill\n---\n\n# trust demo\n' \
-  > "$ROOT/cwd-c/.agents/skills/trust-demo/SKILL.md"
+  > "$PROJ/cwd-c/.agents/skills/trust-demo/SKILL.md"
 # A trust entry for a *different* cwd keeps trust.json non-empty without trusting
 # cwd-c (the store is `{ "<cwd>": true }`).
-printf '{"%s":true}\n' "$ROOT/cwd-b" > "$ROOT/trust.json"
+printf '{"%s":true}\n' "$PROJ/cwd-b" > "$ROOT/trust.json"
 
-for cwd in "$ROOT/cwd-a" "$ROOT/cwd-b" "$ROOT/cwd-c"; do
+for cwd in "$PROJ/cwd-a" "$PROJ/cwd-b" "$PROJ/cwd-c"; do
   curl -sf -m 15 -X POST "$BASE/api/projects" \
     -H 'content-type: application/json' -d "{\"cwd\":\"$cwd\"}" >/dev/null
 done
 
 # one empty chat in cwd-a (deferPrompt avoids any model call; cwd-b only
 # exercises the project switcher)
-existing=$(curl -sf -m 15 "$BASE/api/sessions?cwd=$ROOT/cwd-a" | grep -c '"id"' || true)
+existing=$(curl -sf -m 15 "$BASE/api/sessions?cwd=$PROJ/cwd-a" | grep -c '"id"' || true)
 if [ "${existing:-0}" -eq 0 ]; then
   curl -sf -m 60 -X POST "$BASE/api/agent/new" -H 'content-type: application/json' \
-    -d "{\"cwd\":\"$ROOT/cwd-a\",\"deferPrompt\":true,\"sessionName\":\"fixture cwd-a\"}" >/dev/null
+    -d "{\"cwd\":\"$PROJ/cwd-a\",\"deferPrompt\":true,\"sessionName\":\"fixture cwd-a\"}" >/dev/null
 fi
 
 # A conversation with a branch, for the fork / in-session-branch smoke:
@@ -150,14 +153,14 @@ fi
 # Idempotent: the file name and the session id are fixed, so rerunning
 # overwrites in place. The id must stay a real UUID — `sessionIdFromPath()`
 # recovers a fork's `parentSessionId` from the file name with a UUID regex.
-python3 - "$ROOT" <<'PYBRANCH'
+python3 - "$ROOT" "$PROJ" <<'PYBRANCH'
 import datetime as dt
 import json
 import os
 import sys
 
-root = sys.argv[1]
-cwd = os.path.join(root, "cwd-a")
+root, projects = sys.argv[1], sys.argv[2]
+cwd = os.path.join(projects, "cwd-a")
 encoded = "--" + cwd.lstrip("/").replace("/", "-").replace(":", "-") + "--"
 session_dir = os.path.join(root, "sessions", encoded)
 os.makedirs(session_dir, exist_ok=True)
@@ -219,14 +222,14 @@ PYBRANCH
 # it (`deferMedia=1` blanks the payload, keeps the block index), so the browser
 # must fetch it back from `/api/sessions/<id>/media?kind=image&...` and really
 # render it. That end-to-end path had no browser assertion (tech-debt §3).
-python3 - "$ROOT" <<'PYMEDIA'
+python3 - "$ROOT" "$PROJ" <<'PYMEDIA'
 import datetime as dt
 import json
 import os
 import sys
 
-root = sys.argv[1]
-cwd = os.path.join(root, "cwd-a")
+root, projects = sys.argv[1], sys.argv[2]
+cwd = os.path.join(projects, "cwd-a")
 encoded = "--" + cwd.lstrip("/").replace("/", "-").replace(":", "-") + "--"
 session_dir = os.path.join(root, "sessions", encoded)
 os.makedirs(session_dir, exist_ok=True)
@@ -282,14 +285,14 @@ PYMEDIA
 # produced the literal "(no messages)" label in the sidebar and the top bar
 # (103 of 614 real sessions were unnamed for one of three reasons). The UI must
 # show a neutral label instead.
-python3 - "$ROOT" <<'PYUNTITLED'
+python3 - "$ROOT" "$PROJ" <<'PYUNTITLED'
 import datetime as dt
 import json
 import os
 import sys
 
-root = sys.argv[1]
-cwd = os.path.join(root, "cwd-a")
+root, projects = sys.argv[1], sys.argv[2]
+cwd = os.path.join(projects, "cwd-a")
 encoded = "--" + cwd.lstrip("/").replace("/", "-").replace(":", "-") + "--"
 session_dir = os.path.join(root, "sessions", encoded)
 os.makedirs(session_dir, exist_ok=True)
@@ -320,14 +323,14 @@ PYUNTITLED
 # custom_message comes first. This is the case that silently produced
 # "(no messages)" for 15 real sessions (33 more had the prompt line truncated by
 # the same window). The bounded retry in lib/session-reader.ts must recover it.
-python3 - "$ROOT" <<'PYBEYOND'
+python3 - "$ROOT" "$PROJ" <<'PYBEYOND'
 import datetime as dt
 import json
 import os
 import sys
 
-root = sys.argv[1]
-cwd = os.path.join(root, "cwd-a")
+root, projects = sys.argv[1], sys.argv[2]
+cwd = os.path.join(projects, "cwd-a")
 encoded = "--" + cwd.lstrip("/").replace("/", "-").replace(":", "-") + "--"
 session_dir = os.path.join(root, "sessions", encoded)
 os.makedirs(session_dir, exist_ok=True)
@@ -362,7 +365,7 @@ PYBEYOND
 # and its absence on b1a5 (untrusted-project, no meta file at all). The meta store
 # rejects/`manual`-folds anything outside the closed set, so this file is also the
 # fixture half of "the marker survives a rename".
-python3 - "$ROOT" <<'PYAUTOMATIONMETA'
+python3 - "$ROOT" "$PROJ" <<'PYAUTOMATIONMETA'
 import datetime as dt
 import json
 import os
@@ -395,14 +398,14 @@ PYAUTOMATIONMETA
 # trusted frame — the only thing standing between a model-authored widget and a prompt
 # the user never typed is what the host does with the message. `ui-smoke.mjs` asserts
 # the composer is filled and no prompt is sent.
-python3 - "$ROOT" <<'PYWIDGET'
+python3 - "$ROOT" "$PROJ" <<'PYWIDGET'
 import datetime as dt
 import json
 import os
 import sys
 
-root = sys.argv[1]
-cwd = os.path.join(root, "cwd-a")
+root, projects = sys.argv[1], sys.argv[2]
+cwd = os.path.join(projects, "cwd-a")
 encoded = "--" + cwd.lstrip("/").replace("/", "-").replace(":", "-") + "--"
 session_dir = os.path.join(root, "sessions", encoded)
 os.makedirs(session_dir, exist_ok=True)
@@ -453,17 +456,17 @@ PYWIDGET
 # rescan below, `SessionInfo.createdBy` stays undefined for every later list request and
 # the sidebar marker is invisible: green locally (meta present before the first list) and
 # RED in CI (`rm -rf` → start → fixture → smoke). One request buys determinism.
-curl -sf "$BASE/api/sessions?cwd=$ROOT/cwd-a&force=1" >/dev/null || true
+curl -sf "$BASE/api/sessions?cwd=$PROJ/cwd-a&force=1" >/dev/null || true
 
 # A session in the untrusted project (cwd-c), so the banner has a cwd to report.
-python3 - "$ROOT" <<'PYTRUST'
+python3 - "$ROOT" "$PROJ" <<'PYTRUST'
 import datetime as dt
 import json
 import os
 import sys
 
-root = sys.argv[1]
-cwd = os.path.join(root, "cwd-c")
+root, projects = sys.argv[1], sys.argv[2]
+cwd = os.path.join(projects, "cwd-c")
 encoded = "--" + cwd.lstrip("/").replace("/", "-").replace(":", "-") + "--"
 session_dir = os.path.join(root, "sessions", encoded)
 os.makedirs(session_dir, exist_ok=True)
@@ -503,10 +506,11 @@ PYTRUST
 # files, so rerunning stays idempotent without touching the rest of the fixture.
 #
 # The encoded directory name is derived, not hard-coded: the paged smoke seeds the
-# same fixture into `$ROOT=/tmp/ui-test-many`, whose directory is
-# `--tmp-ui-test-many-cwd-a--` (see `.github/workflows/release-preflight.yml`).
+# same fixture into `$ROOT=/tmp/ui-test-many`, whose workspace directory is
+# `--tmp-ui-test-many-projects-cwd-a--` (`$PROJ`, see
+# `.github/workflows/release-preflight.yml`).
 SUBAGENT_SESSION_ID="5eed0000-0000-4000-8000-00000000b1a6"
-SUBAGENT_CWD="$ROOT/cwd-a"
+SUBAGENT_CWD="$PROJ/cwd-a"
 SUBAGENT_ENCODED="${SUBAGENT_CWD#/}"
 SUBAGENT_ENCODED="${SUBAGENT_ENCODED//\//-}"
 SUBAGENT_ENCODED="${SUBAGENT_ENCODED//:/-}"
@@ -520,19 +524,19 @@ if [ "$MANY" -gt 0 ]; then
   # Minimal legal sessions for the scale benchmark and the "Load more" smoke:
   # header + model_change + one user message, spread over cwd-a and many-1..4
   # (every fifth goes to cwd-a). Run with UI_SMOKE_MANY=1 for the paging checks.
-  python3 - "$ROOT" "$MANY" <<'PYMANY'
+  python3 - "$ROOT" "$PROJ" "$MANY" <<'PYMANY'
 import datetime as dt
 import json
 import os
 import sys
 import uuid
 
-root, count = sys.argv[1], int(sys.argv[2])
+root, projects, count = sys.argv[1], sys.argv[2], int(sys.argv[3])
 # Spread across five cwds (200 each at N=1000) so a cold per-cwd scan matches
 # the real sidebar. Every fifth session goes to cwd-a, which is the project the
 # paging smoke selects.
-primary = os.path.join(root, "cwd-a")
-spread = [os.path.join(root, f"many-{i}") for i in range(1, 5)]
+primary = os.path.join(projects, "cwd-a")
+spread = [os.path.join(projects, f"many-{i}") for i in range(1, 5)]
 base = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=1)
 for i in range(count):
     cwd = primary if i % 5 == 0 else spread[(i - 1) % len(spread)]
@@ -560,4 +564,4 @@ print(f"created {count} sessions in {cwd}")
 PYMANY
 fi
 
-echo "fixture ready at $ROOT (projects cwd-a, cwd-b, cwd-c[untrusted])"
+echo "fixture ready at $ROOT (agent) / $PROJ (projects cwd-a, cwd-b, cwd-c[untrusted])"

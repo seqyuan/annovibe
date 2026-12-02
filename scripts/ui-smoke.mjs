@@ -20,9 +20,16 @@ import { chromium } from "playwright";
 
 const BASE = process.env.UI_SMOKE_BASE || "http://127.0.0.1:31234";
 const SHOTS = process.env.UI_SMOKE_SHOTS || "/tmp/ui-shots";
-// Same default as scripts/ui-fixture.sh; set UI_FIXTURE_DIR to both or to neither.
+// Same defaults as scripts/ui-fixture.sh; set UI_FIXTURE_DIR / UI_FIXTURE_PROJECTS
+// to both or to neither.
+//
+// FIXTURE is the **agent dir** (skills, trust.json, automations.json, sessions/);
+// PROJECTS holds the fixture workspaces and must sit *outside* it — the file API
+// refuses every path inside the agent dir (`isAgentDirTarget()`), so a project
+// there would make the workspace/file-index assertions fail for the wrong reason.
 const FIXTURE = process.env.UI_FIXTURE_DIR || "/tmp/ui-test";
-const PDF_PATH = `${FIXTURE}/cwd-a/smoke.pdf`;
+const PROJECTS = process.env.UI_FIXTURE_PROJECTS || `${FIXTURE}-projects`;
+const PDF_PATH = `${PROJECTS}/cwd-a/smoke.pdf`;
 /**
  * Vertical gap between the ring panel's bottom edge and the trigger's top.
  *
@@ -375,7 +382,7 @@ try {
   // composer 是 Steer/Follow-up 而不是 Send。遗留 run 早就在跑，`running === true`
   // 立刻可见，所以 start 窗口只给 2s；这时的 `never started` 就是「干净状态」，
   // 不进断言，只进 detail。
-  const fixtureCwdA = `${FIXTURE}/cwd-a`;
+  const fixtureCwdA = `${PROJECTS}/cwd-a`;
   const leftoverSessionId = await page
     .evaluate(async (cwd) => {
       const res = await fetch(`/api/sessions?cwd=${encodeURIComponent(cwd)}&limit=200`);
@@ -1584,7 +1591,7 @@ try {
   // The fixture is the plain JSONL from `scripts/ui-fixture.sh` ("branch root"
   // -> "answer A" -> two assistant leaves sharing a parentId, "fork me" under
   // branch one): no model call, no credentials.
-  const cwdA = `${FIXTURE}/cwd-a`;
+  const cwdA = `${PROJECTS}/cwd-a`;
   const sessionListPath = `/api/sessions?cwd=${encodeURIComponent(cwdA)}&limit=1000`;
   // Message-area text only: every user/assistant row is wrapped in a
   // `[data-message-hovered]` shell (components/MessageViewParts.tsx
@@ -2398,7 +2405,7 @@ try {
         tasks: [{
           id: "smoke-automation-0001",
           name: "冒烟用的任务",
-          cwd: `${FIXTURE}/cwd-a`,
+          cwd: `${PROJECTS}/cwd-a`,
           prompt: "smoke",
           schedule: { type: "interval", minutes: 60 },
           tools: "read-only",

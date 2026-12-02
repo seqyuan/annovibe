@@ -79,18 +79,24 @@ function closedPort() {
   });
 }
 
-const agentDir = mkdtempSync(join(tmpdir(), "annovibe-api-"));
-if (!agentDir.startsWith(tmpdir())) {
-  throw new Error(`refusing to run outside ${tmpdir()}: ${agentDir}`);
+const sandbox = mkdtempSync(join(tmpdir(), "annovibe-api-"));
+if (!sandbox.startsWith(tmpdir())) {
+  throw new Error(`refusing to run outside ${tmpdir()}: ${sandbox}`);
 }
 
-const cwd = join(agentDir, "cwd");
+// 凭据 / 技能 / 会话 / models.json 都住在 agentDir；**工作区必须在它外面**。
+// 起因：`lib/file-access.ts` 的 `isAgentDirTarget()` 把整个 agent 目录划成「不是工作区」
+// （auth.json / web-auth.json / models.json 在里面）。fixture 项目原本就放在 agentDir 下，
+// 那样 15q/15t/19d–19f 会「因为路径被拒而通过」—— 断言还在，验证的东西已经换了。
+const agentDir = join(sandbox, "agent");
+mkdirSync(agentDir, { recursive: true });
+const cwd = join(sandbox, "cwd");
 // Two extra project dirs with *different* project settings (15t): 用来断言 `?cwd=` 的缓存/设置
 // 互不污染。两个目录都在允许根里（各自是 annovibe-projects.json 的注册项目）。
-const settingsCwdA = join(agentDir, "settings-a");
-const settingsCwdB = join(agentDir, "settings-b");
+const settingsCwdA = join(sandbox, "settings-a");
+const settingsCwdB = join(sandbox, "settings-b");
 const skillDir = join(agentDir, "skills", "demo");
-const outsideFile = join(agentDir, "outside.txt");
+const outsideFile = join(sandbox, "outside.txt");
 const skillFile = join(skillDir, "SKILL.md");
 const authFile = join(agentDir, "web-auth.json");
 
@@ -767,7 +773,7 @@ try {
     ).status === 401,
   );
 
-  const browseParent = mkdtempSync(join(agentDir, "browse-parent-"));
+  const browseParent = mkdtempSync(join(sandbox, "browse-parent-"));
   try {
     const createDir = () =>
       withCookie(
@@ -836,7 +842,7 @@ try {
       { cwd: agentDir },
     );
     check(
-      "15y POST /api/projects with the agent dir -> 403",
+      "15y2 POST /api/projects with the agent dir -> 403",
       agentDirProject.status === 403,
       `${agentDirProject.status} ${agentDirProject.text.slice(0, 80)}`,
     );
@@ -885,8 +891,8 @@ try {
   );
 
   // 越界：真实存在、但既不是 session cwd 也不在项目注册表里的目录。
-  // 用 agentDir 下的兄弟目录而不是 `/etc`，这样「允许根恰好是 /」的宿主也不会让断言失真。
-  const outsideCwd = join(agentDir, "outside-project");
+  // 用 sandbox 下的兄弟目录而不是 `/etc`，这样「允许根恰好是 /」的宿主也不会让断言失真。
+  const outsideCwd = join(sandbox, "outside-project");
   mkdirSync(outsideCwd, { recursive: true });
   const modelsOutside = await withCookie(`/api/models?cwd=${encodeURIComponent(outsideCwd)}`);
   check(
@@ -896,7 +902,7 @@ try {
   );
 
   // 不存在：realpath 失败同样落到 400（与上面「越界」是两条不同的拒绝分支）。
-  const missingCwd = join(agentDir, "no-such-project");
+  const missingCwd = join(sandbox, "no-such-project");
   const modelsMissing = await withCookie(`/api/models?cwd=${encodeURIComponent(missingCwd)}`);
   check(
     "15s GET /api/models?cwd=<missing dir> -> 400",
@@ -1814,7 +1820,7 @@ try {
   // `escape` lives inside the allowed project root and points outside it. Both
   // delete and rename must be refused with 403 (`Access denied`), and the file
   // behind the link must survive untouched.
-  const escapeTargetDir = join(agentDir, "escape-target");
+  const escapeTargetDir = join(sandbox, "escape-target");
   const secretFile = join(escapeTargetDir, "secret.txt");
   const secretRenamed = join(escapeTargetDir, "secret-renamed.txt");
   const escapeLink = join(cwd, "escape");
@@ -1927,7 +1933,7 @@ try {
   // `startExternalApp` spawns a process, so the only thing worth asserting here
   // is the authorization gate in front of it. (401 is already covered by the
   // credential matrix / default classifyApiPath branch.)
-  const appsOutsideCwd = join(agentDir, "outside-apps");
+  const appsOutsideCwd = join(sandbox, "outside-apps");
   mkdirSync(appsOutsideCwd, { recursive: true });
   const appsDenied = await withCookie(
     "/api/apps",
@@ -2901,7 +2907,7 @@ try {
   check("api smoke completed", false, error instanceof Error ? error.message : String(error));
 } finally {
   await stopServer();
-  rmSync(agentDir, { recursive: true, force: true });
+  rmSync(sandbox, { recursive: true, force: true });
 }
 
 const failed = report.filter((r) => !r.ok);

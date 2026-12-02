@@ -2126,6 +2126,15 @@ CHANGELOG 0.8.140 记着 `undici: 8.12.3` 是随 SDK 1.4.0 一起加的。
 false 且 `assertProjectWriteAllowed` 抛错；`npm run test:api` 15y 断言 `POST /api/projects`
 回 403。负控实测：把 `isAgentDirTarget()` 改成恒 `false`，新增的 4 条全红（其余仍绿）。
 
+**连带发现（两个 fixture 都踩到，都改了）**：`scripts/api-smoke.mjs` 与 `scripts/ui-fixture.sh`
+原来把**项目**建在 agent 目录**里面**（`mkdtemp(PI_CODING_AGENT_DIR + "/cwd-a")`），只是为了
+「一个临时根装下所有东西」。加 deny 之后第一次跑 `test:api` 就是 **132/137**：15q/15t 的
+`?cwd=` 与 19d–19f 的文件树断言全部变红 —— 幸好它们变红，因为**另一条路是静默变绿**
+（若这些断言期待 403，路径被拒会让「越界被拒」因为错误的原因通过，那是最难发现的一类退化）。
+两个脚本都改成 `sandbox/agent` + `sandbox/cwd-*`（`UI_FIXTURE_PROJECTS`，默认
+`${UI_FIXTURE_DIR}-projects`），`release-preflight.yml` 的清理同步。实测：`test:api` **137/137**，
+`smoke:ui` **104/104**、`--many 300` **107/107**。
+
 **未覆盖**：`GET /api/projects/browse` 仍会列出 `~/.pi/agent` 的**目录名**（选择器必须能浏览
 任意位置，这是设计上的例外）；列名不泄露内容，且选它已被 403 拦住。`auth.json` 里的凭据
 在 `~/.pi/npm` 之类的**兄弟**目录里仍有变体（包缓存），但那是第三方代码，不是本模块能定义的边界。
