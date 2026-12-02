@@ -9,6 +9,7 @@ import {
   setProjectPinned,
   reorderProjects,
 } from "@/lib/projects";
+import { isAgentDirTarget } from "@/lib/file-access";
 import { probeIndex, ensureIndexWatch, type IndexTarget } from "@/lib/session-index-watch";
 import { canonicalizeCwd } from "@/lib/session-paths";
 import type { ProjectInfo } from "@/lib/types";
@@ -111,6 +112,17 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "cwd is required" }, { status: 400, headers: NO_STORE });
     }
     const cwd = canonicalizeCwd(body.cwd);
+    // The agent dir holds the credentials this server runs on; `/api/files`
+    // refuses every path inside it (see `isAgentDirTarget()`), so accepting it
+    // as a project would only produce an empty tree and a stream of 403s.
+    // `create` is refused too: `mkdirSync(recursive)` under an ancestor of it
+    // is how a typo turns into a silently dead project.
+    if (isAgentDirTarget(cwd)) {
+      return NextResponse.json(
+        { error: "The agent configuration directory cannot be used as a project" },
+        { status: 403, headers: NO_STORE },
+      );
+    }
     if (body.create === true) {
       mkdirSync(cwd, { recursive: true });
     }

@@ -7,6 +7,8 @@ import {
   getAllowedFileRoots,
   isExistingFilePathAllowed,
 } from "@/lib/file-access";
+import { isPathWithinRoots, normalizeSlashes } from "@/lib/path-security";
+import { resolveAgentDir } from "@/lib/auth-config";
 import { filterFileEntries, type FileIndexEntry } from "@/lib/file-fuzzy";
 import { apiErrorResponse } from "@/lib/api-error";
 
@@ -57,7 +59,31 @@ function shouldIgnore(name: string): boolean {
   return IGNORED_NAMES.has(name) || IGNORED_SUFFIXES.some((suffix) => name.endsWith(suffix));
 }
 
-async function listGitFiles(cwd: string): Promise<FileIndexEntry[] | null> {
+/**
+ * The composer's `@` index is built by walking (or `git ls-files`) the project
+ * cwd, and `$HOME` is a legal project. Without this filter the menu would offer
+ * `~/.pi/agent/sessions/...` and `auth.json` for a root whose every child path
+ * `/api/files` denies — names only, but a boundary that lists what it refuses is
+ * a boundary people stop believing.
+ *
+ * Lexical on purpose: this is a listing, not an authorization. A symlink inside
+ * the project still lists under its own name, and clicking it stays denied by
+ * the realpath check in `/api/files`.
+ */
+function agentDirLexicalRoot(): string | null {
+  try {
+    return normalizeSlashes(resolveAgentDir());
+  } catch {
+    return null;
+  }
+}
+
+function isUnderAgentDir(cwd: string, relPath: string, agentRoot: string | null): boolean {
+  if (!agentRoot) return false;
+  return isPathWithinRoots(normalizeSlashes(join(cwd, relPath)), [agentRoot]);
+}
+
+async function listGitFiles(cwd: string, agentRoot: string | null): Promise<FileIndexEntry[] | null> {
   try {
     const { stdout } = await execFileAsync(
       "git",
@@ -69,6 +95,7 @@ async function listGitFiles(cwd: string): Promise<FileIndexEntry[] | null> {
       if (!raw) continue;
       const path = toPosix(raw);
       if (shouldIgnore(path.split("/").pop() ?? path)) continue;
+      if (isUnderAgentDir(cwd, path, agentRoot)) continue;
       files.push({ path, isDir: false });
       if (files.length >= GIT_HARD_CAP) break;
     }
@@ -78,7 +105,7 @@ async function listGitFiles(cwd: string): Promise<FileIndexEntry[] | null> {
   }
 }
 
-function listWalkFiles(cwd: string): FileIndexEntry[] {
+function listWalkFiles(cwd: string, agentRoot: string | null): FileIndexEntry[] {
   const files: FileIndexEntry[] = [];
   let truncated = false;
 
@@ -100,6 +127,7 @@ function listWalkFiles(cwd: string): FileIndexEntry[] {
         continue;
       }
       const rel = toPosix(relative(cwd, full));
+      if (isUnderAgentDir(cwd, rel, agentRoot)) continue;
       if (isDir) {
         if (depth < MAX_WALK_DEPTH) walk(full, depth + 1);
       } else {
@@ -120,8 +148,9 @@ async function loadListing(cwd: string): Promise<FileListing> {
   const cached = getCache().get(cwd);
   if (cached && cached.expiresAt > Date.now()) return cached.listing;
 
-  const gitFiles = await listGitFiles(cwd);
-  const files = gitFiles ?? listWalkFiles(cwd);
+  const agentRoot = agentDirLexicalRoot();
+  const gitFiles = await listGitFiles(cwd, agentRoot);
+  const files = gitFiles ?? listWalkFiles(cwd, agentRoot);
   const hardTruncated = files.length >= (gitFiles ? GIT_HARD_CAP : WALK_HARD_CAP);
   files.sort((a, b) => a.path.localeCompare(b.path));
 

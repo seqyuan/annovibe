@@ -822,6 +822,24 @@ try {
       { dir: browseParent, name: ".." },
     );
     check("15n POST /api/projects/browse with name \"..\" -> 400", dotDotName.status === 400, `${dotDotName.status}`);
+
+    // The picker is the intentional root-growth path (it bypasses the roots by
+    // design), which also makes it the one API that could hand `/api/files` a
+    // **parent** of the agent dir. `/api/files` refuses every path inside the
+    // agent dir (`isAgentDirTarget()`), so accepting the project here would only
+    // produce a dead tree plus a stream of 403s — the answer has to be 403 at
+    // the moment the picker asks.
+    const agentDirProject = await withCookie(
+      "/api/projects",
+      { "content-type": "application/json" },
+      "POST",
+      { cwd: agentDir },
+    );
+    check(
+      "15y POST /api/projects with the agent dir -> 403",
+      agentDirProject.status === 403,
+      `${agentDirProject.status} ${agentDirProject.text.slice(0, 80)}`,
+    );
   } finally {
     rmSync(browseParent, { recursive: true, force: true });
   }
@@ -2891,7 +2909,7 @@ const failed = report.filter((r) => !r.ok);
 // stops running (an early `return`, a fixture that failed to seed, a renamed branch)
 // otherwise reads as "all green" — the failure count is 0 either way. Adding or removing
 // an assertion means updating this number, and the docs that quote it.
-const expectedChecks = 136;
+const expectedChecks = 137;
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);
 }

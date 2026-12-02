@@ -1,7 +1,7 @@
 # AnnoVibe 技术债务清单
 
-> **基线**：`0.8.227`（`main`），门禁 `npm test` **1509** /
-> `npm run test:api` **136** / `npm run smoke:ui` **104**（`--many 300` 时 **107**），三项均为实测。
+> **基线**：`0.8.227`（`main`），门禁 `npm test` **1513** /
+> `npm run test:api` **137** / `npm run smoke:ui` **104**（`--many 300` 时 **107**），三项均为实测。
 > 数字的唯一真源是 `AGENTS.md` 与 `docs/NEXT-SESSION-HANDOFF.md`；
 > 这里再写一份只是为了「从本文开工」时不必跳文件，三处不一致时以那两处为准。
 > **来源**：`docs/plans/2026-10-31-project-review-recommendations.md` §8 的审稿裁决（R0–R6）。
@@ -59,6 +59,8 @@
 > §36（自动化锁接管竞态）、§37（结算覆盖 `nextRunAt`）、§38（显示路径不应用 `context_edit`）、
 > §53（骨架命中路径 54ms 同步阻塞）、§54（全新会话首轮拿不到图片缩放上限）、
 > §55（overrides 可以悄悄降级 SDK 的精确钉版 —— 已加守卫，剩「加一个 override 必须先实测」）**，
+> §55 是 2026-12-02 的依赖门禁；§56（agent 目录曾经可通过项目选择器变成可读根）同日已修，
+> 留着是给「为什么 `/api/files` 突然 403 了一个看似正常的路径」一个答案。
 > 全部 trigger-based。§36–§38 是 2026-11-30 那轮方案审核的产物
 > （`docs/plans/2026-11-30-comprehensive-review-and-remediation-plan-review1.md`）。
 > 两者都是 0.8.202 那轮 models.json 审稿的产物；§27–§31 是 2026-11-11 那批定时任务/工作台工作的
@@ -2089,3 +2091,44 @@ SDK 自己按 `findInitialModel()` 挑一个目录模型 —— 那个模型身�
 
 **出处**：2026-12-02 全仓 review 的门禁实测（本机 `node scripts/audit-prod.mjs` → exit 1）；
 CHANGELOG 0.8.140 记着 `undici: 8.12.3` 是随 SDK 1.4.0 一起加的。
+
+## 56. 文件根的「唯一例外」把 `~/.pi/agent` 也放进了可达范围（已修，2026-12-02）
+
+**现状（已修）**：AGENTS.md 一直写着不变量「`lib/file-access.ts` 的 roots 不含 `~/.pi/agent`」，
+依据是「加进去会让 `auth.json` / `models.json` 能通过 `/api/files` 读出」。但**根不是唯一入口**：
+
+- `POST /api/projects`（选择器 / `{create:true}`）→ `upsertProject()` → `allowFileRoot(cwd)`，
+  **没有任何 deny-list**；`allowFileRoot` 还是永不过期的 `globalThis` Set；
+- 只要有一个项目的 cwd 是 `$HOME`（或任何 `~/.pi/agent` 的祖先），`~/.pi/agent/auth.json`
+  就已经在某个允许根里了 —— 不需要任何额外动作；
+- 后果是 `/api/files` 能读 `auth.json`（各 provider 的 API key / OAuth token）、
+  `web-auth.json`（bcrypt hash，可离线爆破）、`models.json`；写入面同理（`file-tree/write`）。
+
+对「单用户本机工具」这是同一个用户的文件，风险有限；但对密码保护的共享实例，一个 cookie
+就能把主人的 provider 凭据与口令哈希拿走。
+
+**修法（分层，都在访问层，不在路由里）**：
+
+1. `lib/path-security.ts` 新增 `isPathWithinAgentDir(target, agentDir)`：纯函数，参数化 agentDir，
+   先词法判定，再走 `resolveNewPathCanonical()` + `realpathForSecurity()` 的核语义
+   （根内的符号链接指向它、以及「父目录是链接 + 新文件」都拦得住）；
+2. `lib/file-access.ts` 的六个出口统一在**最前面**拒绝（四个 `is*Allowed`、
+   `canonicalizeAuthorizedWritePath`（抛 `ProjectAccessDeniedError`）、`isProjectCwdAllowed`），
+   `assertProjectWriteAllowed` 额外校验 cwd 与每个写入目标；`allowFileRoot()` 直接忽略它；
+   `isAgentDirTarget()` 同时拒绝 `PI_CODING_AGENT_DIR=~/...` 的**展开形式**（`resolveAgentDir()`
+   返回字面量，SDK 会展开波浪号，只判字面量等于漏掉真实目录）；
+3. `POST /api/projects` 对 agent 目录回 **403**：接受它只会得到一个空树 + 一串 403；
+4. `/api/file-index` 用同一子树的词法过滤，否则 `@` 菜单会列出 `/api/files` 拒绝的路径名。
+
+**验收（已满足）**：`lib/file-access.test.mjs` +4 例 —— 父目录作根时 `auth.json` /
+`web-auth.json` 仍被拒（并带正控：同级 `notes.txt` 仍可读）、根内符号链接与「链接父目录下的
+新文件」被拒、`allowFileRoot(agentDir)` 不入集、cwd 是 agent 目录时 `isProjectCwdAllowed` 为
+false 且 `assertProjectWriteAllowed` 抛错；`npm run test:api` 15y 断言 `POST /api/projects`
+回 403。负控实测：把 `isAgentDirTarget()` 改成恒 `false`，新增的 4 条全红（其余仍绿）。
+
+**未覆盖**：`GET /api/projects/browse` 仍会列出 `~/.pi/agent` 的**目录名**（选择器必须能浏览
+任意位置，这是设计上的例外）；列名不泄露内容，且选它已被 403 拦住。`auth.json` 里的凭据
+在 `~/.pi/npm` 之类的**兄弟**目录里仍有变体（包缓存），但那是第三方代码，不是本模块能定义的边界。
+
+**出处**：2026-12-02 全仓 review（读到 `POST /api/projects` 的 `allowFileRoot` 调用链，
+与 AGENTS 的不变量直接矛盾）。

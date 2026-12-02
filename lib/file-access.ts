@@ -3,12 +3,14 @@ import { homedir } from "os";
 import { join } from "path";
 import { listAllSessions } from "./session-reader.ts";
 import { readProjectRegistryStrict } from "./project-registry.ts";
+import { resolveAgentDir } from "./auth-config.ts";
 import {
   assertProjectPathsAllowed,
   canonicalizeNewPathWithinRoots,
   isExistingPathWithinRoots,
   isNewPathWithinRoots,
   isPathEntryWithinRoots,
+  isPathWithinAgentDir,
   isPathWithinRoots,
   normalizeSlashes,
   ProjectAccessDeniedError,
@@ -46,11 +48,40 @@ function getAdditionalRoots(): Set<string> {
   return globalThis.__annovibeAdditionalAllowedRoots;
 }
 
+/**
+ * The one path family the file API never serves, whatever root covers it.
+ *
+ * A **root** is not enough of a boundary on its own: the project picker can
+ * legitimately make `$HOME` (or `/`) a root, and then `~/.pi/agent/auth.json`,
+ * `web-auth.json` and `models.json` sit inside an allowed root — provider API
+ * keys, OAuth tokens and the bcrypt password hash readable through `/api/files`.
+ * AGENTS.md's "the roots do not include ~/.pi/agent" is therefore enforced here,
+ * per target, instead of by hoping nobody picks a parent directory.
+ *
+ * Reads `PI_CODING_AGENT_DIR` on every call (it is a cheap env read) and never
+ * caches: two processes / two tests must not share an answer.
+ */
+export function isAgentDirTarget(target: string): boolean {
+  const agentDir = resolveAgentDir();
+  if (isPathWithinAgentDir(target, agentDir)) return true;
+  // `PI_CODING_AGENT_DIR=~/.pi/agent` is accepted by the SDK, which expands the
+  // tilde; `resolveAgentDir()` returns the literal string. Denying only the
+  // literal would leave the expanded form (the real directory) readable.
+  if (agentDir.startsWith("~/") || agentDir === "~") {
+    const expanded = join(homedir(), agentDir.slice(1));
+    return isPathWithinAgentDir(target, expanded);
+  }
+  return false;
+}
+
 /** Make a root browsable immediately (project picker, default cwd, worktrees). */
 export function allowFileRoot(root: string): void {
   const trimmed = root?.trim();
   if (!trimmed) return;
   const normalized = normalizeSlashes(trimmed);
+  // The agent dir is never a workspace — see isAgentDirTarget(). Refusing it
+  // here keeps the root set honest even though the access layer also denies it.
+  if (isAgentDirTarget(normalized)) return;
   getAdditionalRoots().add(normalized);
   globalThis.__annovibeAllowedRootsCache?.roots.add(normalized);
 }
@@ -108,11 +139,13 @@ export async function getAllowedFileRoots(): Promise<Set<string>> {
 
 /** Authorize a path lexically, without touching the filesystem. */
 export function isFilePathAllowed(target: string, allowedRoots: Iterable<string>): boolean {
+  if (isAgentDirTarget(target)) return false;
   return isPathWithinRoots(target, allowedRoots);
 }
 
 /** Authorize an existing path after resolving symbolic links. */
 export function isExistingFilePathAllowed(target: string, allowedRoots: Iterable<string>): boolean {
+  if (isAgentDirTarget(target)) return false;
   return isExistingPathWithinRoots(target, allowedRoots);
 }
 
@@ -124,6 +157,7 @@ export function isExistingFilePathAllowed(target: string, allowedRoots: Iterable
  * escape through a symlinked directory.
  */
 export function isNewFilePathAllowed(target: string, allowedRoots: Iterable<string>): boolean {
+  if (isAgentDirTarget(target)) return false;
   return isNewPathWithinRoots(target, allowedRoots);
 }
 
@@ -139,6 +173,9 @@ export function canonicalizeAuthorizedWritePath(
   target: string,
   allowedRoots: Iterable<string>,
 ): string {
+  // Same rule as the boolean check above, but this wrapper throws — a write
+  // route must not be able to land inside the agent dir by canonicalization.
+  if (isAgentDirTarget(target)) throw new ProjectAccessDeniedError(target);
   return canonicalizeNewPathWithinRoots(target, allowedRoots);
 }
 
@@ -147,12 +184,16 @@ export function canonicalizeAuthorizedWritePath(
  * last segment — the delete and reveal routes operate on the entry itself.
  */
 export function isFileEntryAllowed(target: string, allowedRoots: Iterable<string>): boolean {
+  if (isAgentDirTarget(target)) return false;
   return isPathEntryWithinRoots(target, allowedRoots);
 }
 
 /** True when an existing directory is one of the file-access roots. */
 export async function isProjectCwdAllowed(cwd: string): Promise<boolean> {
   if (!cwd) return false;
+  // A “project” that is the agent dir would make every child path denied while
+  // the project itself still listed — fail at the source instead.
+  if (isAgentDirTarget(cwd)) return false;
   const roots = await getAllowedFileRoots();
   return isExistingFilePathAllowed(cwd, roots);
 }
@@ -166,5 +207,9 @@ export async function assertProjectWriteAllowed(
   targetPaths: string[] = [],
 ): Promise<void> {
   const roots = await getAllowedFileRoots();
+  if (isAgentDirTarget(cwd)) throw new ProjectAccessDeniedError(cwd);
+  for (const target of targetPaths) {
+    if (isAgentDirTarget(target)) throw new ProjectAccessDeniedError(target);
+  }
   assertProjectPathsAllowed(cwd, targetPaths, roots);
 }

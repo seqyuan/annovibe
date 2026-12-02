@@ -134,6 +134,48 @@ export function isPathEntryWithinRoots(target: string, roots: Iterable<string>):
 }
 
 /**
+ * True when `target` is the agent dir or sits inside it.
+ *
+ * The agent dir (`~/.pi/agent`, or whatever `PI_CODING_AGENT_DIR` points at) is
+ * **not a workspace**: it holds `auth.json` (provider API keys / OAuth tokens),
+ * `web-auth.json` (the bcrypt password hash and the TOTP secret) and
+ * `models.json`. AGENTS.md states the invariant "the file-access roots do not
+ * include it" — that sentence alone is not enough, because the project picker
+ * legitimately makes a **parent** of it a root: `$HOME` is a common workspace,
+ * and then `~/.pi/agent/auth.json` is inside an allowed root.
+ *
+ * `agentDir` is a parameter (not an env read) so this stays a pure question and
+ * `npm test` can prove it without touching the real agent dir.
+ *
+ * Kernel semantics matter here for the same reason as everywhere else in this
+ * module: a symlink inside an allowed root must not reach the agent dir, and a
+ * *new* path under a symlinked parent must be judged by its real parent.
+ */
+export function isPathWithinAgentDir(target: string, agentDir: string): boolean {
+  if (!target || !agentDir) return false;
+  if (isPathWithinRoots(target, [agentDir])) return true;
+
+  let canonicalTarget: string;
+  try {
+    canonicalTarget = resolveNewPathCanonical(target);
+  } catch {
+    // Unresolvable target (permissions, ELOOP, a missing ancestor chain): the
+    // lexical answer above is all we have, and it said "no".
+    return false;
+  }
+
+  let canonicalAgentDir: string;
+  try {
+    canonicalAgentDir = realpathForSecurity(agentDir);
+  } catch {
+    // The agent dir does not exist yet — nothing to protect there.
+    canonicalAgentDir = agentDir;
+  }
+
+  return isPathWithinRoots(canonicalTarget, [canonicalAgentDir]);
+}
+
+/**
  * Canonicalize a path that may not exist yet: `realpath` of the nearest
  * existing ancestor plus the remaining (non-existent) segments.
  *

@@ -14,15 +14,18 @@ Node floor is `>=22.19.0` (pi SDK's own `engines`). `.nvmrc` is the **one** sour
 `.npmrc`'s `engine-strict=true` and every CI `setup-node` (`node-version-file`) read it —
 `lib/node-engine-floor.test.mjs` fails if a step hard-codes `node-version:` again.
 
-Current baseline (`0.8.227`): `npm test` **1509**,
-`npm run test:api` **136**, `npm run smoke:ui` **104** (**107** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+Current baseline (`0.8.227`): `npm test` **1513**,
+`npm run test:api` **137**, `npm run smoke:ui` **104** (**107** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
-`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1509` = 1507 + 2 in `lib/sdk-pin.test.mjs`
+`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1513` = 1509 + 4 in `lib/file-access.test.mjs`
+— the agent dir is not a workspace: parent-as-root, symlink, `allowFileRoot()`, cwd;
+`1509` = 1507 + 2 in `lib/sdk-pin.test.mjs`
 — the installed-minimatch floor and the “an override must not downgrade an SDK exact pin” guard;
 `1507` = 1501 + 6 in `lib/image-downscale.test.mjs`; `1501` = 1487 + 12 in `lib/image-limits.test.mjs`
 + 2 in `lib/session-name.test.mjs` / `lib/agent-event-model.test.mjs`; `1487` = 1485 + 2 in
 `lib/session-tail.test.mjs` (yield semantics + sync-twin anti-drift);
-`1485` = the 1472 below + 13 in `lib/context-budget.test.mjs`; `136` = 133 + 15an (image resize
+`1485` = the 1472 below + 13 in `lib/context-budget.test.mjs`; `137` = 136 + 15y (the agent dir cannot become a project);
+`136` = 133 + 15an (image resize
 limits reach the live model) + 15ao/15ap (rename last-wins + the live-wrapper rename race).
 `133` = 129 + 15aj–15am,
 the four probes that prove a session budget really changes the runtime window.
@@ -1102,6 +1105,18 @@ the same cwd. A bare `existsSync()` is never an authorization check.
 `/api/files`, `/api/file-tree/*`, `/api/file-watch`, and `/api/images/upload` authorize through `lib/file-access.ts`; never add a route-local `startsWith` check. Roots = session cwds + project registry + `~/pi-cwd-*` + explicit `allowFileRoot()`. Existing paths use `isExistingFilePathAllowed()` (realpath, symlink-safe); new paths use `isNewFilePathAllowed()` (lexical target + realpath of nearest existing ancestor).
 `upsertProject()` and `POST /api/agent/new` call `allowFileRoot()` so a newly selected project is browsable immediately.
 The project picker is the one intentional exception: `GET`/`POST /api/projects/browse` and `POST /api/projects {create:true}` are `session`-class and bypass the roots by design (an allow-list could never admit a brand-new location). That contract is pinned by `scripts/api-smoke.mjs`.
+
+**The agent dir is never a workspace** (`isAgentDirTarget()` in `lib/file-access.ts`, `isPathWithinAgentDir()` in
+`lib/path-security.ts`). A root is not enough of a boundary here: the picker can make `$HOME` — or any
+ancestor — a root, and `~/.pi/agent` holds `auth.json` (provider keys / OAuth tokens), `web-auth.json`
+(the bcrypt hash + TOTP secret) and `models.json`. So every access helper returns false inside it
+(`isFilePathAllowed` / `isExistingFilePathAllowed` / `isNewFilePathAllowed` / `isFileEntryAllowed`),
+`canonicalizeAuthorizedWritePath()` throws, `isProjectCwdAllowed()` says no, `allowFileRoot()` ignores
+it, and `POST /api/projects` answers **403** instead of creating a project whose every child path would
+be denied. The check resolves through `realpath` (a symlink inside a root cannot reach it) and also
+denies the tilde-expanded form of `PI_CODING_AGENT_DIR`. `/api/file-index` filters the same subtree
+so the `@` menu does not list what `/api/files` refuses. `lib/file-access.test.mjs` pins all four
+shapes with a positive control (a sibling workspace stays readable).
 `/api/file-tree/delete|reveal|rename` are **entry** operations: they authorize with `isFileEntryAllowed()` and act through `lib/file-tree-entry-ops.ts` (`lstat` + `unlink`/`renameSync`) so the last segment is never resolved — resolving it would turn “remove/rename this link” into “remove/rename the link target”. Rename additionally refuses any occupied destination (`lstat` conflict check) instead of overwriting it. **Authorization runs before the existence probe** in all three (and in `PATCH /api/skills`): `isFileEntryAllowed()` answers for a missing path too, so a path outside the roots is 403 whether or not it exists. Probing first made 403-vs-404 an existence oracle, which is exactly what the rename route's comment already forbade.
 `file-tree/write|mkdir` first normalize with `canonicalizeAuthorizedWritePath()` (a symlinked project root otherwise fails with `ELOOP`) and then enter `mkdirNoFollow`’s strict no-follow walk.
 Security-relevant realpath calls go through `realpathForSecurity()` (`lib/realpath.ts`), which uses `fs.realpathSync.native`. The plain `fs.realpathSync` folds `..` **lexically** before following a symlink (`root/link/../x` with `link -> outside` reports `root/x`), while `open`/`lstat`/`unlink` follow the kernel and hit `outside/x` — using it for authorization lets a delete/rename escape the roots.
