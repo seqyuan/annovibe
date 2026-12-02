@@ -1,10 +1,10 @@
 import { existsSync, mkdirSync, statSync, writeFileSync, renameSync } from "fs";
 import { dirname, basename } from "path";
 import { randomUUID } from "crypto";
-import { listAllSessions } from "./session-reader";
-import { allowFileRoot } from "./file-access";
-import type { ProjectInfo, SessionInfo } from "./types";
-import { canonicalizeCwd } from "./session-paths";
+import { listAllSessions } from "./session-reader.ts";
+import { allowFileRoot } from "./file-access.ts";
+import type { ProjectInfo, SessionInfo } from "./types.ts";
+import { canonicalizeCwd } from "./session-paths.ts";
 import {
   readProjectRegistryStrict,
   emptyRegistry,
@@ -12,8 +12,8 @@ import {
   getProjectsPath,
   type ProjectRegistry,
   type ProjectRecord,
-} from "./project-registry";
-import { bumpProjectIndex } from "./session-index-watch";
+} from "./project-registry.ts";
+import { bumpProjectIndex } from "./session-index-watch.ts";
 
 const projectNameCollator = new Intl.Collator(undefined, {
   numeric: true,

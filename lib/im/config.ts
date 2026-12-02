@@ -1,16 +1,18 @@
 /**
  * Project IM configuration management.
  *
- * Config:        <cwd>/.annovibe/im.json          (per-project, safe to commit)
+ * Config:        <cwd>/.annovibe/im.json          (per-project; holds the pairing code,
+ *                                                 so `.annovibe/` is gitignored, and it is
+ *                                                 written 0600)
  * Secrets:       ~/.pi/agent/im-secrets/<sha1>.json
  * Sessions:      ~/.pi/agent/im-sessions/<sha1>.json
  * Gateway state: ~/.pi/agent/im/gateway.json
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "fs";
-import { writePrivateFileAtomicSync } from "../atomic-file";
+import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync } from "fs";
+import { writeFileAtomicSync, writePrivateFileAtomicSync } from "../atomic-file.ts";
 import { dirname, join } from "path";
 import { randomBytes } from "crypto";
-import { listProjects } from "../projects";
+import { listProjects } from "../projects.ts";
 import {
   encodeProjectKey,
   getProjectImConfigPath,
@@ -19,7 +21,7 @@ import {
   getImGatewayStatePath,
   getLegacyImConfigPath,
   getLegacyImSessionPath,
-} from "./paths";
+} from "./paths.ts";
 
 export type ImChannel = "wecom";
 
@@ -77,7 +79,13 @@ function readJsonFile<T>(path: string): T | null {
 
 function writeJsonFile(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeFileSync(path, JSON.stringify(value, null, 2), "utf8");
+  // 原子写：这些文件是「读全文 → 改一处 → 整份覆盖」，`writeFileSync` 先截断再写，
+  // 进程死在中途就留下半份 JSON —— `readJsonFile()` 会把它当「没有配置」，
+  // 项目 IM 绑定与配对状态就这样静默消失（同一类缺陷见 lib/session-reparent.ts）。
+  // 凭据文件走 `writePrivateJsonFile`，差别只在权限位由谁保证 —— 这里显式给 0600：
+  // `im.json` 里有 pairing code（能把自己绑进项目的凭据），`im-session.json` 里有内部
+  // session id，两者都不该是 umask 决定的 0644。
+  writeFileAtomicSync(path, JSON.stringify(value, null, 2), 0o600);
 }
 
 /**
@@ -290,7 +298,7 @@ export function deleteProjectImConfig(cwd: string): void {
 
 export function clearProjectImSecrets(cwd: string): void {
   const path = getImSecretsPath(cwd.trim());
-  if (existsSync(path)) writeFileSync(path, "{}", "utf8");
+  if (existsSync(path)) writeFileAtomicSync(path, "{}");
 }
 
 // ── Session ─────────────────────────────────────────────────────────
@@ -504,6 +512,6 @@ export function projectNameFromCwd(cwd: string): string {
   return parts[parts.length - 1] || cwd;
 }
 
-export { encodeProjectKey } from "./paths";
+export { encodeProjectKey } from "./paths.ts";
 
-export { getImGatewayStatePath as getGatewayStatePath } from "./paths";
+export { getImGatewayStatePath as getGatewayStatePath } from "./paths.ts";

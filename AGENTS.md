@@ -14,10 +14,12 @@ Node floor is `>=22.19.0` (pi SDK's own `engines`). `.nvmrc` is the **one** sour
 `.npmrc`'s `engine-strict=true` and every CI `setup-node` (`node-version-file`) read it —
 `lib/node-engine-floor.test.mjs` fails if a step hard-codes `node-version:` again.
 
-Current baseline (`0.8.227`): `npm test` **1516**,
+Current baseline (`0.8.227`): `npm test` **1523**,
 `npm run test:api` **137**, `npm run smoke:ui` **104** (**107** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
-`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1516` = 1513 + 3 in `lib/session-switch-guards.test.mjs`
+`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1523` = 1516 + 3 in `lib/session-projection-cache.test.mjs` (bounded prune + id index)
++ 4 in `lib/im/config.test.mjs` (atomic + 0600 writes);
+`1516` = 1513 + 3 in `lib/session-switch-guards.test.mjs`
 — source guards for the late `get_tools` / `get_commands` response;
 `1513` = 1509 + 4 in `lib/file-access.test.mjs`
 — the agent dir is not a workspace: parent-as-root, symlink, `allowFileRoot()`, cwd;

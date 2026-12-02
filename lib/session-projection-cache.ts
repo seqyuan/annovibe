@@ -45,9 +45,24 @@ const PROJ_DIR = join(getAgentDir(), "session-projections");
 const INDEX_PATH = join(PROJ_DIR, "index.json");
 const WRITE_DEBOUNCE_MS = 2000;
 
+/**
+ * How many `existsSync` calls one rewrite may spend on pruning. The index is
+ * rebuilt on every write anyway, so the check rides along for free — but a
+ * 5000-entry index must not do 5000 stats on the request path.
+ */
+const MAX_PRUNE_CHECKS_PER_WRITE = 256;
+
 let cachedIndex: ProjectionIndex | null = null;
 let dirty = false;
 let writeTimer: ReturnType<typeof setTimeout> | null = null;
+/**
+ * Derived `sessionId → paths` index. Never persisted: `entries` stays the only
+ * source of truth, so a stale map is one assignment away from being rebuilt.
+ * `findProjectionPathsById()` used to scan every entry on each cold lookup.
+ */
+let byId: Map<string, string[]> | null = null;
+/** Rotating start offset so repeated writes eventually cover the whole index. */
+let pruneCursor = 0;
 
 function loadIndex(): ProjectionIndex {
   if (cachedIndex) return cachedIndex;
@@ -98,6 +113,7 @@ export function getCachedProjection(filePath: string, identity: FileIdentity): S
 /** Store (or refresh) one projection. The write is debounced. */
 export function setCachedProjection(filePath: string, projection: SessionProjectionV2): void {
   loadIndex().entries[filePath] = projection;
+  byId = null;
   scheduleWrite();
 }
 
@@ -106,6 +122,7 @@ export function invalidateProjection(filePath: string): void {
   const index = loadIndex();
   if (Object.hasOwn(index.entries, filePath)) {
     delete index.entries[filePath];
+    byId = null;
     scheduleWrite();
   }
 }
@@ -116,12 +133,20 @@ export function invalidateProjection(filePath: string): void {
  * verify the file still exists and its identity matches before trusting it.
  */
 export function findProjectionPathsById(sessionId: string): string[] {
-  const index = loadIndex();
-  const paths: string[] = [];
-  for (const [path, entry] of Object.entries(index.entries)) {
-    if (isUsableEntry(entry) && entry.id === sessionId) paths.push(path);
+  return [...(byIdIndex().get(sessionId) ?? [])];
+}
+
+function byIdIndex(): Map<string, string[]> {
+  if (byId) return byId;
+  const map = new Map<string, string[]>();
+  for (const [path, entry] of Object.entries(loadIndex().entries)) {
+    if (!isUsableEntry(entry)) continue;
+    const list = map.get(entry.id);
+    if (list) list.push(path);
+    else map.set(entry.id, [path]);
   }
-  return paths;
+  byId = map;
+  return map;
 }
 
 /** Single-path convenience for the common case (keeps legacy call sites simple). */
@@ -144,10 +169,51 @@ function writeIndex(): void {
   if (!cachedIndex) return;
   try {
     if (!existsSync(PROJ_DIR)) mkdirSync(PROJ_DIR, { recursive: true });
+    // Prune first: entries are only dropped by DELETE / fork today, so a session
+    // removed by the `pi` CLI, by a manual `rm`, or on another machine stays in
+    // the index for ever (measured: 757 entries / 833 KB with a file that no
+    // longer existed). Bounded + rotating so this never becomes a directory
+    // scan on the request path.
+    const removed = pruneMissingEntries(cachedIndex);
+    if (removed > 0) byId = null;
     const tmp = `${INDEX_PATH}.${randomUUID().slice(0, 8)}.tmp`;
     writeFileSync(tmp, JSON.stringify(cachedIndex));
     renameSync(tmp, INDEX_PATH);
   } catch {
     // Best-effort: a lost write only costs a longer next listing.
   }
+}
+
+/**
+ * Test seam: run the debounced write now (never used by production paths).
+ *
+ * The prune lives in `writeIndex()`, and waiting 2s in a unit test is worse
+ * than exporting one flush (`clearSessionEntriesCacheForTests` is the same
+ * trade in `lib/session-entries-cache.ts`).
+ */
+export function flushProjectionCacheForTests(): void {
+  if (writeTimer) {
+    clearTimeout(writeTimer);
+    writeTimer = null;
+  }
+  if (!dirty) return;
+  dirty = false;
+  writeIndex();
+}
+
+/** Drop entries whose file no longer exists, bounded by MAX_PRUNE_CHECKS_PER_WRITE. */
+function pruneMissingEntries(index: ProjectionIndex): number {
+  const paths = Object.keys(index.entries);
+  if (paths.length === 0) return 0;
+  const checks = Math.min(MAX_PRUNE_CHECKS_PER_WRITE, paths.length);
+  let removed = 0;
+  for (let i = 0; i < checks; i += 1) {
+    const path = paths[(pruneCursor + i) % paths.length]!;
+    if (!existsSync(path)) {
+      delete index.entries[path];
+      removed += 1;
+    }
+  }
+  pruneCursor = (pruneCursor + checks) % paths.length;
+  return removed;
 }

@@ -1,4 +1,4 @@
-import type { ImGatewayState } from "./config";
+import type { ImGatewayState } from "./config.ts";
 
 export type ImGatewayStatusTone = "running" | "stopped" | "stale";
 

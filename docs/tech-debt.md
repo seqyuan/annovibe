@@ -1,6 +1,6 @@
 # AnnoVibe 技术债务清单
 
-> **基线**：`0.8.227`（`main`），门禁 `npm test` **1516** /
+> **基线**：`0.8.227`（`main`），门禁 `npm test` **1523** /
 > `npm run test:api` **137** / `npm run smoke:ui` **104**（`--many 300` 时 **107**），三项均为实测。
 > 数字的唯一真源是 `AGENTS.md` 与 `docs/NEXT-SESSION-HANDOFF.md`；
 > 这里再写一份只是为了「从本文开工」时不必跳文件，三处不一致时以那两处为准。
@@ -2159,3 +2159,65 @@ B 就以 A 的权限集合运行，且不会自愈（B 的响应早已写过了�
 见 `docs/tech-debt.md` §1（组件层测试的边界）。
 
 **出处**：2026-12-02 全仓 review 读 `hooks/useAgentSession.ts:1039-1060` 与 `:2018-2024`。
+
+## 58. 持久投影索引只增不删，且反向查找是全表扫描（已修，2026-12-02）
+
+**现状（已修）**：`lib/session-projection-cache.ts` 的 `<agentDir>/session-projections/index.json`
+只在 `invalidateProjection()` 时删条目，而它只被 `DELETE /api/sessions/[id]` 调用 ——
+`pi` CLI 删除、手工 `rm`、换机器都不会触发。本机实测 **757 条 / 833 KB，其中 1 条文件已不存在**。
+两处代价：
+
+1. **整份 JSON 在请求路径上同步 parse**（首次访问），每次变更再同步 `stringify` + `writeFileSync`
+   —— 5000 会话 ≈ 5.5MB，万级会明显阻塞事件循环；
+2. `findProjectionPathsById()` 每次 `Object.entries` 全表扫描，而它是 `resolveSessionPath()`
+   的冷启动快路径（`lib/session-reader.ts` 的 `projectedPath` 分支）。
+
+**修法**：
+
+- `writeIndex()` 落盘前做一次**按次有界**的清扫（`MAX_PRUNE_CHECKS_PER_WRITE = 256` 次
+  `existsSync`，用轮转游标 `pruneCursor` 保证多遍能覆盖全表）；写盘本来就要重建整份字节，
+  清扫是搭车，不会变成请求路径上的目录扫描；
+- `sessionId → paths[]` 改为**派生**索引（`byId`，只在内存里，`entries` 仍是唯一真源；
+  任何写/删/清扫都把它置 null 后懒重建），冷查找从 O(n) 变成一次建表 + O(1)；
+- 新增 `flushProjectionCacheForTests()` —— 与 `clearSessionEntriesCacheForTests` 同一种
+  测试缝（等 2 秒防抖的测试比这贵得多）。
+
+**验收**：`lib/session-projection-cache.test.mjs` 3 例 —— 同 id 多路径都返回 + 覆盖写换 id +
+`invalidate` 立刻消失 + identity 栅栏（size 改一位就不命中）；已删除文件的条目在写盘时消失而
+活条目保留；**一次 flush 最多清 256 条**（300 条伪造条目第一遍不可能清完，第二遍继续推进）。
+负控：把 `pruneMissingEntries` 调用改成 `const removed = 0`，第 2／3 条恰好红。
+
+**仍未覆盖**：索引仍是「整份重写」，没有按需分片。触发条件不变 —— 单机会话数到万级、
+或 `bench:session-open` 的冷开时间被这份 parse 拖起来时，再考虑按目录分桶。
+
+**出处**：2026-12-02 全仓 review（本机 `~/.pi/agent/session-projections/index.json` 实测
+757 条 / 833KB / 1 条悬空）。
+
+## 59. IM 的配置写盘不是原子的（已修，2026-12-02）
+
+**现状（已修）**：`lib/im/config.ts` 的 `writeJsonFile()` 用裸 `writeFileSync`，服务
+`<cwd>/.annovibe/im.json`、`im-sessions/<sha1>.json`，以及 `clearProjectImSecrets()` 的
+`writeFileSync(path, "{}")`。凭据文件（`im/gateway.json`、`im-secrets/*.json`）一直走
+原子的 `writePrivateJsonFile()` —— 所以这不是「没想到」，是**同一份文件家族里两种写法**。
+`writeFileSync` 先截断再写：进程死在中途留下半份 JSON，而 `readJsonFile()` 把解析失败当成
+「没有配置」，于是项目 IM 绑定与配对状态静默消失，用户只看到「需要重新配对」。
+
+**修法**：`writeJsonFile()` 改 `writeFileAtomicSync(path, json, 0o600)`，清空改
+`writeFileAtomicSync(path, "{}")`。**显式 0600** 而不是让它继承 umask：`im.json` 里有
+pairing code（能把一个 IM 用户绑进项目的凭据），`im-session.json` 里有内部 session id；
+文件头注释里那句「safe to commit」是旧的 —— `.gitignore` 早就把 `/.annovibe/` 当成
+「可能含配对码的运行时配置」忽略了，注释随之改正。
+
+顺带：`lib/im/*.ts` 之间的相对 import 原来没有扩展名（`../atomic-file`、`./paths`），
+`node --experimental-strip-types` 解析不了 —— 整个 `lib/im/` 因此**无法被单测导入**。
+`lib/im/` 与它链上的 `lib/projects.ts` 已补 `.ts`（与 AGENTS 记的「值导入必须带扩展名」一致）。
+全仓还有 86 个文件是这种写法，没有顺手扫（那是另一个 commit，且会与在飞的工作冲突；
+`lib/**` 里被单测导入的模块早已带扩展名，所以今天不影响 `npm test`）。
+
+**验收**：`lib/im/config.test.mjs` 4 例 —— `im.json` 落盘是完整 JSON、权限 0600、
+无 `.tmp` 残留、覆盖写保留其它字段；`im-session.json` 同样；清空 secrets 写的是合法 `{}`
+而不是空文件；半份 JSON 读成 `null`（前提验证）。负控：把 `writeJsonFile` 改回
+`writeFileSync`，第 1／2 条恰好红（664 且 .tmp 不保证）。
+
+**出处**：2026-12-02 全仓 review；`lib/im/` 的 import 扩展名问题在写这条测试时被
+`ERR_MODULE_NOT_FOUND` 直接顶出来。

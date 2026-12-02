@@ -1,15 +1,15 @@
 /**
  * IM session lifecycle — manages AgentSessionWrapper instances for WeCom bots.
  */
-import type { AgentSessionWrapper } from "../rpc-manager";
-import { getRpcSession, startRpcSession } from "../rpc-manager";
-import { resolveSessionPath } from "../session-reader";
+import type { AgentSessionWrapper } from "../rpc-manager.ts";
+import { getRpcSession, startRpcSession } from "../rpc-manager.ts";
+import { resolveSessionPath } from "../session-reader.ts";
 import {
   readProjectImConfig,
   readProjectImSession,
   writeProjectImSession,
   clearProjectImSession,
-} from "./config";
+} from "./config.ts";
 
 export async function resetProjectImSession(cwd: string): Promise<{
   cleared: boolean;

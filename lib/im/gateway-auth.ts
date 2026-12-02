@@ -7,8 +7,8 @@
  * which a remote client can set freely.
  */
 import type { NextRequest } from "next/server";
-import { readGatewayState } from "./config";
-import { constantTimeEqual } from "../auth-token";
+import { readGatewayState } from "./config.ts";
+import { constantTimeEqual } from "../auth-token.ts";
 
 function expectedGatewayToken(): string {
   const fromEnv = process.env.ANNOVIBE_GATEWAY_TOKEN?.trim();

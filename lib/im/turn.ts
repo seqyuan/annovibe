@@ -2,7 +2,7 @@
  * IM turn logic — wraps AgentSessionWrapper into an async generator
  * that yields streaming events for WeCom live reply.
  */
-import type { AgentSessionWrapper } from "../rpc-manager";
+import type { AgentSessionWrapper } from "../rpc-manager.ts";
 
 export type ImTurnPhase = "waiting_model" | "streaming" | "running_tools";
 
