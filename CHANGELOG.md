@@ -1,4 +1,46 @@
 # Changelog
+## v0.8.228 — 2026-12-02
+
+审查修一轮（六项，逐项带负控）。触发它的是 `node scripts/audit-prod.mjs` —— 台账写着「通过，
+1 allowlisted」，实测 exit 1、4 条未豁免（`docs/tech-debt.md` §55–§60 留档）。
+
+- **发布门禁恢复绿**：`ws` 是直接依赖 → `^8.23.1`；`minimatch` 被 pi-coding-agent 精确钉在
+  11.0.3，三个 advisory 的修法是 11.0.8/11.0.10 —— **同 major 的 patch**，用 `overrides` 抬到
+  11.0.10（两个导出入口 `minimatch` / `Minimatch` 的语义实测不变）。顺手删掉 `undici: 8.12.3`：
+  它是 SDK 1.4 时代加的，1.7.0 已钉 8.12.4，override 优先级更高 → 一直在**悄悄降级** SDK 的选择，
+  而 `npm ls` 只显示 `overridden`。`lib/sdk-pin.test.mjs` +2 条：装上的 minimatch ≥ 11.0.8
+  （读磁盘，不读 SDK 声明），以及**任何 override 都不得低于 SDK 的精确钉版**。
+- **agent 目录不再是工作区**（安全）：AGENTS 的不变量是「roots 不含 `~/.pi/agent`」，但
+  `POST /api/projects` → `upsertProject()` → `allowFileRoot()` 没有 deny-list —— 只要某个项目
+  的 cwd 是 `$HOME`，`auth.json`（provider key / OAuth）、`web-auth.json`（bcrypt hash）、
+  `models.json` 就已经在允许根里，`/api/files` 直接可读。六个出口统一在访问层拒绝（含
+  `canonicalizeAuthorizedWritePath` 抛错、`isProjectCwdAllowed` 为 false、`allowFileRoot` 忽略、
+  `POST /api/projects` 403），核语义挡符号链接，并额外拒绝 `PI_CODING_AGENT_DIR=~/…` 的展开
+  形式；`/api/file-index` 过滤同一子树。
+- **`get_tools` / `get_commands` 的迟到响应按会话归属丢弃**：切 A→B 时 A 的慢响应会把 A 的
+  `toolPreset` 装到 B 上，而它直接成为下一次 prompt 的 `toolNames` —— 是**权限集合**错位，不是
+  下拉框错位。同一条链上还有一处更实的：挂载流程 `await loadTools` 之后没有复检，切走时会把
+  已断开的 A 的 SSE 重新接上。
+- **持久投影索引有界清扫 + 派生索引**：条目只在 DELETE/fork 时删，`pi` CLI 删除或换机器都留着
+  （实测 757 条 / 833KB / 1 条悬空），整份 JSON 在请求路径上同步 parse。现在落盘前按次有界清扫
+  （256 次 `existsSync` + 轮转游标），`sessionId → paths` 改内存索引，冷查找 O(n) → O(1)。
+- **IM 配置改原子写（0600）**：`writeJsonFile` 用裸 `writeFileSync`，半份 JSON 被 `readJsonFile()`
+  读成「没有配置」→ 项目 IM 绑定与配对状态静默消失；`im.json` 里还有 pairing code。
+  顺带：`lib/im/*.ts` 的相对 import 补扩展名（此前整个 `lib/im/` 无法被单测导入）。
+- **外部应用子进程**：进程退出时 SIGKILL 子进程（**故意不**接管 SIGINT/SIGTERM——那会去掉
+  Node 的默认终止）；`findFreePort()` 与 `spawn` 之间的 TOCTOU 改成按次重试（只看本次尝试的
+  日志）；两次尝试共用同一个 `app` 对象，child 事件一律先过 `childStillOwns()`；
+  `stopExternalApp` 用 child 的 `exitCode` 判断，SIGKILL 后仍活着就报 `error`。
+- **两个 fixture 的工作区移出 agent 目录**：`api-smoke` 与 `ui-fixture` 原来把项目建在
+  `PI_CODING_AGENT_DIR` 里，加 deny 后 19d–19f/15q/15t 全红 —— 红是好事，若那些断言期待 403
+  就会因为错误的原因变绿。现在 `sandbox/agent` + `sandbox/cwd-*`（`UI_FIXTURE_PROJECTS`）。
+- **`MEMORY.md`**：planMode 那条事实标记失效（0.8.127 已整块删除，−1619 行），保留可追溯。
+
+门禁（克隆 `/tmp/av-verify` 生产构建实测）：tsc / lint 0 warning · `npm test` **1527** ·
+`test:api` **137/137** · `smoke:ui` **104/104**（`--many 300` **107/107**）·
+`audit-prod` 绿（1 allowlisted / 0 blocking）。新增的单测都做过负控：把修复回退，恰好对应
+那几条变红。
+
 ## v0.8.227 — 2026-12-02
 
 Session 加载 / 改名 / 图片三件套（`docs/plans/2026-12-02-session-load-and-rename-and-image-plan.md`

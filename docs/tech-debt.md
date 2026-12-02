@@ -1,6 +1,6 @@
 # AnnoVibe 技术债务清单
 
-> **基线**：`0.8.227`（`main`），门禁 `npm test` **1527** /
+> **基线**：`0.8.228`（`main`），门禁 `npm test` **1527** /
 > `npm run test:api` **137** / `npm run smoke:ui` **104**（`--many 300` 时 **107**），三项均为实测。
 > 数字的唯一真源是 `AGENTS.md` 与 `docs/NEXT-SESSION-HANDOFF.md`；
 > 这里再写一份只是为了「从本文开工」时不必跳文件，三处不一致时以那两处为准。
