@@ -14,10 +14,12 @@ Node floor is `>=22.19.0` (pi SDK's own `engines`). `.nvmrc` is the **one** sour
 `.npmrc`'s `engine-strict=true` and every CI `setup-node` (`node-version-file`) read it —
 `lib/node-engine-floor.test.mjs` fails if a step hard-codes `node-version:` again.
 
-Current baseline (`0.8.227`): `npm test` **1507**,
+Current baseline (`0.8.227`): `npm test` **1509**,
 `npm run test:api` **136**, `npm run smoke:ui` **104** (**107** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
-`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1507` = 1501 + 6 in `lib/image-downscale.test.mjs`; `1501` = 1487 + 12 in `lib/image-limits.test.mjs`
+`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1509` = 1507 + 2 in `lib/sdk-pin.test.mjs`
+— the installed-minimatch floor and the “an override must not downgrade an SDK exact pin” guard;
+`1507` = 1501 + 6 in `lib/image-downscale.test.mjs`; `1501` = 1487 + 12 in `lib/image-limits.test.mjs`
 + 2 in `lib/session-name.test.mjs` / `lib/agent-event-model.test.mjs`; `1487` = 1485 + 2 in
 `lib/session-tail.test.mjs` (yield semantics + sync-twin anti-drift);
 `1485` = the 1472 below + 13 in `lib/context-budget.test.mjs`; `136` = 133 + 15an (image resize
@@ -1046,6 +1048,14 @@ minimatch) was deleted when the pi SDK 1.7.0 upgrade landed; `lib/sdk-pin.test.m
 The gate matches on the advisory **id alone** — it does not re-check `fixAvailable`, so an entry
 whose trigger has already fired keeps passing silently; the ALLOWED line therefore prints npm's
 current `fixAvailable` next to the reason, which is what makes a stale exemption visible.
+**2026-12-02: the gate went red again and stayed red until someone ran it.** Four new advisories
+landed (`ws` 8.0.0–8.22.2, three `minimatch` ones at 11.0.7 and below) while every hand-written
+doc still claimed “1 allowlisted / 0 blocking”. The resolution is the rule to reuse: fix what has
+a real fix (`ws` was a **direct** dependency → `^8.23.1`), and use a **same-major** `overrides`
+entry when the dependency is exact-pinned by the SDK (`minimatch` 11.0.3 → 11.0.10, a patch, no
+SDK downgrade, no cross-major glob change). `lib/sdk-pin.test.mjs` now also pins *that*:
+an override may not be lower than the SDK's exact pin (the stale `undici: 8.12.3` did exactly
+that after the SDK moved to 8.12.4, and nothing was checking). Details in `docs/tech-debt.md` §53.
 The full-tree audit blind spot (bundled devDependencies such as mermaid/DOMPurify ship inside
 `.next`) is tracked in `docs/tech-debt.md` §4.
 
@@ -1066,8 +1076,12 @@ password-disabled workflow. It needs a fresh `npm run build`.
 `devDependencies` that a client component imports (currently `mermaid`, and `dompurify` through it)
 end up in the shipped bundle while `npm audit --omit=dev` — our gate — cannot see them. Keep the
 quarterly manual `npm audit --include=dev` review per `docs/tech-debt.md` ("bundled devDependencies");
-do not "fix" it by bumping mermaid a major version or by pinning a top-level `overrides` for
-`minimatch` (it would change the SDK's own glob behaviour).
+do not "fix" it by bumping mermaid a major version. The `minimatch` `overrides` entry is
+different in kind and is allowed: it is a **same-major patch** (11.0.3 → 11.0.10) that closes three
+advisories without changing the glob semantics the SDK relies on (verified with the full suite and
+a direct `minimatch`/`Minimatch` API check). Crossing a major with an override is what this
+paragraph keeps forbidding — `lib/sdk-pin.test.mjs` fails if an override lands **below** an SDK
+exact pin.
 
 ### API error responses
 Never return `String(error)`. Route handlers use `apiErrorResponse(error, { context })`

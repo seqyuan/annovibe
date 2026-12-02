@@ -28,16 +28,22 @@
 ```bash
 node_modules/.bin/tsc --noEmit     # 3–5s
 npm run lint                       # 0 warning（不接受新增警告）
-npm test                           # 1507 个用例，全部是 lib/**/*.test.mjs
+npm test                           # 1509 个用例，全部是 lib/**/*.test.mjs
 node scripts/audit-prod.mjs        # 生产审计门禁：通过（1 allowlisted / 0 blocking）
 ```
 
-依赖审计现状（2026-12-02，0.8.227 实测）：`npm audit --omit=dev` 报 **1 条 advisory / 3 个包
-（critical）** —— `GHSA-GHV9-86VM-4V8M`（cross-spawn < 7.1.0，Windows 批处理命令注入）。
-`scripts/audit-prod.mjs` 的白名单因此**挂着这一条带复审触发的显式例外**：pi SDK 1.7.0 精确钉
-cross-spawn 7.0.6，npm 唯一能算出的 fix 是**破坏性降级** SDK 到 0.75.3（违反三包同版钉住），
-攻击面仅 Windows `.bat`/`.cmd` spawn，Linux 部署不可达。复审触发：SDK 钉 cross-spawn >= 7.1.0
-时删除（`docs/tech-debt.md` §51）。
+依赖审计现状（2026-12-02，0.8.227 + 审计修复实测）：`scripts/audit-prod.mjs` **通过（1 allowlisted /
+0 blocking）**，`npm audit --omit=dev` 只剩 **1 条 advisory / 3 个包（critical）** ——
+`GHSA-GHV9-86VM-4V8M`（cross-spawn < 7.1.0，Windows 批处理命令注入）。
+白名单**挂着这一条带复审触发的显式例外**：pi SDK 1.7.0 精确钉 cross-spawn 7.0.6，npm 唯一能算出
+的 fix 是**破坏性降级** SDK 到 0.75.3（违反三包同版钉住），攻击面仅 Windows `.bat`/`.cmd` spawn，
+Linux 部署不可达。复审触发：SDK 钉 cross-spawn >= 7.1.0 时删除（`docs/tech-debt.md` §51）。
+
+同日还有四条新 advisory 让门禁**红过一阵**，修法与教训见 §53：`ws` 是直接依赖 → 升 `^8.23.1`；
+`minimatch` 被 SDK 精确钉在 11.0.3 → 用**同 major** 的 `overrides: 11.0.10`（patch，不改 glob 语义）；
+顺手删掉已经变成**降级**的 `undici: 8.12.3` override（SDK 1.7 钉 8.12.4）。
+`lib/sdk-pin.test.mjs` 现在钉住两件事：装上的 minimatch >= 11.0.8，以及**任何 override 都不得低于
+SDK 的精确钉版**（后者就是把上面那条例外从「没人看得见」变回「删掉即红」）。
 上一条 `GHSA-G3HV-75WG-M249`（minimatch 传递链）的触发条件是 pi SDK 1.7.0 升级，已在该 commit
 删除（1.7.0 自己钉了 minimatch 11.0.3）；`lib/sdk-pin.test.mjs` 钉的是**那一条**不许回来，
 不是禁止一切带触发的例外。
@@ -62,10 +68,10 @@ npm run test:api                   # 136 项凭据/写边界/分页/fork/branch/
 scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 107 项（含分页）
 ```
 
-断言数以脚本实际输出为准：`test:api` **136/136** 与冒烟 **104/104** / **106/106** 是 2026-12-01 在克隆
+断言数以脚本实际输出为准：`test:api` **136/136** 与冒烟 **104/104** / **107/107** 是 2026-12-01 在克隆
 `/tmp/annovibe-verify-08224` 里实测值（有在服务的实例，构建与浏览器验证都在克隆里做，见
 `docs/tech-debt.md` §22）；新增的两条冒烟断言做过**负控**：退回对应修复后恰好这两条变红（99/101）。
-`npm test` **1507** = 1499 + 2（改名读侧一致 / reducer 事件）；1499 = 1487 + `lib/image-limits.test.mjs` 12 例；1487 = 1485 + 2 例（让路语义 / 双胞胎防漂移）；1485 = 1472 + `lib/context-budget.test.mjs` 13 例；1472 = 1457 + `lib/prompt-sections.test.mjs` 9 例 + `lib/context-breakdown.test.mjs` 新增 6 例；
+`npm test` **1509** = 1507 + 2（`lib/sdk-pin.test.mjs`：装上的 minimatch 下限 / override 不得低于 SDK 钉版）；1507 = 1499 + 2（改名读侧一致 / reducer 事件）；1499 = 1487 + `lib/image-limits.test.mjs` 12 例；1487 = 1485 + 2 例（让路语义 / 双胞胎防漂移）；1485 = 1472 + `lib/context-budget.test.mjs` 13 例；1472 = 1457 + `lib/prompt-sections.test.mjs` 9 例 + `lib/context-breakdown.test.mjs` 新增 6 例；
 1457 = 1449 + context-ring 8 例（6 几何/语义 + 2 条源码守卫）；1449 的构成：
 （1380 + `lib/widget-message-policy.test.mjs` 的 8 个 + `lib/prompt-admission.test.mjs` 的 6 个
 + `lib/command-env.test.mjs` 的 8 个 + `lib/command-env-runtime.test.mjs` 的 4 个

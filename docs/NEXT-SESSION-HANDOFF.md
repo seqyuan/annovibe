@@ -9,14 +9,21 @@
 >   预览镜像，钉回 LTS 也不解决 ⇒ 问题在 apt 的 archive 主机名。现在 `npx playwright install chromium`
 >   先跑，失败才退回 `--with-deps`；另加一步 `Verify Chromium launches`，否则"装上了但缺库"
 >   要到十几分钟后的冒烟里才以某个 check 失败的形式露头）
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1507** / `node scripts/audit-prod.mjs`（通过，
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1509** / `node scripts/audit-prod.mjs`（通过，
 >   **1 allowlisted / 0 blocking**）；`npm audit --omit=dev` 报 **1 条 advisory / 3 个包（critical）**
 >   —— `GHSA-GHV9-86VM-4V8M`（cross-spawn < 7.1.0，仅 Windows 批处理 spawn），pi SDK 1.7.0 精确钉
 >   7.0.6、npm 唯一的 fix 是破坏性降级 SDK，故记为**带复审触发的显式例外**（§51；SDK 钉
 >   cross-spawn >= 7.1.0 时删）。minimatch 那条例外已随 1.7.0 升级删除（§4），`sdk-pin` 只钉它
 >   不许回来；全量 `npm audit --include=dev`
 >   为 **17 项**（0C/2H/7M/8L，2026-12-01 实测；剩余 high 是 `linkify-it` 与经它的 `ansi-to-react`）
-> - `npm test` **1507**、`npm run test:api` **136/136**、浏览器冒烟 **104/104**（`--many 300` 时 **106/106**）。
+>
+>   **2026-12-02 修正**：上面那句「通过」当时是**假的** —— 实测 `audit-prod` 红了 4 条
+>   （`ws` 8.22.0 + 三条 minimatch），而文档没人复跑。已修（§53）：`ws` → `^8.23.1`；
+>   `minimatch` 用同 major 的 `overrides: 11.0.10`（SDK 精确钉 11.0.3，patch 不开新 major）；
+>   删掉变成**降级**的 `undici: 8.12.3` override（SDK 1.7 钉 8.12.4）。`lib/sdk-pin.test.mjs`
+>   +2 条守卫（装上的 minimatch >= 11.0.8；override 不得低于 SDK 精确钉版）。教训：手写台账
+>   里的「门禁绿」不是证据，跑一遍才算。
+> - `npm test` **1509**、`npm run test:api` **136/136**、浏览器冒烟 **104/104**（`--many 300` 时 **107/107**）。
 >   冒烟 +15 是上下文圆环断言（环触发器 / SVG / hover 预览 / click 固定抗移出 / **宽限期内回移触发钮预览不关** /
 >   向上弹出 / 面板含推理强度与压缩 / **推理强度可用性提示渲染** / 空闲可压缩 / off 档可选 / Esc 关闭 / 移动端环
 >   / **面板跟随触发钮：输入框增高、视口缩放**）；

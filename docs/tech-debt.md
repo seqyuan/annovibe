@@ -1,7 +1,7 @@
 # AnnoVibe 技术债务清单
 
-> **基线**：`0.8.202`（`main` == `origin/main`），门禁 `npm test` **1263** /
-> `npm run test:api` **106** / `npm run smoke:ui` **77**（`--many 300` 时 **80**），三项均为实测。
+> **基线**：`0.8.227`（`main`），门禁 `npm test` **1509** /
+> `npm run test:api` **136** / `npm run smoke:ui` **104**（`--many 300` 时 **107**），三项均为实测。
 > 数字的唯一真源是 `AGENTS.md` 与 `docs/NEXT-SESSION-HANDOFF.md`；
 > 这里再写一份只是为了「从本文开工」时不必跳文件，三处不一致时以那两处为准。
 > **来源**：`docs/plans/2026-10-31-project-review-recommendations.md` §8 的审稿裁决（R0–R6）。
@@ -56,7 +56,9 @@
 
 > §17–§23 已全部关闭，保留是给"后来者以为它还没修"的人一个明确的终点。
 > **当前未关闭的是 §25（跨进程写者互斥）、§26（注释丢失，接受风险 + 已提示）、
-> §36（自动化锁接管竞态）、§37（结算覆盖 `nextRunAt`）、§38（显示路径不应用 `context_edit`）**，
+> §36（自动化锁接管竞态）、§37（结算覆盖 `nextRunAt`）、§38（显示路径不应用 `context_edit`）、
+> §53（骨架命中路径 54ms 同步阻塞）、§54（全新会话首轮拿不到图片缩放上限）、
+> §55（overrides 可以悄悄降级 SDK 的精确钉版 —— 已加守卫，剩「加一个 override 必须先实测」）**，
 > 全部 trigger-based。§36–§38 是 2026-11-30 那轮方案审核的产物
 > （`docs/plans/2026-11-30-comprehensive-review-and-remediation-plan-review1.md`）。
 > 两者都是 0.8.202 那轮 models.json 审稿的产物；§27–§31 是 2026-11-11 那批定时任务/工作台工作的
@@ -2041,3 +2043,49 @@ SDK 自己按 `findInitialModel()` 挑一个目录模型 —— 那个模型身�
 **出处**：2026-12-02 C-1 修正实测。进程内 harness（真实 `startRpcSession()` + `POST get_state`，
 隔离 agent dir）：目录模型首启 `2000/4718592/80`，重启后 `1568/1000000/82`；
 负控去掉 `withImageResizeLimits()` 调用后重启路径回到 `2000/4718592/80`。
+
+## 55. 生产审计门禁红了两轮而台账说它绿；`overrides` 能悄悄把 SDK 的精确钉版降级
+
+**现状（2026-12-02 已修，留档是为了记住它怎么红的）**：`node scripts/audit-prod.mjs`
+在 0.8.227 上 `exit 1`，4 条未豁免 advisory：`GHSA-37G9-W4HG-H9QR`（`ws` 8.0.0–8.22.2，
+无界 pong 导致内存耗尽）、`GHSA-CF2H-PXJQ-68XW` / `GHSA-C859-JR93-M5J4` /
+`GHSA-HQMV-QGP3-JX75`（`minimatch` 7.4.0–11.0.7）。而 `NEXT-SESSION-HANDOFF.md`、
+`00-context-primer.md`、`AGENTS.md` 三处首读文档都写着「通过，1 allowlisted / 0 blocking」。
+`release-preflight.yml` 跑的就是这个脚本，所以 main push 与发版链一起红。
+**这不是「门禁太严」，是台账与门禁脱钩**：advisory 数据在 registry 上随时会新增，
+手写结论不会因此变红，只有真的跑一遍才知道。
+
+**修法（顺序即优先级）**：
+
+1. **有真修法就直接修**：`ws` 是本仓的**直接依赖**（只有 `bin/annovibe-im-gateway.js:300`
+   的 client 用法，所以服务端 pong 那条路径不可达 —— 但门禁按 advisory id 判，不讲可达性），
+   升 `^8.23.1` 即可，`npm audit fix` 也判定无破坏性变更。
+2. **被 SDK 精确钉住时用同 major 的 `overrides`**：`minimatch` 由 pi-coding-agent 1.7.0
+   精确钉在 `11.0.3`，三个 advisory 的修法是 `11.0.8` / `11.0.10` —— **同 major 的 patch**，
+   `minimatch` / `Minimatch` 两个入口的语义不变（`model-resolver.js` 用前者，
+   `tools/find.js` 用后者）。在 `package.json` 加 `overrides: { "minimatch": "11.0.10" }`。
+   `AGENTS.md` 里那条「不要给 minimatch 加 overrides」已改写：禁的是**跨 major**，
+   同 major patch 需要实测（本次：全量 `npm test` + 直接调用两个入口 + 装上的版本断言）。
+3. **顺手把已经变成「降级」的 override 删掉**：`undici: 8.12.3` 是 SDK 1.4 时代留下的，
+   1.7.0 已经钉 `8.12.4` —— override 优先级更高，于是**悄悄把 SDK 的选择降了一级**，
+   而 `npm ls` 只显示 `overridden`，没有任何门禁会红。删除后装回 8.12.4。
+
+**新守卫（`lib/sdk-pin.test.mjs`，+2 例）**：
+
+- 装上的 `minimatch` >= 11.0.8（读 `node_modules/…/package.json`，**不是**读 SDK 的声明 ——
+  声明仍是 11.0.3，只读它就会得到「>= 11.0.1」的假绿）；
+- **任何 `overrides` 都不得低于 SDK 用精确版本声明的同一个包**（同版或更高允许，
+  高于它正是 minimatch 那条的形态）。负控实测：把 `undici: 8.12.3` 加回去，该用例恰好变红。
+
+**仍未关闭的部分**：加一个新 `overrides` 时「必须实测」这件事仍然是人的纪律，
+没有门禁能证明 override 没有改变 SDK 的行为（只能证明版本关系）。
+`docs/tech-debt.md` §25/§36 是同一类「跨进程/跨版本互斥靠纪律」的债。
+
+**触发条件**：再出现一次「台账说绿、跑一遍是红」；或 pi SDK 真的发布钉 `minimatch >= 11.0.8`
+的版本（那时删 override，改回依赖 SDK 自己的钉版）。
+
+**验收（已满足）**：`node scripts/audit-prod.mjs` 绿（1 allowlisted / 0 blocking）；
+`npm test` 1509；`npm ls undici minimatch ws` 显示 8.12.4 / 11.0.10 / 8.23.1。
+
+**出处**：2026-12-02 全仓 review 的门禁实测（本机 `node scripts/audit-prod.mjs` → exit 1）；
+CHANGELOG 0.8.140 记着 `undici: 8.12.3` 是随 SDK 1.4.0 一起加的。
