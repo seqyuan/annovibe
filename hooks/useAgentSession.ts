@@ -1039,10 +1039,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const loadTools = useCallback(async (sid: string) => {
     try {
       const tools = await sendAgentCommand<ToolEntry[]>(sid, { type: "get_tools" });
-      if (tools) {
-        setToolPresetState(getPresetFromToolEntries(tools));
-        setMemoryToolsState(getMemoryToolSelectionFromEntries(tools));
-      }
+      // 迟到的响应不能落到另一个会话的 UI 上（与 §35 SkillsConfig 同一个失效响应类）：
+      // A→B 切换时 A 的 get_tools 可能比 B 的晚回来，而 `toolPreset` 直接进入下一次
+      // prompt 的 toolNames（getPromptToolNames → mergePresetAndMemoryTools），装错的
+      // 不是一个下拉框，是**权限集合**。这里与 `reconcileAgentState` 用同一个归属判据。
+      if (!tools || sessionIdRef.current !== sid) return;
+      setToolPresetState(getPresetFromToolEntries(tools));
+      setMemoryToolsState(getMemoryToolSelectionFromEntries(tools));
     } catch (e) {
       console.error("Failed to load tools:", e);
     }
@@ -1051,10 +1054,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const loadSlashCommands = useCallback(async (sid: string) => {
     try {
       const result = await sendAgentCommand<{ commands?: SlashCommandInfo[] }>(sid, { type: "get_commands" });
+      if (sessionIdRef.current !== sid) return;
       setSlashCommands(Array.isArray(result?.commands) ? result.commands : []);
     } catch {
       // Older/limited sessions may not expose commands; the built-in menu
-      // remains usable.
+      // remains usable. A stale failure must not empty the current menu either.
+      if (sessionIdRef.current !== sid) return;
       setSlashCommands([]);
     }
   }, []);
@@ -2020,6 +2025,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         const agentState = await loadSession(session.id, true, true, true);
         if (sessionIdRef.current !== session.id) return;
         await loadTools(session.id);
+        // 第二个 await 的归属复检：`loadTools` 是本函数里唯一剩下的窗口，之后再
+        // `connectEvents(session.id)` 就会在用户已经切到 B 之后把 A 的 SSE 接回来
+        // （cleanup 刚断开，这里又接上，而界面是 B）。
+        if (sessionIdRef.current !== session.id) return;
         void loadSlashCommands(session.id);
         if (agentState?.running) {
           // Always reconnect when agent is running. Replay closes the small

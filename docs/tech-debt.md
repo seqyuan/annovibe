@@ -1,6 +1,6 @@
 # AnnoVibe 技术债务清单
 
-> **基线**：`0.8.227`（`main`），门禁 `npm test` **1513** /
+> **基线**：`0.8.227`（`main`），门禁 `npm test` **1516** /
 > `npm run test:api` **137** / `npm run smoke:ui` **104**（`--many 300` 时 **107**），三项均为实测。
 > 数字的唯一真源是 `AGENTS.md` 与 `docs/NEXT-SESSION-HANDOFF.md`；
 > 这里再写一份只是为了「从本文开工」时不必跳文件，三处不一致时以那两处为准。
@@ -2132,3 +2132,30 @@ false 且 `assertProjectWriteAllowed` 抛错；`npm run test:api` 15y 断言 `PO
 
 **出处**：2026-12-02 全仓 review（读到 `POST /api/projects` 的 `allowFileRoot` 调用链，
 与 AGENTS 的不变量直接矛盾）。
+
+## 57. `get_tools` / `get_commands` 的迟到响应没有会话归属复检（已修，2026-12-02）
+
+**现状（已修）**：`hooks/useAgentSession.ts` 的 `loadTools(sid)` 与 `loadSlashCommands(sid)`
+在 `await sendAgentCommand(...)` **之后**直接写 state，不校验 `sessionIdRef.current === sid`。
+`SkillsConfig` 的 `saveError` 出过一模一样的缺陷（§35），修法也一样。
+
+**为什么不是显示错**：`toolPreset` + `memoryTools` 经 `getPromptToolNames()` →
+`mergePresetAndMemoryTools()` 直接成为**下一次 prompt 的 `toolNames`**（以及
+`POST /api/agent/new` 的 `toolNames[]`）。切 A→B 时 A 的 `get_tools` 比 B 的晚回来，
+B 就以 A 的权限集合运行，且不会自愈（B 的响应早已写过了）。
+
+**同一条链上还有一个更实的**：挂载流程 `await loadTools(session.id)` 之后到
+`connectEvents(session.id, { replay: true })` 之间没有复检 —— 用户在 `get_tools` 期间切到 B
+时，effect cleanup 刚 `disconnectStream()`，这段代码又把 **A 的 SSE 接回来**，界面却是 B。
+两处都补上 `if (sessionIdRef.current !== sid) return;`（与 `reconcileAgentState` 同一判据），
+`loadSlashCommands` 的成功与 `catch` 两条路都要复检（否则一次迟到失败会清空当前菜单）。
+
+**验收**：`lib/session-switch-guards.test.mjs` 3 例源码守卫（没有 DOM 测试环境；
+`hooks/` 的单测为零，这正是「删掉一行守卫、全绿」的形态）。负控实测：把
+`if (!tools || sessionIdRef.current !== sid)` 改回 `if (!tools)`，第 1 条恰好变红。
+
+**仍未覆盖**：这是一组**接线**守卫，不是行为断言 —— 它能证明那行代码在，不能证明竞态真的不会
+发生。真正的行为测试需要一个能控制 `get_tools` 解析时序的 React 测试环境，
+见 `docs/tech-debt.md` §1（组件层测试的边界）。
+
+**出处**：2026-12-02 全仓 review 读 `hooks/useAgentSession.ts:1039-1060` 与 `:2018-2024`。
