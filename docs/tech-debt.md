@@ -1,6 +1,6 @@
 # AnnoVibe 技术债务清单
 
-> **基线**：`0.8.227`（`main`），门禁 `npm test` **1523** /
+> **基线**：`0.8.227`（`main`），门禁 `npm test` **1527** /
 > `npm run test:api` **137** / `npm run smoke:ui` **104**（`--many 300` 时 **107**），三项均为实测。
 > 数字的唯一真源是 `AGENTS.md` 与 `docs/NEXT-SESSION-HANDOFF.md`；
 > 这里再写一份只是为了「从本文开工」时不必跳文件，三处不一致时以那两处为准。
@@ -2221,3 +2221,37 @@ pairing code（能把一个 IM 用户绑进项目的凭据），`im-session.json
 
 **出处**：2026-12-02 全仓 review；`lib/im/` 的 import 扩展名问题在写这条测试时被
 `ERR_MODULE_NOT_FOUND` 直接顶出来。
+
+## 60. 外部应用的子进程会变成孤儿；端口探测与 spawn 之间有 TOCTOU（已修一半）
+
+**现状**：`lib/external-app-manager.ts` 用 `spawn()` 起 h5adexp / R `stexp` 两个本地服务。
+原来只有 `stopExternalApp()` 会杀它们，**进程自己退出时什么都不做** —— `next start` 被
+SIGTERM / Ctrl-C 停掉之后，这些子进程继续占着端口和内存，而它们的注册表（`globalThis`）
+随进程消失，UI 再也看不到它们，只能 `ps` 手动清。另外 `findFreePort()` 是
+「listen(0) → 取端口 → close」，`spawn` 发生在 close **之后**，并行启动两个应用（或外部
+进程同时抢）可能选中同一个端口，子进程起来就 `EADDRINUSE` 死掉。
+
+**修法**：
+
+- `process.once("exit", killAllChildren)`（`ensureExitHooks()`，每次 start 确保装一次）——
+  正常退出与「有 handler 的 SIGTERM」都会经过它。**故意不注册 SIGINT/SIGTERM 监听器**：
+  注册会去掉 Node 对该信号的默认终止，`next start` 自己也有 handler，为省一个子进程换来
+  一个不响应的服务是更坏的交换（`lib/external-app-lifecycle.test.mjs` 把这条决定钉住了）；
+- 端口被抢时按次重试（`MAX_START_ATTEMPTS = 3`），触发条件**只看本次尝试的日志**
+  （`app.logs.slice(logStart)`）—— 累计日志里的旧 `EADDRINUSE` 会让重试条件永远成立；
+- 两次尝试共用同一个 `app` 对象，所以每个 child 事件都先过 `childStillOwns(app, child)`：
+  被放弃那次的迟到 `exit` 否则会把新一轮的 `running` 改写成 `error`；
+- `stopExternalApp()` 用 **child 的** `exitCode`/`signalCode` 判断是否真的退出（`pid` 会被
+  回收/复用），SIGKILL 之后仍活着就报 `error`，不再无条件写 `stopped`。
+
+**仍未覆盖（触发条件：收到一次真实孤儿报告，或某台机器 OOM 后端口被长期占用）**：
+`SIGKILL` / OOM 杀死本进程时**没有任何 handler 能跑**，子进程仍然会活下来。真正的解法是
+子进程侧的死因感知（Linux `PR_SET_PDEATHSIG`，需要原生模块）或启动时按持久化的 pid 文件
+回收上一轮的残留 —— 两者都比这一轮的范围大，先留档。
+
+**验收**：`lib/external-app-lifecycle.test.mjs` 4 例源码守卫（这套路径每条都要 spawn 真实
+进程，CI 里 h5adexp 与 R 都不存在，所以这是接线守卫而不是行为断言）。负控逐条实测：
+删掉 `process.once("exit")`、把 `slice(logStart)` 改回整份日志、删掉某个 handler 的
+`childStillOwns`、把 SIGKILL 后的 `error` 改回 `stopped` —— 各自恰好一条变红。
+
+**出处**：2026-12-02 全仓 review（读 `startExternalApp` / `stopExternalApp` / `findFreePort`）。

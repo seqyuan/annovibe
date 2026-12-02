@@ -41,6 +41,14 @@ const H5ADEXP_READINESS_POLL_MS = 250;
 const H5ADEXP_HEALTH_TIMEOUT_MS = 1_500;
 const MAX_LOG_LINES = 160;
 const PROCESS_TIMEOUT_MS = 2_500;
+/**
+ * `findFreePort()` closes its probe socket before the child binds, so the port can
+ * be taken in between (TOCTOU). The child then dies with an address-in-use error.
+ * Re-picking a port is the only fix available over CLI args (we cannot hand the
+ * child a bound socket), so a launch gets a few attempts.
+ */
+const MAX_START_ATTEMPTS = 3;
+const ADDRESS_IN_USE_RE = /EADDRINUSE|address already in use|Address already in use/i;
 const execFileAsync = promisify(execFile);
 
 function registry(): Map<string, ExternalAppInstance> {
@@ -75,6 +83,45 @@ function normalizeExisting(app: ExternalAppInstance): ExternalAppInstance {
     app.error ??= `${app.title} process is no longer running.`;
   }
   return app;
+}
+
+function childStillOwns(app: ExternalAppInstance, child: ChildProcessWithoutNullStreams): boolean {
+  return app.child === child;
+}
+
+/**
+ * Kill every live child. Registered once on `exit` only — see `ensureExitHooks()`.
+ */
+function killAllChildren(reason: string): void {
+  for (const app of registry().values()) {
+    if (!app.child) continue;
+    try {
+      if (isProcessAlive(app.pid)) app.child.kill("SIGKILL");
+    } catch {
+      // Already gone.
+    }
+    app.status = "stopped";
+    appendLog(app, `killed on ${reason}`);
+  }
+}
+
+let exitHooksInstalled = false;
+
+/**
+ * The children (h5adexp / R `stexp`) are separate processes: nothing kills them
+ * when this server goes away. On a normal shutdown `exit` fires and we SIGKILL
+ * them here.
+ *
+ * Deliberately **no** SIGINT/SIGTERM listeners: registering one removes Node's
+ * default termination for that signal, and `next start` has its own handlers —
+ * hijacking them to save a child process would trade a leak for a hung server.
+ * The residual (SIGKILL / OOM: no handler can run, so the children survive) is
+ * recorded in `docs/tech-debt.md` §60 instead of being papered over.
+ */
+function ensureExitHooks(): void {
+  if (exitHooksInstalled) return;
+  exitHooksInstalled = true;
+  process.once("exit", () => killAllChildren("server exit"));
 }
 
 async function getProcessRssBytes(pid: number | null): Promise<number | null> {
@@ -362,11 +409,11 @@ export async function startExternalApp(input: {
     registry().delete(existing.id);
   }
 
+  ensureExitHooks();
+
   const id = randomBytes(9).toString("hex");
-  const port = await findFreePort();
   const startedAt = new Date().toISOString();
   const url = `/api/apps/${encodeURIComponent(id)}`;
-  const directUrl = `http://127.0.0.1:${port}/`;
   const app: ExternalAppInstance = {
     id,
     appType,
@@ -374,49 +421,72 @@ export async function startExternalApp(input: {
     filePath,
     cwd,
     sessionId: input.sessionId ?? null,
-    port,
+    port: await findFreePort(),
     pid: null,
     status: "starting",
     url,
-    directUrl,
+    directUrl: "",
     startedAt,
     lastActivity: startedAt,
     logs: [],
   };
 
-  const child = await spawnExternalApp(app, input.origin || "http://localhost:30141");
+  const origin = input.origin || "http://localhost:30141";
 
-  app.child = child;
-  app.pid = child.pid ?? null;
-  registry().set(id, app);
+  for (let attempt = 1; attempt <= MAX_START_ATTEMPTS; attempt += 1) {
+    const logStart = app.logs.length;
+    app.port = attempt === 1 ? app.port : await findFreePort();
+    app.directUrl = `http://127.0.0.1:${app.port}/`;
+    const child = await spawnExternalApp(app, origin);
+    app.child = child;
+    app.pid = child.pid ?? null;
+    registry().set(id, app);
 
-  child.stdout.on("data", (chunk) => {
-    appendLog(app, chunk);
-    const text = String(chunk);
-    if (app.status === "starting" && (app.appType !== "h5adexp" || text.includes("Listening on") || text.includes("[h5adexp] Ready"))) {
-      app.status = "running";
-    }
-    app.lastActivity = new Date().toISOString();
-  });
-  child.stderr.on("data", (chunk) => {
-    appendLog(app, chunk);
-    const text = String(chunk);
-    if (app.status === "starting" && (app.appType !== "h5adexp" || text.includes("Listening on") || text.includes("[h5adexp] Ready"))) {
-      app.status = "running";
-    }
-  });
-  child.on("error", (error) => {
-    app.status = "error";
-    app.error = error.message;
-    appendLog(app, error.message);
-  });
-  child.on("exit", (code, signal) => {
-    app.status = code === 0 || signal === "SIGTERM" ? "stopped" : "error";
-    app.error = app.status === "error" ? `${app.title} exited with code ${code ?? "null"} signal ${signal ?? "null"}` : app.error;
-    appendLog(app, `process exited: code=${code ?? "null"} signal=${signal ?? "null"}`);
-  });
+    const markRunning = (text: string) => {
+      if (app.status === "starting" && (app.appType !== "h5adexp" || text.includes("Listening on") || text.includes("[h5adexp] Ready"))) {
+        app.status = "running";
+      }
+    };
 
-  await waitForExternalAppReady(app);
+    child.stdout.on("data", (chunk) => {
+      if (!childStillOwns(app, child)) return;
+      appendLog(app, chunk);
+      markRunning(String(chunk));
+      app.lastActivity = new Date().toISOString();
+    });
+    child.stderr.on("data", (chunk) => {
+      if (!childStillOwns(app, child)) return;
+      appendLog(app, chunk);
+      markRunning(String(chunk));
+    });
+    child.on("error", (error) => {
+      if (!childStillOwns(app, child)) return;
+      app.status = "error";
+      app.error = error.message;
+      appendLog(app, error.message);
+    });
+    child.on("exit", (code, signal) => {
+      // A retry replaces `app.child`; both attempts share the same `app` object, so
+      // a late exit from the abandoned one must not overwrite the new attempt.
+      if (!childStillOwns(app, child)) return;
+      app.status = code === 0 || signal === "SIGTERM" ? "stopped" : "error";
+      app.error = app.status === "error" ? `${app.title} exited with code ${code ?? "null"} signal ${signal ?? "null"}` : app.error;
+      appendLog(app, `process exited: code=${code ?? "null"} signal=${signal ?? "null"}`);
+    });
+
+    await waitForExternalAppReady(app);
+    const failed = app.status === "error" || app.status === "stopped";
+    // Only the log lines of THIS attempt count: earlier attempts' "address in use"
+    // text must not make every later attempt look like the same failure.
+    const portTaken = failed && ADDRESS_IN_USE_RE.test(app.logs.slice(logStart).join("\n"));
+    if (!portTaken || attempt === MAX_START_ATTEMPTS) break;
+    appendLog(app, `port ${app.port} was taken between probe and spawn; retrying`);
+    app.child = undefined;
+    app.pid = null;
+    app.status = "starting";
+    app.error = undefined;
+  }
+
   return app;
 }
 
@@ -464,10 +534,27 @@ export async function stopExternalApp(id: string): Promise<ExternalAppInstance |
   const app = registry().get(id);
   if (!app) return null;
   app.lastActivity = new Date().toISOString();
-  if (app.child && isProcessAlive(app.pid)) {
+  // `isProcessAlive` answers for the pid; the child object answers for **our**
+  // child (a reaped / reused pid would otherwise look alive for ever).
+  const stillRunning = () => (app.child
+    ? app.child.exitCode === null && app.child.signalCode === null
+    : isProcessAlive(app.pid));
+  if (app.child && stillRunning()) {
     app.child.kill("SIGTERM");
     await new Promise((resolve) => setTimeout(resolve, 900));
-    if (isProcessAlive(app.pid)) app.child.kill("SIGKILL");
+    if (stillRunning()) app.child.kill("SIGKILL");
+    // SIGKILL is not synchronous for the caller: wait briefly, then say what is
+    // true. Reporting "stopped" while the process still answers is the 0.8.203
+    // failure shape (a status word pretending to be a fact).
+    for (let i = 0; i < 10 && stillRunning(); i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (stillRunning()) {
+      app.status = "error";
+      app.error = `${app.title} did not exit after SIGKILL (pid ${app.pid ?? "unknown"}).`;
+      appendLog(app, app.error);
+      return app;
+    }
   }
   app.status = "stopped";
   return app;

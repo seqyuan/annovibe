@@ -28,7 +28,7 @@
 ```bash
 node_modules/.bin/tsc --noEmit     # 3–5s
 npm run lint                       # 0 warning（不接受新增警告）
-npm test                           # 1523 个用例，全部是 lib/**/*.test.mjs
+npm test                           # 1527 个用例，全部是 lib/**/*.test.mjs
 node scripts/audit-prod.mjs        # 生产审计门禁：通过（1 allowlisted / 0 blocking）
 ```
 
@@ -71,7 +71,7 @@ scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 107 项
 断言数以脚本实际输出为准：`test:api` **137/137** 与冒烟 **104/104** / **107/107** 是 2026-12-01 在克隆
 `/tmp/annovibe-verify-08224` 里实测值（有在服务的实例，构建与浏览器验证都在克隆里做，见
 `docs/tech-debt.md` §22）；新增的两条冒烟断言做过**负控**：退回对应修复后恰好这两条变红（99/101）。
-`npm test` **1523** = 1516 + 3（`lib/session-projection-cache.test.mjs`：有界清扫 / 反向索引）+ 4（`lib/im/config.test.mjs`：原子写 + 0600）；1516 = 1513 + 3（`lib/session-switch-guards.test.mjs`：迟到 `get_tools` / `get_commands` 的归属复检）；1513 = 1509 + 4（`lib/file-access.test.mjs`：agent 目录不是工作区 —— 父目录作根 / 符号链接 / `allowFileRoot()` / cwd）；1509 = 1507 + 2（`lib/sdk-pin.test.mjs`：装上的 minimatch 下限 / override 不得低于 SDK 钉版）；1507 = 1499 + 2（改名读侧一致 / reducer 事件）；1499 = 1487 + `lib/image-limits.test.mjs` 12 例；1487 = 1485 + 2 例（让路语义 / 双胞胎防漂移）；1485 = 1472 + `lib/context-budget.test.mjs` 13 例；1472 = 1457 + `lib/prompt-sections.test.mjs` 9 例 + `lib/context-breakdown.test.mjs` 新增 6 例；
+`npm test` **1527** = 1523 + 4（`lib/external-app-lifecycle.test.mjs`：exit 钩子 / 端口重试 / child 身份判据）；1523 = 1516 + 3（`lib/session-projection-cache.test.mjs`：有界清扫 / 反向索引）+ 4（`lib/im/config.test.mjs`：原子写 + 0600）；1516 = 1513 + 3（`lib/session-switch-guards.test.mjs`：迟到 `get_tools` / `get_commands` 的归属复检）；1513 = 1509 + 4（`lib/file-access.test.mjs`：agent 目录不是工作区 —— 父目录作根 / 符号链接 / `allowFileRoot()` / cwd）；1509 = 1507 + 2（`lib/sdk-pin.test.mjs`：装上的 minimatch 下限 / override 不得低于 SDK 钉版）；1507 = 1499 + 2（改名读侧一致 / reducer 事件）；1499 = 1487 + `lib/image-limits.test.mjs` 12 例；1487 = 1485 + 2 例（让路语义 / 双胞胎防漂移）；1485 = 1472 + `lib/context-budget.test.mjs` 13 例；1472 = 1457 + `lib/prompt-sections.test.mjs` 9 例 + `lib/context-breakdown.test.mjs` 新增 6 例；
 1457 = 1449 + context-ring 8 例（6 几何/语义 + 2 条源码守卫）；1449 的构成：
 （1380 + `lib/widget-message-policy.test.mjs` 的 8 个 + `lib/prompt-admission.test.mjs` 的 6 个
 + `lib/command-env.test.mjs` 的 8 个 + `lib/command-env-runtime.test.mjs` 的 4 个
