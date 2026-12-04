@@ -22,36 +22,35 @@
 - AnnoVibe `0.8.227`（`package.json`；`v0.8.227` 已打 tag）
   ——`main` == `origin/main`；最近 14 版（0.8.173–0.8.186）的净收益与三条事故教训见
   `docs/NEXT-SESSION-HANDOFF.md` 顶部
-- pi SDK `1.7.0`（三包精确同版 + 直接依赖 `typebox`）、next `16.4.6`、React 19
+- pi SDK `1.8.0`（三包精确同版 + 直接依赖 `typebox` 1.3.27）、next `16.4.6`、React 19
 - 门禁（改完必须全绿），CI 在 PR 与 main push 上跑同一套（`.github/workflows/release-preflight.yml`）：
 
 ```bash
 node_modules/.bin/tsc --noEmit     # 3–5s
 npm run lint                       # 0 warning（不接受新增警告）
-npm test                           # 1527 个用例，全部是 lib/**/*.test.mjs
+npm test                           # 1536 个用例，全部是 lib/**/*.test.mjs
 node scripts/audit-prod.mjs        # 生产审计门禁：通过（1 allowlisted / 0 blocking）
 ```
 
-依赖审计现状（2026-12-02，0.8.227 + 审计修复实测）：`scripts/audit-prod.mjs` **通过（1 allowlisted /
-0 blocking）**，`npm audit --omit=dev` 只剩 **1 条 advisory / 3 个包（critical）** ——
-`GHSA-GHV9-86VM-4V8M`（cross-spawn < 7.1.0，Windows 批处理命令注入）。
-白名单**挂着这一条带复审触发的显式例外**：pi SDK 1.7.0 精确钉 cross-spawn 7.0.6，npm 唯一能算出
-的 fix 是**破坏性降级** SDK 到 0.75.3（违反三包同版钉住），攻击面仅 Windows `.bat`/`.cmd` spawn，
-Linux 部署不可达。复审触发：SDK 钉 cross-spawn >= 7.1.0 时删除（`docs/tech-debt.md` §51）。
+依赖审计现状（2026-12-04）：`scripts/audit-prod.mjs` **通过（0 allowlisted / 0 blocking）**，
+`npm audit --omit=dev` **0 vulnerabilities**。pi SDK 升到 1.8.0 后它自己钉了 cross-spawn 7.1.2，
+那两条仅供 Windows `.bat`/`.cmd` spawn 的 advisory（`GHSA-GHV9-86VM-4V8M` / `GHSA-M6QR-M48X-3XHH`）
+一起消失，白名单里那条带复审触发的例外按约定删除（`docs/tech-debt.md` §51 已关闭）。
+`lib/sdk-pin.test.mjs` 现在钉住四件事：三个 SDK 包精确同版、`typebox` 与 SDK 同版、
+**装到磁盘上的** minimatch >= 11.0.8 与 cross-spawn >= 7.1.0、任何 override 都不得低于 SDK 的
+精确钉版，外加三个已退役的 advisory id 不许回到白名单。
 
-同日还有四条新 advisory 让门禁**红过一阵**，修法与教训见 §53：`ws` 是直接依赖 → 升 `^8.23.1`；
-`minimatch` 被 SDK 精确钉在 11.0.3 → 用**同 major** 的 `overrides: 11.0.10`（patch，不改 glob 语义）；
-顺手删掉已经变成**降级**的 `undici: 8.12.3` override（SDK 1.7 钉 8.12.4）。
-`lib/sdk-pin.test.mjs` 现在钉住两件事：装上的 minimatch >= 11.0.8，以及**任何 override 都不得低于
-SDK 的精确钉版**（后者就是把上面那条例外从「没人看得见」变回「删掉即红」）。
-上一条 `GHSA-G3HV-75WG-M249`（minimatch 传递链）的触发条件是 pi SDK 1.7.0 升级，已在该 commit
-删除（1.7.0 自己钉了 minimatch 11.0.3）；`lib/sdk-pin.test.mjs` 钉的是**那一条**不许回来，
-不是禁止一切带触发的例外。
-全量 `npm audit --include=dev` 为 **17 项**（0C/2H/7M/8L），剩余 high 是 `linkify-it` 与经它的
-`ansi-to-react`。本机导出了 `NODE_ENV=production`，裸 `npm audit` 会跳过 devDependencies
-（盲点见 `docs/tech-debt.md` §4）。
+**override 不是发布包的安全修复**：`overrides` 只对本仓库根生效，用户 `npm i -g` 拿到的是
+SDK 自己钉的版本 —— 用 override 把门禁刷绿只会让发布的树继续带 advisory。这条判断在
+2026-12-04 直接决定了「升 SDK」而不是「加 cross-spawn override」。
 
-pi SDK 三个包精确钉在 **1.7.0** 且必须同版（`lib/sdk-pin.test.mjs`）。**pi-ai 1.5 起主入口不再
+历史（0.8.228，§53）：`ws` 是直接依赖 → 升 `^8.23.1`；`minimatch` 被 SDK 精确钉住 → 用**同 major**
+的 `overrides: 11.0.10`（patch，不改 glob 语义）；删掉已经变成**降级**的 `undici: 8.12.3` override。
+全量 `npm audit --include=dev` 为 **11 项**（0C/3H/8L），high 是 `ansi-to-react` / `linkify-it` /
+`dompurify`（后两个是打包进 `.next` 的 devDependency，盲点见 `docs/tech-debt.md` §4）。
+本机导出了 `NODE_ENV=production`，裸 `npm audit` 会跳过 devDependencies。
+
+pi SDK 三个包精确钉在 **1.8.0** 且必须同版（`lib/sdk-pin.test.mjs`）。**pi-ai 1.5 起主入口不再
 re-export TypeBox**：`Type` 改从直接依赖 `typebox`（钉 pi-coding-agent 自己那一版）导入，
 涉及 `lib/memory-extension.ts` / `lib/plot-kernel-extension.ts` / `lib/automation-tool-extension.ts`。
 SDK 文档说「扩展可以继续从 pi-ai 导入 Type」只对**经 pi 扩展加载器**的文件成立，这三个走 Next 编译。
@@ -73,7 +72,7 @@ scripts/ui-fixture.sh --many 300 && UI_SMOKE_MANY=1 npm run smoke:ui   # 107 项
 断言数以脚本实际输出为准：`test:api` **137/137** 与冒烟 **104/104** / **107/107** 是 2026-12-01 在克隆
 `/tmp/annovibe-verify-08224` 里实测值（有在服务的实例，构建与浏览器验证都在克隆里做，见
 `docs/tech-debt.md` §22）；新增的两条冒烟断言做过**负控**：退回对应修复后恰好这两条变红（99/101）。
-`npm test` **1527** = 1523 + 4（`lib/external-app-lifecycle.test.mjs`：exit 钩子 / 端口重试 / child 身份判据）；1523 = 1516 + 3（`lib/session-projection-cache.test.mjs`：有界清扫 / 反向索引）+ 4（`lib/im/config.test.mjs`：原子写 + 0600）；1516 = 1513 + 3（`lib/session-switch-guards.test.mjs`：迟到 `get_tools` / `get_commands` 的归属复检）；1513 = 1509 + 4（`lib/file-access.test.mjs`：agent 目录不是工作区 —— 父目录作根 / 符号链接 / `allowFileRoot()` / cwd）；1509 = 1507 + 2（`lib/sdk-pin.test.mjs`：装上的 minimatch 下限 / override 不得低于 SDK 钉版）；1507 = 1499 + 2（改名读侧一致 / reducer 事件）；1499 = 1487 + `lib/image-limits.test.mjs` 12 例；1487 = 1485 + 2 例（让路语义 / 双胞胎防漂移）；1485 = 1472 + `lib/context-budget.test.mjs` 13 例；1472 = 1457 + `lib/prompt-sections.test.mjs` 9 例 + `lib/context-breakdown.test.mjs` 新增 6 例；
+`npm test` **1536** = 1535 + 1（`lib/sdk-pin.test.mjs`：装上的 cross-spawn >= 7.1.0，**读磁盘**而不是读 SDK 声明）；1535 = 1527 + 8（`lib/install-integrity.test.mjs`：安装被截断时启动前点名缺失文件 —— 存在且非空 / EDQUOT 措辞 / 三个入口的源码守卫）；1527 = 1523 + 4（`lib/external-app-lifecycle.test.mjs`：exit 钩子 / 端口重试 / child 身份判据）；1523 = 1516 + 3（`lib/session-projection-cache.test.mjs`：有界清扫 / 反向索引）+ 4（`lib/im/config.test.mjs`：原子写 + 0600）；1516 = 1513 + 3（`lib/session-switch-guards.test.mjs`：迟到 `get_tools` / `get_commands` 的归属复检）；1513 = 1509 + 4（`lib/file-access.test.mjs`：agent 目录不是工作区 —— 父目录作根 / 符号链接 / `allowFileRoot()` / cwd）；1509 = 1507 + 2（`lib/sdk-pin.test.mjs`：装上的 minimatch 下限 / override 不得低于 SDK 钉版）；1507 = 1499 + 2（改名读侧一致 / reducer 事件）；1499 = 1487 + `lib/image-limits.test.mjs` 12 例；1487 = 1485 + 2 例（让路语义 / 双胞胎防漂移）；1485 = 1472 + `lib/context-budget.test.mjs` 13 例；1472 = 1457 + `lib/prompt-sections.test.mjs` 9 例 + `lib/context-breakdown.test.mjs` 新增 6 例；
 1457 = 1449 + context-ring 8 例（6 几何/语义 + 2 条源码守卫）；1449 的构成：
 （1380 + `lib/widget-message-policy.test.mjs` 的 8 个 + `lib/prompt-admission.test.mjs` 的 6 个
 + `lib/command-env.test.mjs` 的 8 个 + `lib/command-env-runtime.test.mjs` 的 4 个

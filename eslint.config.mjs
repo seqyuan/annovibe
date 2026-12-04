@@ -13,7 +13,8 @@ const eslintConfig = [
     },
   },
   {
-    files: ["bin/**/*.js"],
+    // bin/ 是 CommonJS 目录（直接由 node 执行，不经编译），.cjs 与 .js 同一规则。
+    files: ["bin/**/*.js", "bin/**/*.cjs"],
     rules: {
       "@typescript-eslint/no-require-imports": "off",
     },

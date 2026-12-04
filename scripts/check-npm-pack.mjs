@@ -2,6 +2,7 @@
 
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { REQUIRED_BUILD_FILES } from "../bin/install-integrity.cjs";
 
 const MAX_PACKED_BYTES = 15 * 1024 * 1024;
 const MAX_UNPACKED_BYTES = 40 * 1024 * 1024;
@@ -26,9 +27,9 @@ const FORBIDDEN_PATTERNS = [
   /^docs(?:\/|$)/,
 ];
 const REQUIRED_FILES = [
-  ".next/BUILD_ID",
-  ".next/server/app-paths-manifest.json",
-  ".next/server/middleware-manifest.json",
+  // 运行时要读的文件只有一个来源：启动前的完整性预检（bin/install-integrity.cjs）。
+  // 形状检查和运行时检查判的不是两件事 —— 两边各抄一份就会漂。
+  ...REQUIRED_BUILD_FILES,
   "bin/pi-web.js",
   "lib/default-soul.md",
   "lib/visualization-harness.md",

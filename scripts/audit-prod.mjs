@@ -18,28 +18,16 @@
 import { execFileSync } from "node:child_process";
 
 /**
- * Advisories accepted for now — one dated entry (cross-spawn, see below).
+ * Advisories accepted for now — **none**. The list is empty on purpose.
  *
- * The minimatch entry (GHSA-G3HV-75WG-M249) was deleted when the pi SDK 1.7.0
- * upgrade landed; `lib/sdk-pin.test.mjs` fails if THAT one comes back. Add an
- * entry only when the dependency is transitive and no acceptable fix exists
- * (a "fix" that downgrades the exact-pinned SDK is not a fix), with a reason
- * and a re-review trigger; lower this list by upgrading, never by relaxing
- * the gate.
+ * History: the cross-spawn entry (GHSA-GHV9-86VM-4V8M, added 2026-12-01 when the pi SDK
+ * pinned cross-spawn at exactly 7.0.6) was deleted by the pi SDK 1.8.0 upgrade — 1.8.0 pins
+ * 7.1.2, which also closes GHSA-M6QR-M48X-3XHH. `lib/sdk-pin.test.mjs` fails if either id
+ * comes back. Add an entry only when the dependency is transitive and no acceptable fix
+ * exists (a "fix" that downgrades the exact-pinned SDK is not a fix), with a reason and a
+ * re-review trigger; lower this list by upgrading, never by relaxing the gate.
  */
-const ALLOWED_ADVISORIES = new Map([
-  [
-    "GHSA-GHV9-86VM-4V8M",
-    "cross-spawn < 7.1.0 Windows batch-file command injection, pinned at exactly 7.0.6 by "
-    + "@earendil-works/pi-coding-agent 1.7.0 and pi-mcp (transitive; the SDK's exact pin forbids a "
-    + "normal bump). npm's only computed fix is a BREAKING downgrade to pi-coding-agent 0.75.3, "
-    + "which violates the three-package exact-pin invariant (lib/sdk-pin.test.mjs). Attack surface "
-    + "is Windows .bat/.cmd spawning; deployments here are Linux, where the path is unreachable. "
-    + "RE-REVIEW TRIGGER: delete this entry when the pi SDK pins cross-spawn >= 7.1.0 (or a "
-    + "top-level override to 7.1.x is measured against the SDK's spawn paths). Added 2026-12-01, "
-    + "docs/tech-debt.md §51.",
-  ],
-]);
+const ALLOWED_ADVISORIES = new Map([]);
 
 const SEVERITY_ORDER = ["info", "low", "moderate", "high", "critical"];
 

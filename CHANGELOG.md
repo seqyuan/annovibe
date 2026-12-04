@@ -1,4 +1,36 @@
 # Changelog
+## v0.8.229 — 2026-12-04
+
+安装不再「看起来装好了」；同时把 pi SDK 升到 1.8.0，审计白名单归零。
+
+- **被截断的安装现在能自己说清楚缺了什么**（用户反馈触发）：`npm install -g` 撞上磁盘配额时
+  npm 只打印 `npm warn tar TAR_ENTRY_ERROR Unknown system error -122` —— errno 122 是 `EDQUOT`，
+  libuv 的 errno 表（`uv.h`）里没有这个名字，所以长得像 bug。结果是一个**看着装好了**的目录：
+  `bin/pi-web.js` 在、`.next/server/*-manifest.json` 不在，`next start` 抛一段与原因无关的栈，
+  而三个启动入口只会说「Build artifacts not found. Please report this issue.」。新增
+  `bin/install-integrity.cjs`（纯函数，`exists`/`size` 注入）作为唯一判据，`assertInstallIntact()`
+  在 `startManagedServer`（前台，用户真正看得到）、`runServerProcess` 与 `runNextProcess`
+  （坏安装进日志，且在 require next **之前**退出）三处调用：点名安装目录、列出缺失项、
+  讲清 `EDQUOT` 与 `-122` 的对应、给出可复制的修复命令。判据是「**存在且非空**」——
+  `EDQUOT` 留下的常常是 0 字节文件（先创建、写入失败），比「不存在」更隐蔽，故 `empty`
+  与 `missing` 分开报。`scripts/check-npm-pack.mjs` 与它共用一个 `REQUIRED_BUILD_FILES`，
+  发布前的形状检查和启动前的预检不许漂。
+- **pi SDK `1.7.0` → `1.8.0`**（三包精确同版），**源码零改动**（`tsc` 首跑 0 错）：1.8.0 自己钉
+  `cross-spawn@7.1.2`，两条仅供 Windows `.bat`/`.cmd` spawn 的 advisory
+  （`GHSA-GHV9-86VM-4V8M` critical / `GHSA-M6QR-M48X-3XHH` high）一起消失；`typebox` 仍是
+  1.3.27、`undici` 仍是 8.12.4、`engines.node` 不变。**没有走 override**：`overrides` 只对本
+  仓库根生效，用户 `npm i -g` 拿到的仍是 SDK 钉的旧版 —— 加 override 只会把门禁刷绿而发布
+  带着 advisory 的树。审计例外按约定删除，`ALLOWED_ADVISORIES` **归零**，
+  `npm audit --omit=dev` 0 vulnerabilities。
+- **新增守卫**：`lib/sdk-pin.test.mjs` +1 例——**读磁盘**断言装上的 cross-spawn >= 7.1.0
+  （SDK 的 `package.json` 写的是它的选择，不是解析结果，只读声明会永远绿）；
+  minimatch / cross-spawn 三个退役 advisory id 改为一起钉死，续期即红。
+- **验证**：克隆 `/tmp/annovibe-verify-08229` 里生产构建跑全套 —— `npm test` **1536**、
+  `test:api` **137/137**、`smoke:ui` **104/104**、`smoke:pack` **4/4**、`pack:check` OK、
+  `audit-prod` 0 例外；另有**真实模型回归 16/16**（临时 agent dir + 符号链接凭据，两个 provider
+  两种 API 形状，含真实流式 delta-only、bash 工具、shell 模式、fork、压缩成功与失败路径），
+  回归后核对 `auth.json` / `models.json` / `settings.json` 的 size/mode/mtime **逐字未变**。
+  详见 `docs/pi-1.8-upgrade-notes.md`。
 ## v0.8.228 — 2026-12-02
 
 审查修一轮（六项，逐项带负控）。触发它的是 `node scripts/audit-prod.mjs` —— 台账写着「通过，

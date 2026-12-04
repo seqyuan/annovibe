@@ -1892,7 +1892,17 @@ HTTP 侧的 `deferMedia=1` 对这条通道**完全不适用**。实测一张 400
 
 **出处**：2026-12-01 pi SDK 1.7.0 真实模型回归（`docs/pi-1.7-upgrade-notes.md`）。
 
-## 51. cross-spawn 上游 critical advisory（GHSA-GHV9-86VM-4V8M）落在 pi SDK 的精确钉版上
+## 51. ✅ 已关闭 — cross-spawn 上游 advisory 落在 pi SDK 的精确钉版上
+
+**关闭（2026-12-04，0.8.229）**：走的是当时的「正路」1 —— pi SDK `1.7.0` → `1.8.0`，
+1.8.0 自己钉 `cross-spawn@7.1.2`，`GHSA-GHV9-86VM-4V8M` 与后来新出的
+`GHSA-M6QR-M48X-3XHH`（反斜杠参数注入，high）**一起消失**；`scripts/audit-prod.mjs` 的例外已删，
+白名单归零。**override 那条没走**，理由是它不解决发布包：`overrides` 只对本仓库根生效，
+用户 `npm i -g` 仍会拿到 SDK 钉的旧版 —— 那只会把门禁刷绿。
+`lib/sdk-pin.test.mjs` 现在钉三个退役 id 不许回来，并**读磁盘**断言 cross-spawn >= 7.1.0。
+详见 `docs/pi-1.8-upgrade-notes.md`。
+
+以下为关闭前的现场记录（留档）。
 
 **现状**：2026-12-01 上下文圆环工作包跑门禁时，`node scripts/audit-prod.mjs` 首次变红：
 `cross-spawn 7.0.0–7.0.6` 的 Windows 批处理命令注入（critical）。pi SDK 1.7.0 的

@@ -1,29 +1,26 @@
 # AnnoVibe 工作交接
 
-> 当前基线（2026-12-02）
+> 当前基线（2026-12-04）
 >
-> - AnnoVibe `0.8.228`（**审查修一轮**：发布审计门禁恢复绿（ws / minimatch override / 删掉降级的 undici override）、`~/.pi/agent` 不再是可读工作区、`get_tools` 迟到响应按会话归属丢弃、投影索引有界清扫、IM 配置原子写、外部应用子进程退出兜底；0.8.227 为 session 加载 / 改名 / 图片三件套）
-> - pi SDK `1.7.0`（真实模型回归通过，见 `docs/pi-1.7-upgrade-notes.md`）；`next` `16.4.6`；React 19
+> - AnnoVibe `0.8.229`（**安装可诊断 + 安全升级**：安装被截断时启动前点名缺失文件（`EDQUOT` 那种「看起来装好了」的树）；pi SDK `1.7.0` → `1.8.0`，cross-spawn 7.0.6 → 7.1.2，审计白名单**归零**，源码零改动。0.8.228（**审查修一轮**：发布审计门禁恢复绿（ws / minimatch override / 删掉降级的 undici override）、`~/.pi/agent` 不再是可读工作区、`get_tools` 迟到响应按会话归属丢弃、投影索引有界清扫、IM 配置原子写、外部应用子进程退出兜底；0.8.227 为 session 加载 / 改名 / 图片三件套）
+> - pi SDK `1.8.0`（真实模型回归 16/16 通过，见 `docs/pi-1.8-upgrade-notes.md`；1.7 的说明留档）；`next` `16.4.6`；React 19
 > - **CI runner 钉在 `ubuntu-24.04`，且 Chromium 不依赖 apt**（2026-11-11 连续三次
 >   `Temporary failure resolving azure.archive.ubuntu.com`：`ubuntu-latest` 已滚到 `ubuntu-26.04`
 >   预览镜像，钉回 LTS 也不解决 ⇒ 问题在 apt 的 archive 主机名。现在 `npx playwright install chromium`
 >   先跑，失败才退回 `--with-deps`；另加一步 `Verify Chromium launches`，否则"装上了但缺库"
 >   要到十几分钟后的冒烟里才以某个 check 失败的形式露头）
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1527** / `node scripts/audit-prod.mjs`（通过，
->   **1 allowlisted / 0 blocking**）；`npm audit --omit=dev` 报 **1 条 advisory / 3 个包（critical）**
->   —— `GHSA-GHV9-86VM-4V8M`（cross-spawn < 7.1.0，仅 Windows 批处理 spawn），pi SDK 1.7.0 精确钉
->   7.0.6、npm 唯一的 fix 是破坏性降级 SDK，故记为**带复审触发的显式例外**（§51；SDK 钉
->   cross-spawn >= 7.1.0 时删）。minimatch 那条例外已随 1.7.0 升级删除（§4），`sdk-pin` 只钉它
->   不许回来；全量 `npm audit --include=dev`
->   为 **17 项**（0C/2H/7M/8L，2026-12-01 实测；剩余 high 是 `linkify-it` 与经它的 `ansi-to-react`）
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1536** / `node scripts/audit-prod.mjs`（通过，
+>   **0 allowlisted / 0 blocking**）；`npm audit --omit=dev` **0 vulnerabilities**（2026-12-04 实测，
+>   cross-spawn 随 pi SDK 1.8.0 钉到 7.1.2，那条带复审触发的例外已删，§51 关闭）。
+>   全量 `npm audit --include=dev` 为 **11 项**（0C/3H/8L，同日实测；high 是 `ansi-to-react` /
+>   `linkify-it` / `dompurify` —— 后两个是打包进 `.next` 的 devDependency，§4 的已知盲区）。
 >
->   **2026-12-02 修正**：上面那句「通过」当时是**假的** —— 实测 `audit-prod` 红了 4 条
->   （`ws` 8.22.0 + 三条 minimatch），而文档没人复跑。已修（§53）：`ws` → `^8.23.1`；
->   `minimatch` 用同 major 的 `overrides: 11.0.10`（SDK 精确钉 11.0.3，patch 不开新 major）；
->   删掉变成**降级**的 `undici: 8.12.3` override（SDK 1.7 钉 8.12.4）。`lib/sdk-pin.test.mjs`
->   +2 条守卫（装上的 minimatch >= 11.0.8；override 不得低于 SDK 精确钉版）。教训：手写台账
->   里的「门禁绿」不是证据，跑一遍才算。
-> - `npm test` **1527**、`npm run test:api` **137/137**、浏览器冒烟 **104/104**（`--many 300` 时 **107/107**）。
+>   **2026-12-02 教训（留档）**：手写台账里写过「audit 通过」，实测却红了 4 条（`ws` 8.22.0 +
+>   三条 minimatch），而文档没人复跑。已修（§53）：`ws` → `^8.23.1`；`minimatch` 用同 major 的
+>   `overrides: 11.0.10`；删掉变成**降级**的 `undici: 8.12.3` override。教训不变：
+>   台账里的「门禁绿」不是证据，跑一遍才算 —— 2026-12-04 这次也是因为跑了一遍才发现
+>   cross-spawn 又出一条新 advisory。
+> - `npm test` **1536**、`npm run test:api` **137/137**、浏览器冒烟 **104/104**（`--many 300` 时 **107/107**）。
 >   冒烟 +15 是上下文圆环断言（环触发器 / SVG / hover 预览 / click 固定抗移出 / **宽限期内回移触发钮预览不关** /
 >   向上弹出 / 面板含推理强度与压缩 / **推理强度可用性提示渲染** / 空闲可压缩 / off 档可选 / Esc 关闭 / 移动端环
 >   / **面板跟随触发钮：输入框增高、视口缩放**）；

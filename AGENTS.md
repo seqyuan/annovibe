@@ -14,10 +14,13 @@ Node floor is `>=22.19.0` (pi SDK's own `engines`). `.nvmrc` is the **one** sour
 `.npmrc`'s `engine-strict=true` and every CI `setup-node` (`node-version-file`) read it —
 `lib/node-engine-floor.test.mjs` fails if a step hard-codes `node-version:` again.
 
-Current baseline (`0.8.228`): `npm test` **1527**,
+Current baseline (`0.8.229`): `npm test` **1536**,
 `npm run test:api` **137**, `npm run smoke:ui` **104** (**107** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
-`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1527` = 1523 + 4 in `lib/external-app-lifecycle.test.mjs` (exit hook, port retry, child identity);
+`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1536` = 1535 + 1 in `lib/sdk-pin.test.mjs`
+— the installed cross-spawn floor, read off disk; `1535` = 1527 + 8 in `lib/install-integrity.test.mjs`
+— the startup preflight for a truncated install: exists-and-non-empty, `EDQUOT` wording, and source
+guards for the three entry points; `1527` = 1523 + 4 in `lib/external-app-lifecycle.test.mjs` (exit hook, port retry, child identity);
 `1523` = 1516 + 3 in `lib/session-projection-cache.test.mjs` (bounded prune + id index)
 + 4 in `lib/im/config.test.mjs` (atomic + 0600 writes);
 `1516` = 1513 + 3 in `lib/session-switch-guards.test.mjs`
@@ -62,8 +65,9 @@ Historical — 0.9 work packages A–G are **CLOSED**; do not start work from th
 
 Still valid process prompts: `docs/prompts/03-regression-verification.md` / `04-release.md`.
 
-The pi SDK is on `1.7.0` (see “Model runtime” below); the 1.4 upgrade shipped in `0.8.140`
-after a live-model regression pass (`docs/pi-1.4-upgrade-notes.md`). All three
+The pi SDK is on `1.8.0` (see “Model runtime” below); the 1.4 upgrade shipped in `0.8.140`
+after a live-model regression pass (`docs/pi-1.4-upgrade-notes.md`), and 1.7 → 1.8 in `0.8.229`
+(`docs/pi-1.8-upgrade-notes.md`, a security upgrade: cross-spawn 7.0.6 → 7.1.2). All three
 `@earendil-works/*` packages are **exact-pinned and must stay on the same version** — they are
 one monorepo release, and a half-upgrade can typecheck green and fail at runtime
 (`lib/sdk-pin.test.mjs`). `next` is on `16.4.6` (upgraded for the security advisories that affect
@@ -93,7 +97,7 @@ Read these first (current truth):
 
 Supporting material: `docs/plans/` (dated work logs), `docs/prompts/` (task prompts),
 `docs/component-split-plan.md`, `docs/pi-1.4-upgrade-notes.md`, `docs/pi-1.7-upgrade-notes.md`,
-`docs/manual-verify-checklist.md`.
+`docs/pi-1.8-upgrade-notes.md`, `docs/manual-verify-checklist.md`.
 
 `docs/archive/` holds finished or abandoned designs — **historical only, do not implement from it**
 (see `docs/archive/README.md`).
@@ -497,7 +501,8 @@ Every delta is O(delta) instead of O(message), and the 200-event replay buffer s
 `lib/streaming-message.ts` assembles the streaming assistant message on the client. It also accepts the older
 cumulative snapshot form, so raw/legacy events still render. `message_end` remains authoritative and replaces the
 assembled message. `lib/stream-session-manager.ts` separately accumulates text/tool calls from the same deltas.
-**Upgrade status**: pi SDK `1.7.0` is in place (the 1.4 note below is kept for history). `message_update` still carries `assistantMessageEvent.partial`;
+**Upgrade status**: pi SDK `1.8.0` is in place (the 1.4 note below is kept for history; 1.8 needed
+**zero** source changes). `message_update` still carries `assistantMessageEvent.partial`;
 `projectClientEvent()` keeps stripping it so the wire format stays delta-only. `agent_settled` is now forwarded.
 
 **`message_end` is the one whole-message frame, so it carries an image budget.** A tool result with an
@@ -768,7 +773,7 @@ Three modules own the file, and each one exists because the naive version was wr
 "GET response PUT back verbatim"), and a missing header still means an unconditional write, so
 scripts and old clients are unaffected.
 
-### Model runtime (`ModelRuntime`, introduced in pi 1.4 / 0.84; unchanged in 1.7)
+### Model runtime (`ModelRuntime`, introduced in pi 1.4 / 0.84; unchanged through 1.8)
 `ModelRuntime` replaces `AuthStorage` / `ModelRegistry.create(authStorage)`:
 
 - per-request: `const modelRuntime = await ModelRuntime.create()`; `getModels()` is sync,
@@ -810,6 +815,36 @@ unloadable (a `-r` preload throws for `@next/swc*` / `build/swc`) — the same t
 Never use `__dirname`, `__filename`, or `process.cwd()` in the config: a global install starts from an
 arbitrary working directory, so `package.json` is located through `import.meta.url`. The test rejects
 those globals outside comments.
+
+### A truncated install must name what is missing
+`npm install -g` that dies on a full disk/quota leaves a directory that **looks** installed: `bin/pi-web.js`
+and `package.json` are there, `.next/server/*-manifest.json` are not. npm reports it only as
+`npm warn tar TAR_ENTRY_ERROR Unknown system error -122`, and the number is unhelpful because libuv's
+errno table (`uv.h`) has no `EDQUOT` entry — errno 122 on Linux *is* `EDQUOT` (disk quota exceeded).
+All three startup entry points used to answer a truncated install with one sentence that names nothing
+(`Build artifacts not found. Please report this issue.`), and `next start` on top of it produced a stack
+that pointed at no file the user could act on.
+
+`bin/install-integrity.cjs` is the single judge (`checkInstallIntegrity()` / `formatInstallIntegrityError()`,
+pure — `exists` / `size` injected), and `assertInstallIntact()` in `bin/pi-web.js` calls it from
+`startManagedServer` (foreground — where the user actually reads it), `runServerProcess` and
+`runNextProcess` (a broken detached install lands in the log, and it exits **before** next is required).
+Four things to keep:
+
+- **The test is “exists *and* non-empty”.** `EDQUOT` leaves 0-byte files (create succeeds, the write does
+  not), which is more hidden than a missing file — that is why `empty` is reported separately from `missing`.
+- **`REQUIRED_BUILD_FILES` has exactly one definition.** `scripts/check-npm-pack.mjs` spreads the same
+  list, so the release shape check and the runtime preflight cannot drift; `lib/install-integrity.test.mjs`
+  fails if the `.next/…` paths are re-typed in `check-npm-pack.mjs`.
+- **The message must not over-claim.** It says “最常见的原因是…”, names the install dir (several npm
+  prefixes are normal, and the user needs to know *which* tree is broken) and prints copy-pasteable repair
+  commands — never “磁盘坏了” or a guess at the actual errno of a *different* failure.
+- **`bin/` is CommonJS**: `eslint.config.mjs` disables `no-require-imports` for `bin/**/*.js` **and**
+  `bin/**/*.cjs`. A new `.cjs` there is shipped automatically (`files` carries the whole `bin`).
+
+Runtime writes that hit the same quota are a different path:
+`isQuotaExceededError()` / `formatFsError()` (bin/pi-web.js, with the `QUOTA_ERROR_MARKER` that stops
+`printCommandError` from printing the hint twice) already cover `writeState` and `assertAgentDirWritable`.
 
 ### Wrapper lifetime ≠ transport lifetime
 The idle timer (10 min), a project-trust change and `DELETE` destroy the `AgentSessionWrapper` while a browser SSE
@@ -1054,16 +1089,26 @@ The CI audit gate is `node scripts/audit-prod.mjs`, not a bare `npm audit --audi
 It keeps "any production advisory fails" as the default and exempts individual advisory IDs
 only when the dependency is transitive and **no acceptable fix exists** — npm reporting a "fix"
 is not enough to disqualify an exemption: a fix that **downgrades the exact-pinned SDK** is not a
-fix (it violates the three-package pin, `lib/sdk-pin.test.mjs`), which is exactly the cross-spawn
-case below. Every exemption carries a reason and an explicit re-review trigger
-(e.g. "when pi-coding-agent ships minimatch >= 11.0.1");
-lower the list by upgrading, never by relaxing the gate. **The list carries one dated entry**
-(`GHSA-GHV9-86VM-4V8M`, cross-spawn < 7.1.0): pi SDK 1.7.0 pins cross-spawn at exactly 7.0.6,
-npm's only computed "fix" is a breaking SDK downgrade, and the attack surface is Windows-only
-batch spawning (Linux deployments never reach it). Re-review trigger: the SDK pins
-cross-spawn >= 7.1.0 — see `docs/tech-debt.md` §51. The previous entry (`GHSA-G3HV-75WG-M249`,
-minimatch) was deleted when the pi SDK 1.7.0 upgrade landed; `lib/sdk-pin.test.mjs` fails if
-**that one** comes back (it pins the minimatch ID, not a blanket ban on documented exceptions).
+fix (it violates the three-package pin, `lib/sdk-pin.test.mjs`). Every exemption carries a reason
+and an explicit re-review trigger (e.g. "when pi-coding-agent ships minimatch >= 11.0.1");
+lower the list by upgrading, never by relaxing the gate.
+
+**The list is empty (2026-12-04).** Both historical entries were deleted by an upgrade, never by
+renewal: `GHSA-G3HV-75WG-M249` (minimatch) by the pi SDK 1.7.0 upgrade, and `GHSA-GHV9-86VM-4V8M`
++ `GHSA-M6QR-M48X-3XHH` (cross-spawn, both Windows-only injection paths) by the 1.8.0 upgrade,
+which pins cross-spawn 7.1.2. `lib/sdk-pin.test.mjs` pins **all three ids** from coming back, and
+reads the cross-spawn version off **disk** — the SDK's `package.json` declares its choice, not the
+resolution, so a declaration-only check stays green for ever.
+
+**An `overrides` entry is not a fix for a shipped CLI.** `overrides` apply to the *root* project
+only; a user running `npm i -g @seqyuan/annovibe` gets whatever the SDK pins. Adding
+`cross-spawn: 7.1.2` to our `overrides` would have turned this gate green while every installed
+tree kept 7.0.6 — the exact "the ledger says green" failure this section exists to prevent. The
+fix had to move the dependency graph itself, i.e. upgrade the SDK.
+
+**`overrides` we do keep** are same-major patches pinned by the SDK (`minimatch` 11.0.9 → 11.0.10),
+and `lib/sdk-pin.test.mjs` fails if any override lands **below** an SDK exact pin (the stale
+`undici: 8.12.3` did exactly that after the SDK moved to 8.12.4, and nothing was checking).
 The gate matches on the advisory **id alone** — it does not re-check `fixAvailable`, so an entry
 whose trigger has already fired keeps passing silently; the ALLOWED line therefore prints npm's
 current `fixAvailable` next to the reason, which is what makes a stale exemption visible.

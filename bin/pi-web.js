@@ -20,9 +20,12 @@ const {
   stopExitCode,
   UNVERIFIED_STOP_HINT,
 } = require("./stop-policy.cjs");
+const {
+  checkInstallIntegrity,
+  formatInstallIntegrityError,
+} = require("./install-integrity.cjs");
 
 const pkgDir = path.join(__dirname, "..");
-const nextDir = path.join(pkgDir, ".next");
 const pkg = JSON.parse(fs.readFileSync(path.join(pkgDir, "package.json"), "utf8"));
 const VERSION = pkg.version;
 const PKG_NAME = pkg.name;
@@ -68,6 +71,29 @@ try {
   } catch {
     nextBin = path.join(pkgDir, "node_modules", "next", "dist", "bin", "next");
   }
+}
+
+/**
+ * A half-extracted install (disk quota / ENOSPC / interrupted install) starts with
+ * the same useless `next start` stack whether one file is missing or twenty.
+ * Name what is actually gone instead; see bin/install-integrity.cjs.
+ */
+function assertInstallIntact() {
+  const report = checkInstallIntegrity({
+    pkgDir,
+    nextEntry: nextBin,
+    exists: (target) => fs.existsSync(target),
+    size: (target) => {
+      try {
+        return fs.statSync(target).size;
+      } catch {
+        return 0;
+      }
+    },
+  });
+  if (report.ok) return true;
+  console.error(formatInstallIntegrityError(report));
+  return false;
 }
 
 const { values: cliArgs, positionals } = parseArgs({
@@ -706,10 +732,7 @@ async function startManagedServerWithPort(overridePort, overrideHost) {
 async function startManagedServer({ quiet = false, effectivePort: optPort, effectiveHost: optHost } = {}) {
   seedDefaults();
   await maybeSetupAuth();
-  if (!fs.existsSync(nextDir)) {
-    console.error("Build artifacts not found. Please report this issue.");
-    return 1;
-  }
+  if (!assertInstallIntact()) return 1;
   staleStateRemoved();
   const existing = readState();
   const existingSupervisorAlive = existing && isPidAlive(existing.supervisorPid);
@@ -1158,10 +1181,7 @@ function startAutoRestartWatcher({ child, internalToken, writeCurrentState, mark
 async function runServerProcess() {
   setStableProcessTitle(PROCESS_TITLE);
   await maybeSetupAuth();
-  if (!fs.existsSync(nextDir)) {
-    console.error("Build artifacts not found. Please report this issue.");
-    process.exit(1);
-  }
+  if (!assertInstallIntact()) process.exit(1);
 
   checkVersion();
 
@@ -1282,10 +1302,7 @@ function runNextProcess() {
   setStableProcessTitle(NEXT_PROCESS_TITLE);
   // The proxy allow-lists the hostname the operator explicitly bound.
   if (hostname) process.env.ANNOVIBE_HOSTNAME = String(hostname);
-  if (!fs.existsSync(nextDir)) {
-    console.error("Build artifacts not found. Please report this issue.");
-    process.exit(1);
-  }
+  if (!assertInstallIntact()) process.exit(1);
 
   const nextArgs = ["start", "-p", String(port)];
   if (hostname) nextArgs.push("-H", String(hostname));
