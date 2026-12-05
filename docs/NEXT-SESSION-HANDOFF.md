@@ -9,7 +9,7 @@
 >   预览镜像，钉回 LTS 也不解决 ⇒ 问题在 apt 的 archive 主机名。现在 `npx playwright install chromium`
 >   先跑，失败才退回 `--with-deps`；另加一步 `Verify Chromium launches`，否则"装上了但缺库"
 >   要到十几分钟后的冒烟里才以某个 check 失败的形式露头）
-> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1536** / `node scripts/audit-prod.mjs`（通过，
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1560** / `node scripts/audit-prod.mjs`（通过，
 >   **0 allowlisted / 0 blocking**）；`npm audit --omit=dev` **0 vulnerabilities**（2026-12-04 实测，
 >   cross-spawn 随 pi SDK 1.8.0 钉到 7.1.2，那条带复审触发的例外已删，§51 关闭）。
 >   全量 `npm audit --include=dev` 为 **11 项**（0C/3H/8L，同日实测；high 是 `ansi-to-react` /
@@ -20,7 +20,10 @@
 >   `overrides: 11.0.10`；删掉变成**降级**的 `undici: 8.12.3` override。教训不变：
 >   台账里的「门禁绿」不是证据，跑一遍才算 —— 2026-12-04 这次也是因为跑了一遍才发现
 >   cross-spawn 又出一条新 advisory。
-> - `npm test` **1536**、`npm run test:api` **137/137**、浏览器冒烟 **104/104**（`--many 300` 时 **107/107**）。
+> - `npm test` **1560**、`npm run test:api` **139/139**、浏览器冒烟 **108/108**（`--many 300` 时 **111/111**）。
+>   压缩 P1+P2 一批（2026-12-05）：`npm test` +24（compact-held-send 6 / session-usage 6 / compaction-outcome 6 /
+>   agent-event-model 重试 6）；`test:api` +2（15aq 独立手动压缩拒绝带 reason、15ar sessionUsage 窗口无关）；
+>   冒烟 +4（/smoke/session-stream 持有发送 ×2、重试横幅 ×2）。此前基线 **1536 / 137 / 104（107）**。
 >   冒烟 +15 是上下文圆环断言（环触发器 / SVG / hover 预览 / click 固定抗移出 / **宽限期内回移触发钮预览不关** /
 >   向上弹出 / 面板含推理强度与压缩 / **推理强度可用性提示渲染** / 空闲可压缩 / off 档可选 / Esc 关闭 / 移动端环
 >   / **面板跟随触发钮：输入框增高、视口缩放**）；

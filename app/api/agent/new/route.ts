@@ -60,7 +60,7 @@ export async function POST(req: Request) {
       );
     }
     if (isSessionBusyError(error)) {
-      return NextResponse.json({ error: error.message, code: error.code }, { status: 409 });
+      return NextResponse.json({ error: error.message, code: error.code, reason: error.reason }, { status: 409 });
     }
     return apiErrorResponse(error, { context: "POST /api/agent/new" });
   }

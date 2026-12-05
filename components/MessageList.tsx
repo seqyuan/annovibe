@@ -73,6 +73,8 @@ interface Props {
   onForkFresh: () => void;
   runStartedAt: number | null;
   queuedMessages: QueuedMessages;
+  /** P1：独立手动压缩期间被持有的提交（落定后投递）。 */
+  heldSubmissions?: { id: string; text: string }[];
   onClearQueue: () => void;
   scrollContainerRef: RefObject<HTMLDivElement | null>;
   messagesEndRef: RefObject<HTMLDivElement | null>;
@@ -147,6 +149,7 @@ export function MessageList({
   onForkFresh,
   runStartedAt,
   queuedMessages,
+  heldSubmissions,
   onClearQueue,
   scrollContainerRef,
   messagesEndRef,
@@ -291,6 +294,22 @@ export function MessageList({
                 queuedCount={queuedMessages.steering.length + queuedMessages.followUp.length}
                 onClearQueue={onClearQueue}
               />
+            )}
+
+            {heldSubmissions && heldSubmissions.length > 0 && (
+              <div
+                data-held-compaction-send={heldSubmissions.length}
+                className="py-1.5 text-[12px]"
+                style={{ color: "var(--text-dim)" }}
+              >
+                <span style={{ color: "var(--text-muted)" }}>压缩结束后发送</span>
+                {" · "}{heldSubmissions.length} 条
+                {heldSubmissions.map((submission) => (
+                  <div key={submission.id} style={{ marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {submission.text}
+                  </div>
+                ))}
+              </div>
             )}
 
             {streamState.isStreaming && streamState.streamingMessage && (

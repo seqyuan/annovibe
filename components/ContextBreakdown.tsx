@@ -53,6 +53,8 @@ export interface ContextPanelCompact {
   isCompacting?: boolean;
   error?: string | null;
   info?: string | null;
+  /** 摘要重试进度（P2a）；仅压缩中显示。 */
+  retry?: { attempt: number; maxAttempts: number; errorMessage?: string; actionHint?: string } | null;
   /** `agentRunning` — compaction is idle-gated server-side; the UI blocks first. */
   disabled?: boolean;
 }
@@ -67,6 +69,8 @@ export interface ContextUsageLike {
 
 export interface SessionStatsLike {
   tokens: { input: number; output: number; cacheRead: number; cacheWrite: number };
+  /** compaction + branch_summary 摘要小计（P2b）；null = 无摘要用量 / 老服务端。 */
+  summary?: { input: number; output: number; cacheRead: number; cacheWrite: number } | null;
 }
 
 interface Props {
@@ -396,6 +400,17 @@ export function ContextBreakdown({
             <Row label="输出" value={formatTokenCount(sessionStats.tokens.output)} title={sessionStats.tokens.output.toLocaleString()} />
             <Row label="缓存读" value={formatTokenCount(sessionStats.tokens.cacheRead)} title={sessionStats.tokens.cacheRead.toLocaleString()} />
             <Row label="缓存写" value={formatTokenCount(sessionStats.tokens.cacheWrite)} title={sessionStats.tokens.cacheWrite.toLocaleString()} />
+            {sessionStats.summary && (
+              <Row
+                label="其中摘要"
+                dim
+                value={formatTokenCount(sessionStats.summary.input + sessionStats.summary.output + sessionStats.summary.cacheRead + sessionStats.summary.cacheWrite)}
+                title="压缩 / 分支摘要调用的用量（已计入上方总数）"
+              />
+            )}
+          </div>
+          <div style={{ marginTop: 4, fontSize: 10, color: "var(--text-dim)" }}>
+            含摘要与全部历史（压缩掉的内容、其他分支也计入），不随分页变化
           </div>
         </>
       )}
@@ -455,6 +470,21 @@ export function ContextBreakdown({
           {compact.info && (
             <div role="status" style={{ marginTop: 6, padding: "6px 8px", fontSize: 11, lineHeight: 1.45, color: "var(--text-muted)", background: "var(--bg-subtle)", borderRadius: 6 }}>
               {compact.info}
+            </div>
+          )}
+          {compact.isCompacting && compact.retry && (
+            <div
+              role="status"
+              data-compact-retry={compact.retry.attempt}
+              style={{ marginTop: 6, padding: "6px 8px", fontSize: 11, lineHeight: 1.45, color: "var(--text-muted)", background: "var(--bg-subtle)", borderRadius: 6 }}
+            >
+              <div>压缩中… · 第 {compact.retry.attempt}{compact.retry.maxAttempts ? `/${compact.retry.maxAttempts}` : ""} 次重试</div>
+              {compact.retry.errorMessage && (
+                <div style={{ marginTop: 2, color: "var(--text-dim)" }}>{compact.retry.errorMessage}</div>
+              )}
+              {compact.retry.actionHint && (
+                <div style={{ marginTop: 2, color: "var(--text-dim)" }}>{compact.retry.actionHint}</div>
+              )}
             </div>
           )}
         </div>

@@ -99,7 +99,7 @@ export async function POST(
     return NextResponse.json({ success: true, data: result });
   } catch (error) {
     if (isSessionBusyError(error)) {
-      return NextResponse.json({ error: error.message, code: error.code }, { status: 409 });
+      return NextResponse.json({ error: error.message, code: error.code, reason: error.reason }, { status: 409 });
     }
     // The reservation was cancelled during the admission window (Stop pressed,
     // or the wrapper went away). Not 409: the client reads that as "another tab

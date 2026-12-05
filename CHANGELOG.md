@@ -1,4 +1,36 @@
 # Changelog
+## v0.8.230 — 2026-12-05
+
+上下文压缩改进第一批（P1+P2）：手动压缩期间不再误报冲突或静默排队，压缩的重试与成本可见。
+设计权威稿 `docs/reviews/2026-12-05-compaction-design-v2.md`（含评审修正），证据见同目录 comparison 稿。
+
+- **P1 独立手动压缩期间持有发送**：以前手动压缩（`/compact`）时发消息有两种错误行为——稳态被
+  running-feed 翻成 `agentRunning=true` 而走 `steer`，静默排进一个当下不会跑的队列；初始竞态窗口里
+  走 `prompt` 撞 409 被一律解释成「另一个 tab 抢了 run」（假话）。现在判据
+  `busyOperations.has("compact") && activePromptRunId === null` 一处定义（`isStandaloneCompaction()`），
+  服务端 `get_state.standaloneCompaction` 暴露、`SessionBusyError` 带 `reason:"compacting"|"running"`
+  （HTTP 仍 409 + `SESSION_BUSY`，不改协议）；客户端把提交持有在本地（`lib/compact-held-send.ts`，
+  **多条排队绝不覆盖**、幂等 drain），压缩落定（POST resolve/reject 或 reconcile `running=false`）后
+  经**正常** `handleSend` 投递，参数取 flush 时当前值。run 内自动压缩的 steer **不受影响**。
+  409 `compacting` 转入持有；持有文本切 session 时并入草稿（不自动发送）。不做服务端 parked-prompt 队列。
+- **P2a 摘要重试可见**：SDK 1.8 的 `summarization_retry_scheduled/_attempt_start/_finished` 此前一个都不处理
+  （wire 已透传）。reducer 新增 `compactRetry`，**仅 `isCompacting` 时记**（branchSummary 重试共用事件类型，
+  须排除）；`attempt_start` 没有 attempt 字段，保留 scheduled 的值；`compaction_end` 一并清空（流断掉漏
+  `_finished` 时横幅不会挂死）。展示在 `ContextBreakdown` 面板「压缩中… · 第 N 次重试」。
+- **P2b 压缩成本进「会话消耗」**：以前 `sessionStats` 只累加 assistant usage、且按投影后分页窗口求和——
+  漏算摘要调用、压缩后计数回落、点 Load earlier 总数就变。改为**服务端全量 entry 求和**
+  （`lib/session-usage.ts`，含 assistant + compaction + branch_summary + usage entry），tail 路用
+  (mtime,size) 缓存扫描、full 路直接求和，共用同一纯函数；客户端以其为唯一基准（老服务端回退窗口求和）。
+  总数**单调不减、不随分页窗口变化**；面板加「其中摘要」行与口径说明，压缩结果附 `usage.cost`。
+  `lib/types.ts` 补 `CompactionEntry.usage` / `BranchSummaryEntry.usage` / `UsageEntry`。
+- **P2c 「不收缩」只报告不拒绝**：默认路径 `appendCompaction` 先落盘再算 `estimatedTokensAfter`，事后拒绝是
+  把成功谎报为失败；且 before（usage 锚定）与 after（chars/4 高估）量纲不一致。`reducedBy===0` /
+  `after>=before` 时追加一句估算口径提示（`lib/compaction-outcome.ts`），不是错误、不改 HTTP 状态。
+- **门禁**：`npm test` **1560**（+24）、`test:api` **139**（+15aq 独立压缩拒绝带 reason / 15ar sessionUsage
+  窗口无关）、`smoke:ui` **108**（+4：/smoke/session-stream 持有发送 ×2、重试横幅 ×2）。
+  均在 Linux（node 22）实测全绿；`tsc` / lint 0 warning。tech-debt 新增 §61–§63。
+- **不做**：P3 工具结果先行裁剪、P4 摘要 warm prefix 按稿「先测后做」，不在本批。
+
 ## v0.8.229 — 2026-12-04
 
 安装不再「看起来装好了」；同时把 pi SDK 升到 1.8.0，审计白名单归零。

@@ -97,6 +97,30 @@ export interface UserMessage {
   timestamp?: number;
 }
 
+export interface Usage {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  cost: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+    total: number;
+  };
+}
+
+/** 会话用量上线形状（/api/sessions/[id] 的 sessionUsage）：total 四元组 + 摘要小计。 */
+export interface SessionUsageWire {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  /** compaction + branch_summary 摘要小计；零或缺失为 null。 */
+  summary?: { input: number; output: number; cacheRead: number; cacheWrite: number } | null;
+}
+
 export interface AssistantMessage {
   role: "assistant";
   content: AssistantContentBlock[];
@@ -105,19 +129,7 @@ export interface AssistantMessage {
   stopReason?: string;
   errorMessage?: string;
   timestamp?: number;
-  usage?: {
-    input: number;
-    output: number;
-    cacheRead: number;
-    cacheWrite: number;
-    cost: {
-      input: number;
-      output: number;
-      cacheRead: number;
-      cacheWrite: number;
-      total: number;
-    };
-  };
+  usage?: Usage;
 }
 
 export interface BashExecutionMessage {
@@ -177,6 +189,8 @@ export interface CompactionEntry extends SessionEntryBase {
   tokensBefore: number;
   details?: unknown;
   fromHook?: boolean;
+  /** 生成摘要的 LLM 调用用量（SDK 有；此前本仓漏掉，导致会话消耗少算）。 */
+  usage?: Usage;
 }
 
 export interface BranchSummaryEntry extends SessionEntryBase {
@@ -185,6 +199,17 @@ export interface BranchSummaryEntry extends SessionEntryBase {
   summary: string;
   details?: unknown;
   fromHook?: boolean;
+  usage?: Usage;
+}
+
+/** 任意类别的用量记录（如 cache_warm），SDK `usage` entry。 */
+export interface UsageEntry extends SessionEntryBase {
+  type: "usage";
+  kind: string;
+  provider: string;
+  model: string;
+  usage: Usage;
+  note?: string;
 }
 
 export interface CustomEntry extends SessionEntryBase {
@@ -218,6 +243,7 @@ export type SessionEntry =
   | ModelChangeEntry
   | CompactionEntry
   | BranchSummaryEntry
+  | UsageEntry
   | CustomEntry
   | CustomMessageEntry
   | LabelEntry

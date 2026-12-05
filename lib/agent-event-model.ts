@@ -87,6 +87,8 @@ export interface AgentEventState {
   retry: RetryInfo | null;
   isCompacting: boolean;
   compactError: string | null;
+  /** 摘要重试进度（P2a）。仅 isCompacting 时显示；branchSummary 重试共用事件类型，须排除。 */
+  compactRetry: RetryInfo | null;
   error: string | null;
   /** Raw provider payload behind the error, if any (see `lib/provider-error.ts`). */
   errorDetail: string | null;
@@ -108,6 +110,7 @@ export const INITIAL_AGENT_EVENT_STATE: AgentEventState = {
   retry: null,
   isCompacting: false,
   compactError: null,
+  compactRetry: null,
   error: null,
   errorDetail: null,
   errorHint: null,
@@ -473,6 +476,37 @@ export function reduceAgentEvent(
       };
     }
 
+    case "summarization_retry_scheduled": {
+      // scheduled / finished 不带 source，而 branchSummary 重试共用这三条事件。
+      // 仅在压缩中才记，否则树导航的分支摘要退避会显示成「压缩中…第 N 次重试」。
+      if (!state.isCompacting) return { patch: {}, effects: [] };
+      const attempt = typeof event.attempt === "number" ? event.attempt : 0;
+      const maxAttempts = typeof event.maxAttempts === "number" ? event.maxAttempts : 0;
+      const rawError = typeof event.errorMessage === "string" ? event.errorMessage : "";
+      const info = rawError ? classifyProviderError(rawError) : null;
+      return {
+        patch: {
+          compactRetry: {
+            attempt,
+            maxAttempts,
+            errorMessage: info?.message,
+            actionHint: info?.actionHint,
+            errorDetail: info?.detail,
+          },
+        },
+        effects: [],
+      };
+    }
+
+    case "summarization_retry_attempt_start":
+      // 该事件只带 source（compaction 时另带 reason），**没有 attempt 字段**：
+      // 保留 scheduled 记下的 attempt，不覆盖。branchSummary 的重试忽略。
+      if (event.source !== "compaction") return { patch: {}, effects: [] };
+      return { patch: {}, effects: [] };
+
+    case "summarization_retry_finished":
+      return { patch: { compactRetry: null }, effects: [] };
+
     case "auto_compaction_start":
     case "compaction_start":
       return { patch: { isCompacting: true, compactError: null }, effects: [] };
@@ -484,7 +518,8 @@ export function reduceAgentEvent(
       if (!errorMessage && event.aborted !== true && sid) {
         effects.push({ type: "reload", sessionId: sid, reason: "compaction_end" });
       }
-      return { patch: { isCompacting: false, ...(errorMessage ? { compactError: errorMessage } : {}) }, effects };
+      // 必须清 compactRetry：流断掉会漏 _finished，否则重试横幅挂在不动的输入框上。
+      return { patch: { isCompacting: false, compactRetry: null, ...(errorMessage ? { compactError: errorMessage } : {}) }, effects };
     }
 
     default:

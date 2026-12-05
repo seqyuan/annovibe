@@ -1595,6 +1595,48 @@ try {
       `sum=${sum} promptLength=${promptLength} sections=${JSON.stringify(sections)}`,
     );
 
+  // --- 15aq: 独立手动压缩的发送拒绝带 reason，run 内自动压缩的 steer 不受影响 ---
+  // 纯决策由 lib/compact-held-send.test.mjs 覆盖；这个探针证明 send() 真的查了
+  // isStandaloneCompaction() 且路由把 reason 透传出去（删守卫恰好变红）。
+  // 放在 password-disabled workflow（rmSync(authFile)）之前，cookie 仍有效。
+  {
+    const probe = await withCookie("/api/smoke/compaction-busy");
+    const body = jsonOf(probe);
+    check(
+      "15aq standalone compaction rejects prompt/steer/follow_up (reason compacting); run-internal steer passes",
+      probe.status === 200 && body.passed === true,
+      `${probe.status} ${JSON.stringify(body).slice(0, 240)}`,
+    );
+  }
+
+  // --- 15ar: sessionUsage 全量 entry 求和（含摘要），窗口无关 ---
+  // 单测证明 sumSessionUsage 怎么加；这个探针证明 GET 路由真的返回它，且 tail（limit=1）
+  // 与 full（无 limit）两条路给出同一个总数——压缩掉的历史也计入（差额恰等于摘要 usage）。
+  {
+    const usageId = randomUUID();
+    const usageStamp = new Date(Date.now() - 20_000).toISOString();
+    const u = (input, output) => ({ input, output, cacheRead: 0, cacheWrite: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } });
+    writeSessionFixture(usageId, usageStamp, [
+      { type: "session", version: 3, id: usageId, timestamp: usageStamp, cwd },
+      { type: "message", id: "u0", parentId: null, timestamp: usageStamp, message: { role: "user", content: "q" } },
+      { type: "message", id: "a0", parentId: "u0", timestamp: usageStamp, message: { role: "assistant", content: [{ type: "text", text: "a" }], provider: "alpha", model: "alpha-fast", usage: u(10, 20) } },
+      { type: "compaction", id: "c0", parentId: "a0", timestamp: usageStamp, summary: "s", firstKeptEntryId: "a0", tokensBefore: 100, usage: u(100, 200) },
+      { type: "message", id: "a1", parentId: "c0", timestamp: usageStamp, message: { role: "assistant", content: [{ type: "text", text: "b" }], provider: "alpha", model: "alpha-fast", usage: u(5, 5) } },
+    ]);
+    const tail = await withCookie(`/api/sessions/${usageId}?limit=1`);
+    const full = await withCookie(`/api/sessions/${usageId}`);
+    const tu = jsonOf(tail).sessionUsage;
+    const fu = jsonOf(full).sessionUsage;
+    check(
+      "15ar sessionUsage counts compaction usage, identical across tail/full windows",
+      tail.status === 200 && full.status === 200
+        && tu?.input === 115 && tu?.output === 225
+        && fu?.input === 115 && fu?.output === 225
+        && tu?.summary?.input === 100 && tu?.summary?.output === 200,
+      `tail=${tail.status}/${JSON.stringify(tu)} full=${full.status}/${JSON.stringify(fu)}`,
+    );
+  }
+
   // 15aj–15am: session-level context budget. The pure clamp is unit-tested, but
   // the acceptance condition in tech-debt §52 is stronger: a probe must prove the
   // override actually changes `get_state.contextUsage.contextWindow`. A UI that
@@ -2915,7 +2957,7 @@ const failed = report.filter((r) => !r.ok);
 // stops running (an early `return`, a fixture that failed to seed, a renamed branch)
 // otherwise reads as "all green" — the failure count is 0 either way. Adding or removing
 // an assertion means updating this number, and the docs that quote it.
-const expectedChecks = 137;
+const expectedChecks = 139;
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);
 }

@@ -12,6 +12,7 @@ export class AgentCommandError extends Error {
     message: string,
     readonly status: number,
     readonly code?: string,
+    readonly reason?: string,
   ) {
     super(message);
     this.name = "AgentCommandError";
@@ -32,9 +33,10 @@ export async function sendAgentCommand<T = unknown>(
     data?: T;
     error?: string;
     code?: string;
+    reason?: string;
   };
   if (!res.ok || body.error) {
-    throw new AgentCommandError(body.error ?? `HTTP ${res.status}`, res.status, body.code);
+    throw new AgentCommandError(body.error ?? `HTTP ${res.status}`, res.status, body.code, body.reason);
   }
   return body.data as T;
 }

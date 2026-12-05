@@ -9,7 +9,7 @@
  * cleanup sweep every CLEANUP_INTERVAL_MS.
  */
 
-import type { AgentMessage } from "./types";
+import type { AgentMessage, SessionUsageWire } from "./types";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Types
@@ -40,6 +40,8 @@ export interface CachedSessionEntry {
    * 调用方必须先用 realEntryId，不能存放 pending: 或 :extra: id。
    */
   branchLeafPin: string | null;
+  /** 全量 entry 用量快照（P2b）；随缓存恢复，避免切回会话时退回窗口求和。 */
+  sessionUsage?: SessionUsageWire | null;
   loadedAt: number;       // Date.now() when last written
 }
 

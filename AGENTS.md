@@ -14,10 +14,16 @@ Node floor is `>=22.19.0` (pi SDK's own `engines`). `.nvmrc` is the **one** sour
 `.npmrc`'s `engine-strict=true` and every CI `setup-node` (`node-version-file`) read it —
 `lib/node-engine-floor.test.mjs` fails if a step hard-codes `node-version:` again.
 
-Current baseline (`0.8.229`): `npm test` **1536**,
-`npm run test:api` **137**, `npm run smoke:ui` **104** (**107** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+Current baseline (`0.8.229`): `npm test` **1560**,
+`npm run test:api` **139**, `npm run smoke:ui` **108** (**111** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
-`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1536` = 1535 + 1 in `lib/sdk-pin.test.mjs`
+`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1560` = 1536 + 24 for the compaction P1+P2 batch:
+6 in `lib/compact-held-send.test.mjs` (hold decision + multi-send queue + idempotent drain),
+6 in `lib/session-usage.test.mjs` (full-entry sum + cached tail scan), 6 in `lib/compaction-outcome.test.mjs`
+(no-shrink note + cost), 6 in `lib/agent-event-model.test.mjs` (summarization retry events);
+`139` = 137 + 15aq (standalone-compaction busy reason) + 15ar (sessionUsage window-independent);
+`108` = 104 + 4 browser checks on `/smoke/session-stream` (held send ×2, retry banner ×2), `111` = 107 + 4.
+`1536` = 1535 + 1 in `lib/sdk-pin.test.mjs`
 — the installed cross-spawn floor, read off disk; `1535` = 1527 + 8 in `lib/install-integrity.test.mjs`
 — the startup preflight for a truncated install: exists-and-non-empty, `EDQUOT` wording, and source
 guards for the three entry points; `1527` = 1523 + 4 in `lib/external-app-lifecycle.test.mjs` (exit hook, port retry, child identity);

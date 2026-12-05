@@ -52,6 +52,10 @@ interface SmokeControls {
   prepareConcurrentPrompt: () => void;
   streamCount: () => number;
   lastPromptModel: () => string | null;
+  startStandaloneCompaction: () => void;
+  finishStandaloneCompaction: () => void;
+  emitCompactionRetry: () => void;
+  promptPostCount: () => number;
 }
 
 declare global {
@@ -97,6 +101,9 @@ function SessionStreamFixture() {
       <div data-smoke-conflict-optimistic-count={conflictOptimisticCount}>{conflictOptimisticCount}</div>
       <div data-smoke-error={state.agentError ?? "none"}>{state.agentError ?? "none"}</div>
       <div data-smoke-phase={phase}>{phase}</div>
+      <div data-smoke-held-count={state.heldSubmissions.length}>{state.heldSubmissions.length}</div>
+      <div data-smoke-compact-retry={state.compactRetry?.attempt ?? "none"}>{state.compactRetry?.attempt ?? "none"}</div>
+      <button type="button" onClick={() => void state.handleSend("held probe message")}>Send held probe</button>
       <button type="button" onClick={() => window.__sessionStreamSmoke?.remoteStart()}>Remote start</button>
       <button type="button" onClick={() => window.__sessionStreamSmoke?.remoteToolStart()}>Remote tool start</button>
       <button type="button" onClick={() => window.__sessionStreamSmoke?.remoteFinish()}>Remote finish</button>
@@ -131,6 +138,10 @@ export default function SessionStreamSmokePage() {
     let fileMessages: AgentMessage[] = [BASE_USER];
     let fileEntryIds = ["entry-user"];
     let staleSessionReadCount = 0;
+    // P1/P2a：独立手动压缩与摘要重试的可控状态。
+    let standaloneCompaction = false;
+    let isCompacting = false;
+    let promptPostCount = 0;
     const runningListeners = new Set<(ids: string[]) => void>();
     const streamControllers = new Set<ReadableStreamDefaultController<Uint8Array>>();
     const encoder = new TextEncoder();
@@ -233,7 +244,8 @@ export default function SessionStreamSmokePage() {
             running: runtimeRunning,
             state: {
               isStreaming: runtimePhase === "streaming",
-              isCompacting: false,
+              isCompacting,
+              standaloneCompaction,
               phase: runtimePhase,
               activeTools,
               thinkingLevel: "off",
@@ -247,7 +259,8 @@ export default function SessionStreamSmokePage() {
           running: runtimeRunning,
           state: {
             isStreaming: runtimePhase === "streaming",
-            isCompacting: false,
+            isCompacting,
+            standaloneCompaction,
             phase: runtimePhase,
             activeTools,
             thinkingLevel: "off",
@@ -260,7 +273,7 @@ export default function SessionStreamSmokePage() {
       }
       if (url.endsWith(`/api/agent/${SESSION_ID}`) && method === "POST") {
         const command = JSON.parse(String(init?.body ?? "{}")) as { type?: string; provider?: string; modelId?: string };
-        if (command.type === "prompt") lastPromptCommand = command;
+        if (command.type === "prompt") { lastPromptCommand = command; promptPostCount += 1; }
         if (command.type === "prompt" && rejectNextPromptAsBusy) {
           rejectNextPromptAsBusy = false;
           fileMessages = [...fileMessages, CONFLICT_ASSISTANT];
@@ -375,6 +388,36 @@ export default function SessionStreamSmokePage() {
         return lastPromptCommand?.provider && lastPromptCommand.modelId
           ? `${lastPromptCommand.provider}/${lastPromptCommand.modelId}`
           : null;
+      },
+      startStandaloneCompaction() {
+        standaloneCompaction = true;
+        isCompacting = true;
+        runtimeRunning = true;
+        runtimePhase = "waiting_model";
+        activeTools = [];
+        emitAgentEvent("smoke-epoch:compact-start", { type: "compaction_start", reason: "manual" });
+        emitRunning();
+      },
+      finishStandaloneCompaction() {
+        standaloneCompaction = false;
+        isCompacting = false;
+        runtimeRunning = false;
+        runtimePhase = "idle";
+        activeTools = [];
+        emitAgentEvent("smoke-epoch:compact-end", { type: "compaction_end", reason: "manual", aborted: false });
+        emitRunning();
+      },
+      emitCompactionRetry() {
+        emitAgentEvent("smoke-epoch:compact-retry", {
+          type: "summarization_retry_scheduled",
+          attempt: 2,
+          maxAttempts: 5,
+          delayMs: 1000,
+          errorMessage: "rate limited",
+        });
+      },
+      promptPostCount() {
+        return promptPostCount;
       },
     };
 

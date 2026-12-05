@@ -211,7 +211,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     agentRunning, modelNames, modelList, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, memoryTools, thinkingLevel, slashCommands,
     retryInfo, queuedMessages, contextUsage, forkingEntryId,
     contextBudget, modelContextWindow, onContextBudgetChange,
-    isCompacting, compactError, compactInfo, displayModel: displayModelValue, sessionStats,
+    isCompacting, compactError, compactInfo, compactRetry, heldSubmissions, displayModel: displayModelValue, sessionStats,
     agentPhase, agentError, agentErrorDetail, agentErrorHint,
     modelError, modelScopeWarnings, modelActionError, modelActionNotice,
     reloadModels, dismissModelActionError, setModelAsDefault, rememberThinkingLevel,
@@ -548,6 +548,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       isCompacting={isCompacting}
       compactError={compactError}
       compactInfo={compactInfo}
+      compactRetry={compactRetry}
       contextUsage={contextUsage}
       sessionStats={sessionStats}
       systemPrompt={contextUsage?.systemPrompt ?? null}
@@ -803,6 +804,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
         onForkFresh={() => void runForkFresh()}
         runStartedAt={runStartedAt}
         queuedMessages={queuedMessages}
+        heldSubmissions={heldSubmissions}
         onClearQueue={handleClearQueue}
         scrollContainerRef={scrollContainerRef}
         messagesEndRef={messagesEndRef}

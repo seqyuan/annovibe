@@ -8,6 +8,7 @@ import type {
   ExtensionWidgetItem,
   SessionInfo,
   SessionTreeNode,
+  SessionUsageWire,
   SlashCommandInfo,
 } from "@/lib/types";
 import {
@@ -50,7 +51,17 @@ import {
   type AgentEvent,
   type AgentEventState,
   type QueuedMessages,
+  type RetryInfo,
 } from "@/lib/agent-event-model";
+import {
+  drainHeldSubmissions,
+  enqueueHeldSubmission,
+  heldSubmissionsDraftText,
+  shouldHoldCompactionSend,
+  type HeldSubmission,
+} from "@/lib/compact-held-send";
+import { getDraft, setDraft } from "@/lib/draft-store";
+import { describeCompactionOutcome } from "@/lib/compaction-outcome";
 import { nextRunStartedAt } from "@/lib/run-timer";
 import { isSubagentControlEvent, type SubagentControlEventSink } from "@/lib/subagent-control";
 import { uploadChatImages, imageContentFromUpload } from "@/lib/image-upload-client";
@@ -103,6 +114,8 @@ export interface SessionData {
     model: { provider: string; modelId: string } | null;
     compactions?: CompactionShadowMeta[];
   };
+  /** 全量 entry 用量（含摘要），单调不减、不随分页窗口变化。老服务端缺失。 */
+  sessionUsage?: SessionUsageWire;
 }
 
 import type { ModelEntry } from "@/lib/models-types";
@@ -413,6 +426,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [isCompacting, setIsCompacting] = useState(false);
   const [compactError, setCompactError] = useState<string | null>(null);
   const [compactInfo, setCompactInfo] = useState<string | null>(null);
+  // P2a：摘要重试可见（仅 isCompacting 时显示，branchSummary 重试共用事件类型）。
+  const [compactRetry, setCompactRetry] = useState<RetryInfo | null>(null);
+  // P1：服务端报来的独立手动压缩标志只存 ref（供发送路径同步读），不需要 re-render。
+  // P1：独立手动压缩期间被持有的提交（多条排队，绝不覆盖）。
+  const [heldSubmissions, setHeldSubmissions] = useState<HeldSubmission[]>([]);
+  // P2b：服务端全量 entry 用量（含摘要）。null = 老服务端 / 尚未加载，退回窗口求和。
+  const [sessionUsage, setSessionUsage] = useState<SessionUsageWire | null>(null);
   const [agentPhase, setAgentPhase] = useState<AgentPhase>(null);
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessages>({ steering: [], followUp: [] });
   const [agentError, setAgentError] = useState<string | null>(null);
@@ -423,6 +443,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [agentErrorHint, setAgentErrorHint] = useState<string | null>(null);
 
   const sessionIdRef = useRef<string | null>(session?.id ?? null);
+
+  // P1 持有状态。refs 供发送路径同步读（state 在两次快速发送之间可能还没更新）。
+  const manualCompactInFlightRef = useRef(false);
+  const standaloneCompactionRef = useRef(false);
+  const heldSubmissionsRef = useRef<HeldSubmission[]>([]);
+  // flush 需要 handleSend（定义在后），reconcile / catch 通过 ref 调用，保持身份稳定。
+  const flushHeldRef = useRef<() => void>(() => {});
 
   // SSE lifecycle (connect/replay/reconnect) lives in its own hook; the event
   // sink and reconnect callback are read through refs declared below.
@@ -572,6 +599,18 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, []);
 
   const sessionStats = useMemo(() => {
+    // P2b：优先服务端全量 entry 用量（含摘要、含窗口外历史），单调不减、不随分页变化。
+    if (sessionUsage) {
+      const tokens = {
+        input: sessionUsage.input,
+        output: sessionUsage.output,
+        cacheRead: sessionUsage.cacheRead,
+        cacheWrite: sessionUsage.cacheWrite,
+      };
+      const total = tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite;
+      return total > 0 ? { tokens, summary: sessionUsage.summary ?? null } : null;
+    }
+    // 老服务端回退：仅 assistant 窗口求和（已知少算摘要 / 窗口外历史）。
     const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     for (const msg of messages) {
       if (msg.role !== "assistant") continue;
@@ -583,8 +622,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       tokens.cacheWrite += u.cacheWrite ?? 0;
     }
     const total = tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite;
-    return total > 0 ? { tokens } : null;
-  }, [messages]);
+    return total > 0 ? { tokens, summary: null } : null;
+  }, [messages, sessionUsage]);
 
   const loadSession = useCallback(async (
     sid: string,
@@ -620,6 +659,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           setEntryIds(cached.entryIds);
           activeLeafIdRef.current = cached.leafId;
           setActiveLeafId(cached.leafId);
+          setSessionUsage(cached.sessionUsage ?? null);
           if (showLoading) setLoading(false);
           return null;
         }
@@ -676,6 +716,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           running: boolean;
           state?: AgentRuntimeState & {
             isCompacting?: boolean;
+            standaloneCompaction?: boolean;
             contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null;
             systemPrompt?: string;
             systemPromptSections?: unknown;
@@ -708,6 +749,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         return d.agentState ?? null;
       }
       setData(d);
+      setSessionUsage(d.sessionUsage ?? null);
       activeLeafIdRef.current = adopted.leafId;
       setActiveLeafId(adopted.leafId);
       // Merge pending local messages that haven't been confirmed in the file yet.
@@ -801,6 +843,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             hasMore: clientHasMore,
             loadedMessagesCount: fileEntryCount(entryIdsRef.current),
             loadedEarlier: loadedEarlierRef.current,
+            sessionUsage: d.sessionUsage ?? null,
           });
         } else {
           messagesRef.current = next.messages;
@@ -820,6 +863,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             hasMore: clientHasMore,
             loadedMessagesCount: windowCount,
             loadedEarlier: loadedEarlierRef.current,
+            sessionUsage: d.sessionUsage ?? null,
           });
         }
       } else {
@@ -856,6 +900,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           hasMore: d.hasMore ?? false,
           loadedMessagesCount: windowCount,
           loadedEarlier: loadedEarlierRef.current,
+          sessionUsage: d.sessionUsage ?? null,
         });
       }
       setCurrentModelOverride((selected) => {
@@ -1030,6 +1075,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         hasMore: false,
         loadedMessagesCount: len,
         loadedEarlier: false,
+        sessionUsage: getCachedSession(sid)?.sessionUsage ?? null,
       });
     } catch (e) {
       console.error("Failed to load context:", e);
@@ -1081,6 +1127,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           contextBudget?: unknown;
           modelContextWindow?: unknown;
           isCompacting?: boolean;
+          standaloneCompaction?: boolean;
           thinkingLevel?: string;
           queuedMessages?: { steering?: string[]; followUp?: string[] } | null;
           extensionStatuses?: ExtensionStatusItem[];
@@ -1091,6 +1138,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (sessionIdRef.current !== sid) return;
       // A slow response can straddle a run boundary — everything in it is stale.
       if (promptRunIdRef.current !== runId) return;
+
+      if (d.state?.standaloneCompaction !== undefined) {
+        standaloneCompactionRef.current = d.state.standaloneCompaction;
+      }
 
       if (d.running) {
         agentRunningRef.current = true;
@@ -1110,6 +1161,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         dispatchStream({ type: "end" });
         invalidateCachedSession(sid);
         await loadSession(sid, false, false, true, { replace: true });
+        // 别的 tab / 设备发起的压缩落定：running=false 是 flush 触发点（本 tab 没有 POST）。
+        standaloneCompactionRef.current = false;
+        flushHeldRef.current();
       }
 
       if (d.state?.contextUsage !== undefined) setContextUsage(d.state.contextUsage ?? null);
@@ -1142,6 +1196,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     retry: retryInfo,
     isCompacting,
     compactError,
+    compactRetry,
     error: agentError,
     errorDetail: agentErrorDetail,
     errorHint: agentErrorHint,
@@ -1160,6 +1215,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (patch.retry !== undefined) setRetryInfo(patch.retry);
     if (patch.isCompacting !== undefined) setIsCompacting(patch.isCompacting);
     if (patch.compactError !== undefined) setCompactError(patch.compactError);
+    if (patch.compactRetry !== undefined) setCompactRetry(patch.compactRetry);
     if (patch.error !== undefined) setAgentError(patch.error);
     if (patch.errorDetail !== undefined) setAgentErrorDetail(patch.errorDetail);
     if (patch.errorHint !== undefined) setAgentErrorHint(patch.errorHint);
@@ -1191,11 +1247,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const refreshRuntimeState = useCallback((sid: string) => {
     fetch(`/api/agent/${encodeURIComponent(sid)}`)
       .then((r) => r.json())
-      .then((d: { running?: boolean; state?: { contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null; systemPrompt?: string; systemPromptSections?: unknown; contextBudget?: unknown; modelContextWindow?: unknown; isCompacting?: boolean } }) => {
+      .then((d: { running?: boolean; state?: { contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null; systemPrompt?: string; systemPromptSections?: unknown; contextBudget?: unknown; modelContextWindow?: unknown; isCompacting?: boolean; standaloneCompaction?: boolean } }) => {
         if (d.state?.contextUsage !== undefined) setContextUsage(d.state.contextUsage ?? null);
         if (d.state?.systemPrompt !== undefined) setSystemPrompt(d.state.systemPrompt ?? null);
         if (d.state?.systemPromptSections !== undefined) setPromptSections(parsePromptSectionChars(d.state.systemPromptSections));
         if (d.state?.isCompacting !== undefined) setIsCompacting(d.state.isCompacting);
+        if (d.state?.standaloneCompaction !== undefined) {
+          standaloneCompactionRef.current = d.state.standaloneCompaction;
+        }
       })
       .catch(() => {});
   }, []);
@@ -1367,8 +1426,28 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   ]);
   handleAgentEventRef.current = handleAgentEvent;
 
+  // P1：独立手动压缩期间把提交持有在客户端（零 fetch）。判据只读两个 ref，不读
+  // agentRunning（它在手动压缩时会被 feed 翻成 true）。run 内自动压缩两个标志都 false。
+  const holdCompactionSubmission = useCallback((
+    text: string,
+    images?: AttachedImage[],
+    documents?: AttachedDocument[],
+    skill?: ComposerSkill,
+  ): boolean => {
+    if (!shouldHoldCompactionSend({
+      manualCompactInFlight: manualCompactInFlightRef.current,
+      standaloneCompaction: standaloneCompactionRef.current,
+    })) return false;
+    const submission: HeldSubmission = { id: generateLocalId(), text, images, documents, skill };
+    heldSubmissionsRef.current = enqueueHeldSubmission(heldSubmissionsRef.current, submission);
+    setHeldSubmissions(heldSubmissionsRef.current);
+    return true;
+  }, []);
+
   const handleSend = useCallback(async (message: string, images?: AttachedImage[], documents?: AttachedDocument[], skill?: ComposerSkill, overrideToolNames?: string[]) => {
     if (!message.trim() && !images?.length && !documents?.length) return;
+    // 持有必须在 agentRunning 守卫之前：稳态下 agentRunning 已被 feed 翻成 true。
+    if (holdCompactionSubmission(message, images, documents, skill)) return;
     // Refs, not state: `agentRunning` is still false on the second of two rapid
     // calls, and the image upload below awaits before the running state is set —
     // two sends could both pass and create two sessions.
@@ -1539,6 +1618,18 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setMessages(rolled.messages);
       setEntryIds(rolled.entryIds);
       if (e instanceof AgentCommandError && (e.status === 409 || e.code === "SESSION_BUSY")) {
+        // 独立手动压缩的 409（竞态窗口里客户端还没拿到 standaloneCompaction）：转入持有，
+        // 不是「另一个 tab」。flush 挂 reconcile running=false（本 tab 没有那个 compact POST）。
+        if (e.reason === "compacting") {
+          standaloneCompactionRef.current = true;
+          holdCompactionSubmission(message, images, documents, skill);
+          agentRunningRef.current = false;
+          setAgentRunning(false);
+          setAgentPhase(null);
+          dispatchStream({ type: "end" });
+          if (failedSid) void reconcileAgentStateRef.current?.(failedSid, "prompt_compacting");
+          return;
+        }
         setAgentError("This session is already running in another tab. Showing that active run instead.");
         agentRunningRef.current = true;
         setAgentRunning(true);
@@ -1586,7 +1677,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setAgentPhase(null);
       dispatchStream({ type: "end" });
     }
-  }, [isNew, newSessionCwd, newSessionModel, getPromptToolNames, thinkingLevel, session, data?.info?.cwd, connectEvents, onSessionCreated, buildDocumentAppendix, modelList, currentModel, prepareAgentSession, chatInputRef, disconnectStream, dispatchStream]);
+  }, [isNew, newSessionCwd, newSessionModel, getPromptToolNames, thinkingLevel, session, data?.info?.cwd, connectEvents, onSessionCreated, buildDocumentAppendix, modelList, currentModel, prepareAgentSession, chatInputRef, disconnectStream, dispatchStream, holdCompactionSubmission]);
 
   const handleAbort = useCallback(async () => {
     const sid = sessionIdRef.current;
@@ -1774,25 +1865,31 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const handleCompact = useCallback(async () => {
     const sid = sessionIdRef.current;
     if (!sid || isCompacting) return;
+    // 本 tab 发起的独立手动压缩：同步置位，后续发送在拿到服务端标志前就被持有。
+    manualCompactInFlightRef.current = true;
     setIsCompacting(true);
     setCompactError(null);
     setCompactInfo(null);
     try {
-      const result = await sendAgentCommand<{ tokensBefore?: number | null; tokensAfter?: number | null; reducedBy?: number | null }>(sid, { type: "compact" });
-      if (result?.reducedBy != null) {
-        setCompactInfo(`Compacted ~${result.tokensBefore ?? "?"} → ~${result.tokensAfter ?? "?"} tokens (−${result.reducedBy})`);
-      }
+      const result = await sendAgentCommand<{ tokensBefore?: number | null; tokensAfter?: number | null; reducedBy?: number | null; cost?: number | null }>(sid, { type: "compact" });
+      setCompactInfo(describeCompactionOutcome(result ?? {}));
       await loadSession(sid, true, false, true, { replace: true });
     } catch (e) {
       setCompactError(e instanceof Error ? e.message : String(e));
     } finally {
       setIsCompacting(false);
+      // POST 落定（resolve/reject）后 trackBusy finally 已跑完，wrapper 真正空闲。
+      // 清两个判据标志再 flush，否则 flush 的 handleSend 会再次被持有。
+      manualCompactInFlightRef.current = false;
+      standaloneCompactionRef.current = false;
+      flushHeldRef.current();
     }
   }, [isCompacting, loadSession]);
 
   const handleSteer = useCallback(async (message: string, images?: AttachedImage[], documents?: AttachedDocument[]) => {
     const sid = sessionIdRef.current;
     if (!sid) return;
+    if (holdCompactionSubmission(message, images, documents)) return;
     invalidateCachedSession(sid);
     const docRefs = buildDocumentAppendix(documents);
     const fullMessage = message.trim()
@@ -1838,11 +1935,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setEntryIds(rolled.entryIds);
       console.error("Failed to steer:", e);
     }
-  }, [buildDocumentAppendix, modelList, currentModel]);
+  }, [buildDocumentAppendix, modelList, currentModel, holdCompactionSubmission]);
 
   const handleFollowUp = useCallback(async (message: string, images?: AttachedImage[], documents?: AttachedDocument[]) => {
     const sid = sessionIdRef.current;
     if (!sid) return;
+    if (holdCompactionSubmission(message, images, documents)) return;
     invalidateCachedSession(sid);
     const docRefs = buildDocumentAppendix(documents);
     const fullMessage = message.trim()
@@ -1888,7 +1986,43 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setEntryIds(rolled.entryIds);
       console.error("Failed to follow up:", e);
     }
-  }, [buildDocumentAppendix, modelList, currentModel]);
+  }, [buildDocumentAppendix, modelList, currentModel, holdCompactionSubmission]);
+
+  // P1 flush：压缩落定后把持有提交按**正常路径**投递。参数（leafId/model/thinkingLevel/
+  // toolNames）由 handleSend 在 flush 时取当前值——不是持有时的快照（写进注释防被「修」）。
+  // 幂等：drain 清空队列，多个触发点重复调用不会重复投递。第一条之后若 run 已起，
+  // 后续走 steer（与用户连发两条消息的正常行为一致）。
+  const flushHeldSubmissions = useCallback(() => {
+    const { flush, next } = drainHeldSubmissions(heldSubmissionsRef.current);
+    if (flush.length === 0) return;
+    heldSubmissionsRef.current = next;
+    setHeldSubmissions(next);
+    void (async () => {
+      for (const submission of flush) {
+        const images = submission.images as AttachedImage[] | undefined;
+        const documents = submission.documents as AttachedDocument[] | undefined;
+        if (agentRunningRef.current) {
+          await handleSteer(submission.text, images, documents);
+        } else {
+          await handleSend(submission.text, images, documents, submission.skill);
+        }
+      }
+    })();
+  }, [handleSend, handleSteer]);
+  flushHeldRef.current = flushHeldSubmissions;
+
+  // 切 session / 卸载：把仍持有的文本并入该会话的草稿（不自动发送）。与 draft-store
+  // 同为内存层——刷新会丢，和普通草稿一致（设计稿据此更正：draft-store 不落盘）。
+  useEffect(() => () => {
+    const held = heldSubmissionsRef.current;
+    const sid = sessionIdRef.current;
+    if (held.length === 0 || !sid) return;
+    const text = heldSubmissionsDraftText(held);
+    heldSubmissionsRef.current = [];
+    if (!text) return;
+    const existing = getDraft(sid)?.value ?? "";
+    setDraft(sid, { value: existing ? `${existing}\n\n${text}` : text });
+  }, []);
 
   const handleAbortCompaction = useCallback(async () => {
     const sid = sessionIdRef.current;
@@ -2060,6 +2194,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         }
         if (agentState?.state) {
           if (agentState.state.isCompacting !== undefined) setIsCompacting(agentState.state.isCompacting);
+          if (agentState.state.standaloneCompaction !== undefined) {
+            standaloneCompactionRef.current = agentState.state.standaloneCompaction;
+          }
           if (agentState.state.contextUsage !== undefined) setContextUsage(agentState.state.contextUsage ?? null);
           if (agentState.state.systemPrompt !== undefined) setSystemPrompt(agentState.state.systemPrompt ?? null);
           if (agentState.state.systemPromptSections !== undefined) setPromptSections(parsePromptSectionChars(agentState.state.systemPromptSections));
@@ -2404,7 +2541,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     bashLive, bashRunning,
     contextUsage: contextUsageWithSystemPrompt, systemPrompt, forkingEntryId,
     contextBudget, modelContextWindow, onContextBudgetChange: handleContextBudgetChange,
-    isCompacting, compactError, compactInfo, currentModel, displayModel, sessionStats,
+    isCompacting, compactError, compactInfo, compactRetry, heldSubmissions, currentModel, displayModel, sessionStats,
     agentPhase, agentError, agentErrorDetail, agentErrorHint,
     isNew,
     // Refs

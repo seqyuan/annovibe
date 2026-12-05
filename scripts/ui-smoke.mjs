@@ -2482,6 +2482,55 @@ try {
       `mount=${mountCount} collapsed=${collapsedTone}/${oneLine(collapsedText)} line=${lineTone}/${oneLine(lineText)}`,
     );
   }
+
+  // P1/P2a：独立手动压缩期间持有发送 + 摘要重试可见。/smoke/session-stream 是全 mock
+  // 的 useAgentSession 环境（fixture provider 不可达，真实压缩跑不起来），用它驱动
+  // standaloneCompaction 标志与重试事件，证明 hook 接线而非纯决策。
+  {
+    await page.goto(`${BASE}/smoke/session-stream`, { waitUntil: "load" });
+    await page.waitForFunction(() => !!window.__sessionStreamSmoke);
+    await page.evaluate(() => window.__sessionStreamSmoke.startStandaloneCompaction());
+    await pollUntil(
+      () => page.getAttribute("[data-smoke-running]", "data-smoke-running"),
+      (v) => v === "true",
+    );
+    await page.getByRole("button", { name: "Send held probe" }).click();
+    const heldDuring = await pollUntil(
+      () => page.evaluate(() => ({
+        held: Number(document.querySelector("[data-smoke-held-count]")?.getAttribute("data-smoke-held-count") ?? 0),
+        posts: window.__sessionStreamSmoke.promptPostCount(),
+      })),
+      (v) => v.held >= 1,
+    );
+    check(
+      "P1 独立手动压缩期间发送被持有，零 prompt POST",
+      heldDuring.value.held === 1 && heldDuring.value.posts === 0,
+      JSON.stringify(heldDuring.value),
+    );
+
+    await page.evaluate(() => window.__sessionStreamSmoke.emitCompactionRetry());
+    const retryShown = await pollUntil(
+      () => page.getAttribute("[data-smoke-compact-retry]", "data-smoke-compact-retry"),
+      (v) => v === "2",
+    );
+    check("P2a 压缩中面板显示第 2 次重试", retryShown.value === "2", String(retryShown.value));
+
+    await page.evaluate(() => window.__sessionStreamSmoke.finishStandaloneCompaction());
+    const flushed = await pollUntil(
+      () => page.evaluate(() => ({
+        held: Number(document.querySelector("[data-smoke-held-count]")?.getAttribute("data-smoke-held-count") ?? -1),
+        posts: window.__sessionStreamSmoke.promptPostCount(),
+        retry: document.querySelector("[data-smoke-compact-retry]")?.getAttribute("data-smoke-compact-retry"),
+      })),
+      (v) => v.held === 0 && v.posts === 1,
+    );
+    check(
+      "P1 落定后恰好一次 flush prompt POST，持有行消失",
+      flushed.value.held === 0 && flushed.value.posts === 1,
+      JSON.stringify(flushed.value),
+    );
+    check("P2a compaction_end 清空重试横幅", flushed.value.retry === "none", String(flushed.value.retry));
+  }
 } finally {
   await browser.close();
 }
@@ -2490,7 +2539,7 @@ try {
 // per-group sum that did not add up (it drifted by 3 before work package D), so the fake
 // arithmetic is gone. Adding or removing a `check(...)` call means updating it, or the run
 // fails on the strict-equality guard below.
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 107 : 104;
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 111 : 108;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);

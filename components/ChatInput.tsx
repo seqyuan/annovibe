@@ -71,10 +71,11 @@ interface Props {
   isCompacting?: boolean;
   compactError?: string | null;
   compactInfo?: string | null;
+  compactRetry?: { attempt: number; maxAttempts: number; errorMessage?: string; actionHint?: string } | null;
   /** 上下文用量（pi get_state）——驱动 composer 上下文圆环。 */
   contextUsage?: ContextUsageLike | null;
   /** 会话 token 消耗，圆环面板「会话消耗」节。 */
-  sessionStats?: { tokens: { input: number; output: number; cacheRead: number; cacheWrite: number } } | null;
+  sessionStats?: { tokens: { input: number; output: number; cacheRead: number; cacheWrite: number }; summary?: { input: number; output: number; cacheRead: number; cacheWrite: number } | null } | null;
   /** 当前系统提示原文，圆环面板分桶粗估用。 */
   systemPrompt?: string | null;
   /** 模型声明的窗口（不是生效后的），圆环面板「上下文预算」节用。 */
@@ -463,7 +464,7 @@ function useIsMobile(breakpoint = 768): boolean {
 
 export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   onSend, onAbort, onSteer, onFollowUp, isStreaming, onBash, bashRunning, model, modelNames, modelList, onModelChange,
-  onCompact, onAbortCompaction, isCompacting, compactError, compactInfo, contextUsage, sessionStats, systemPrompt, modelContextWindow, contextBudget, onContextBudgetChange, toolPreset, onToolPresetChange,
+  onCompact, onAbortCompaction, isCompacting, compactError, compactInfo, compactRetry, contextUsage, sessionStats, systemPrompt, modelContextWindow, contextBudget, onContextBudgetChange, toolPreset, onToolPresetChange,
   memoryTools, onMemoryToolsChange,
   thinkingLevel, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
   modelError, modelScopeWarnings, onReloadModels,
@@ -1353,6 +1354,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         isCompacting,
         error: compactError,
         info: compactInfo,
+        retry: compactRetry,
         disabled: isStreaming,
       } : undefined}
     />

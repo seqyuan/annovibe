@@ -53,15 +53,22 @@
 38. [显示路径不应用 `context_edit`（UI ≠ 模型上下文）](#38-显示路径不应用-context_editui--模型上下文)
 39. ~~transcript widget 可以替用户发出 prompt~~ ✅ 已修复（2026-11-30 热修）
 40. ~~prompt 准入窗口没有栅栏~~ ✅ 已修复（2026-11-30 热修）
+61. [手动压缩期间的发送有两种互不一致的错误行为](#61-手动压缩期间的发送有两种互不一致的错误行为)
+62. [压缩的可观测性缺三块：重试、成本、不收缩](#62-压缩的可观测性缺三块重试成本不收缩)
+63. [没有「不花模型调用」的先行裁剪](#63-没有不花模型调用的先行裁剪)
 
 > §17–§23 已全部关闭，保留是给"后来者以为它还没修"的人一个明确的终点。
 > **当前未关闭的是 §25（跨进程写者互斥）、§26（注释丢失，接受风险 + 已提示）、
 > §36（自动化锁接管竞态）、§37（结算覆盖 `nextRunAt`）、§38（显示路径不应用 `context_edit`）、
 > §53（骨架命中路径 54ms 同步阻塞）、§54（全新会话首轮拿不到图片缩放上限）、
-> §55（overrides 可以悄悄降级 SDK 的精确钉版 —— 已加守卫，剩「加一个 override 必须先实测」）**，
+> §55（overrides 可以悄悄降级 SDK 的精确钉版 —— 已加守卫，剩「加一个 override 必须先实测」）、
+> §61（手动压缩期间发送的两种错误行为）、§62（压缩可观测性：重试 / 成本 / 不收缩）、
+> §63（没有不花模型调用的先行裁剪，前置依赖 §38）**，
 > §55 是 2026-12-02 的依赖门禁；§56（agent 目录曾经可通过项目选择器变成可读根）同日已修，
 > 留着是给「为什么 `/api/files` 突然 403 了一个看似正常的路径」一个答案。
-> 全部 trigger-based。§36–§38 是 2026-11-30 那轮方案审核的产物
+> 全部 trigger-based。§61–§63 是 2026-12-05 三方压缩对比（annovibe / pi-web / dsh）+ v2 设计审核的产物，
+> 解法见 `docs/reviews/2026-12-05-compaction-design-v2.md`（证据与审计轨迹见同目录 comparison 稿）；
+> §63 的前置依赖是 §38。§36–§38 是 2026-11-30 那轮方案审核的产物
 > （`docs/plans/2026-11-30-comprehensive-review-and-remediation-plan-review1.md`）。
 > 两者都是 0.8.202 那轮 models.json 审稿的产物；§27–§31 是 2026-11-11 那批定时任务/工作台工作的
 > 收尾产物，已全部关闭。其余条目仍然只有「裁决 / 例行 / 已明确不做」三类。
@@ -2274,3 +2281,72 @@ SIGTERM / Ctrl-C 停掉之后，这些子进程继续占着端口和内存，而
 `childStillOwns`、把 SIGKILL 后的 `error` 改回 `stopped` —— 各自恰好一条变红。
 
 **出处**：2026-12-02 全仓 review（读 `startExternalApp` / `stopExternalApp` / `findFreePort`）。
+
+## 61. 手动压缩期间的发送有两种互不一致的错误行为
+
+**现状**：独立手动压缩（`/compact`）期间发消息有两种错误行为，稳态是②（`trackBusy("compact")` 立即
+`notifyRunningChange()`，`lib/rpc-manager.ts:1741` ⇒ running-feed 推送 ⇒ `running_feed_start` reconcile，
+`hooks/useAgentSession.ts:2127-2129` ⇒ `agentRunning=true`；①只是初始竞态窗口）：
+① `agentRunning` 尚 false：走普通 `type:"prompt"` ⇒ `isBusy()`（含 `isCompacting`，`rpc-manager.ts:435-437`）抛
+`SessionBusyError` ⇒ 409 ⇒ 客户端一律解释成「另一个 tab 抢了 run」（`hooks/useAgentSession.ts:1541-1552`）——
+用户在同一 tab 里既没开第二个 tab、也没在跑任何东西，这句话是假的；
+② `agentRunning=true` 后 `ChatWindow` 接上 `onSteer`（`components/ChatWindow.tsx:532-533`），发送改走 `steer`，
+而 SDK 的 `steer()` **没有压缩门**（`dist/core/agent-session.js:1875-1890` / `:1918-1929`）⇒ 静默排进 steering 队列，
+等用户**下一次** prompt 起的 run 才作为「第一轮之后的注入」投递。
+另：`set_auto_compaction` 已实现（`lib/rpc-manager.ts:1299`）但**零调用者**，自动压缩无法从 UI 关闭。
+
+**触发条件**：独立手动压缩期间发一条消息（任一路径），或有人去找「关掉自动压缩」的入口。
+
+**验收**：独立手动压缩（`busyOperations.has("compact") && activePromptRunId === null`）期间的提交被客户端持有，
+在 **compact POST 落定 / reconcile `running=false`** 后经**正常** `handleSend` 投递（零 `type:"prompt"` / `type:"steer"` POST
+直到落定；`agentRunning` 两种取值下都成立；**不挂 SSE `compaction_end`** —— 它在 `inner.compact()` 返回前就发出，
+早于 `trackBusy` finally，此刻 flush 会撞 409）；**run 内自动压缩的 steer 不被误伤**（仍 200 正常排队）；
+`SessionBusyError` 带 `reason: "compacting" | "running"`，只有 `running` 走「另一个 tab」分支，独立手动压缩中的
+`steer` / `follow_up` 也回 409 `compacting`；「关掉自动压缩」要么有 UI，要么写成产品决定。
+方案见 `docs/reviews/2026-12-05-compaction-design-v2.md` §2 P1（证据与审核轨迹见同目录 comparison 稿）。
+
+**出处**：2026-12-05 三方压缩对比（annovibe / pi-web / dsh）+ v2 设计审核。
+
+## 62. 压缩的可观测性缺三块：重试、成本、不收缩
+
+**现状**：① SDK 1.8 会发 `summarization_retry_scheduled` / `_attempt_start` / `_finished`
+（`dist/core/agent-session.d.ts:93-106`、`agent-session.js:3199-3213`），annovibe **一个都不处理**；
+`projectClientEvent()` 对未知事件透传（`lib/agent-event-wire.ts`），所以这是**纯客户端缺口**，退避期间只显示「压缩中」。
+② `hooks/useAgentSession.ts:574-586` 的 `sessionStats` 只累加 `role==="assistant"` 的 usage，且遍历的是
+**投影后、分页加载的** `messages`，三个症状叠加：漏算每一次摘要调用（`CompactionEntry.usage` 在 SDK 有，
+`session-manager.d.ts:53`；本仓 `lib/types.ts:173-180` 连字段都没有）+ 压缩把被摘要历史移出投影 ⇒ **计数回落**
++ 分页窗口外的更早历史不算（pi-web `lib/session-stats.ts:116-138` 注释记着同一条教训）。
+③ 摘要不收缩时无任何提示；且**不能做成「拒绝」**：`appendCompaction` 在结果返回前已落盘
+（`agent-session.js:2432` → `:2435` 才算 `estimatedTokensAfter`），事后 throw 是谎报失败；before（usage 锚定）
+与 after（chars/4 高估，`compaction.js:198-200`）计量单位也不一致。
+
+**触发条件**：压缩遇到 provider 退避；有人用「会话消耗」算成本；一次摘要没有真正缩小上下文。
+
+**验收**：三条重试事件进 `lib/agent-event-model.ts` 的 reducer（无需改服务端 wire），并在 `compaction_end` 一并清空；
+重试信息显示在 `ContextBreakdown` 面板内（单一压力面）；`sessionStats` 统计基准改为**全量 entry**
+（含 compaction / branch_summary / usage），压缩前后总数**单调不减**、不随分页窗口变化（用例断言）；
+「不收缩」默认路径**只报告不拒绝**，真正的 pre-append 收缩门只在 P4 扩展路径实现。
+方案见 `docs/reviews/2026-12-05-compaction-design-v2.md` §2 P2。
+
+**出处**：2026-12-05 三方压缩对比 + v2 设计审核。
+
+## 63. 没有「不花模型调用」的先行裁剪
+
+**现状**：工具结果文本只能靠摘要消化。annovibe 唯一的预算是 SSE 帧上的内联图像上限
+（`MAX_INLINE_IMAGE_CHARS` 256 KiB），那是**传输**预算，不影响 `shouldCompact`。dsh 有一层确定性裁剪
+（`compaction-tool-result-pruner`）：先裁，若因此降到阈值以下就**完全跳过摘要**。
+本项**前置依赖 §38**：写 `context_edit` 是 SDK 认可的降压力手段（`compaction.js:152-157` 对它失效 usage 缓存，
+`getContextUsage()` 与 `shouldCompact` 看同一投影），而显示路径目前不应用 `context_edit`；§38 落地必须区分
+`replacement: null`（省略，跟随投影）与 `replacement: {content}`（替换，仍显示原文 + 徽章），否则被裁剪内容的原文会从 UI 消失。
+写路径已核实可行：`_applyBoundaryDrafts` 处理 `context_edit` draft（`agent-session.js:661-662`），
+`appendContextEdit` 接受 `toolResult` 目标（`session-manager.js:1019-1021`）；`ctx.sessionManager` 是 Readonly，只能走 boundary draft。
+
+**触发条件**：长会话里工具结果文本占当前 context 的比例被测得 **≥ 25%**（先测；< 25% 收益不足，不做）。
+
+**验收**：`planToolResultPrune()` 纯模块 + `ANNOVIBE_TOOL_RESULT_PRUNER`（`off` / `dry-run` 默认 / `enforce`）；
+首批只覆盖纯读工具（`read` / `grep` / `find` / `ls`，`bash` 可能有副作用不可重跑，不在首批）；dry-run 不写 entry；
+`enforce` 下 `get_state.contextUsage.tokens` 相比 `off` 同场景**下降**（探针须在助手回复后读 ——
+`getContextUsage()` 在最新 compaction 后尚无助手回复时返回 `tokens:null`，`agent-session.js:3644-3652`），
+显示仍是原文 + 「已裁剪」徽章。方案见 `docs/reviews/2026-12-05-compaction-design-v2.md` §2 P3。
+
+**出处**：2026-12-05 三方压缩对比 + v2 设计审核。

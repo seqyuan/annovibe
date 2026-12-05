@@ -155,12 +155,18 @@ type RichCustomMessageSender = (
   options?: { triggerTurn?: boolean },
 ) => Promise<void>;
 
+export type SessionBusyReason = "compacting" | "running";
+
 export class SessionBusyError extends Error {
   readonly code = "SESSION_BUSY";
+  readonly reason: SessionBusyReason;
 
-  constructor(sessionId: string) {
-    super(`Session ${sessionId} is already processing another command`);
+  constructor(sessionId: string, reason: SessionBusyReason = "running") {
+    super(reason === "compacting"
+      ? "正在压缩上下文，请稍候再发送"
+      : `Session ${sessionId} is already processing another command`);
     this.name = "SessionBusyError";
+    this.reason = reason;
   }
 }
 
@@ -434,6 +440,15 @@ export class AgentSessionWrapper {
 
   isBusy(): boolean {
     return this.busyOperations.size > 0 || this.inner.isStreaming || this.inner.isCompacting;
+  }
+
+  /**
+   * 独立手动压缩 = 有 compact 操作在跑、但没有 active prompt run。run 内的自动压缩
+   * `activePromptRunId !== null`，steer 是合法行为，绝不能按这个判据拒绝。
+   * 这是 P1 hold / 拒绝的唯一判据（服务端），客户端消费 get_state 的同名字段。
+   */
+  isStandaloneCompaction(): boolean {
+    return this.busyOperations.has("compact") && this.activePromptRunId === null;
   }
 
   /**
@@ -918,7 +933,7 @@ export class AgentSessionWrapper {
         // Deliberately outside `assertCommandIdle(type)`: it must also reject while
         // another tab already holds the run (`activePromptRunId`).
         if (this.activePromptRunId !== null || this.isBusy()) {
-          throw new SessionBusyError(this.sessionId);
+          throw new SessionBusyError(this.sessionId, this.isStandaloneCompaction() ? "compacting" : "running");
         }
         if (!Number.isSafeInteger(this.promptRunId)) this.promptRunId = 0;
         const promptRunId = ++this.promptRunId;
@@ -1114,6 +1129,7 @@ export class AgentSessionWrapper {
           sessionFile: this.inner.sessionFile ?? "",
           isStreaming: this.inner.isStreaming,
           isCompacting: this.inner.isCompacting,
+          standaloneCompaction: this.isStandaloneCompaction(),
           autoCompactionEnabled: this.inner.autoCompactionEnabled,
           autoRetryEnabled: this.inner.autoRetryEnabled,
           model: model ? { id: model.id, provider: model.provider } : undefined,
@@ -1286,13 +1302,21 @@ export class AgentSessionWrapper {
           throw classifyCompactionError(error);
         }
         // Surface token feedback so the client can report "compacted N → M tokens".
-        const compactResult = result as { tokensBefore?: number; estimatedTokensAfter?: number } | undefined;
+        const compactResult = result as {
+          tokensBefore?: number;
+          estimatedTokensAfter?: number;
+          usage?: { cost?: { total?: number } };
+        } | undefined;
+        const compactCost = typeof compactResult?.usage?.cost?.total === "number"
+          ? compactResult.usage.cost.total
+          : null;
         return {
           tokensBefore: typeof compactResult?.tokensBefore === "number" ? compactResult.tokensBefore : null,
           tokensAfter: typeof compactResult?.estimatedTokensAfter === "number" ? compactResult.estimatedTokensAfter : null,
           reducedBy: typeof compactResult?.tokensBefore === "number" && typeof compactResult?.estimatedTokensAfter === "number"
             ? Math.max(0, compactResult.tokensBefore - compactResult.estimatedTokensAfter)
             : null,
+          cost: compactCost,
         };
       }
 
@@ -1302,6 +1326,8 @@ export class AgentSessionWrapper {
       }
 
       case "steer": {
+        // 仅独立手动压缩时拒绝；run 内自动压缩的 steer 照常排队（判据见 isStandaloneCompaction）。
+        if (this.isStandaloneCompaction()) throw new SessionBusyError(this.sessionId, "compacting");
         this.preparePromptContext(command.message as string);
         const steerImages = command.images as Array<{ type: "image"; data: string; mimeType: string }> | undefined;
         const steerModelInput = (this.inner.model as { input?: string[] } | null)?.input;
@@ -1312,6 +1338,7 @@ export class AgentSessionWrapper {
       }
 
       case "follow_up": {
+        if (this.isStandaloneCompaction()) throw new SessionBusyError(this.sessionId, "compacting");
         this.preparePromptContext(command.message as string);
         const followImages = command.images as Array<{ type: "image"; data: string; mimeType: string }> | undefined;
         const followModelInput = (this.inner.model as { input?: string[] } | null)?.input;

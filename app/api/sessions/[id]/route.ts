@@ -31,6 +31,7 @@ import {
 } from "@/lib/session-reparent";
 import { writeFileAtomicSync } from "@/lib/atomic-file";
 import { getSessionNameFromEntries } from "@/lib/session-name";
+import { readSessionUsage, sumSessionUsage, usageTotalsNonZero, type SessionUsageSummary } from "@/lib/session-usage";
 import { projectTreeForResponse } from "@/lib/project-tree";
 import { apiErrorResponse } from "@/lib/api-error";
 import type { AssistantMessage, SessionEntry, SessionTreeNode } from "@/lib/types";
@@ -62,6 +63,14 @@ function directoryExists(cwd: string): boolean {
 
 function modifiedIso(filePath: string, fallback?: string): string {
   try { return statSync(filePath).mtime.toISOString(); } catch { return fallback ?? new Date().toISOString(); }
+}
+
+/** 会话用量上线形状：total 四元组 + 可选摘要小计（零则 null，老客户端忽略）。 */
+function sessionUsageWire(summary: SessionUsageSummary) {
+  return {
+    ...summary.total,
+    summary: usageTotalsNonZero(summary.summary) ? summary.summary : null,
+  };
 }
 
 export async function GET(
@@ -223,6 +232,7 @@ export async function GET(
           totalMessages: page.totalMessages,
           hasMore: page.hasMore,
           sessionMeta,
+          sessionUsage: sessionUsageWire(readSessionUsage(filePath)),
           ...(agentState !== undefined ? { agentState } : {}),
         });
       }
@@ -385,6 +395,7 @@ export async function GET(
       totalMessages,
       hasMore,
       sessionMeta,
+      sessionUsage: sessionUsageWire(sumSessionUsage(entries as unknown as SessionEntry[])),
       ...(agentState !== undefined ? { agentState } : {}),
     };
     try {
