@@ -1,5 +1,31 @@
 # AnnoVibe 工作交接
 
+> 工作树未发布改动（2026-12-06，模型面板一批，尚未发版）
+>
+> - 模型设置 UI：ModelDetail 的 Cost 四格编辑器**已移除**（`ModelEntry.cost` 类型保留，磁盘已有价格
+>   GET→PUT 原样透传）；DeepSeek thinking compat 开关降级进 Advanced 折叠区（pi 1.8 `detectCompat()`
+>   按 provider/baseUrl 自动识别官方 deepseek.com / moonshot / z.ai，开关只服务中转端点）。
+> - Add provider picker：OAuth 订阅行**整体移除**（已登录凭据仍在左树可见/可登出）；API-key 列表
+>   默认只摆精选（anthropic/openai/google/deepseek/moonshotai(+cn)/zai，`lib/provider-picker.ts`），
+>   搜索在全量里匹配 + 「显示全部」开关。能力判定仍在 API 层，未硬编码。
+> - **添加模型向导**（`components/ModelWizard.tsx`，替换原「OpenAI / Anthropic compatible」手动卡）：
+>   三步漏斗（预设端点/批量 id → 能力配置 → 逐模型校验），**不是第二条写路径** —— 产出经
+>   `importDiscoveredProvider` 注入编辑器，由现有 Save 管线落盘。预设表 `lib/model-presets.ts`
+>   （官方端点照抄目录 baseUrl 形状、中转预设显式 compat）；纯逻辑 `lib/model-wizard.ts`
+>   （窗口/输出永远显式写值、同 id 跳过、baseUrl 认亲、摘要只描述将落盘的值）。
+>   百炼卡改为向导预设快捷方式；Discover 卡保留。ThinkingLevelMapEditor 抽出共用。
+> - 新路由 `GET /api/models-config/catalog-defaults?ids=`（session 类，fail-closed 默认 +
+>   api-auth 强断言 + 15as 探针）：向导预填用，按 id 返回归属解析后的目录元数据（含 limits，
+>   新建模型无用户旧值可覆盖）；`/api/models` 修复路径仍只补 reasoning/map。
+> - `/api/models` 新增按 model id 的目录兑底回填（`lib/catalog-model-fallback.ts`）：中转 provider 挂
+>   已知模型时补 reasoning / thinkingLevelMap（**不补**窗口/输出上限）；冲突时只信归属 provider，
+>   无归属则跳过。compat 兑底路径同步接入。
+> - 探测导入预设对齐目录实测（deepseek 1M/384k、新增 kimi/glm 家族、qwen 1M/64k）；kimi K2.6+ 视觉推断。
+> - 门禁：`tsc` / lint（0 warning）/ `npm test` **1599/1599**（1577 + model-presets 8 + model-wizard 9
+>   + catalog-model-fallback 4 + api-auth 1）。`test:api` 新增 15as 两条（expectedChecks 139→141，
+>   ci-gates 等值闸门已同步），**未实跑**（需要新 build，应在克隆里验证）；浏览器冒烟未新增断言
+>   （向导的浏览器覆盖待验证 build 后补，避免盲写断言红 CI）。
+
 > 当前基线（2026-12-04）
 >
 > - AnnoVibe `0.8.229`（**安装可诊断 + 安全升级**：安装被截断时启动前点名缺失文件（`EDQUOT` 那种「看起来装好了」的树）；pi SDK `1.7.0` → `1.8.0`，cross-spawn 7.0.6 → 7.1.2，审计白名单**归零**，源码零改动。0.8.228（**审查修一轮**：发布审计门禁恢复绿（ws / minimatch override / 删掉降级的 undici override）、`~/.pi/agent` 不再是可读工作区、`get_tools` 迟到响应按会话归属丢弃、投影索引有界清扫、IM 配置原子写、外部应用子进程退出兜底；0.8.227 为 session 加载 / 改名 / 图片三件套）

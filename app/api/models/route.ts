@@ -18,6 +18,7 @@ import {
 } from "@/lib/models-cache";
 import { resolveModelScope } from "@/lib/model-scope";
 import { fallbackThinkingLevelsFor } from "@/lib/thinking-levels";
+import { buildCatalogIdFallback, type CatalogFallbackEntry } from "@/lib/catalog-model-fallback";
 import { isProjectCwdAllowed } from "@/lib/file-access";
 import { getProjectTrustStatus } from "@/lib/project-trust";
 import { readModelsJsonBestEffort } from "@/lib/models-config-write";
@@ -71,31 +72,41 @@ function parseThinkingLevelMap(value: unknown): Record<string, string | null> | 
 }
 
 /**
- * Catalog backfill lookup for `thinkingLevelMap` / `reasoning`, keyed by
- * "normalizedProvider:id".
+ * Catalog backfill lookup for `thinkingLevelMap` / `reasoning`.
  *
- * models.json `models[]` entries REPLACE a built-in catalog model wholesale
- * rather than merging, so a redeclared model loses the catalog's
- * `thinkingLevelMap` (and its `compat`), while the registry defaults an
- * omitted `reasoning` to `false`. `modelOverrides` is the intended deep-merge
- * mechanism; this lookup lets `/api/models` repair the metadata a `models[]`
- * redeclaration drops, so the UI still offers the model's real thinking
- * levels. Provider keys are normalized so "moonshot-ai" matches the
- * unhyphenated "moonshotai" catalog id.
+ * `byProvider` 按 "normalizedProvider:id" 查表：models.json `models[]` 条目会**整体替换**
+ * 内置目录模型（不是合并），重声明会丢掉目录的 `thinkingLevelMap` / `compat`，而 registry
+ * 对缺省的 `reasoning` 默认 `false`。这一层让 `/api/models` 把重声明丢掉的元数据补回来。
+ * provider 名归一化后 "moonshot-ai" 能匹配目录的 "moonshotai"。
+ *
+ * `byId` 是按 model id 的兑底（`lib/catalog-model-fallback.ts`）：自定义 / 中转 provider
+ * （`my-relay`）挂 `deepseek-v4-pro` 时 byProvider 查不到，没有这一层 UI 会提供模型实际
+ * 不支持的档位（minimal/medium）。只补 reasoning / map，**不补** contextWindow / maxTokens
+ * （用户可能有意调小窗口，按 id 覆盖会把它悄悄改回去）。
  */
-function buildCatalogThinkingLevelLookup(): Map<string, { thinkingLevelMap?: ThinkingLevelMap; reasoning?: boolean }> {
-  const lookup = new Map<string, { thinkingLevelMap?: ThinkingLevelMap; reasoning?: boolean }>();
+function buildCatalogThinkingLevelLookup(): {
+  byProvider: Map<string, { thinkingLevelMap?: ThinkingLevelMap; reasoning?: boolean }>;
+  byId: Map<string, { thinkingLevelMap?: ThinkingLevelMap; reasoning?: boolean }>;
+} {
+  const byProvider = new Map<string, { thinkingLevelMap?: ThinkingLevelMap; reasoning?: boolean }>();
+  const entries: CatalogFallbackEntry[] = [];
   try {
     for (const provider of getProviders()) {
       for (const m of getModels(provider)) {
-        lookup.set(`${normalizeProvider(provider)}:${m.id}`, {
+        byProvider.set(`${normalizeProvider(provider)}:${m.id}`, {
+          reasoning: m.reasoning,
+          ...(m.thinkingLevelMap ? { thinkingLevelMap: { ...m.thinkingLevelMap } } : {}),
+        });
+        entries.push({
+          provider,
+          id: m.id,
           reasoning: m.reasoning,
           ...(m.thinkingLevelMap ? { thinkingLevelMap: { ...m.thinkingLevelMap } } : {}),
         });
       }
     }
   } catch { /* catalog unavailable — no backfill */ }
-  return lookup;
+  return { byProvider, byId: buildCatalogIdFallback(entries) };
 }
 
 /**
@@ -196,6 +207,8 @@ async function loadModels(cwd?: string): Promise<ModelsPayload> {
       })
       : allAvailable;
     const catalogLookup = buildCatalogThinkingLevelLookup();
+    const catalogFor = (m: { provider: string; id: string }) =>
+      catalogLookup.byProvider.get(`${normalizeProvider(m.provider)}:${m.id}`) ?? catalogLookup.byId.get(m.id);
     const userModels = readUserConfiguredModels();
     modelList = available.map((m) => ({
       id: m.id,
@@ -205,7 +218,7 @@ async function loadModels(cwd?: string): Promise<ModelsPayload> {
       ...modelCapabilities({
         reasoning: resolveReasoning(
           m,
-          catalogLookup.get(`${normalizeProvider(m.provider)}:${m.id}`),
+          catalogFor(m),
           userModels.get(`${m.provider}:${m.id}`),
         ),
         contextWindow: m.contextWindow,
@@ -214,7 +227,7 @@ async function loadModels(cwd?: string): Promise<ModelsPayload> {
     for (const m of available) {
       const key = `${m.provider}:${m.id}`;
       nameMap.set(key, m.name);
-      const catalog = catalogLookup.get(`${normalizeProvider(m.provider)}:${m.id}`);
+      const catalog = catalogFor(m);
       const userDeclared = userModels.get(`${m.provider}:${m.id}`);
       // Repair metadata a `models[]` redeclaration drops (see helper doc),
       // while respecting an explicit user-declared value.
@@ -415,12 +428,24 @@ function buildModelListFromCompat(configuredProviders: string[]): ModelListItem[
   if (configuredProviders.length > 0) {
     // Build a lookup of SDK data for enrichment: normalized provider → SDK provider name
     let sdkProvMap: Map<string, string> | undefined;
+    // 按 id 的兑底表：中转 / 自定义 provider 名匹配不到 SDK，但模型 id 可能是已知模型。
+    let idFallback: ReturnType<typeof buildCatalogIdFallback> | undefined;
     try {
       const sdkProviders = getProviders();
       sdkProvMap = new Map();
+      const fallbackEntries: CatalogFallbackEntry[] = [];
       for (const sp of sdkProviders) {
         sdkProvMap.set(normalizeProvider(sp), sp);
+        for (const m of getModels(sp)) {
+          fallbackEntries.push({
+            provider: sp,
+            id: m.id,
+            reasoning: m.reasoning,
+            ...(m.thinkingLevelMap ? { thinkingLevelMap: { ...m.thinkingLevelMap } } : {}),
+          });
+        }
       }
+      idFallback = buildCatalogIdFallback(fallbackEntries);
     } catch { /* sdkProvMap stays undefined → no enrichment */ }
 
     for (const providerName of configuredProviders) {
@@ -467,6 +492,15 @@ function buildModelListFromCompat(configuredProviders: string[]): ModelListItem[
             }
           }
         } catch { /* enrichment failed – use models.json data as-is */ }
+      }
+
+      // id 兑底：只补用户极少有意设置的 reasoning / thinkingLevelMap，不碰窗口 / 输出上限。
+      // 用户显式写下的值（含 reasoning: false）永远优先。
+      for (const pm of providerModels) {
+        const fb = idFallback?.get(pm.id);
+        if (!fb) continue;
+        if (pm.reasoning === undefined && typeof fb.reasoning === "boolean") pm.reasoning = fb.reasoning;
+        if (!pm.thinkingLevelMap && fb.thinkingLevelMap) pm.thinkingLevelMap = { ...fb.thinkingLevelMap };
       }
 
       result.push(...providerModels);

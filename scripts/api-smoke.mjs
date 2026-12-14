@@ -1637,6 +1637,28 @@ try {
     );
   }
 
+  // --- 15as: catalog-defaults（向导预填）：session 类 + 归属解析真的接进了路由 ---
+  // 纯归属规则由 lib/catalog-model-fallback.test.mjs 覆盖；这个探针证明路由真的调了
+  // buildCatalogIdFallback（删掉接线恰好变红），且未知 id 不返回、无凭据不返回。
+  {
+    check(
+      "15as no cookie GET /api/models-config/catalog-defaults -> 401",
+      (await noAuth("/api/models-config/catalog-defaults?ids=deepseek-v4-pro")).status === 401,
+    );
+    const cd = await withCookie("/api/models-config/catalog-defaults?ids=deepseek-v4-pro,definitely-not-a-model");
+    const cdBody = jsonOf(cd);
+    const cdMeta = cdBody.defaults?.["deepseek-v4-pro"];
+    check(
+      "15as catalog-defaults returns home-provider thinking map for known id, omits unknown",
+      cd.status === 200
+        && cdMeta?.thinkingLevelMap?.high === "high"
+        && cdMeta?.thinkingLevelMap?.minimal === null
+        && typeof cdMeta?.contextWindow === "number"
+        && !("definitely-not-a-model" in (cdBody.defaults ?? {})),
+      `${cd.status} ${JSON.stringify(cdBody).slice(0, 240)}`,
+    );
+  }
+
   // 15aj–15am: session-level context budget. The pure clamp is unit-tested, but
   // the acceptance condition in tech-debt §52 is stronger: a probe must prove the
   // override actually changes `get_state.contextUsage.contextWindow`. A UI that
@@ -2957,7 +2979,7 @@ const failed = report.filter((r) => !r.ok);
 // stops running (an early `return`, a fixture that failed to seed, a renamed branch)
 // otherwise reads as "all green" — the failure count is 0 either way. Adding or removing
 // an assertion means updating this number, and the docs that quote it.
-const expectedChecks = 139;
+const expectedChecks = 141;
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);
 }

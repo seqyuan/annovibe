@@ -37,8 +37,12 @@ import {
   inputStyle,
   stableJson,
 } from "@/components/ModelsConfigFields";
-import { THINKING_LEVELS, type ThinkingLevel } from "@/lib/thinking-levels";
+import { ThinkingLevelMapEditor } from "@/components/ThinkingLevelMapEditor";
 import { normalizeBaseUrl } from "@/lib/base-url";
+// picker 的展示过滤（精选 / 搜索可达 / 显示全部）与百炼预设。能力判定仍在
+// `lib/provider-listing.ts`（API 层），这里只管摆哪些卡片、按什么顺序。
+import { BAILIAN_PRESET, bailianCardMatches, filterPickerProviders } from "@/lib/provider-picker";
+import { ModelWizard } from "@/components/ModelWizard";
 import {
   apiKeyRemovalPayload,
   modelIdAliasPayload,
@@ -601,144 +605,6 @@ function ModelOverridesSection({ providerName, overrides, onChange, onHeaderRemo
   );
 }
 
-// ── ThinkingLevelMap editor ───────────────────────────────────────────────────
-
-const LEVEL_COLORS: Record<ThinkingLevel, string> = {
-  off:     "var(--text-dim)",
-  minimal: "#6b7280",
-  low:     "#60a5fa",
-  medium:  "#a78bfa",
-  high:    "#f472b6",
-  xhigh:   "#fb923c",
-  max:     "#facc15",
-};
-
-function ThinkingLevelMapEditor({
-  value,
-  onChange,
-}: {
-  value: Record<string, string | null> | undefined;
-  onChange: (v: Record<string, string | null> | undefined) => void;
-}) {
-  const map = value ?? {};
-
-  const setLevel = (level: ThinkingLevel, entry: string | null | "omit") => {
-    const next = { ...map };
-    if (entry === "omit") {
-      delete next[level];
-    } else {
-      next[level] = entry;
-    }
-    onChange(Object.keys(next).length ? next : undefined);
-  };
-
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-      {THINKING_LEVELS.map((level) => {
-        const raw = map[level];
-        const state: "omit" | "null" | "string" =
-          !(level in map) ? "omit" : raw === null ? "null" : "string";
-        const strVal = typeof raw === "string" ? raw : "";
-        const color = LEVEL_COLORS[level];
-
-        const btnBase: React.CSSProperties = {
-          padding: "4px 10px",
-          fontSize: 10,
-          border: "none",
-          cursor: "pointer",
-          fontWeight: 400,
-          transition: "background 0.1s, color 0.1s",
-          whiteSpace: "nowrap",
-          background: "var(--bg-panel)",
-          color: "var(--text-dim)",
-        };
-        const btnActive: React.CSSProperties = {
-          background: "var(--accent)",
-          color: "#fff",
-          fontWeight: 600,
-        };
-        const btnActiveDisabled: React.CSSProperties = {
-          background: "#ef4444",
-          color: "#fff",
-          fontWeight: 600,
-        };
-
-        return (
-          <div
-            key={level}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 8,
-              padding: "5px 4px",
-              borderRadius: 6,
-              background: "transparent",
-              border: "1px solid transparent",
-            }}
-          >
-            {/* Level badge */}
-            <div style={{ display: "flex", alignItems: "center", gap: 5, width: 68, flexShrink: 0 }}>
-              <span style={{ width: 6, height: 6, borderRadius: "50%", background: color, flexShrink: 0, opacity: state === "null" ? 0.3 : 1 }} />
-              <span style={{
-                fontSize: 11,
-                fontFamily: "var(--font-mono)",
-                color: state === "null" ? "var(--text-dim)" : "var(--text-muted)",
-                textDecoration: state === "null" ? "line-through" : "none",
-              }}>
-                {level}
-              </span>
-            </div>
-
-            {/* Default + Disabled buttons */}
-            <div style={{ display: "flex", borderRadius: 5, border: "1px solid var(--border)", overflow: "hidden", flexShrink: 0 }}>
-              <button
-                onClick={() => setLevel(level, "omit")}
-                style={{ ...btnBase, ...(state === "omit" ? btnActive : {}) }}
-              >
-                Default
-              </button>
-              <button
-                onClick={() => setLevel(level, null)}
-                style={{ ...btnBase, borderLeft: "1px solid var(--border)", ...(state === "null" ? btnActiveDisabled : {}) }}
-              >
-                Disabled
-              </button>
-            </div>
-
-            {/* Custom button + input fused */}
-            <div style={{ display: "flex", borderRadius: 5, border: `1px solid ${state === "string" ? "var(--accent)" : "var(--border)"}`, overflow: "hidden", transition: "border-color 0.1s" }}>
-              <button
-                onClick={() => setLevel(level, strVal || level)}
-                style={{ ...btnBase, ...(state === "string" ? btnActive : {}), borderRight: "1px solid var(--border)", flexShrink: 0 }}
-              >
-                Custom
-              </button>
-              <input
-                value={strVal}
-                onChange={(e) => setLevel(level, e.target.value)}
-                onFocus={() => { if (state !== "string") setLevel(level, strVal || level); }}
-                placeholder={level}
-                maxLength={10}
-                style={{
-                  width: "12ch",
-                  background: state === "string" ? "var(--bg)" : "var(--bg-panel)",
-                  border: "none",
-                  outline: "none",
-                  color: state === "string" ? "var(--text)" : "var(--text-dim)",
-                  fontFamily: "var(--font-mono)",
-                  fontSize: 11,
-                  padding: "4px 7px",
-                  transition: "background 0.1s, color 0.1s",
-                }}
-              />
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
 // ── Model detail ──────────────────────────────────────────────────────────────
 
 function ModelDetail({
@@ -761,11 +627,8 @@ function ModelDetail({
   const set = <K extends keyof ModelEntry>(k: K, v: ModelEntry[K]) => onChange({ ...model, [k]: v });
   // 已有的 header 行数（GET 只脱敏值，键保留）—— 用于折叠区的摘要与默认展开。
   const modelHeaderCount = Object.keys(model.headers ?? {}).length;
-  const costVal = (k: keyof NonNullable<ModelEntry["cost"]>) => model.cost?.[k];
-  // 价格可以带小数（`integer: false`）；下限 0 由 `parseNumericField()` 的 clamp 保证。
-  const setCost = (k: keyof NonNullable<ModelEntry["cost"]>, v: number | undefined) => {
-    onChange({ ...model, cost: { ...(model.cost ?? {}), [k]: v } });
-  };
+  // cost 编辑器已移除（用户基本用不到）：`ModelEntry.cost` 类型保留，磁盘上已有的价格
+  // 经 GET→PUT 往返原样透传，`sanitizeModelsConfig()` 只在 cost 存在时归一化，不会丢数据。
   const updateModel = (next: ModelEntry) => {
     // 只有 id / name 真的变化且目标命中 GPT-5 时才补默认值，
     // 否则「改个显示名」会把用户关掉的 reasoning 重新打开
@@ -946,11 +809,24 @@ function ModelDetail({
 
       {model.reasoning && (
         <>
-          <Check
+          {/* pi 1.8 的 detectCompat() 按 provider id / baseUrl 自动识别 deepseek.com / moonshot / z.ai，
+              官方端点勾不勾结果相同；这个开关只服务「中转 / 自定义 URL 挂 DeepSeek 系模型」。
+              因此降级进 Advanced：默认收起，已启用时展开，附一句何时才需要。 */}
+          <AdvancedSection
             label="DeepSeek thinking compat"
-            checked={hasDeepseekCompat(model)}
-            onChange={(v) => onChange(setDeepseekCompat(model, v))}
-          />
+            summary={hasDeepseekCompat(model) ? "已启用" : "未启用"}
+            defaultOpen={hasDeepseekCompat(model)}
+          >
+            <span style={{ fontSize: 10, color: "var(--text-dim)" }}>
+              官方 deepseek.com / moonshot / z.ai 端点 pi 已自动识别，无需启用。
+              仅当通过中转 / 自定义 Base URL 使用 DeepSeek 系模型（reasoning_content 格式）时才需要勾选。
+            </span>
+            <Check
+              label="启用 reasoning_content 兼容"
+              checked={hasDeepseekCompat(model)}
+              onChange={(v) => onChange(setDeepseekCompat(model, v))}
+            />
+          </AdvancedSection>
           <div>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
               <SectionTitle>Thinking level map</SectionTitle>
@@ -980,17 +856,6 @@ function ModelDetail({
           <NumInput value={model.maxTokens} min={1}
             onChange={(v) => set("maxTokens", v)} placeholder="16384" />
         </Field>
-      </div>
-
-      <div>
-        <SectionTitle>Cost (per million tokens)</SectionTitle>
-        <div style={{ marginTop: 8, display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 8 }}>
-          {(["input", "output", "cacheRead", "cacheWrite"] as const).map((k) => (
-            <Field key={k} label={k}>
-              <NumInput value={costVal(k)} onChange={(v) => setCost(k, v)} placeholder="0" min={0} integer={false} />
-            </Field>
-          ))}
-        </div>
       </div>
     </div>
   );
@@ -1389,32 +1254,37 @@ function ApiKeyDetail({ provider, onRefresh }: { provider: ApiKeyProvider; onRef
 // ── Add provider picker ───────────────────────────────────────────────────────
 
 interface AddProviderPickerProps {
-  oauthProviders: OAuthProvider[];
   apiKeyProviders: ApiKeyProvider[];
-  onSelectOAuth: (id: string) => void;
   onSelectApiKey: (id: string) => void;
-  onAddCustom: () => void;
+  /** 打开添加模型向导；presetId 缺省为完全自定义，百炼卡传 "bailian"。 */
+  onOpenWizard: (presetId?: string) => void;
   onDiscover: () => void;
   onClose: () => void;
 }
 
 function AddProviderPicker({
-  oauthProviders, apiKeyProviders,
-  onSelectOAuth, onSelectApiKey, onAddCustom, onDiscover, onClose,
+  apiKeyProviders,
+  onSelectApiKey, onOpenWizard, onDiscover, onClose,
 }: AddProviderPickerProps) {
   const [search, setSearch] = useState("");
+  // 「显示全部」：默认只摆精选（FEATURED_PROVIDER_IDS），长尾靠搜索或这个开关触达。
+  // OAuth 订阅行已整体移除（产品决策）；已登录的凭据仍在左树里可见/可登出。
+  const [showAll, setShowAll] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => { setTimeout(() => inputRef.current?.focus(), 30); }, []);
 
   const q = search.trim().toLowerCase();
 
-  const availableOAuth = oauthProviders.filter((p) => !p.loggedIn && (!q || p.name.toLowerCase().includes(q)));
-  const availableApiKey = apiKeyProviders.filter((p) => !p.configured && (!q || p.displayName.toLowerCase().includes(q) || p.id.toLowerCase().includes(q)));
-  const showCustom = !q || "custom".includes(q) || "openai-compatible".includes(q) || "anthropic-compatible".includes(q);
+  // picker 只列未配置的 provider；已配置的在左树里管理（凭据可见/可删的底线不变）。
+  const unconfigured = apiKeyProviders.filter((p) => !p.configured);
+  const availableApiKey = filterPickerProviders(unconfigured, { query: search, showAll });
+  const hiddenCount = unconfigured.length - filterPickerProviders(unconfigured).length;
+  const showCustom = !q || "custom".includes(q) || "wizard".includes(q) || q.includes("向导") || "openai-compatible".includes(q) || "anthropic-compatible".includes(q);
+  const showBailian = bailianCardMatches(search);
   const showDiscover = !q || "discover".includes(q) || "base url".includes(q) || "model import".includes(q);
 
-  const totalCount = availableOAuth.length + availableApiKey.length + (showCustom ? 1 : 0) + (showDiscover ? 1 : 0);
+  const totalCount = availableApiKey.length + (showCustom ? 1 : 0) + (showBailian ? 1 : 0) + (showDiscover ? 1 : 0);
 
   const cardStyle: React.CSSProperties = {
     display: "flex", flexDirection: "row", alignItems: "center", gap: 8,
@@ -1451,6 +1321,15 @@ function AddProviderPicker({
             placeholder="Search providers…"
             style={{ flex: 1, background: "none", border: "none", outline: "none", color: "var(--text)", fontSize: 13, boxSizing: "border-box" }}
           />
+          {/* 搜索时隐藏：搜索本来就在全量里匹配，开关没有意义。 */}
+          {!q && (showAll || hiddenCount > 0) && (
+            <button
+              onClick={() => setShowAll((v) => !v)}
+              style={{ flexShrink: 0, padding: "2px 8px", background: "none", border: "1px solid var(--border)", borderRadius: 4, color: "var(--text-muted)", cursor: "pointer", fontSize: 11, whiteSpace: "nowrap" }}
+            >
+              {showAll ? "只看精选" : `显示全部 ${unconfigured.length}`}
+            </button>
+          )}
         </div>
 
         {/* Card grid */}
@@ -1464,20 +1343,34 @@ function AddProviderPicker({
               )}
               {showCustom && (
                 <button
-                  onClick={() => { onAddCustom(); onClose(); }}
+                  onClick={() => { onOpenWizard(); onClose(); }}
                   style={cardStyle}
                   onMouseEnter={(e) => { e.currentTarget.style.borderColor = "var(--accent)"; e.currentTarget.style.background = "var(--bg-hover)"; }}
                   onMouseLeave={(e) => { e.currentTarget.style.borderColor = "var(--border)"; e.currentTarget.style.background = "var(--bg-panel)"; }}
                 >
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text)", lineHeight: 1.3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>OpenAI / Anthropic compatible</div>
-                    <div style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 2 }}>Custom endpoint format</div>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text)", lineHeight: 1.3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>添加模型向导</div>
+                    <div style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 2 }}>预设端点 / 任意格式 · 批量模型 · 能力校验</div>
                   </div>
                   <span style={{ width: 26, height: 26, borderRadius: 5, background: "var(--bg-hover)", border: "1px dashed var(--border)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: "var(--text-dim)" }}>
                       <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
                     </svg>
                   </span>
+                </button>
+              )}
+              {showBailian && (
+                <button
+                  onClick={() => { onOpenWizard(BAILIAN_PRESET.providerName); onClose(); }}
+                  style={cardStyle}
+                  onMouseEnter={(e) => { e.currentTarget.style.borderColor = "var(--accent)"; e.currentTarget.style.background = "var(--bg-hover)"; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.borderColor = "var(--border)"; e.currentTarget.style.background = "var(--bg-panel)"; }}
+                >
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text)", lineHeight: 1.3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>百炼 · 阿里云 DashScope</div>
+                    <div style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 2 }}>OpenAI 兼容 · 预设 Base URL，填 key 后探测导入</div>
+                  </div>
+                  <ProviderIcon id="qwen" size={28} />
                 </button>
               )}
               {showDiscover && (
@@ -1499,25 +1392,8 @@ function AddProviderPicker({
                 </button>
               )}
 
-              {availableOAuth.length > 0 && (
-                <div style={{ gridColumn: "1 / -1", paddingTop: showCustom ? 6 : 0, fontSize: 10, fontWeight: 600, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.07em" }}>Subscriptions</div>
-              )}
-              {availableOAuth.map((p) => (
-                <button key={p.id} onClick={() => { onSelectOAuth(p.id); onClose(); }}
-                  style={cardStyle}
-                  onMouseEnter={(e) => { e.currentTarget.style.borderColor = "var(--accent)"; e.currentTarget.style.background = "var(--bg-hover)"; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.borderColor = "var(--border)"; e.currentTarget.style.background = "var(--bg-panel)"; }}
-                >
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text)", lineHeight: 1.3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name}</div>
-                    <div style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 2 }}>OAuth</div>
-                  </div>
-                  <ProviderIcon id={p.id} size={28} />
-                </button>
-              ))}
-
               {availableApiKey.length > 0 && (
-                <div style={{ gridColumn: "1 / -1", paddingTop: availableOAuth.length > 0 ? 6 : 0, fontSize: 10, fontWeight: 600, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.07em" }}>API Key</div>
+                <div style={{ gridColumn: "1 / -1", paddingTop: (showCustom || showBailian || showDiscover) ? 6 : 0, fontSize: 10, fontWeight: 600, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.07em" }}>API Key</div>
               )}
               {availableApiKey.map((p) => (
                 <button key={p.id} onClick={() => { onSelectApiKey(p.id); onClose(); }}
@@ -1882,6 +1758,9 @@ export function ModelsConfig({
   const [apiKeyProviders, setApiKeyProviders] = useState<ApiKeyProvider[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [discoverOpen, setDiscoverOpen] = useState(false);
+  // 添加模型向导：presetId 为 null 时从「完全自定义」起步；百炼卡传 "bailian"。
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [wizardPresetId, setWizardPresetId] = useState<string | undefined>(undefined);
   // 最近一次成功与磁盘对齐的配置（用于 dirty 判断与 embedded Cancel 回滚）。
   // 用 stableJson 而不是 JSON.stringify：服务端 sanitize 重建对象后键序会变。
   const savedSnapshotRef = useRef<string>(stableJson({ providers: {} }));
@@ -1946,15 +1825,6 @@ export function ModelsConfig({
     loadOAuthProviders();
     loadApiKeyProviders();
   }, [loadOAuthProviders, loadApiKeyProviders, applyLoadedConfig]);
-
-  const addCustomProvider = useCallback(() => {
-    let finalName = "new-provider";
-    let n = 1;
-    while (config.providers?.[finalName]) finalName = `new-provider-${n++}`;
-    setConfig((prev) => ({ ...prev, providers: { ...(prev.providers ?? {}), [finalName]: { api: "openai-completions" } } }));
-    setFreshProviderNames((prev) => ({ ...prev, [finalName]: true }));
-    setSelection({ type: "provider", name: finalName });
-  }, [config.providers]);
 
   const updateProvider = useCallback((name: string, p: ProviderEntry) => {
     setConfig((prev) => ({ ...prev, providers: { ...(prev.providers ?? {}), [name]: p } }));
@@ -2151,6 +2021,8 @@ export function ModelsConfig({
       },
     }));
     setSelection({ type: "provider", name: providerName });
+    // 向导 / 探测导入都走这里：标记为本次新增，让「该名字下已有保存的凭据」提示能生效。
+    setFreshProviderNames((prev) => ({ ...prev, [providerName]: true }));
     setSavedOk(false);
     setSaveError(null);
     setSaveNotice(`${selectedCount} model${selectedCount === 1 ? "" : "s"} imported. Click Save to write models.json.`);
@@ -2597,11 +2469,9 @@ export function ModelsConfig({
     </div>
     {pickerOpen && (
       <AddProviderPicker
-        oauthProviders={oauthProviders}
         apiKeyProviders={apiKeyProviders}
-        onSelectOAuth={(id) => setSelection({ type: "oauth", providerId: id })}
         onSelectApiKey={(id) => setSelection({ type: "apikey", providerId: id })}
-        onAddCustom={addCustomProvider}
+        onOpenWizard={(presetId) => { setWizardPresetId(presetId); setWizardOpen(true); }}
         onDiscover={() => setDiscoverOpen(true)}
         onClose={() => setPickerOpen(false)}
       />
@@ -2611,6 +2481,14 @@ export function ModelsConfig({
         existingProviders={config.providers ?? {}}
         onImport={importDiscoveredProvider}
         onClose={() => setDiscoverOpen(false)}
+      />
+    )}
+    {wizardOpen && (
+      <ModelWizard
+        existingProviders={config.providers ?? {}}
+        initialPresetId={wizardPresetId}
+        onImport={importDiscoveredProvider}
+        onClose={() => setWizardOpen(false)}
       />
     )}
     </>

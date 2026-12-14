@@ -18,11 +18,20 @@ export interface PiModelImport {
   reasoning?: boolean;
 }
 
+/**
+ * 探测导入时端点没报 limits 的家族兑底（估算，不是承诺）。
+ * 2026-12 对齐 SDK 目录的当代旗舰：deepseek-flash / v4-pro 1M/384k，kimi-k2.6 262k/262k，
+ * glm-4.7 / 5-turbo 202752/131072（glm-5.x 的 1M 不普适，取保守值），qwen3.6-plus 1M/64k。
+ * 已知 id 的 reasoning / thinkingLevelMap 由 `/api/models` 的按-id 兑底回填
+ * （`lib/catalog-model-fallback.ts`），这里不猜档位。
+ */
 const DEFAULT_CONFIGS = {
   claude: { contextWindow: 200000, maxTokens: 16000 },
   gpt: { contextWindow: 200000, maxTokens: 16000 },
-  deepseek: { contextWindow: 128000, maxTokens: 8192 },
-  qwen: { contextWindow: 128000, maxTokens: 8192 },
+  deepseek: { contextWindow: 1000000, maxTokens: 384000 },
+  kimi: { contextWindow: 262144, maxTokens: 262144 },
+  glm: { contextWindow: 202752, maxTokens: 131072 },
+  qwen: { contextWindow: 1000000, maxTokens: 65536 },
   llama: { contextWindow: 8192, maxTokens: 4096 },
   default: { contextWindow: 200000, maxTokens: 16000 },
 };
@@ -522,7 +531,15 @@ function estimateModelParams(modelId: string): { contextWindow: number; maxToken
     };
   }
   if (lower.includes("gpt")) return { ...DEFAULT_CONFIGS.gpt };
-  if (lower.includes("deepseek")) return { ...DEFAULT_CONFIGS.deepseek };
+  if (lower.includes("deepseek")) {
+    return {
+      ...DEFAULT_CONFIGS.deepseek,
+      // 旧命名里的 reasoner 是显式推理型号；新型号的 reasoning 由目录按-id 回填。
+      ...(lower.includes("reasoner") ? { reasoning: true } : {}),
+    };
+  }
+  if (lower.includes("kimi") || lower.includes("moonshot")) return { ...DEFAULT_CONFIGS.kimi };
+  if (lower.includes("glm")) return { ...DEFAULT_CONFIGS.glm };
   if (lower.includes("qwen")) return { ...DEFAULT_CONFIGS.qwen };
   if (lower.includes("llama")) return { ...DEFAULT_CONFIGS.llama };
 
@@ -584,6 +601,8 @@ function looksLikeImageModel(id: string, name?: string, ownedBy?: string): boole
   }
   if (/(^|[^a-z0-9])(?:vl|v)(?:[^a-z0-9]|$)/.test(text)) return true;
   if (/\bqwen[0-9.]*\s*vl\b|\bqwen\s*vl\b/.test(tokenized)) return true;
+  // Kimi K2.6 起目录实测均为 text+image；旧 moonshot-v1-* 不带 kimi 前缀，不会误命中。
+  if (/\bkimi\s*k\s*[2-9]\b/.test(tokenized)) return true;
   if (/\bgpt\s*4o\b|\bgpt\s*4\s*1\b|\bo3\b|\bo4\b/.test(tokenized)) return true;
   if (/\bgemini\b|\bclaude\s*3\b|\bclaude\s*(?:sonnet|opus|haiku)\s*4\b/.test(tokenized)) return true;
   return false;

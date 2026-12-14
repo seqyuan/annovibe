@@ -14,13 +14,21 @@ Node floor is `>=22.19.0` (pi SDK's own `engines`). `.nvmrc` is the **one** sour
 `.npmrc`'s `engine-strict=true` and every CI `setup-node` (`node-version-file`) read it —
 `lib/node-engine-floor.test.mjs` fails if a step hard-codes `node-version:` again.
 
-Current baseline (`0.8.229`): `npm test` **1560**,
-`npm run test:api` **139**, `npm run smoke:ui` **108** (**111** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+Current baseline (`0.8.229`): `npm test` **1599**,
+`npm run test:api` **141**, `npm run smoke:ui` **108** (**111** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
-`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1560` = 1536 + 24 for the compaction P1+P2 batch:
+`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1599` = 1577 + 22 for the model-wizard batch:
+8 in `lib/model-presets.test.mjs` (preset shapes / catalog-mirrored baseUrls / relay compat) + 9 in
+`lib/model-wizard.test.mjs` (explicit defaults / merge-skip / baseUrl adoption / summary honesty)
++ 4 in `lib/catalog-model-fallback.test.mjs` (limits ride along for wizard prefill, never create
+conflicts) + 1 in `lib/api-auth.test.mjs` (catalog-defaults classification); `1577` = 1560 + 17 for the models-panel batch:
+8 in `lib/provider-picker.test.mjs` (featured order / search-reaches-all / show-all / bailian preset)
++ 9 in `lib/catalog-model-fallback.test.mjs` (id fallback: consistent merge / home-provider preference /
+ambiguous skip / copy-not-mutate); `1560` = 1536 + 24 for the compaction P1+P2 batch:
 6 in `lib/compact-held-send.test.mjs` (hold decision + multi-send queue + idempotent drain),
 6 in `lib/session-usage.test.mjs` (full-entry sum + cached tail scan), 6 in `lib/compaction-outcome.test.mjs`
 (no-shrink note + cost), 6 in `lib/agent-event-model.test.mjs` (summarization retry events);
+`141` = 139 + 15as ×2 (catalog-defaults: session auth + home-provider map wiring);
 `139` = 137 + 15aq (standalone-compaction busy reason) + 15ar (sessionUsage window-independent);
 `108` = 104 + 4 browser checks on `/smoke/session-stream` (held send ×2, retry banner ×2), `111` = 107 + 4.
 `1536` = 1535 + 1 in `lib/sdk-pin.test.mjs`
@@ -778,6 +786,37 @@ Three modules own the file, and each one exists because the naive version was wr
 `X-Models-Config-Revision` stays a **header** (a body field would land on disk through
 "GET response PUT back verbatim"), and a missing header still means an unconditional write, so
 scripts and old clients are unaffected.
+
+**Catalog backfill has a second, id-only layer** (`lib/catalog-model-fallback.ts`, wired in
+`/api/models` on both the runtime and compat paths). A relay provider (`my-relay`) hosting
+`deepseek-v4-pro` misses the `normalizedProvider:id` lookup, and without the fallback the UI
+offers levels the model rejects (DeepSeek V4 Pro is high/max only). Rules: identical entries
+merge; on conflict only the **home provider** wins (id-prefix, or the kimi→moonshotai / glm→zai
+family aliases — metadata inference, NOT capability/auth, which stays capability-driven);
+no home ⇒ skip, never guess. It repairs **only `reasoning` / `thinkingLevelMap`** — never
+`contextWindow` / `maxTokens` (a user may have shrunk the window deliberately; an id-based
+override would silently undo it). Explicit user values (including `reasoning: false`) always win.
+
+**The Models panel picker is display-curated, the API is not.** `lib/provider-picker.ts`
+(featured order / search-reaches-all / show-all / the bailian dashscope preset — the SDK has no
+百炼 provider, `qwen-token-plan*` is a different subscription) only decides which cards render;
+`/api/auth/all-providers` keeps returning the full capability-driven list, configured providers
+stay visible in the tree, and the OAuth subscription rows are gone from the picker by product
+decision (logged-in credentials remain manageable in the tree). The ModelDetail **cost editor is
+removed** — `ModelEntry.cost` stays in the type and on-disk values pass through GET→PUT untouched;
+do not "restore" it by stripping cost from the payload.
+
+**The model wizard is a funnel, not a second write path.** `components/ModelWizard.tsx` (presets in
+`lib/model-presets.ts`, pure logic in `lib/model-wizard.ts`) produces a `ProviderEntry + models[]`
+and injects it through `importDiscoveredProvider` — the existing Save pipeline keeps the revision
+fence, credential blanking and sanitize read-back. Three rules bought by the design review:
+`contextWindow`/`maxTokens` are **always written explicitly** (pi's omitted defaults are
+128000/16384, so a summary claiming "1M" without writing it is a lie); thinking levels are
+catalog-driven read-only with an Advanced override (free multi-select produces illegal maps);
+merge skips same-id entries and adopts an existing provider by baseUrl. GPT-5 defaults are baked
+at draft creation so step-2 summaries cannot diverge from the final entry. Wizard prefill reads
+`GET /api/models-config/catalog-defaults` (session class; the id-fallback table carries limits for
+**new** models only — the `/api/models` repair path still never touches user windows).
 
 ### Model runtime (`ModelRuntime`, introduced in pi 1.4 / 0.84; unchanged through 1.8)
 `ModelRuntime` replaces `AuthStorage` / `ModelRegistry.create(authStorage)`:
