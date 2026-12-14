@@ -214,7 +214,7 @@ type ModelTestState =
   | { phase: "idle" }
   | { phase: "testing" }
   | { phase: "success"; latencyMs?: number; status?: number; responseText?: string }
-  | { phase: "error"; message: string; latencyMs?: number; status?: number };
+  | { phase: "error"; message: string; latencyMs?: number; status?: number; code?: string; actionHint?: string };
 
 type DiscoverState =
   | { phase: "idle" }
@@ -644,7 +644,7 @@ function ModelDetail({
     if (testState.phase === "success") {
       return ["Connected", ...meta, testState.responseText || null].filter(Boolean).join(" · ");
     }
-    return ["Failed", ...meta, testState.message].filter(Boolean).join(" · ");
+    return ["Failed", ...meta, testState.message, testState.actionHint ?? null].filter(Boolean).join(" · ");
   })();
 
   useEffect(() => {
@@ -673,6 +673,8 @@ function ModelDetail({
         latencyMs?: number;
         status?: number;
         responseText?: string;
+        code?: string;
+        actionHint?: string;
       };
       if (!res.ok || !d.ok) {
         setTestState({
@@ -680,6 +682,8 @@ function ModelDetail({
           message: d.error ?? `HTTP ${res.status}`,
           latencyMs: d.latencyMs,
           status: d.status,
+          code: d.code,
+          actionHint: d.actionHint,
         });
         return;
       }

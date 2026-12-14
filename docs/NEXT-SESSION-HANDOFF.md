@@ -1,6 +1,22 @@
 # AnnoVibe 工作交接
 
-> 工作树未发布改动（2026-12-06，模型面板一批，尚未发版）
+> 工作树未发布改动（2026-12-15，Qoder 借鉴 P1：test 失败分类，尚未发版）
+>
+> - `/api/models-config/test` 失败从一句 "Model test failed" 变为闭集分类
+>   （`lib/model-test-error.ts`，11 code + actionHint，原文永不回传）；loadError 单独分类
+>   （schema 错误不喂 probe 分类器；纯瞬态 availability → endpoint-unreachable，复用
+>   models-config-diagnostic 的 marker 切分）。`publicModelTestError` 已删（同提交迁移测试）；
+>   ModelDetail 失败摘要带行动提示。依据：`docs/plans/2026-12-15-qoder-model-settings-borrowings-v2.md`
+>   （P1；P2 向导批量校验四缺口 / P3 409 草稿保留合并待做）。
+> - 门禁（2026-12-15 克隆 `/tmp/annovibe-verify-08229` 实测）：tsc/lint 绿；
+>   `npm test` **1619/1619**（1599 + model-test-error 20）；`test:api` **143/143**（+15at ×2，
+>   expectedChecks 141→143；**负控已做**：路由退回固定句恰好这两条红、其余 141 绿）；
+>   `smoke:ui` **108/108** / **111/111**。
+> - 前置：模型面板批次已提交（`72a7535`），其门禁同日同克隆实测 1599/141/108/111；
+>   规格书与借鉴方案 v1/v2 在 `e26d1eb`。另：清理了一个 12月2日遗留的孤儿冒烟服务器
+>   （占用 31234，cwd 已删）——冒烟前若遇 EADDRINUSE 先查旧进程归属再杀。
+
+> 模型面板一批（2026-12-06 记，已于 2026-12-15 提交 `72a7535`，尚未发版）
 >
 > - 模型设置 UI：ModelDetail 的 Cost 四格编辑器**已移除**（`ModelEntry.cost` 类型保留，磁盘已有价格
 >   GET→PUT 原样透传）；DeepSeek thinking compat 开关降级进 Advanced 折叠区（pi 1.8 `detectCompat()`
@@ -23,8 +39,9 @@
 > - 探测导入预设对齐目录实测（deepseek 1M/384k、新增 kimi/glm 家族、qwen 1M/64k）；kimi K2.6+ 视觉推断。
 > - 门禁：`tsc` / lint（0 warning）/ `npm test` **1599/1599**（1577 + model-presets 8 + model-wizard 9
 >   + catalog-model-fallback 4 + api-auth 1）。`test:api` 新增 15as 两条（expectedChecks 139→141，
->   ci-gates 等值闸门已同步），**未实跑**（需要新 build，应在克隆里验证）；浏览器冒烟未新增断言
->   （向导的浏览器覆盖待验证 build 后补，避免盲写断言红 CI）。
+>   ci-gates 等值闸门已同步）；**2026-12-15 已在克隆实测**：1599/141/108/111 全绿
+>   （本树有在服务实例，构建与浏览器验证在克隆里做）；向导的浏览器覆盖仍待补
+>   （借鉴方案 P2 的第一批 smoke 断言）。
 
 > 当前基线（2026-12-04）
 >

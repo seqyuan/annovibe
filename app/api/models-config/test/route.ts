@@ -5,7 +5,8 @@ import { join } from "path";
 import { completeSimple, type AssistantMessage } from "@earendil-works/pi-ai/compat";
 import { ModelRuntime, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { apiErrorResponse } from "@/lib/api-error";
-import { errorDetail, publicModelTestError } from "@/lib/api-error-message";
+import { errorDetail } from "@/lib/api-error-message";
+import { classifyModelTestError, classifyModelTestLoadError, modelTestErrorInfo } from "@/lib/model-test-error";
 import { isSecretConfigured, storedModelSecrets, storedProviderSecrets } from "@/lib/models-config-secrets";
 import { readModelsJsonBestEffort } from "@/lib/models-config-write";
 
@@ -169,11 +170,17 @@ export async function POST(req: Request) {
     const modelRuntime = await ModelRuntime.create({ modelsPath });
     const loadError = modelRuntime.getError();
     if (loadError) {
-      return NextResponse.json({ ok: false, error: publicModelTestError(loadError) });
+      // loadError 单独分类：schema 错误不喂 probe 分类器（`Invalid models.json
+      // schema: …apiKey…` 会被误判成 auth），纯瞬态 availability 错误不说成配置非法。
+      const info = classifyModelTestLoadError(loadError);
+      return NextResponse.json({ ok: false, error: info.message, code: info.code, ...(info.actionHint ? { actionHint: info.actionHint } : {}) });
     }
 
     const model = modelRuntime.getModel(providerName, modelId);
-    if (!model) return NextResponse.json({ ok: false, error: `Model not found: ${providerName}/${modelId}` });
+    if (!model) {
+      const info = modelTestErrorInfo("model-not-found");
+      return NextResponse.json({ ok: false, error: info.message, code: info.code, actionHint: info.actionHint });
+    }
 
     const auth = await modelRuntime.getAuth(model);
     // header-only provider（只配 `headers`、不配 `apiKey`）在 SDK 眼里是“未配置”，
@@ -184,7 +191,8 @@ export async function POST(req: Request) {
     const requestHeaders = headerRecord(auth?.auth.headers)
       ?? (hasHeaderCredentials(prepared.headers) ? prepared.headers : undefined);
     if (!authApiKey && !requestHeaders) {
-      return NextResponse.json({ ok: false, error: `No API key found for "${providerName}"` });
+      const info = modelTestErrorInfo("no-credentials");
+      return NextResponse.json({ ok: false, error: info.message, code: info.code, actionHint: info.actionHint });
     }
 
     const controller = new AbortController();
@@ -214,9 +222,12 @@ export async function POST(req: Request) {
       const latencyMs = Date.now() - startedAt;
       if (message.stopReason === "error" || message.stopReason === "aborted") {
         const rawError = message.errorMessage ?? (controller.signal.aborted ? "Test timed out" : "Model returned an error");
+        const info = classifyModelTestError(rawError, status);
         return NextResponse.json({
           ok: false,
-          error: publicModelTestError(rawError),
+          error: info.message,
+          code: info.code,
+          ...(info.actionHint ? { actionHint: info.actionHint } : {}),
           latencyMs,
           status,
         });
@@ -234,9 +245,12 @@ export async function POST(req: Request) {
       // 不是服务端故障，所以与 `stopReason: error` 同一口径回 `ok: false`，不下发 500。
       // 只记 name：undici 的非法 header 异常会把原值拼进 message，而 header 值可能是凭据。
       console.error("[models-config/test]", error instanceof Error ? error.name : typeof error);
+      const info = classifyModelTestError(errorDetail(error), status);
       return NextResponse.json({
         ok: false,
-        error: publicModelTestError(errorDetail(error)),
+        error: info.message,
+        code: info.code,
+        ...(info.actionHint ? { actionHint: info.actionHint } : {}),
         status,
       });
     } finally {

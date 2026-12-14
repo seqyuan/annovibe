@@ -14,10 +14,12 @@ Node floor is `>=22.19.0` (pi SDK's own `engines`). `.nvmrc` is the **one** sour
 `.npmrc`'s `engine-strict=true` and every CI `setup-node` (`node-version-file`) read it —
 `lib/node-engine-floor.test.mjs` fails if a step hard-codes `node-version:` again.
 
-Current baseline (`0.8.229`): `npm test` **1599**,
-`npm run test:api` **141**, `npm run smoke:ui` **108** (**111** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+Current baseline (`0.8.229`): `npm test` **1619**,
+`npm run test:api` **143**, `npm run smoke:ui` **108** (**111** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
-`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1599` = 1577 + 22 for the model-wizard batch:
+`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1619` = 1599 + 20 in `lib/model-test-error.test.mjs`
+— test-failure classification: pre-status order / status map / message fallback / canary guard /
+loadError transient split; `1599` = 1577 + 22 for the model-wizard batch:
 8 in `lib/model-presets.test.mjs` (preset shapes / catalog-mirrored baseUrls / relay compat) + 9 in
 `lib/model-wizard.test.mjs` (explicit defaults / merge-skip / baseUrl adoption / summary honesty)
 + 4 in `lib/catalog-model-fallback.test.mjs` (limits ride along for wizard prefill, never create
@@ -28,6 +30,7 @@ ambiguous skip / copy-not-mutate); `1560` = 1536 + 24 for the compaction P1+P2 b
 6 in `lib/compact-held-send.test.mjs` (hold decision + multi-send queue + idempotent drain),
 6 in `lib/session-usage.test.mjs` (full-entry sum + cached tail scan), 6 in `lib/compaction-outcome.test.mjs`
 (no-shrink note + cost), 6 in `lib/agent-event-model.test.mjs` (summarization retry events);
+`143` = 141 + 15at ×2 (test-failure classification wiring: 401→auth with no raw echo / 429+insufficient_quota→quota pre-status);
 `141` = 139 + 15as ×2 (catalog-defaults: session auth + home-provider map wiring);
 `139` = 137 + 15aq (standalone-compaction busy reason) + 15ar (sessionUsage window-independent);
 `108` = 104 + 4 browser checks on `/smoke/session-stream` (held send ×2, retry banner ×2), `111` = 107 + 4.
@@ -1199,6 +1202,16 @@ status-specific generic message plus an optional `code`. Pass `expose: true` onl
 domain errors the user must see (kernel/npm/provider failures, IM reply text); set
 `ANNOVIBE_VERBOSE_ERRORS=1` to add a `detail` field while debugging.
 `lib/api-error-message.ts` holds the (unit-tested) message policy and has no imports.
+
+**The model-test route classifies its failures** (`lib/model-test-error.ts`, Qoder-borrowing P1):
+`/api/models-config/test` answers `{ ok:false, error, code, actionHint? }` from a closed
+11-code table (pre-status quota/protocol/no-credentials → status map → message fallback →
+unknown); the raw payload is **never** echoed (undici header errors can carry credentials).
+`loadError` goes through `classifyModelTestLoadError()` — schema errors must not reach the
+probe classifier (`Invalid models.json schema: …apiKey…` would read as `auth`), and a pure
+transient `Availability refresh:` tail is `endpoint-unreachable`, not `config-invalid`
+(reuses `models-config-diagnostic`'s marker split). Do not reintroduce a single fixed
+failure sentence; 15at ×2 pins the wiring (negative-controlled).
 
 ### Member-based write boundaries
 Not every write target can be expressed as a root (`PATCH /api/skills` must reach

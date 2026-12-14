@@ -1659,6 +1659,54 @@ try {
     );
   }
 
+  // --- 15at: test 失败分类真的接进了路由（借鉴方案 v2 P1）---
+  // 单测证明 classifyModelTestError 怎么分；这两条探针证明路由真的调了它：
+  // (a) 401 → code auth 且原始 payload（含金丝雀）绝不回传；
+  // (b) 429 + insufficient_quota → code quota（pre-status 判据的接线，
+  //     只看状态会错报 rate-limited）。负控：路由退回固定句 → 恰好这两条变红。
+  // 本地 stub 用临时端口；test 路由无 SSRF 闸门（discover 才有，15o），loopback 可行。
+  {
+    const canary = "CANARY-SECRET-15at";
+    let stubMode = "auth";
+    const stub = http.createServer((req, res) => {
+      req.on("data", () => {});
+      req.on("end", () => {
+        res.setHeader("content-type", "application/json");
+        if (stubMode === "auth") {
+          res.writeHead(401);
+          res.end(JSON.stringify({ error: { message: `Incorrect API key provided: ${canary}`, type: "invalid_request_error" } }));
+        } else {
+          res.writeHead(429);
+          res.end(JSON.stringify({ error: { message: "You exceeded your current quota", type: "insufficient_quota" } }));
+        }
+      });
+    });
+    await new Promise((resolve) => stub.listen(0, "127.0.0.1", resolve));
+    const stubPort = stub.address().port;
+    const testPayload = {
+      providerName: "probe-relay",
+      provider: { baseUrl: `http://127.0.0.1:${stubPort}/v1`, api: "openai-completions", apiKey: "sk-probe" },
+      model: { id: "probe-model", contextWindow: 128000, maxTokens: 16384, input: ["text"], reasoning: false },
+    };
+    const authRes = await withCookie("/api/models-config/test", { "content-type": "application/json" }, "POST", testPayload, 25000);
+    const authBody = jsonOf(authRes);
+    check(
+      "15at test route classifies 401 as auth and never echoes the raw payload",
+      authRes.status === 200 && authBody.ok === false && authBody.code === "auth"
+        && !JSON.stringify(authBody).includes(canary),
+      `${authRes.status} ${JSON.stringify(authBody).slice(0, 200)}`,
+    );
+    stubMode = "quota";
+    const quotaRes = await withCookie("/api/models-config/test", { "content-type": "application/json" }, "POST", testPayload, 25000);
+    const quotaBody = jsonOf(quotaRes);
+    check(
+      "15at test route classifies 429+insufficient_quota as quota (pre-status wired)",
+      quotaRes.status === 200 && quotaBody.ok === false && quotaBody.code === "quota",
+      `${quotaRes.status} ${JSON.stringify(quotaBody).slice(0, 200)}`,
+    );
+    await new Promise((resolve) => stub.close(resolve));
+  }
+
   // 15aj–15am: session-level context budget. The pure clamp is unit-tested, but
   // the acceptance condition in tech-debt §52 is stronger: a probe must prove the
   // override actually changes `get_state.contextUsage.contextWindow`. A UI that
@@ -2979,7 +3027,7 @@ const failed = report.filter((r) => !r.ok);
 // stops running (an early `return`, a fixture that failed to seed, a renamed branch)
 // otherwise reads as "all green" — the failure count is 0 either way. Adding or removing
 // an assertion means updating this number, and the docs that quote it.
-const expectedChecks = 141;
+const expectedChecks = 143;
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);
 }
