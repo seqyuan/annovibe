@@ -1,6 +1,7 @@
 # AnnoVibe 工作交接
 
-> 工作树未发布改动（2026-12-15，Qoder 借鉴 P1+P2+P3，尚未发版）
+> 已发布 **v0.8.231**（2026-12-15，tag `79ecdf5`）：模型面板增强一批 + Qoder 借鉴 P1+P2+P3。
+> npm-publish.yml 由 tag 触发， gated on 同 commit 的 release-preflight 绿。以下为该批设计/门禁记录。
 >
 > **P1：test 失败分类**
 > - `/api/models-config/test` 失败从一句 "Model test failed" 变为闭集分类

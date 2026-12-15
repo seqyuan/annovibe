@@ -2350,3 +2350,37 @@ SIGTERM / Ctrl-C 停掉之后，这些子进程继续占着端口和内存，而
 显示仍是原文 + 「已裁剪」徽章。方案见 `docs/reviews/2026-12-05-compaction-design-v2.md` §2 P3。
 
 **出处**：2026-12-05 三方压缩对比 + v2 设计审核。
+
+## 64. 本地免鉴权端点没有一等表达（候选，待触发）
+
+**现状**：`apiKey` 支持 `ENV_VAR` / `!shell-command` / 字面量三种写法；`/api/models-config/test`
+对「无 key 无 headers」的配置回 `no-credentials`（P1 分类后）。本地免鉴权端点（ollama / vllm 类）
+没有一等的表达方式——用户要么填一个假 key，要么走 headers。Qoder S3 用显式「无需鉴权（不发送 API Key）」
+复选框表达这个意图。**尚未核实 pi 侧是否接受占位 key**：若 pi 本身要求非空 `apiKey`，此事在 SDK 层而非 UI 层，
+复选框只是把假 key 包装得体面一点，不解决根本。
+
+**触发条件**：用户实际提出免鉴权本地端点需求（≥1 次真实出现）。动手前先核实 pi 的 `getAuth()` /
+`resolveConfigValueOrThrow()` 对空 key 的行为，确定这是 UI 表达问题还是 SDK 约束问题。
+
+**验收（草案）**：显式勾选后 test/save 走通，且 models.json 落盘形状经 pi 加载验证（不是只在我们路由里绿）。
+**不借鉴**「改连接强制重填 Key」——本仓按 provider 名沿用凭据对中继切换是期望行为
+（`lib/models-config-secrets.ts` 语义），强制重填是倒退。
+
+**出处**：Qoder 规格书 S3 字段 4；2026-12-15 借鉴方案 v2 P4a（`docs/plans/2026-12-15-qoder-model-settings-borrowings-v2.md`）。
+
+## 65. `enabledModels` 的可见性没有可视化写入口（候选，待触发）
+
+**现状**：`enabledModels` 是 glob/fuzzy 文本（`lib/model-scope.ts`），普通用户不可发现；不匹配的 pattern
+回退全量并返回 `modelScopeWarnings`。Qoder S1/S8 用 per-model 显示开关（写入偏好）+「至少保留一个可见且可用模型」
+约束表达同一意图。本仓没有等价的可视化写入口。
+
+**触发条件**：用户反馈「隐藏某些模型」需求 ≥1 次真实出现。
+
+**设计难点（做之前必须回答）**：① 开关列表 ↔ glob 的双向映射（手改 glob 后开关态如何反映；开关写入是否
+覆盖用户已有的 fuzzy pattern）；②「至少保留一个可见且可用模型」约束（Qoder S8 有此约束，值得照搬）；
+③ 写入目标是 **settings.json 而非 models.json**，需要自己的原子写与失效路径（`invalidateModelsCache()`），
+不能复用 models-config 的 revision fence。
+
+**验收（草案）**：开关写盘后 `/api/models` 列表一致；全关被阻止；glob 手改后开关态正确反映。
+
+**出处**：Qoder 规格书 S1/S8；2026-12-15 借鉴方案 v2 P4b。
