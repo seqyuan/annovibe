@@ -40,6 +40,7 @@ import {
 import { ThinkingLevelMapEditor } from "@/components/ThinkingLevelMapEditor";
 import { normalizeBaseUrl } from "@/lib/base-url";
 import { createBatchQueue, type BatchItemState, type BatchVerdict } from "@/lib/model-batch-test";
+import { mergeConfigAfterConflict, shouldShowConflictBanner } from "@/lib/models-config-conflict-merge";
 // picker 的展示过滤（精选 / 搜索可达 / 显示全部）与百炼预设。能力判定仍在
 // `lib/provider-listing.ts`（API 层），这里只管摆哪些卡片、按什么顺序。
 import { BAILIAN_PRESET, bailianCardMatches, filterPickerProviders } from "@/lib/provider-picker";
@@ -1816,6 +1817,8 @@ export function ModelsConfig({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  // 409 三方合并后的冲突报告（保留 N / 替换 M / 无法保留的改名回取 K）。null = 无冲突。
+  const [conflictBanner, setConflictBanner] = useState<{ kept: number; replaced: number; replacedLabels: string[]; dropped: string[] } | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [savedOk, setSavedOk] = useState(false);
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -1867,6 +1870,7 @@ export function ModelsConfig({
     setApiKeyRemoved({});
     setHeaderRemovals([]);
     setFreshProviderNames({});
+    setConflictBanner(null);
   }, []);
 
   useEffect(() => {
@@ -2168,12 +2172,55 @@ export function ModelsConfig({
       });
       const d = await res.json() as { success?: boolean; error?: string; code?: string };
       if (res.status === 409) {
-        // 磁盘在本次编辑期间被别处改过：不覆盖，直接重载一份最新的给用户看。
-        setSaveError(d.error ?? "配置已在别处被修改，请重新加载后再保存");
+        // 磁盘在本次编辑期间被别处改过：三方合并保留仍有效的草稿改动，冲突处让位磁盘并报告。
+        // 不再整份重载静默丢草稿（借鉴方案 v2 P3）。服务端 fence 不动。
         try {
-          applyLoadedConfig(await fetchModelsConfig());
+          const latest = await fetchModelsConfig();
+          const result = mergeConfigAfterConflict({
+            base: baselineConfigRef.current,
+            draft: config,
+            latest: latest.config,
+            intents: { apiKeyFrom, modelIdFrom, headerRemovals, apiKeyRemoved },
+            latestApiKeyConfigured: latest.apiKeyConfigured,
+          });
+          savedSnapshotRef.current = stableJson(latest.config);
+          baselineConfigRef.current = latest.config;
+          setRevision(latest.revision);
+          setConfig(result.merged as ModelsJson);
+          setApiKeyConfigured(latest.apiKeyConfigured);
+          setHeadersConfiguredProvider(latest.headersConfiguredProvider);
+          setConfigError(latest.configError);
+          setConfigNotice(latest.configNotice);
+          setApiKeyFrom(result.intents.apiKeyFrom);
+          setModelIdFrom(result.intents.modelIdFrom);
+          setHeaderRemovals(result.intents.headerRemovals as HeaderRemoval[]);
+          setApiKeyRemoved(result.intents.apiKeyRemoved);
+          setFreshProviderNames(result.freshProviderNames);
+          // 合并可能删了某条 model：选中下标越界时退回 provider 详情。
+          setSelection((prev) => {
+            if (!prev || prev.type !== "model") return prev;
+            const models = result.merged.providers?.[prev.providerName]?.models;
+            if (Array.isArray(models) && prev.index < models.length) return prev;
+            return result.merged.providers?.[prev.providerName]
+              ? { type: "provider", name: prev.providerName }
+              : null;
+          });
+          if (shouldShowConflictBanner(result, latest.config)) {
+            setConflictBanner({
+              kept: result.kept.length,
+              replaced: result.replaced.length,
+              replacedLabels: result.replaced.map((c) => c.label),
+              dropped: result.dropped.map((c) => c.label),
+            });
+            setSaveError(null);
+          } else {
+            setConflictBanner(null);
+            setSaveError(d.error ?? "配置已在别处被修改，已载入最新配置");
+          }
         } catch {
-          setRevision(null);
+          // fetch/merge 失败：**保留草稿**（绝不静默丢弃），只报错。用户可重试保存，
+          // 或显式点「重新载入」放弃本次改动（丢弃必须是用户动作）。
+          setSaveError("配置已在别处被修改，自动合并失败；草稿已保留，可重试保存或重新载入");
         }
       } else if (!res.ok || d.error) setSaveError(d.error ?? `HTTP ${res.status}`);
       else {
@@ -2241,6 +2288,7 @@ export function ModelsConfig({
         setModelIdFrom(new Map());
         setHeaderRemovals([]);
         setFreshProviderNames({});
+        setConflictBanner(null);
         setSavedOk(true);
         setTimeout(() => setSavedOk(false), 2000);
         // embedded 下没有 onClose 这条通道（它会关掉整个 SettingsDialog），改由父组件注入
@@ -2261,7 +2309,7 @@ export function ModelsConfig({
     } finally {
       setSaving(false);
     }
-  }, [config, keyConfiguredFor, apiKeyFrom, modelIdFrom, apiKeyRemoved, revision, headersConfiguredProvider, headerRemovals, embedded, onClose, onSaved, readBackSavedConfig, applyLoadedConfig]);
+  }, [config, keyConfiguredFor, apiKeyFrom, modelIdFrom, apiKeyRemoved, revision, headersConfiguredProvider, headerRemovals, embedded, onClose, onSaved, readBackSavedConfig]);
 
   /**
    * 「重新载入」：`configError`（文件读不出来）是唯一一种只能靠外部动作解决的保存阻塞。
@@ -2465,6 +2513,36 @@ export function ModelsConfig({
             }}
           >
             {configNotice}
+          </div>
+        )}
+
+        {/* 409 三方合并报告：保留的改动 / 让位磁盘的 / 无法保留的改名回取（复审修正 C：dropped 永不被吞） */}
+        {conflictBanner && (
+          <div
+            role="status"
+            style={{
+              flexShrink: 0, padding: "6px 12px", fontSize: 12, lineHeight: "18px",
+              background: "rgba(234,179,8,0.08)", borderBottom: "1px solid rgba(234,179,8,0.3)",
+              color: "rgba(234,179,8,0.95)", display: "flex", alignItems: "baseline", gap: 10,
+            }}
+          >
+            <span style={{ flex: 1 }}>
+              磁盘配置已更新：保留 {conflictBanner.kept} 处改动，{conflictBanner.replaced} 处被新配置替换
+              {conflictBanner.replacedLabels.length > 0 && (
+                <span style={{ color: "var(--text-dim)" }}>（{conflictBanner.replacedLabels.join("、")}）</span>
+              )}
+              {conflictBanner.dropped.length > 0 && (
+                <span style={{ display: "block", color: "#ef4444" }}>
+                  改名 / 删除有 {conflictBanner.dropped.length} 项无法保留：{conflictBanner.dropped.join("、")}
+                </span>
+              )}
+            </span>
+            <button
+              onClick={() => setConflictBanner(null)}
+              style={{ flexShrink: 0, background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: 14, padding: "0 4px" }}
+            >
+              ×
+            </button>
           </div>
         )}
 

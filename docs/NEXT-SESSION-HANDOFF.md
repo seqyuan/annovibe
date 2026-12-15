@@ -1,6 +1,6 @@
 # AnnoVibe 工作交接
 
-> 工作树未发布改动（2026-12-15，Qoder 借鉴 P1+P2，尚未发版）
+> 工作树未发布改动（2026-12-15，Qoder 借鉴 P1+P2+P3，尚未发版）
 >
 > **P1：test 失败分类**
 > - `/api/models-config/test` 失败从一句 "Model test failed" 变为闭集分类
@@ -15,14 +15,22 @@
 > - `ModelWizard` 的 `Promise.all` 全并发改走队列；关窗/返回/卸载中止在飞；结果步逐行加「移除」
 >   （失败行剔除后导入不含该 id）；徽章复用 P1 的 code 文案。**保留**自动触发与闸门语义。
 > - `DiscoverModelsDialog` 加「校验所选（可选）」+ 行徽章，共用同一队列；**不阻塞导入**。
-> - 依据：`docs/plans/2026-12-15-qoder-model-settings-borrowings-v2.md`（P1/P2；P3 409 草稿保留合并待做）。
+>
+> **P3：409 草稿保留合并**
+> - 新增 `lib/models-config-conflict-merge.ts`（零 value import 三方合并）：providers 按名 / 字段逐项 /
+>   models[] 按 id / headers·modelOverrides 按键；draft 未改→latest、latest 未改→保留 draft、都改→latest 胜；
+>   结构删除（latest 删不复活 / draft 删+latest 改则修改胜）；凭据空值不算编辑。
+>   **四张意图旁表**（headerRemovals/apiKeyRemoved/apiKeyFrom/modelIdFrom）一并重建，dropped 报告永不被吞（复审修正 C）。
+> - `ModelsConfig` 409 分支不再整份重载丢草稿：合并后 config=merged / baseline=latest / revision=latest，
+>   冲突横幅（保留 N / 替换 M / 无法保留 K）；fetch/merge 失败保留草稿只报错。服务端 fence 零改动。
+> - 依据：`docs/plans/2026-12-15-qoder-model-settings-borrowings-v2.md`（P1/P2/P3 均完成；P4a/P4b 候选债务待批）。
 >
 > - 门禁（2026-12-15 克隆 `/tmp/annovibe-verify-08229` 实测）：tsc/lint 绿；
->   `npm test` **1635/1635**（1619 + model-batch-test 16）；`test:api` **143/143**；
->   `smoke:ui` **110/110** / **113/113**（+2 向导批量校验：本地 SSE stub 出通过/失败徽章 / 移除失败行）。
->   **两个负控已做**：P1 路由退回固定句 → 15at 两条红；P2 并发退回无上限 → 并发断言红，
->   移除失效 → 失败行挡住闸门、导入无法完成（整套红）。
-> - 前置：模型面板批次已提交（`72a7535`），P1 在 `995c17e`；规格书与借鉴方案 v1/v2 在 `e26d1eb`。
+>   `npm test` **1660/1660**（1635 + conflict-merge 25）；`test:api` **143/143**；
+>   `smoke:ui` **111/111** / **114/114**（+1 409 合并：route mock 出冲突横幅 + 保留草稿 + 新 revision）。
+>   **三个负控已做**：P1 路由退回固定句 → 15at 两条红；P2 并发退回无上限 → 并发断言红、
+>   移除失效 → 导入无法完成；P3 409 退回整份重载 → 恰好该条红（banner=false kept=false）、其余 110 绿。
+> - 前置：模型面板批次已提交（`72a7535`），P1 在 `995c17e`、P2 在 `252b134`；规格书与借鉴方案 v1/v2 在 `e26d1eb`。
 >   另：清理了一个 12月2日遗留的孤儿冒烟服务器（占用 31234，cwd 已删）——冒烟前若遇
 >   EADDRINUSE 先查旧进程归属再杀。
 

@@ -2229,6 +2229,78 @@ try {
   );
   await new Promise((resolve) => wizardStub.close(resolve));
 
+  // 9) 409 三方合并（借鉴方案 v2 P3）：保留仍有效的草稿改动 + 冲突横幅 + 再保存带新 revision。
+  //    用 route mock（不写真盘，tech-debt §16 惯例）：GET 先回 A，首次 PUT 回 409，
+  //    之后 GET 回 B（另一 provider 被别处改过）。负控：409 分支改回整份重载 → 这条红。
+  let p3PutCount = 0;
+  let p3SecondPutRevision = null;
+  const p3RevA = "rev-A-15au";
+  const p3RevB = "rev-B-15au";
+  const p3ConfigA = {
+    providers: {
+      alpha: { baseUrl: "http://alpha-base", api: "openai-completions", models: [{ id: "alpha-fast", name: "Alpha Fast" }] },
+      beta: { baseUrl: "http://beta-base", api: "openai-completions", models: [{ id: "beta-fast" }] },
+    },
+    apiKeyConfigured: {}, headersConfiguredProvider: {},
+  };
+  const p3ConfigB = {
+    providers: {
+      alpha: { baseUrl: "http://alpha-base", api: "openai-completions", models: [{ id: "alpha-fast", name: "Alpha Fast" }] },
+      beta: { baseUrl: "http://beta-OTHER", api: "openai-completions", models: [{ id: "beta-fast" }] },
+    },
+    apiKeyConfigured: {}, headersConfiguredProvider: {},
+  };
+  await menuPage.unroute(MODELS_CONFIG_API);
+  await menuPage.route(MODELS_CONFIG_API, async (route) => {
+    if (route.request().method() === "PUT") {
+      p3PutCount += 1;
+      if (p3PutCount === 1) return route.fulfill({ status: 409, json: { error: "配置已在别处被修改", code: "MODELS_CONFIG_CONFLICT" } });
+      p3SecondPutRevision = route.request().headers()["x-models-config-revision"] ?? null;
+      return route.fulfill({ json: { success: true }, headers: { "X-Models-Config-Revision": p3RevB } });
+    }
+    // 首次 PUT 之前的所有 GET 回 A；之后回 B（对初始多次 GET 鲁棒）。
+    const json = p3PutCount === 0 ? p3ConfigA : p3ConfigB;
+    const revision = p3PutCount === 0 ? p3RevA : p3RevB;
+    return route.fulfill({ json, headers: { "X-Models-Config-Revision": revision } });
+  });
+  await menuPage.reload({ waitUntil: "load" });
+  await menuPage.waitForSelector(MODEL_SEAT, { timeout: 30000 });
+  await menuPage.waitForTimeout(1200);
+  await menuPage.locator('button[title="Settings"]').first().click();
+  await menuPage.waitForTimeout(1000);
+  let p3Banner = false;
+  let p3Kept = false;
+  let p3Rev = false;
+  const p3Tab = menuPage.getByText("Models", { exact: true });
+  if ((await p3Tab.count()) > 0) {
+    await p3Tab.first().click();
+    await menuPage.waitForTimeout(1200);
+    const p3Alpha = menuPage.getByText("alpha", { exact: true });
+    if ((await p3Alpha.count()) > 0) {
+      await p3Alpha.first().click();
+      await menuPage.waitForTimeout(700);
+      await menuPage.locator('input[placeholder="https://api.example.com/v1"]').last().fill("http://alpha-MINE");
+      await menuPage.waitForTimeout(300);
+      await menuPage.getByRole("button", { name: /^(Save|Saved|Saving…)$/ }).last().click();
+      await menuPage.waitForTimeout(1500);
+      const p3Body = await menuPage.evaluate(() => document.body.innerText);
+      p3Banner = p3Body.includes("磁盘配置已更新");
+      p3Kept = (await menuPage.locator('input[placeholder="https://api.example.com/v1"]').last().inputValue()) === "http://alpha-MINE";
+      await menuPage.screenshot({ path: `${SHOTS}/55-conflict-merge-banner.png` });
+      const p3Save2 = menuPage.getByRole("button", { name: /^(Save|Saved|Saving…)$/ }).last();
+      if ((await p3Save2.count()) > 0 && (await p3Save2.isEnabled())) {
+        await p3Save2.click();
+        await menuPage.waitForTimeout(1500);
+      }
+      p3Rev = p3SecondPutRevision === p3RevB;
+    }
+  }
+  check(
+    "409 merge keeps the draft edit, shows the conflict banner, and re-saves with the new revision",
+    p3Banner && p3Kept && p3Rev,
+    `banner=${p3Banner} kept=${p3Kept} rev=${p3SecondPutRevision}`,
+  );
+
   check("no page errors in the mocked model-menu checks", menuErrors.length === 0, menuErrors.slice(0, 2).join("; "));
   await menuPage.close();
 
@@ -2622,7 +2694,7 @@ try {
 // per-group sum that did not add up (it drifted by 3 before work package D), so the fake
 // arithmetic is gone. Adding or removing a `check(...)` call means updating it, or the run
 // fails on the strict-equality guard below.
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 113 : 110;
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 114 : 111;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);

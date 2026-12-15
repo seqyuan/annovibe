@@ -14,10 +14,13 @@ Node floor is `>=22.19.0` (pi SDK's own `engines`). `.nvmrc` is the **one** sour
 `.npmrc`'s `engine-strict=true` and every CI `setup-node` (`node-version-file`) read it —
 `lib/node-engine-floor.test.mjs` fails if a step hard-codes `node-version:` again.
 
-Current baseline (`0.8.229`): `npm test` **1635**,
-`npm run test:api` **143**, `npm run smoke:ui` **110** (**113** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+Current baseline (`0.8.229`): `npm test` **1660**,
+`npm run test:api` **143**, `npm run smoke:ui` **111** (**114** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
-`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1635` = 1619 + 16 in `lib/model-batch-test.test.mjs`
+`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1660` = 1635 + 25 in `lib/models-config-conflict-merge.test.mjs`
+— 409 three-way merge: provider/field/model-id/header-key granularity / structural delete rules /
+credential empty-not-an-edit / four intent side-tables rebuild / banner-suppression guard;
+`1635` = 1619 + 16 in `lib/model-batch-test.test.mjs`
 — batch queue: concurrency cap / abort discard / retest-failed / keep-pass re-entry / remove / reset;
 `1619` = 1599 + 20 in `lib/model-test-error.test.mjs`
 — test-failure classification: pre-status order / status map / message fallback / canary guard /
@@ -35,6 +38,8 @@ ambiguous skip / copy-not-mutate); `1560` = 1536 + 24 for the compaction P1+P2 b
 `143` = 141 + 15at ×2 (test-failure classification wiring: 401→auth with no raw echo / 429+insufficient_quota→quota pre-status);
 `141` = 139 + 15as ×2 (catalog-defaults: session auth + home-provider map wiring);
 `139` = 137 + 15aq (standalone-compaction busy reason) + 15ar (sessionUsage window-independent);
+`111` = 110 + 1 conflict-merge check (409 keeps the draft edit + banner + re-save carries the new
+revision, via the `MODELS_CONFIG_API` route mock), `114` = 113 + 1;
 `110` = 108 + 2 wizard batch checks (step-3 pass/fail badges via a local SSE stub / removing a failed
 row excludes it from the import), `113` = 111 + 2;
 `108` = 104 + 4 browser checks on `/smoke/session-stream` (held send ×2, retry banner ×2), `111` = 107 + 4.
@@ -1128,7 +1133,7 @@ the composer growing (multi-line input) and a viewport resize must both keep the
 the ring. The composer case is the one a `ResizeObserver` on the trigger cannot see — the trigger's own
 28px box never changes size, only position — which is why the ring re-measures per frame while open.
 Note the arithmetic at the end of the script is a comment only —
-`expectedChecks` (110 / 113 with `--many`) is the enforced number.
+`expectedChecks` (111 / 114 with `--many`) is the enforced number.
 Those `/smoke` checks exist because 0.8.173–0.176 shipped two defects — a `belowEditor` widget stuck
 above the composer and a umask-masked file mode — that no unit test or DOM-text assertion could see;
 only a rendered page did. Run it before/after touching `ChatInput`, `SessionSidebar`, `ModelsConfig` or the
