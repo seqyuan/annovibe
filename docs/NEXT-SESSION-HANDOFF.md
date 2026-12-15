@@ -1,20 +1,30 @@
 # AnnoVibe 工作交接
 
-> 工作树未发布改动（2026-12-15，Qoder 借鉴 P1：test 失败分类，尚未发版）
+> 工作树未发布改动（2026-12-15，Qoder 借鉴 P1+P2，尚未发版）
 >
+> **P1：test 失败分类**
 > - `/api/models-config/test` 失败从一句 "Model test failed" 变为闭集分类
 >   （`lib/model-test-error.ts`，11 code + actionHint，原文永不回传）；loadError 单独分类
 >   （schema 错误不喂 probe 分类器；纯瞬态 availability → endpoint-unreachable，复用
 >   models-config-diagnostic 的 marker 切分）。`publicModelTestError` 已删（同提交迁移测试）；
->   ModelDetail 失败摘要带行动提示。依据：`docs/plans/2026-12-15-qoder-model-settings-borrowings-v2.md`
->   （P1；P2 向导批量校验四缺口 / P3 409 草稿保留合并待做）。
+>   ModelDetail 失败摘要带行动提示。
+>
+> **P2：向导 / Discover 批量校验四缺口**
+> - 新增 `lib/model-batch-test.ts`（零 import 队列状态机）：并发上限 2 / abort 丢弃迟到结果 /
+>   只重测 fail / **keepPass 重入保留 pass（复审修正 B，不重复计费）** / remove / reset。
+> - `ModelWizard` 的 `Promise.all` 全并发改走队列；关窗/返回/卸载中止在飞；结果步逐行加「移除」
+>   （失败行剔除后导入不含该 id）；徽章复用 P1 的 code 文案。**保留**自动触发与闸门语义。
+> - `DiscoverModelsDialog` 加「校验所选（可选）」+ 行徽章，共用同一队列；**不阻塞导入**。
+> - 依据：`docs/plans/2026-12-15-qoder-model-settings-borrowings-v2.md`（P1/P2；P3 409 草稿保留合并待做）。
+>
 > - 门禁（2026-12-15 克隆 `/tmp/annovibe-verify-08229` 实测）：tsc/lint 绿；
->   `npm test` **1619/1619**（1599 + model-test-error 20）；`test:api` **143/143**（+15at ×2，
->   expectedChecks 141→143；**负控已做**：路由退回固定句恰好这两条红、其余 141 绿）；
->   `smoke:ui` **108/108** / **111/111**。
-> - 前置：模型面板批次已提交（`72a7535`），其门禁同日同克隆实测 1599/141/108/111；
->   规格书与借鉴方案 v1/v2 在 `e26d1eb`。另：清理了一个 12月2日遗留的孤儿冒烟服务器
->   （占用 31234，cwd 已删）——冒烟前若遇 EADDRINUSE 先查旧进程归属再杀。
+>   `npm test` **1635/1635**（1619 + model-batch-test 16）；`test:api` **143/143**；
+>   `smoke:ui` **110/110** / **113/113**（+2 向导批量校验：本地 SSE stub 出通过/失败徽章 / 移除失败行）。
+>   **两个负控已做**：P1 路由退回固定句 → 15at 两条红；P2 并发退回无上限 → 并发断言红，
+>   移除失效 → 失败行挡住闸门、导入无法完成（整套红）。
+> - 前置：模型面板批次已提交（`72a7535`），P1 在 `995c17e`；规格书与借鉴方案 v1/v2 在 `e26d1eb`。
+>   另：清理了一个 12月2日遗留的孤儿冒烟服务器（占用 31234，cwd 已删）——冒烟前若遇
+>   EADDRINUSE 先查旧进程归属再杀。
 
 > 模型面板一批（2026-12-06 记，已于 2026-12-15 提交 `72a7535`，尚未发版）
 >

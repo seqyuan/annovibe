@@ -39,6 +39,7 @@ import {
 } from "@/components/ModelsConfigFields";
 import { ThinkingLevelMapEditor } from "@/components/ThinkingLevelMapEditor";
 import { normalizeBaseUrl } from "@/lib/base-url";
+import { createBatchQueue, type BatchItemState, type BatchVerdict } from "@/lib/model-batch-test";
 // picker 的展示过滤（精选 / 搜索可达 / 显示全部）与百炼预设。能力判定仍在
 // `lib/provider-listing.ts`（API 层），这里只管摆哪些卡片、按什么顺序。
 import { BAILIAN_PRESET, bailianCardMatches, filterPickerProviders } from "@/lib/provider-picker";
@@ -1437,10 +1438,49 @@ function DiscoverModelsDialog({
   const [providerName, setProviderName] = useState("custom-provider");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [state, setState] = useState<DiscoverState>({ phase: "idle" });
+
+  // 「校验所选（可选）」：与向导共用 lib/model-batch-test 队列（并发 2 / 可取消）。
+  // **不阻塞导入**：校验是建议性的，Import 行为与不跑校验时完全一致。
+  // ctx 用 ref 读最新值（声明在派生值之前，赋值在之后），队列只创建一次。
+  const [tests, setTests] = useState<Record<string, BatchItemState>>({});
+  const discoverCtxRef = useRef<{ baseUrl: string; apiKey: string; targetProviderName: string; existingTarget: ProviderEntry | undefined; piModels: ModelEntry[] }>({ baseUrl: "", apiKey: "", targetProviderName: "", existingTarget: undefined, piModels: [] });
+  const queue = useMemo(() => createBatchQueue({
+    concurrency: 2,
+    onChange: setTests,
+    run: async (id, signal): Promise<BatchVerdict> => {
+      const ctx = discoverCtxRef.current;
+      const model = ctx.piModels.find((m) => m.id === id);
+      if (!model) return { phase: "fail", message: "Model removed" };
+      const provider: ProviderEntry = {
+        ...(ctx.existingTarget ?? {}),
+        baseUrl: normalizeBaseUrl(ctx.baseUrl),
+        api: ctx.existingTarget?.api ?? DEFAULT_PROVIDER_API,
+        ...(ctx.apiKey.trim() ? { apiKey: ctx.apiKey.trim() } : {}),
+      };
+      try {
+        const res = await fetch("/api/models-config/test", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ providerName: ctx.targetProviderName, provider: withoutEmptySecrets(provider), model: stripEmptyHeaderValues(model) }),
+          signal,
+        });
+        const d = await res.json() as { ok?: boolean; error?: string; latencyMs?: number; status?: number; code?: string; actionHint?: string };
+        return res.ok && d.ok
+          ? { phase: "pass", latencyMs: d.latencyMs, status: d.status }
+          : { phase: "fail", message: d.error ?? `HTTP ${res.status}`, code: d.code, actionHint: d.actionHint, latencyMs: d.latencyMs, status: d.status };
+      } catch (e) {
+        return { phase: "fail", message: e instanceof Error ? e.message : String(e) };
+      }
+    },
+  }), []);
+  useEffect(() => () => queue.abort(), [queue]);
+  const closeDiscover = useCallback(() => { queue.reset(); onClose(); }, [queue, onClose]);
+
   const discover = useCallback(async () => {
     const trimmedBaseUrl = baseUrl.trim();
     if (!trimmedBaseUrl || state.phase === "loading") return;
     setState({ phase: "loading" });
+    queue.reset(); // 新目录作废旧测试结果（同时中止在飞）
     try {
       const res = await fetch("/api/models-config/discover", {
         method: "POST",
@@ -1471,7 +1511,7 @@ function DiscoverModelsDialog({
     } catch (error) {
       setState({ phase: "error", message: error instanceof Error ? error.message : String(error) });
     }
-  }, [apiKey, baseUrl, existingProviders, providerName, state.phase]);
+  }, [apiKey, baseUrl, existingProviders, providerName, state.phase, queue]);
 
   const success = state.phase === "success" ? state : null;
   const selectedCount = selected.size;
@@ -1487,6 +1527,9 @@ function DiscoverModelsDialog({
     ? success.piModels.filter((model) => selected.has(model.id) && !existingIds.has(model.id)).length
     : 0;
   const canImport = Boolean(success && providerName.trim() && selectedNewCount > 0);
+
+  discoverCtxRef.current = { baseUrl, apiKey, targetProviderName, existingTarget, piModels: success?.piModels ?? [] };
+  const discoverTesting = Object.values(tests).some((t) => t.phase === "testing" || t.phase === "pending");
 
   const importSelected = () => {
     if (!success || !canImport) return;
@@ -1516,7 +1559,7 @@ function DiscoverModelsDialog({
       ...(trimmedApiKey ? { apiKey: trimmedApiKey } : {}),
       models: Array.from(byId.values()),
     }, addedCount);
-    onClose();
+    closeDiscover();
   };
 
   const toggleAll = () => {
@@ -1542,7 +1585,7 @@ function DiscoverModelsDialog({
   return (
     <div
       style={{ position: "fixed", inset: 0, zIndex: 1100, background: "rgba(0,0,0,0.4)", display: "flex", alignItems: "center", justifyContent: "center" }}
-      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+      onClick={(e) => { if (e.target === e.currentTarget) closeDiscover(); }}
     >
       <div style={{ width: 880, maxWidth: "calc(100vw - 32px)", height: "min(78vh, calc(100vh - 32px))", background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 10, display: "flex", flexDirection: "column", boxShadow: "0 8px 32px rgba(0,0,0,0.22)", overflow: "hidden" }}>
         <div style={{ padding: "12px 16px", borderBottom: "1px solid var(--border)", display: "flex", alignItems: "center", justifyContent: "space-between", flexShrink: 0 }}>
@@ -1550,7 +1593,7 @@ function DiscoverModelsDialog({
             <div style={{ fontSize: 14, fontWeight: 700, color: "var(--text)" }}>Discover models</div>
             <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 2 }}>Fetch model catalog from a Base URL and import selected models.</div>
           </div>
-          <button onClick={onClose} style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: 20, lineHeight: 1, padding: "2px 6px" }}>×</button>
+          <button onClick={closeDiscover} style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: 20, lineHeight: 1, padding: "2px 6px" }}>×</button>
         </div>
 
         <div style={{ padding: 16, borderBottom: "1px solid var(--border)", display: "grid", gridTemplateColumns: "1.4fr 1fr 0.9fr auto", gap: 10, alignItems: "end", flexShrink: 0 }}>
@@ -1611,11 +1654,27 @@ function DiscoverModelsDialog({
                 >
                   {selected.size === success.piModels.length ? "Clear" : "Select all"}
                 </button>
+                <button
+                  onClick={() => queue.start([...selected], { keepPass: true })}
+                  disabled={selected.size === 0 || discoverTesting}
+                  title="对已勾选模型逐个调用连接测试（真实请求）；不影响导入"
+                  style={{ padding: "2px 8px", fontSize: 11, background: "var(--bg-hover)", border: "1px solid var(--border)", borderRadius: 5, color: selected.size === 0 || discoverTesting ? "var(--text-dim)" : "var(--text-muted)", cursor: selected.size === 0 || discoverTesting ? "default" : "pointer", whiteSpace: "nowrap" }}
+                >
+                  {discoverTesting ? "校验中…" : "校验所选（可选）"}
+                </button>
               </div>
               <div style={{ flex: 1, overflow: "auto" }}>
                 {success.piModels.map((model, index) => {
                   const remote = success.models[index];
                   const checked = selected.has(model.id);
+                  const t = tests[model.id];
+                  const testLabel = !t ? null
+                    : t.phase === "pass" ? "✓ 通过"
+                      : t.phase === "fail" ? "✗ 失败"
+                        : t.phase === "testing" ? "测试中…"
+                          : t.phase === "pending" ? "排队中" : "已取消";
+                  const testColor = t?.phase === "pass" ? "#16a34a" : t?.phase === "fail" ? "#ef4444" : "var(--text-dim)";
+                  const testTitle = t?.phase === "fail" ? [t.message, t.actionHint].filter(Boolean).join(" — ") : undefined;
                   return (
                     <label
                       key={model.id}
@@ -1638,7 +1697,9 @@ function DiscoverModelsDialog({
                       />
                       <div style={{ minWidth: 0 }}>
                         <div style={{ fontFamily: "var(--font-mono)", fontSize: 12, color: "var(--text)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{model.id}</div>
-                        <div style={{ fontSize: 10, color: "var(--text-dim)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{remote?.ownedBy ?? "unknown"}</div>
+                        <div style={{ fontSize: 10, color: testLabel ? testColor : "var(--text-dim)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={testTitle}>
+                          {remote?.ownedBy ?? "unknown"}{testLabel ? ` · ${testLabel}` : ""}
+                        </div>
                       </div>
                       <span style={{ fontSize: 11, color: "var(--text-muted)", fontFamily: "var(--font-mono)" }}>{model.contextWindow}</span>
                       <span style={{ fontSize: 11, color: "var(--text-muted)", fontFamily: "var(--font-mono)" }}>{model.maxTokens}</span>

@@ -7,7 +7,7 @@
   `package.json` 已在 `0.8.230`（`4b7c8a4`）；**工作树另有一批未提交的模型面板改动**
   （`components/ModelWizard.tsx`、`lib/model-wizard.ts`、`lib/model-presets.ts` 等为 `??`/`M`，
   `git status` 可见）——P2 就建立在它们之上，见 §7。
-- 状态：**已批准，实施中**。P1–P3 为工作包（按优先级排序）；P4 为候选债务，批准后再进
+- 状态：**P1/P2 已实施**（提交 `995c17e` / 本批），P3 待做。P4 为候选债务，批准后再进
   `docs/tech-debt.md`；其余明确不借鉴。
 - **复审修正（2026-12-15 第二轮，已折入正文）**：A. `loadError` 不得一律 `config-invalid`
   （瞬态 `Availability refresh:` 错误复用 `models-config-diagnostic` 判据，见 P1）；

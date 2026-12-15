@@ -16,6 +16,7 @@
  * spin forever, and shell mode (`!cmd`). Exit code is non-zero on any failure.
  */
 import fs from "node:fs";
+import http from "node:http";
 import { chromium } from "playwright";
 
 const BASE = process.env.UI_SMOKE_BASE || "http://127.0.0.1:31234";
@@ -2146,6 +2147,88 @@ try {
     errorBlocked,
   );
 
+  // 8) 向导第三步：批量校验徽章（通过 + 失败）与结果步移除失败行（借鉴方案 v2 P2）。
+  //    fixture 的 example.invalid 只能出失败徽章；通过徽章需要本地 stub 返回合法
+  //    OpenAI SSE completion（completeSimple = streamSimple().result()，走流式）。
+  //    stub 按请求体 model 分流：stub-model → 200 SSE；其余 → 404。
+  const wizardStub = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => { body += c; });
+    req.on("end", () => {
+      let modelId = "";
+      try { modelId = JSON.parse(body).model ?? ""; } catch {}
+      if (modelId === "stub-model") {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        const chunk = (delta, finish) => `data: ${JSON.stringify({ id: "chatcmpl-stub", object: "chat.completion.chunk", created: 1, model: modelId, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+        res.write(chunk({ role: "assistant", content: "OK" }, null));
+        res.write(chunk({}, "stop"));
+        res.end("data: [DONE]\n\n");
+      } else {
+        res.writeHead(404, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { message: `The model '${modelId}' does not exist`, type: "invalid_request_error" } }));
+      }
+    });
+  });
+  await new Promise((resolve) => wizardStub.listen(0, "127.0.0.1", resolve));
+  const wizardStubPort = wizardStub.address().port;
+  await menuPage.unroute(MODELS_CONFIG_API);
+  await menuPage.reload({ waitUntil: "load" });
+  await menuPage.waitForSelector(MODEL_SEAT, { timeout: 30000 });
+  await menuPage.waitForTimeout(1200);
+  await menuPage.locator('button[title="Settings"]').first().click();
+  await menuPage.waitForTimeout(1000);
+  let wizardBadgeState = "Models tab not found";
+  let wizardImportOk = false;
+  const wizardTab = menuPage.getByText("Models", { exact: true });
+  if ((await wizardTab.count()) > 0) {
+    await wizardTab.first().click();
+    await menuPage.waitForTimeout(1200);
+    await menuPage.getByRole("button", { name: "+ Add provider" }).first().click();
+    await menuPage.waitForTimeout(600);
+    await menuPage.getByText("添加模型向导", { exact: true }).first().click();
+    await menuPage.waitForTimeout(600);
+    // 步骤 ①：连接字段 + 两个 Model ID（一个会通过、一个会 404）。
+    // 向导是覆盖在编辑器之上的 overlay（z-index 1100，DOM 在最后）；编辑器里同名
+    // placeholder 的输入框（baseUrl / model-id）会干扰 strict mode，全部限定在向导根内。
+    const wizardRoot = menuPage.locator('div[style*="z-index: 1100"]').last();
+    await wizardRoot.locator('input[placeholder="my-relay"]').fill("wizard-probe");
+    await wizardRoot.locator('input[placeholder="https://api.example.com/v1"]').fill(`http://127.0.0.1:${wizardStubPort}/v1`);
+    await wizardRoot.locator('input[placeholder="_literal key / ENV_VAR / !command_"]').fill("sk-probe");
+    await wizardRoot.locator('input[placeholder="model-id"]').first().fill("stub-model");
+    await wizardRoot.getByRole("button", { name: "+ 添加一行" }).click();
+    await wizardRoot.locator('input[placeholder="model-id"]').nth(1).fill("dead-model");
+    await wizardRoot.getByRole("button", { name: "下一步", exact: true }).click();
+    await menuPage.waitForTimeout(900);
+    await wizardRoot.getByRole("button", { name: "校验并添加", exact: true }).click();
+    // 队列并发 2，本地 stub 很快；给足余量后读徽章。
+    await menuPage.waitForTimeout(2500);
+    const step3Text = await menuPage.evaluate(() => document.body.innerText);
+    wizardBadgeState = `pass=${step3Text.includes("通过")} fail=${step3Text.includes("失败")}`;
+    await menuPage.screenshot({ path: `${SHOTS}/53-wizard-batch-badges.png` });
+    check(
+      "wizard step 3 renders per-model pass and fail badges from the batch queue",
+      step3Text.includes("stub-model") && step3Text.includes("dead-model")
+        && step3Text.includes("通过") && step3Text.includes("失败"),
+      wizardBadgeState,
+    );
+    // 结果步移除失败行（第二行 = dead-model），再添加：注入的 models[] 不含它。
+    await wizardRoot.getByRole("button", { name: "移除", exact: true }).nth(1).click();
+    await menuPage.waitForTimeout(400);
+    await wizardRoot.getByRole("button", { name: /添加到编辑器/ }).click();
+    await menuPage.waitForTimeout(900);
+    const afterImport = await menuPage.evaluate(() => document.body.innerText);
+    wizardImportOk = afterImport.includes("stub-model") && !afterImport.includes("dead-model");
+    await menuPage.screenshot({ path: `${SHOTS}/54-wizard-failed-removed.png` });
+  } else {
+    check("wizard step 3 renders per-model pass and fail badges from the batch queue", false, wizardBadgeState);
+  }
+  check(
+    "removing a failed row in the result step excludes it from the imported models",
+    wizardImportOk,
+    `importOk=${wizardImportOk}`,
+  );
+  await new Promise((resolve) => wizardStub.close(resolve));
+
   check("no page errors in the mocked model-menu checks", menuErrors.length === 0, menuErrors.slice(0, 2).join("; "));
   await menuPage.close();
 
@@ -2539,7 +2622,7 @@ try {
 // per-group sum that did not add up (it drifted by 3 before work package D), so the fake
 // arithmetic is gone. Adding or removing a `check(...)` call means updating it, or the run
 // fails on the strict-equality guard below.
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 111 : 108;
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 113 : 110;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);

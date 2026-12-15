@@ -15,7 +15,7 @@
  *   128000/16384，不是 1M）。
  */
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ModelEntry, ProviderEntry } from "@/components/ModelsConfigTree";
 import {
   AdvancedSection,
@@ -42,6 +42,7 @@ import {
 import { hasDeepseekCompat, setDeepseekCompat, withGpt5ResponsesDefaults } from "@/lib/models-config-model";
 import { fallbackThinkingLevelsFor } from "@/lib/thinking-levels";
 import { normalizeBaseUrl } from "@/lib/base-url";
+import { createBatchQueue, type BatchItemState, type BatchVerdict } from "@/lib/model-batch-test";
 
 interface ModelWizardProps {
   existingProviders: Record<string, ProviderEntry>;
@@ -50,11 +51,7 @@ interface ModelWizardProps {
   onClose: () => void;
 }
 
-type TestState =
-  | { phase: "idle" }
-  | { phase: "testing" }
-  | { phase: "success"; latencyMs?: number; status?: number }
-  | { phase: "error"; message: string; latencyMs?: number; status?: number };
+type TestState = BatchItemState;
 
 const CONTEXT_CHIPS = [
   { value: 128000, label: "128K" },
@@ -107,6 +104,42 @@ export function ModelWizard({ existingProviders, initialPresetId, onImport, onCl
   const ids = useMemo(() => normalizeModelIdRows(idRows), [idRows]);
   const targetName = resolveWizardTarget(providerName.trim(), baseUrl, existingProviders);
   const targetExisting = existingProviders[targetName];
+
+  // 批量测试队列（并发 2 / 可取消 / 重入保留 pass）：纯逻辑在 lib/model-batch-test.ts。
+  // run 通过 ref 读最新连接字段与 drafts，避免闭包锁死旧值；队列只创建一次。
+  const testContextRef = useRef({ drafts, baseUrl, api, apiKey, targetName });
+  testContextRef.current = { drafts, baseUrl, api, apiKey, targetName };
+  const queue = useMemo(() => createBatchQueue({
+    concurrency: 2,
+    onChange: setTests,
+    run: async (id, signal): Promise<BatchVerdict> => {
+      const ctx = testContextRef.current;
+      const draft = ctx.drafts.find((d) => d.id === id);
+      if (!draft) return { phase: "fail", message: "Model removed" };
+      const providerDraft: ProviderEntry = {
+        baseUrl: normalizeBaseUrl(ctx.baseUrl),
+        api: ctx.api,
+        ...(ctx.apiKey.trim() ? { apiKey: ctx.apiKey.trim() } : {}),
+      };
+      try {
+        const res = await fetch("/api/models-config/test", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ providerName: ctx.targetName, provider: providerDraft, model: draftToModelEntry(draft) }),
+          signal,
+        });
+        const d = await res.json() as { ok?: boolean; error?: string; latencyMs?: number; status?: number; code?: string; actionHint?: string };
+        return res.ok && d.ok
+          ? { phase: "pass", latencyMs: d.latencyMs, status: d.status }
+          : { phase: "fail", message: d.error ?? `HTTP ${res.status}`, code: d.code, actionHint: d.actionHint, latencyMs: d.latencyMs, status: d.status };
+      } catch (e) {
+        return { phase: "fail", message: e instanceof Error ? e.message : String(e) };
+      }
+    },
+  }), []);
+  // 关窗/卸载中止在飞请求：每个测试都是真实计费调用，不能留在后台继续跑。
+  useEffect(() => () => queue.abort(), [queue]);
+  const closeWizard = useCallback(() => { queue.reset(); onClose(); }, [queue, onClose]);
 
   const applyPreset = (id: string) => {
     const next = presetById(id);
@@ -164,44 +197,24 @@ export function ModelWizard({ existingProviders, initialPresetId, onImport, onCl
     }
     const nextDrafts = ids.map((id) => makeDraft(id, defaults[id], preset.compat, api));
     setDrafts(nextDrafts);
-    setTests(Object.fromEntries(nextDrafts.map((d) => [d.id, { phase: "idle" } as TestState])));
+    // 连接字段可能已变：旧测试结果全部作废（队列 reset 同时中止在飞）。
+    queue.reset();
     setSkipValidation(false);
-  }, [step1Issue, ids, preset.compat, api]);
+  }, [step1Issue, ids, preset.compat, api, queue]);
 
   const updateDraft = (id: string, patch: Partial<WizardModelDraft>) => {
     setDrafts((prev) => prev.map((d) => (d.id === id ? { ...d, ...patch } : d)));
   };
 
-  const runTests = useCallback(async (list: WizardModelDraft[]) => {
-    setTests(Object.fromEntries(list.map((d) => [d.id, { phase: "testing" } as TestState])));
-    const providerDraft: ProviderEntry = {
-      baseUrl: normalizeBaseUrl(baseUrl),
-      api,
-      ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
-    };
-    await Promise.all(list.map(async (draft) => {
-      try {
-        const res = await fetch("/api/models-config/test", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ providerName: targetName, provider: providerDraft, model: draftToModelEntry(draft) }),
-        });
-        const d = await res.json() as { ok?: boolean; error?: string; latencyMs?: number; status?: number };
-        setTests((prev) => ({
-          ...prev,
-          [draft.id]: res.ok && d.ok
-            ? { phase: "success", latencyMs: d.latencyMs, status: d.status }
-            : { phase: "error", message: d.error ?? `HTTP ${res.status}`, latencyMs: d.latencyMs, status: d.status },
-        }));
-      } catch (e) {
-        setTests((prev) => ({ ...prev, [draft.id]: { phase: "error", message: e instanceof Error ? e.message : String(e) } }));
-      }
-    }));
-  }, [baseUrl, api, apiKey, targetName]);
+  const runTests = useCallback((list: WizardModelDraft[], opts?: { keepPass?: boolean }) => {
+    queue.start(list.map((d) => d.id), opts);
+  }, [queue]);
 
   const enterStep3 = useCallback(() => {
     setStep(2);
-    void runTests(drafts);
+    // 重入只重测非 pass（复审修正 B）：退回上一步改能力字段再前进，
+    // 不该为已通过的模型重新计费。「重新校验」按钮才全量重测。
+    runTests(drafts, { keepPass: true });
   }, [drafts, runTests]);
 
   const mergePreview = useMemo(() => {
@@ -212,8 +225,8 @@ export function ModelWizard({ existingProviders, initialPresetId, onImport, onCl
     );
   }, [drafts, targetExisting]);
 
-  const allPassed = drafts.length > 0 && drafts.every((d) => tests[d.id]?.phase === "success");
-  const anyTesting = drafts.some((d) => tests[d.id]?.phase === "testing");
+  const allPassed = drafts.length > 0 && drafts.every((d) => tests[d.id]?.phase === "pass");
+  const anyTesting = drafts.some((d) => tests[d.id]?.phase === "testing" || tests[d.id]?.phase === "pending");
   const canAdd = mergePreview.added > 0 && (allPassed || skipValidation) && !anyTesting;
 
   const handleAdd = () => {
@@ -226,7 +239,7 @@ export function ModelWizard({ existingProviders, initialPresetId, onImport, onCl
       models: mergePreview.models as unknown as ModelEntry[],
     };
     onImport(targetName, provider, mergePreview.added);
-    onClose();
+    closeWizard();
   };
 
   const btn = (primary: boolean, disabled: boolean): React.CSSProperties => ({
@@ -243,7 +256,7 @@ export function ModelWizard({ existingProviders, initialPresetId, onImport, onCl
   return (
     <div
       style={{ position: "fixed", inset: 0, zIndex: 1100, background: "rgba(0,0,0,0.4)", display: "flex", alignItems: "center", justifyContent: "center" }}
-      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+      onClick={(e) => { if (e.target === e.currentTarget) closeWizard(); }}
     >
       <div style={{ width: 760, maxWidth: "calc(100vw - 32px)", maxHeight: "min(82vh, calc(100vh - 32px))", background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 10, display: "flex", flexDirection: "column", boxShadow: "0 8px 32px rgba(0,0,0,0.22)", overflow: "hidden" }}>
         {/* Header：标题 + 步骤指示 */}
@@ -258,7 +271,7 @@ export function ModelWizard({ existingProviders, initialPresetId, onImport, onCl
               ))}
             </span>
           </div>
-          <button onClick={onClose} style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: 20, lineHeight: 1, padding: "2px 6px" }}>×</button>
+          <button onClick={closeWizard} style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: 20, lineHeight: 1, padding: "2px 6px" }}>×</button>
         </div>
 
         {/* Body */}
@@ -403,6 +416,7 @@ export function ModelWizard({ existingProviders, initialPresetId, onImport, onCl
                         <button
                           onClick={() => {
                             setDrafts((prev) => prev.filter((d) => d.id !== draft.id));
+                            queue.remove(draft.id);
                             setExpandedId(null);
                           }}
                           disabled={drafts.length <= 1}
@@ -424,17 +438,30 @@ export function ModelWizard({ existingProviders, initialPresetId, onImport, onCl
                 逐模型调用连接测试（真实请求）。失败不阻断：可跳过校验直接添加，稍后在编辑器里用 Test 复查。
               </span>
               {drafts.map((draft) => {
-                const t = tests[draft.id] ?? { phase: "idle" as const };
-                const color = t.phase === "success" ? "#16a34a" : t.phase === "error" ? "#ef4444" : "var(--text-dim)";
+                const t = tests[draft.id] ?? { phase: "pending" as const };
+                const color = t.phase === "pass" ? "#16a34a" : t.phase === "fail" ? "#ef4444" : "var(--text-dim)";
                 const detail = t.phase === "testing" ? "测试中…"
-                  : t.phase === "success" ? ["通过", t.latencyMs !== undefined ? `${t.latencyMs}ms` : null, t.status !== undefined ? `HTTP ${t.status}` : null].filter(Boolean).join(" · ")
-                    : t.phase === "error" ? ["失败", t.latencyMs !== undefined ? `${t.latencyMs}ms` : null, t.status !== undefined ? `HTTP ${t.status}` : null, t.message].filter(Boolean).join(" · ")
-                      : "未测试";
+                  : t.phase === "pending" ? "排队中"
+                    : t.phase === "aborted" ? "已取消"
+                      : t.phase === "pass" ? ["通过", t.latencyMs !== undefined ? `${t.latencyMs}ms` : null, t.status !== undefined ? `HTTP ${t.status}` : null].filter(Boolean).join(" · ")
+                        : ["失败", t.latencyMs !== undefined ? `${t.latencyMs}ms` : null, t.status !== undefined ? `HTTP ${t.status}` : null, t.message].filter(Boolean).join(" · ");
+                const title = t.phase === "fail" && t.actionHint ? `${detail} — ${t.actionHint}` : detail;
                 return (
                   <div key={draft.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 12px", border: "1px solid var(--border)", borderRadius: 6, background: "var(--bg-panel)" }}>
                     <span style={{ fontSize: 12, fontFamily: "var(--font-mono)", color: "var(--text)", flexShrink: 0 }}>{draft.id}</span>
-                    <span style={{ flex: 1, fontSize: 11, color, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={detail}>{detail}</span>
+                    <span style={{ flex: 1, fontSize: 11, color, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={title}>{detail}</span>
                     <span style={{ fontSize: 10, color: "var(--text-dim)", flexShrink: 0 }}>{wizardSummaryLine(draft)}</span>
+                    <button
+                      onClick={() => {
+                        setDrafts((prev) => prev.filter((d) => d.id !== draft.id));
+                        queue.remove(draft.id);
+                      }}
+                      disabled={drafts.length <= 1}
+                      title="从本次导入移除该模型"
+                      style={{ flexShrink: 0, padding: "2px 8px", background: "none", border: "1px solid rgba(239,68,68,0.3)", borderRadius: 4, color: drafts.length <= 1 ? "var(--text-dim)" : "#ef4444", cursor: drafts.length <= 1 ? "default" : "pointer", fontSize: 11 }}
+                    >
+                      移除
+                    </button>
                   </div>
                 );
               })}
@@ -454,7 +481,7 @@ export function ModelWizard({ existingProviders, initialPresetId, onImport, onCl
           {step === 0 && step1Issue && <span style={{ flex: 1, fontSize: 11, color: "#ef4444" }}>{step1Issue}</span>}
           {step > 0 && <span style={{ flex: 1 }} />}
           {step > 0 && (
-            <button onClick={() => setStep(step - 1)} style={btn(false, false)}>返回</button>
+            <button onClick={() => { queue.abort(); setStep(step - 1); }} style={btn(false, false)}>返回</button>
           )}
           {step === 0 && (
             <button onClick={() => void enterStep2()} disabled={Boolean(step1Issue)} style={btn(true, Boolean(step1Issue))}>下一步</button>
@@ -464,7 +491,7 @@ export function ModelWizard({ existingProviders, initialPresetId, onImport, onCl
           )}
           {step === 2 && (
             <>
-              <button onClick={() => void runTests(drafts)} disabled={anyTesting} style={btn(false, anyTesting)}>重新校验</button>
+              <button onClick={() => runTests(drafts)} disabled={anyTesting} style={btn(false, anyTesting)}>重新校验</button>
               <button onClick={handleAdd} disabled={!canAdd} style={btn(true, !canAdd)}>
                 添加到编辑器{mergePreview.added > 0 ? `（${mergePreview.added} 个模型）` : ""}
               </button>
