@@ -1,4 +1,43 @@
 # Changelog
+## v0.8.231 — 2026-12-15
+
+模型面板增强一批 + Qoder 模型设置借鉴三批（P1/P2/P3）。设计依据
+`docs/plans/2026-12-15-qoder-model-settings-borrowings-v2.md`（含两轮复审修正 A/B/C），
+规格书 `docs/reviews/qoder-model-settings-ui-spec.md`。
+
+**模型面板一批**（provider 精选 / 目录兜底 / 添加向导）：
+- Add provider picker 默认只摆精选（`lib/provider-picker.ts`），搜索在全量里匹配 + 「显示全部」；
+  OAuth 订阅行整体移除（已登录凭据仍在左树可管理）；百炼 dashscope 预设（SDK 无百炼 provider）。
+- **添加模型向导**（`components/ModelWizard.tsx`，三步漏斗，**非第二写路径**）：预设端点/批量 id →
+  能力配置 → 逐模型校验，产出经 `importDiscoveredProvider` 注入既有 Save 管线。窗口/输出永远显式写值。
+- `/api/models` 按 model id 的目录兜底回填（`lib/catalog-model-fallback.ts`）：中转 provider 挂已知模型时
+  补 reasoning/thinkingLevelMap（**不补**窗口/输出上限），冲突只信归属 provider。
+- 新路由 `GET /api/models-config/catalog-defaults?ids=`（session 类，向导预填）；ModelDetail 成本编辑器移除
+  （`ModelEntry.cost` 类型保留、磁盘已有价格 GET→PUT 透传）。
+
+**Qoder 借鉴 P1：test 失败分类**（缺陷级）：
+- `/api/models-config/test` 失败从一句 "Model test failed" 变为 **11 code 闭集 + actionHint**
+  （`lib/model-test-error.ts`），原始 payload 永不回传（金丝雀守卫）。
+- `loadError` 单独分类：schema 错误不喂 probe 分类器（`…apiKey…` 会误判 auth）；纯瞬态
+  `Availability refresh:` → `endpoint-unreachable`（复用 models-config-diagnostic 的 marker 切分）。
+  `publicModelTestError` 删除（同提交迁移测试）。
+
+**Qoder 借鉴 P2：向导 / Discover 批量校验四缺口**：
+- `lib/model-batch-test.ts` 队列状态机：并发上限 **2** / abort 中止在飞 + 丢弃迟到结果 / 只重测 fail /
+  **keepPass 重入保留 pass**（改能力字段再前进不重复计费）/ remove / reset。
+- 向导 `Promise.all` 全并发改走队列；关窗/返回/卸载中止在飞；结果步逐行「移除」失败行（导入不含该 id）。
+  **保留**自动触发与闸门语义。Discover 加「校验所选（可选）」+ 行徽章，**不阻塞导入**。
+
+**Qoder 借鉴 P3：409 草稿保留合并**：
+- `lib/models-config-conflict-merge.ts` 三方合并（base/draft/latest）：providers 按名 / 字段逐项 /
+  models[] 按 id / headers·modelOverrides 按键；结构删除规则 + 凭据空值不算编辑。
+  **四张意图旁表**（headerRemovals/apiKeyRemoved/apiKeyFrom/modelIdFrom）一并重建，dropped 报告永不被吞。
+- `ModelsConfig` 409 分支不再整份重载丢草稿：合并后 config=merged / baseline=latest / revision=latest，
+  冲突横幅（保留 N / 替换 M / 无法保留 K）；fetch/merge 失败保留草稿只报错。**服务端 revision fence 零改动**。
+
+**门禁**：`npm test` **1660**、`test:api` **143**、`smoke:ui` **111**（**114** with `--many`）。
+三个负控均实测（P1 路由退回固定句 / P2 并发退回无上限与移除失效 / P3 409 退回整份重载）。
+
 ## v0.8.230 — 2026-12-05
 
 上下文压缩改进第一批（P1+P2）：手动压缩期间不再误报冲突或静默排队，压缩的重试与成本可见。
