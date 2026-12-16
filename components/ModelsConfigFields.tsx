@@ -49,6 +49,7 @@ export function SecretTextInput({
   onKeyDown,
   autoComplete = "off",
   spellCheck = false,
+  disabled = false,
   style,
 }: {
   value: string;
@@ -58,6 +59,7 @@ export function SecretTextInput({
   onKeyDown?: React.KeyboardEventHandler<HTMLInputElement>;
   autoComplete?: string;
   spellCheck?: boolean;
+  disabled?: boolean;
   style?: React.CSSProperties;
 }) {
   const [visible, setVisible] = useState(false);
@@ -74,7 +76,8 @@ export function SecretTextInput({
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={onKeyDown}
         placeholder={placeholder}
-        style={{ ...inputStyle, paddingRight: 34, fontFamily: mono ? "var(--font-mono)" : "inherit" }}
+        disabled={disabled}
+        style={{ ...inputStyle, paddingRight: 34, fontFamily: mono ? "var(--font-mono)" : "inherit", ...(disabled ? { opacity: 0.55, cursor: "not-allowed" } : {}) }}
         autoComplete={autoComplete}
         spellCheck={spellCheck}
       />
@@ -83,6 +86,7 @@ export function SecretTextInput({
         onClick={() => setVisible((v) => !v)}
         aria-label={visible ? "Hide API key" : "Show API key"}
         title={visible ? "Hide API key" : "Show API key"}
+        disabled={disabled}
         style={{
           position: "absolute",
           right: 5,

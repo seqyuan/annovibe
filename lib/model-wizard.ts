@@ -39,6 +39,22 @@ export interface WizardModelDraft {
 export const PI_DEFAULT_CONTEXT_WINDOW = 128000;
 export const PI_DEFAULT_MAX_TOKENS = 16384;
 
+/**
+ * 「无需鉴权」占位 key（P4a，tech-debt §64）。
+ *
+ * 实测结论：pi **没有真正的免鉴权模式**——`pi-ai` 的 `getClientApiKey()` 要求非空 apiKey
+ * 或一个 `authorization` header，否则抛 `No API key for provider`；`authHeader` 标志只管
+ * Bearer 格式，不是跳过鉴权。本地端点（ollama / vllm）忽略 bearer token，所以写入一个占位
+ * key 即可走通。占位值沿用 pi 自己的约定 `"unused"`（getClientApiKey 在有 authorization
+ * header 时也返回它）。**这不是「不发鉴权」，是「发一个端点会忽略的占位 key」**——文案必须如实。
+ */
+export const NO_AUTH_PLACEHOLDER_KEY = "unused";
+
+/** 向导有效 key：勾选免鉴权 → 占位 key；否则用户输入（trim）。 */
+export function resolveWizardApiKey(apiKey: string, noAuth: boolean): string {
+  return noAuth ? NO_AUTH_PLACEHOLDER_KEY : apiKey.trim();
+}
+
 export function draftFromCatalog(
   id: string,
   meta: WizardModelMeta | undefined,

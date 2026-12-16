@@ -35,6 +35,8 @@ import {
   mergeWizardModels,
   normalizeModelIdRows,
   resolveWizardTarget,
+  resolveWizardApiKey,
+  NO_AUTH_PLACEHOLDER_KEY,
   wizardSummaryLine,
   type WizardModelDraft,
   type WizardModelMeta,
@@ -92,6 +94,7 @@ export function ModelWizard({ existingProviders, initialPresetId, onImport, onCl
   const [api, setApi] = useState<string>(initialPreset.api);
   const [baseUrl, setBaseUrl] = useState(initialPreset.baseUrl);
   const [apiKey, setApiKey] = useState("");
+  const [noAuth, setNoAuth] = useState(false);
   const [idRows, setIdRows] = useState<string[]>([""]);
   const [pullState, setPullState] = useState<{ phase: "idle" | "loading" | "error"; message?: string }>({ phase: "idle" });
   const [drafts, setDrafts] = useState<WizardModelDraft[]>([]);
@@ -104,11 +107,13 @@ export function ModelWizard({ existingProviders, initialPresetId, onImport, onCl
   const ids = useMemo(() => normalizeModelIdRows(idRows), [idRows]);
   const targetName = resolveWizardTarget(providerName.trim(), baseUrl, existingProviders);
   const targetExisting = existingProviders[targetName];
+  // 免鉴权（P4a）：勾选时用占位 key（pi 要求非空，本地端点忽略它）。
+  const effectiveApiKey = resolveWizardApiKey(apiKey, noAuth);
 
   // 批量测试队列（并发 2 / 可取消 / 重入保留 pass）：纯逻辑在 lib/model-batch-test.ts。
   // run 通过 ref 读最新连接字段与 drafts，避免闭包锁死旧值；队列只创建一次。
-  const testContextRef = useRef({ drafts, baseUrl, api, apiKey, targetName });
-  testContextRef.current = { drafts, baseUrl, api, apiKey, targetName };
+  const testContextRef = useRef({ drafts, baseUrl, api, apiKey: effectiveApiKey, targetName });
+  testContextRef.current = { drafts, baseUrl, api, apiKey: effectiveApiKey, targetName };
   const queue = useMemo(() => createBatchQueue({
     concurrency: 2,
     onChange: setTests,
@@ -235,7 +240,7 @@ export function ModelWizard({ existingProviders, initialPresetId, onImport, onCl
       ...(targetExisting ?? {}),
       baseUrl: normalizeBaseUrl(baseUrl),
       api,
-      ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+      ...(effectiveApiKey ? { apiKey: effectiveApiKey } : {}),
       models: mergePreview.models as unknown as ModelEntry[],
     };
     onImport(targetName, provider, mergePreview.added);
@@ -294,10 +299,13 @@ export function ModelWizard({ existingProviders, initialPresetId, onImport, onCl
                 <TextInput value={baseUrl} onChange={setBaseUrl} placeholder="https://api.example.com/v1" mono />
               </Field>
               <Field label="API Key">
-                <SecretTextInput value={apiKey} onChange={setApiKey} placeholder="_literal key / ENV_VAR / !command_" mono />
+                <SecretTextInput value={noAuth ? "" : apiKey} onChange={setApiKey} placeholder="_literal key / ENV_VAR / !command_" mono disabled={noAuth} />
                 <span style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 2 }}>
-                  留空 = 沿用目标 provider 已保存的 key（若存在）。key 不会回显。
+                  {noAuth
+                    ? `将写入占位 key「${NO_AUTH_PLACEHOLDER_KEY}」；本地端点（ollama / vllm）会忽略它。pi 要求非空 key，无真正的免鉴权模式。`
+                    : "留空 = 沿用目标 provider 已保存的 key（若存在）。key 不会回显。"}
                 </span>
+                <Check label="无需鉴权（本地端点，如 ollama / vllm）" checked={noAuth} onChange={setNoAuth} />
               </Field>
               <div>
                 <SectionTitle>Model IDs</SectionTitle>

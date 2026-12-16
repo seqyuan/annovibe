@@ -2351,18 +2351,29 @@ SIGTERM / Ctrl-C 停掉之后，这些子进程继续占着端口和内存，而
 
 **出处**：2026-12-05 三方压缩对比 + v2 设计审核。
 
-## 64. 本地免鉴权端点没有一等表达（候选，待触发）
+## 64. ~~本地免鉴权端点没有一等表达~~ ✅ 已实现（2026-12-15）
 
-**现状**：`apiKey` 支持 `ENV_VAR` / `!shell-command` / 字面量三种写法；`/api/models-config/test`
-对「无 key 无 headers」的配置回 `no-credentials`（P1 分类后）。本地免鉴权端点（ollama / vllm 类）
-没有一等的表达方式——用户要么填一个假 key，要么走 headers。Qoder S3 用显式「无需鉴权（不发送 API Key）」
-复选框表达这个意图。**尚未核实 pi 侧是否接受占位 key**：若 pi 本身要求非空 `apiKey`，此事在 SDK 层而非 UI 层，
-复选框只是把假 key 包装得体面一点，不解决根本。
+**核实结论（动手前必须先问的那一问，已答）**：pi **没有**免鉴权模式——`pi-ai` 的
+`getClientApiKey()`（openai-completions）要求非空 `apiKey` 或一个 `authorization` header，
+否则抛 `No API key for provider`；`authHeader` 标志只控制 Bearer 形状，不是跳过鉴权。
+对空 key 的 provider，`ModelRuntime.getAuth()` 返回 `undefined`（契约测试第二例钉住）。
+所以这是「包装」而非「SDK 层约束」：本地端点（ollama / vllm）会忽略 bearer token，
+写一个占位 key 就能走通。
 
-**触发条件**：用户实际提出免鉴权本地端点需求（≥1 次真实出现）。动手前先核实 pi 的 `getAuth()` /
-`resolveConfigValueOrThrow()` 对空 key 的行为，确定这是 UI 表达问题还是 SDK 约束问题。
+**已落地的实现**：
+- `lib/model-wizard.ts`：`NO_AUTH_PLACEHOLDER_KEY = "unused"`（沿用 pi 自家 `getClientApiKey()`
+  在有 authorization header 时返回的同一个占位值）+ `resolveWizardApiKey(apiKey, noAuth)`。
+- `components/ModelWizard.tsx` 步骤①：复选框「无需鉴权（本地端点，如 ollama / vllm）」——
+  勾选后 key 输入框禁用清空、提示如实写「将写入占位 key「unused」…pi 要求非空 key，
+  无真正的免鉴权模式」；测试队列与 `onImport` 均用 `effectiveApiKey`。
+- `components/ModelsConfigFields.tsx`：`SecretTextInput` 补 `disabled` 属性。
+- 契约测试 `lib/no-auth-key-contract.test.mjs`（用装好的 SDK 验证）：占位 key 能被 pi 干净
+  加载且 `getAuth` 解析为字面量 key；无 key 的 provider 解析为 **undefined**（若未来 pi 允许真空
+  key，这一例先红，提醒把这层包装收掉）。
+- `lib/model-wizard.test.mjs` +1（`resolveWizardApiKey`）；`smoke:ui` +2（勾选禁用/提示 /
+  导入后编辑器 payload 为 `unused`）；负控：复选框 `onChange` 置空 → 恰好这两条红。
 
-**验收（草案）**：显式勾选后 test/save 走通，且 models.json 落盘形状经 pi 加载验证（不是只在我们路由里绿）。
+**触发条件**：已实现（由用户下令「继续 P4」触发）。
 **不借鉴**「改连接强制重填 Key」——本仓按 provider 名沿用凭据对中继切换是期望行为
 （`lib/models-config-secrets.ts` 语义），强制重填是倒退。
 

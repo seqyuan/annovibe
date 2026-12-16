@@ -1,5 +1,17 @@
 # AnnoVibe 工作交接
 
+> 工作树未发布改动（2026-12-15，P4a 免鉴权占位 key，尚未发版）
+>
+> - 向导步骤①新增复选框「无需鉴权（本地端点，如 ollama / vllm）」：勾选后 key 框禁用清空，
+>   测试/导入均写 `NO_AUTH_PLACEHOLDER_KEY = "unused"`（`resolveWizardApiKey`，`lib/model-wizard.ts`）。
+>   **核实结论**：pi 没有免鉴权模式（`getClientApiKey` 无 key 或无 authorization header 就抛；
+>   `authHeader` 只管 Bearer 形状）——占位 key 是包装，本地端点忽略它。`SecretTextInput` 补
+>   `disabled`。契约测试 `lib/no-auth-key-contract.test.mjs` 用装好的 SDK 验证占位/无 key 两例。
+> - 门禁（克隆 `/tmp/annovibe-verify-08229` 实测）：tsc/lint 绿；`npm test` **1663/1663**
+>   （1660 + model-wizard 1 + no-auth-contract 2）；`test:api` 143/143；`smoke:ui` **113/113** /
+>   **116/116**（+2 免鉴权：勾选禁用/提示 + 导入写 `unused`）。负控：复选框 onChange 置空 → 恰好这两条红。
+> - tech-debt §64 已标已实现。P4b（§65 `enabledModels` 可见性开关）待做。
+
 > 已发布 **v0.8.231**（2026-12-15，tag `79ecdf5`）：模型面板增强一批 + Qoder 借鉴 P1+P2+P3。
 > npm-publish.yml 由 tag 触发， gated on 同 commit 的 release-preflight 绿。以下为该批设计/门禁记录。
 >

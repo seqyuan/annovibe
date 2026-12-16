@@ -7,8 +7,8 @@
   `package.json` 已在 `0.8.230`（`4b7c8a4`）；**工作树另有一批未提交的模型面板改动**
   （`components/ModelWizard.tsx`、`lib/model-wizard.ts`、`lib/model-presets.ts` 等为 `??`/`M`，
   `git status` 可见）——P2 就建立在它们之上，见 §7。
-- 状态：**P1/P2/P3 均已实施**（提交 `995c17e` / `252b134` / 本批）。P4a/P4b 为候选债务，批准后再进
-  `docs/tech-debt.md`；其余明确不借鉴。
+- 状态：**P1/P2/P3 已实施并随 v0.8.231 发布**；**P4a 已实施**（未发版）；P4b 待做。
+  P4a/P4b 已在 `docs/tech-debt.md` §64/§65 立档
 - **复审修正（2026-12-15 第二轮，已折入正文）**：A. `loadError` 不得一律 `config-invalid`
   （瞬态 `Availability refresh:` 错误复用 `models-config-diagnostic` 判据，见 P1）；
   B. 向导第三步**重入只重测 pending/fail**，pass 按 id 保留，避免重复计费（见 P2）；
@@ -302,7 +302,7 @@
 
 ## P4. 候选债务（已起草为 `docs/tech-debt.md` §64/§65，待触发）
 
-### P4a. 显式「无需鉴权」
+### P4a. 显式「无需鉴权」—（已实施，2026-12-15；详见 `docs/tech-debt.md` §64）
 
 - **现状**：apiKey 支持 ENV_VAR / !shell-command / 字面量；test 路由对无 key 无
   headers 的配置直接回 `No API key found`。本地免鉴权端点（ollama / vllm 类）
@@ -313,6 +313,11 @@
 - **出处**：规格书 S3 字段 4；本次评审。
 - 注意：**不借鉴**「改连接强制重填 Key」——我们按 provider 名沿用凭据对中继切换
   是期望行为（`models-config-secrets` 语义），强制重填是倒退。
+- **实施结果（2026-12-15）**：核实结论是 pi 没有免鉴权模式（`getClientApiKey` 要求非空 key
+  或 authorization header；`authHeader` 只管 Bearer 形状）→ 复选框写占位 key
+  `NO_AUTH_PLACEHOLDER_KEY = "unused"`（`resolveWizardApiKey`，向导步骤①）；契约测试
+  `lib/no-auth-key-contract.test.mjs` 2 例 + 单测 1 例 + smoke 2 条（负控已做）。
+  契约测试第二例（无 key → `getAuth()` undefined）是未来 pi 若支持真免鉴权的报警器。
 
 ### P4b. 模型可见性开关（enabledModels 的可视化）
 

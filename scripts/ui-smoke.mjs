@@ -2194,6 +2194,18 @@ try {
     await wizardRoot.locator('input[placeholder="my-relay"]').fill("wizard-probe");
     await wizardRoot.locator('input[placeholder="https://api.example.com/v1"]').fill(`http://127.0.0.1:${wizardStubPort}/v1`);
     await wizardRoot.locator('input[placeholder="_literal key / ENV_VAR / !command_"]').fill("sk-probe");
+    // P4a 免鉴权（tech-debt §64）：勾选后 key 输入框被禁用并清空，清单换成占位 key 说明。
+    await wizardRoot.getByText("无需鉴权（本地端点，如 ollama / vllm）").click();
+    await menuPage.waitForTimeout(200);
+    const noAuthKeyInput = wizardRoot.locator('input[placeholder="_literal key / ENV_VAR / !command_"]');
+    const noAuthDisabled = await noAuthKeyInput.isDisabled();
+    const noAuthCleared = (await noAuthKeyInput.inputValue()) === "";
+    const noAuthHint = await wizardRoot.innerText();
+    check(
+      "no-auth checkbox disables the API key input and explains the placeholder",
+      noAuthDisabled && noAuthCleared && noAuthHint.includes("unused"),
+      `disabled=${noAuthDisabled} cleared=${noAuthCleared}`,
+    );
     await wizardRoot.locator('input[placeholder="model-id"]').first().fill("stub-model");
     await wizardRoot.getByRole("button", { name: "+ 添加一行" }).click();
     await wizardRoot.locator('input[placeholder="model-id"]').nth(1).fill("dead-model");
@@ -2218,6 +2230,17 @@ try {
     await menuPage.waitForTimeout(900);
     const afterImport = await menuPage.evaluate(() => document.body.innerText);
     wizardImportOk = afterImport.includes("stub-model") && !afterImport.includes("dead-model");
+    // 免鉴权导入后：占位 key 落到编辑器 config（即将写盘的 payload）。
+    const importedKey = await menuPage.evaluate(() => {
+      const input = [...document.querySelectorAll("input")]
+        .find((el) => (el.placeholder ?? "").includes("ENV_VAR_NAME"));
+      return input ? input.value : null;
+    });
+    check(
+      "no-auth import writes the placeholder key into the editor payload",
+      importedKey === "unused",
+      `key=${importedKey}`,
+    );
     await menuPage.screenshot({ path: `${SHOTS}/54-wizard-failed-removed.png` });
   } else {
     check("wizard step 3 renders per-model pass and fail badges from the batch queue", false, wizardBadgeState);
@@ -2694,7 +2717,7 @@ try {
 // per-group sum that did not add up (it drifted by 3 before work package D), so the fake
 // arithmetic is gone. Adding or removing a `check(...)` call means updating it, or the run
 // fails on the strict-equality guard below.
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 114 : 111;
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 116 : 113;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);
