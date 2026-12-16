@@ -1707,6 +1707,84 @@ try {
     await new Promise((resolve) => stub.close(resolve));
   }
 
+  // --- 15au: 模型可见性（settings.json enabledModels，P4b / tech-debt §65）---
+  // 纯切换规则由 lib/model-visibility.test.mjs 覆盖；这组探针钉住接线：
+  // (a) session 鉴权；(b) PUT 写盘后 /api/models 立即反映（缓存失效）；
+  // (c) 全关被阻止（422）；(d) 项目级 enabledModels glob（手改）读侧正确反映、写侧 409。
+  {
+    const noCookieVis = await noAuth("/api/models/visibility");
+    check("15au no cookie GET /api/models/visibility -> 401", noCookieVis.status === 401);
+
+    const visibleOf = (v) => (v?.models ?? []).filter((m) => m.visible).map((m) => m.key).sort();
+    const vis1 = await withCookie(`/api/models/visibility?cwd=${encodeURIComponent(cwd)}`);
+    const v1 = jsonOf(vis1).visibility;
+    check(
+      "15au GET visibility lists all models visible when enabledModels is unset",
+      vis1.status === 200 && Boolean(v1) && visibleOf(v1).join(",") === "alpha/alpha-fast,beta/beta-slow",
+      `${vis1.status} ${visibleOf(v1).join(",")}`,
+    );
+
+    // 先暖一次 /api/models 的 60s 缓存（刚读过才能证明下面的刷新不是缓存过期），
+    // 再取一次：PUT 若没 invalidate，这里会拿到旧的 modelList，探针就红。
+    const warmed = await withCookie(`/api/models?cwd=${encodeURIComponent(cwd)}`);
+    const warmedKeys = (jsonOf(warmed).modelList ?? []).map((m) => `${m.provider}/${m.id}`);
+    const hide = await withCookie("/api/models/visibility", { "content-type": "application/json" }, "PUT", {
+      cwd, key: "alpha/alpha-fast", visible: false,
+    });
+    const hv = jsonOf(hide).visibility;
+    const afterModels = await withCookie(`/api/models?cwd=${encodeURIComponent(cwd)}`);
+    const afterKeys = (jsonOf(afterModels).modelList ?? []).map((m) => `${m.provider}/${m.id}`);
+    check(
+      "15au PUT hides a model, writes explicit enabledModels, and /api/models reflects it (cache invalidated)",
+      hide.status === 200 && Boolean(hv)
+        && visibleOf(hv).join(",") === "beta/beta-slow"
+        && Array.isArray(hv.patterns) && hv.patterns.join(",") === "beta/beta-slow"
+        && !afterKeys.includes("alpha/alpha-fast") && afterKeys.includes("beta/beta-slow")
+        && warmedKeys.includes("alpha/alpha-fast"),
+      `${hide.status} patterns=${JSON.stringify(hv?.patterns)} warmed=${warmedKeys.join(",")} after=${afterKeys.join(",")}`,
+    );
+
+    const last = await withCookie("/api/models/visibility", { "content-type": "application/json" }, "PUT", {
+      cwd, key: "beta/beta-slow", visible: false,
+    });
+    const lastBody = jsonOf(last);
+    check(
+      "15au hiding the last visible model is refused (422 MODEL_VISIBILITY_LAST)",
+      last.status === 422 && lastBody.code === "MODEL_VISIBILITY_LAST",
+      `${last.status} ${JSON.stringify(lastBody).slice(0, 120)}`,
+    );
+
+    const show = await withCookie("/api/models/visibility", { "content-type": "application/json" }, "PUT", {
+      cwd, key: "alpha/alpha-fast", visible: true,
+    });
+    const sv = jsonOf(show).visibility;
+    const restored = await withCookie(`/api/models?cwd=${encodeURIComponent(cwd)}`);
+    const restoredKeys = (jsonOf(restored).modelList ?? []).map((m) => `${m.provider}/${m.id}`);
+    check(
+      "15au re-enabling a model restores it in /api/models",
+      show.status === 200 && visibleOf(sv).join(",") === "alpha/alpha-fast,beta/beta-slow"
+        && restoredKeys.includes("alpha/alpha-fast"),
+      `${show.status} ${restoredKeys.join(",")}`,
+    );
+
+    // settingsCwdA 的项目级 .pi/settings.json 写了 enabledModels: ["alpha/*"]（15t fixture）：
+    // 读侧开关态正确反映（alpha 可见 beta 隐藏）；写侧拒绝（409），不能“保存了却没变化”。
+    const visA = await withCookie(`/api/models/visibility?cwd=${encodeURIComponent(settingsCwdA)}`);
+    const va = jsonOf(visA).visibility;
+    const putA = await withCookie("/api/models/visibility", { "content-type": "application/json" }, "PUT", {
+      cwd: settingsCwdA, key: "beta/beta-slow", visible: true,
+    });
+    const putABody = jsonOf(putA);
+    check(
+      "15au project-level enabledModels glob is reflected on read and refuses global write (409)",
+      visA.status === 200 && Boolean(va)
+        && Array.isArray(va.patterns) && va.patterns.join(",") === "alpha/*"
+        && visibleOf(va).join(",") === "alpha/alpha-fast"
+        && putA.status === 409 && putABody.code === "MODEL_VISIBILITY_PROJECT_OVERRIDE",
+      `${visA.status} patterns=${JSON.stringify(va?.patterns)} visible=${visibleOf(va).join(",")} put=${putA.status}`,
+    );
+  }
+
   // 15aj–15am: session-level context budget. The pure clamp is unit-tested, but
   // the acceptance condition in tech-debt §52 is stronger: a probe must prove the
   // override actually changes `get_state.contextUsage.contextWindow`. A UI that
@@ -3027,7 +3105,7 @@ const failed = report.filter((r) => !r.ok);
 // stops running (an early `return`, a fixture that failed to seed, a renamed branch)
 // otherwise reads as "all green" — the failure count is 0 either way. Adding or removing
 // an assertion means updating this number, and the docs that quote it.
-const expectedChecks = 143;
+const expectedChecks = 149;
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);
 }

@@ -7,7 +7,7 @@
   `package.json` 已在 `0.8.230`（`4b7c8a4`）；**工作树另有一批未提交的模型面板改动**
   （`components/ModelWizard.tsx`、`lib/model-wizard.ts`、`lib/model-presets.ts` 等为 `??`/`M`，
   `git status` 可见）——P2 就建立在它们之上，见 §7。
-- 状态：**P1/P2/P3 已实施并随 v0.8.231 发布**；**P4a 已实施**（未发版）；P4b 待做。
+- 状态：**P1/P2/P3 已实施并随 v0.8.231 发布**；**P4a + P4b 已实施**（2026-12-15，未发版）。
   P4a/P4b 已在 `docs/tech-debt.md` §64/§65 立档
 - **复审修正（2026-12-15 第二轮，已折入正文）**：A. `loadError` 不得一律 `config-invalid`
   （瞬态 `Availability refresh:` 错误复用 `models-config-diagnostic` 判据，见 P1）；
@@ -319,7 +319,7 @@
   `lib/no-auth-key-contract.test.mjs` 2 例 + 单测 1 例 + smoke 2 条（负控已做）。
   契约测试第二例（无 key → `getAuth()` undefined）是未来 pi 若支持真免鉴权的报警器。
 
-### P4b. 模型可见性开关（enabledModels 的可视化）
+### P4b. 模型可见性开关（enabledModels 的可视化） —（已实施，2026-12-15；详见 `docs/tech-debt.md` §65）
 
 - **现状**：`enabledModels` 是 glob/fuzzy 文本（`lib/model-scope.ts`），普通用户
   不可发现；不匹配 pattern 回退全量并返回 `modelScopeWarnings`。
@@ -330,6 +330,10 @@
 - **验收草案**：开关写盘后 `/api/models` 列表一致；全关被阻止；glob 手改后开关态
   正确反映。
 - **出处**：规格书 S1/S8；本次评审。
+- **实施结果（2026-12-15）**：`lib/model-visibility.ts`（物化为显式列表 + 保留 pin；全关拒）；
+  `GET/PUT /api/models/visibility` + `lib/models-load.ts` 抽离；`ModelVisibilityDialog` 从
+  模型菜单「模型可见性…」打开；15au ×6 + smoke ×2 + 两个负控（删 invalidate / 断接线）。
+  设计难点的裁定：**物化并告知**（不保留 glob）；项目级 enabledModels 覆盖时 409。
 
 ---
 

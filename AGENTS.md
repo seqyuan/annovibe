@@ -14,10 +14,12 @@ Node floor is `>=22.19.0` (pi SDK's own `engines`). `.nvmrc` is the **one** sour
 `.npmrc`'s `engine-strict=true` and every CI `setup-node` (`node-version-file`) read it —
 `lib/node-engine-floor.test.mjs` fails if a step hard-codes `node-version:` again.
 
-Current baseline (`0.8.229`): `npm test` **1663**,
-`npm run test:api` **143**, `npm run smoke:ui` **113** (**116** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
+Current baseline (`0.8.229`): `npm test` **1675**,
+`npm run test:api` **149**, `npm run smoke:ui` **115** (**118** with `scripts/ui-fixture.sh --many 300`). Gate counts are the
 script's assertion list; when a script changes, update `docs/prompts/00-context-primer.md` and
-`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1663` = 1660 + 3 for the no-auth placeholder:
+`docs/NEXT-SESSION-HANDOFF.md` in the same commit. (`1675` = 1663 + 11 in `lib/model-visibility.test.mjs`
++ 1 in `lib/api-auth.test.mjs` (visibility route is session-class);
+`1663` = 1660 + 3 for the no-auth placeholder:
 1 in `lib/model-wizard.test.mjs` (`resolveWizardApiKey`) + 2 in `lib/no-auth-key-contract.test.mjs`
 (installed pi loads the placeholder / keyless resolves no auth);
 `1660` = 1635 + 25 in `lib/models-config-conflict-merge.test.mjs`
@@ -38,9 +40,13 @@ ambiguous skip / copy-not-mutate); `1560` = 1536 + 24 for the compaction P1+P2 b
 6 in `lib/compact-held-send.test.mjs` (hold decision + multi-send queue + idempotent drain),
 6 in `lib/session-usage.test.mjs` (full-entry sum + cached tail scan), 6 in `lib/compaction-outcome.test.mjs`
 (no-shrink note + cost), 6 in `lib/agent-event-model.test.mjs` (summarization retry events);
+`149` = 143 + 15au ×6 (model visibility: session auth / GET all visible / PUT hides + /api/models
+reflected via cache invalidation / last-visible 422 / re-enable restores / project glob read + 409);
 `143` = 141 + 15at ×2 (test-failure classification wiring: 401→auth with no raw echo / 429+insufficient_quota→quota pre-status);
 `141` = 139 + 15as ×2 (catalog-defaults: session auth + home-provider map wiring);
 `139` = 137 + 15aq (standalone-compaction busy reason) + 15ar (sessionUsage window-independent);
+`115` = 113 + 2 visibility dialog checks (opens from the model menu and lists models / toggling PUTs
+key+visible and reflects the response), `118` = 116 + 2;
 `113` = 111 + 2 no-auth checks (checkbox disables the key input + explains the placeholder / the import
 writes `unused` into the editor payload), `116` = 114 + 2;
 `111` = 110 + 1 conflict-merge check (409 keeps the draft edit + banner + re-save carries the new
@@ -1149,7 +1155,7 @@ the composer growing (multi-line input) and a viewport resize must both keep the
 the ring. The composer case is the one a `ResizeObserver` on the trigger cannot see — the trigger's own
 28px box never changes size, only position — which is why the ring re-measures per frame while open.
 Note the arithmetic at the end of the script is a comment only —
-`expectedChecks` (113 / 116 with `--many`) is the enforced number.
+`expectedChecks` (115 / 118 with `--many`) is the enforced number.
 Those `/smoke` checks exist because 0.8.173–0.176 shipped two defects — a `belowEditor` widget stuck
 above the composer and a umask-masked file mode — that no unit test or DOM-text assertion could see;
 only a rendered page did. Run it before/after touching `ChatInput`, `SessionSidebar`, `ModelsConfig` or the
@@ -1332,6 +1338,31 @@ remote client send `Host: localhost`, read the IM gateway token and run the agen
 
 ### Project trust
 Opening a session must not execute `.pi/extensions`, project settings extension entries, or `.agents/skills` from the cwd. `startRpcSession()` passes `projectTrustReloadOptions()` so those stay dormant until `ProjectTrustStore` says the project is trusted (shared with the `pi` CLI). `/api/project-trust` + `ProjectTrustBanner` expose the decision; after trusting, idle wrappers for that cwd are destroyed so the next start reloads resources. Busy wrappers pick it up on their next start.
+
+### Model visibility (`enabledModels`) has one write path and no exclusion syntax
+
+`lib/model-visibility.ts` (pure, 11 unit tests) + `GET/PUT /api/models/visibility` +
+`components/ModelVisibilityDialog.tsx` (opened from the composer model menu 「模型可见性…」).
+
+- **`enabledModels` only says what is allowed**: there is no exclusion syntax. Any toggle materializes
+the currently-visible set into explicit `provider/id` patterns (keeping `:level` pins as
+`provider/id:level`) — see the module header. A consequence the UI must keep saying out loud:
+**after the first toggle, newly added models are hidden until re-enabled**. Do not "fix" this by
+writing fuzzy patterns.
+- **At least one visible model**: `applyVisibilityToggle()` refuses `last-visible`; the server
+answers 422 `MODEL_VISIBILITY_LAST` (defense in depth — the dialog also disables the last checkbox).
+- **Write target is settings.json, not models.json**: `SettingsManager.setEnabledModels()` +
+`flush()` + `drainErrors()` reads/writes only the `enabledModels` field (merge-write through the SDK's
+lock) — then `invalidateModelsCache()`, or the toggle looks like it did nothing for up to 60s.
+`test:api` 15au pins the invalidation (PUT then `GET /api/models`).
+- **Project-level `.pi/settings.json` `enabledModels` overrides global** (merge semantics). The read
+side reflects it (`patterns` is the merged value); the write side refuses with 409
+`MODEL_VISIBILITY_PROJECT_OVERRIDE` instead of silently writing a global value that has no effect.
+- The visibility route reads fresh (no 60s cache): hand-editing globs in settings.json shows up in
+the switch state immediately (15au covers `alpha/*`).
+- `loadModels(cwd, { includeVisibility: true })` lives in `lib/models-load.ts` (extracted from the
+`/api/models` route so both share one model list — no drift); `/api/models` itself does not pass the
+flag and its response shape is unchanged.
 
 ### Model scope and provider listing
 - `/api/models` is cached for 60s (`lib/models-cache.ts`); any config/auth mutation must call `invalidateModelsCache()`.

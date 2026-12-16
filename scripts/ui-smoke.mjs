@@ -2324,6 +2324,60 @@ try {
     `banner=${p3Banner} kept=${p3Kept} rev=${p3SecondPutRevision}`,
   );
 
+  // 10) 模型可见性对话框（P4b / tech-debt §65）：从模型菜单「模型可见性…」打开；
+  //     勾选/取消会 PUT 到 /api/models/visibility 并回写可见态。
+  //     route mock（不写真盘 settings.json）；纯切换规则由 lib/model-visibility.test.mjs 钉住。
+  {
+    const VIS_API = /\/api\/models\/visibility(\?|$)/;
+    let visPayload = {
+      patterns: null, pins: {}, warnings: [],
+      models: [
+        { key: "gamma/gamma-one", provider: "gamma", id: "gamma-one", name: "Gamma One", visible: true },
+        { key: "gamma/gamma-two", provider: "gamma", id: "gamma-two", name: "Gamma Two", visible: true },
+      ],
+    };
+    let visPutBody = null;
+    await menuPage.route(VIS_API, async (route) => {
+      if (route.request().method() === "PUT") {
+        visPutBody = JSON.parse(route.request().postData() ?? "{}");
+        visPayload = {
+          ...visPayload,
+          patterns: ["gamma/gamma-two"],
+          models: visPayload.models.map((m) => (m.key === visPutBody.key ? { ...m, visible: visPutBody.visible } : m)),
+        };
+        return route.fulfill({ json: { ok: true, visibility: visPayload } });
+      }
+      return route.fulfill({ json: { ok: true, visibility: visPayload } });
+    });
+    await menuPage.reload({ waitUntil: "load" });
+    await menuPage.waitForSelector(MODEL_SEAT, { timeout: 30000 });
+    await menuPage.waitForTimeout(1200);
+    await menuPage.locator(MODEL_SEAT).first().click();
+    await menuPage.waitForSelector(MENU, { timeout: 5000 });
+    await menuPage.locator(MENU).first().getByRole("menuitem").filter({ hasText: "模型" }).first().click();
+    await menuPage.waitForTimeout(400);
+    await menuPage.locator(MENU).first().getByRole("menuitem").filter({ hasText: "模型可见性" }).first().click();
+    await menuPage.waitForSelector(".model-visibility-dialog", { timeout: 5000 });
+    await menuPage.waitForTimeout(500);
+    const dialogText = await menuPage.locator(".model-visibility-dialog").innerText();
+    check(
+      "model visibility dialog opens from the model menu and lists models with toggles",
+      dialogText.includes("模型可见性") && dialogText.includes("Gamma One") && dialogText.includes("Gamma Two"),
+      dialogText.slice(0, 120).replace(/\n/g, " "),
+    );
+    await menuPage.locator(".model-visibility-dialog input[type=checkbox]").first().click();
+    await menuPage.waitForTimeout(600);
+    const firstCheckbox = await menuPage.locator(".model-visibility-dialog input[type=checkbox]").first().isChecked();
+    check(
+      "toggling a visibility checkbox PUTs key/visible and reflects the response",
+      visPutBody?.key === "gamma/gamma-one" && visPutBody?.visible === false && firstCheckbox === false,
+      `put=${JSON.stringify(visPutBody)} checked=${firstCheckbox}`,
+    );
+    await menuPage.screenshot({ path: `${SHOTS}/56-model-visibility-dialog.png` });
+    await menuPage.locator(".model-visibility-dialog").getByRole("button", { name: "关闭", exact: true }).click();
+    await menuPage.waitForTimeout(300);
+  }
+
   check("no page errors in the mocked model-menu checks", menuErrors.length === 0, menuErrors.slice(0, 2).join("; "));
   await menuPage.close();
 
@@ -2717,7 +2771,7 @@ try {
 // per-group sum that did not add up (it drifted by 3 before work package D), so the fake
 // arithmetic is gone. Adding or removing a `check(...)` call means updating it, or the run
 // fails on the strict-equality guard below.
-const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 116 : 113;
+const expectedChecks = process.env.UI_SMOKE_MANY === "1" ? 118 : 115;
 // Strict equality: an extra check is drift too (the count is quoted in the docs).
 if (report.length !== expectedChecks) {
   console.error(`expected ${expectedChecks} checks, ran ${report.length} — update expectedChecks if this is intentional`);

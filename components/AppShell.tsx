@@ -21,6 +21,7 @@ import { ToolsPanel } from "./ToolsPanel";
 import { TabBar, type Tab } from "./TabBar";
 import { BranchNavigator } from "./BranchNavigator";
 import { SettingsDialog, type SettingsTab } from "./SettingsDialog";
+import { ModelVisibilityDialog } from "./ModelVisibilityDialog";
 import { AppToolbar } from "./AppToolbar";
 import { useTheme } from "@/hooks/useTheme";
 import { useResizable } from "@/hooks/useResizable";
@@ -102,6 +103,7 @@ export function AppShell() {
   const [explorerRefreshKey, setExplorerRefreshKey] = useState(0);
   const [modelsRefreshKey, setModelsRefreshKey] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [visibilityOpen, setVisibilityOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("projects");
   const [settings, setSettings] = useState<AppSettings>({ forkEnabled: false, forkSuggestEnabled: true, forkSuggestTokens: 180_000, forkAutoTokens: 400_000, forkMinMessages: 20 });
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -679,6 +681,7 @@ export function AppShell() {
               activeFilePath={activeFileTab?.filePath ?? null}
               onOpenFileAtLine={handleOpenFileAtLine}
               onOpenModelsSettings={() => openSettings("models")}
+              onOpenModelVisibility={() => setVisibilityOpen(true)}
             />
           ) : showPlaceholder ? (
             activeCwd ? (
@@ -813,6 +816,16 @@ export function AppShell() {
         </div>
       </div>
     </div>
+    {visibilityOpen && (
+      <ModelVisibilityDialog
+        cwd={currentCwd}
+        onChanged={() => setModelsRefreshKey((k) => k + 1)}
+        onClose={() => {
+          setVisibilityOpen(false);
+          setModelsRefreshKey((k) => k + 1);
+        }}
+      />
+    )}
     {settingsOpen && (
       <SettingsDialog
         cwd={settingsCwd}

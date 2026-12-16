@@ -67,6 +67,8 @@ export interface ComposerModelMenuProps {
   onToggle: (anchor: ComposerMenuAnchor | null) => void;
   /** 空态引导：跳转「设置 › 模型」。未传入时只显示文案，不渲染按钮。 */
   onOpenModelsSettings?: () => void;
+  /** 打开「模型可见性」对话框（P4b）：控制哪些模型出现在选择器中。 */
+  onOpenModelVisibility?: () => void;
   onClose: () => void;
   onPaneChange: (pane: ComposerMenuPane) => void;
   onModelChange?: (provider: string, modelId: string) => void;
@@ -100,6 +102,7 @@ export function ComposerModelMenu({
   onPaneChange,
   onModelChange,
   onOpenModelsSettings,
+  onOpenModelVisibility,
   onSetModelAsDefault,
 }: ComposerModelMenuProps) {
   // 模型搜索：只在模型较多时出现，pane/open 变化即清空（避免下次打开带着旧过滤）。
@@ -298,19 +301,34 @@ export function ComposerModelMenu({
               </>
             )}
           </div>
-          {canSetModelAsDefault && (
+          {(canSetModelAsDefault || onOpenModelVisibility) && (
             <div style={seatFooterStyle}>
-              <button
-                onClick={() => { closeMenu(); onSetModelAsDefault!(model!.provider, model!.modelId); }}
-                role="menuitem"
-                title="把当前模型写入项目设置，之后新建的会话默认用它"
-                style={seatCellStyle}
-                onMouseEnter={cellHover}
-                onMouseLeave={cellLeave}
-              >
-                <span style={{ flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>设为新会话默认模型</span>
-                {chevronIcon(14, { color: "var(--text-dim)" })}
-              </button>
+              {canSetModelAsDefault && (
+                <button
+                  onClick={() => { closeMenu(); onSetModelAsDefault!(model!.provider, model!.modelId); }}
+                  role="menuitem"
+                  title="把当前模型写入项目设置，之后新建的会话默认用它"
+                  style={seatCellStyle}
+                  onMouseEnter={cellHover}
+                  onMouseLeave={cellLeave}
+                >
+                  <span style={{ flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>设为新会话默认模型</span>
+                  {chevronIcon(14, { color: "var(--text-dim)" })}
+                </button>
+              )}
+              {onOpenModelVisibility && (
+                <button
+                  onClick={() => { closeMenu(); onOpenModelVisibility(); }}
+                  role="menuitem"
+                  title="控制哪些模型出现在模型选择器中（写入 settings.json 的 enabledModels）"
+                  style={seatCellStyle}
+                  onMouseEnter={cellHover}
+                  onMouseLeave={cellLeave}
+                >
+                  <span style={{ flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>模型可见性…</span>
+                  {chevronIcon(14, { color: "var(--text-dim)" })}
+                </button>
+              )}
             </div>
           )}
         </>

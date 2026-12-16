@@ -107,6 +107,8 @@ interface Props {
   onRememberThinking?: (level: ComposerThinkingLevel) => void;
   /** 「去配置模型」：打开「设置 › 模型」。 */
   onOpenModelsSettings?: () => void;
+  /** 打开「模型可见性」对话框（P4b）。 */
+  onOpenModelVisibility?: () => void;
   onDismissModelActionError?: () => void;
   retryInfo?: { attempt: number; maxAttempts: number; errorMessage?: string; actionHint?: string; errorDetail?: string } | null;
   cornerBadge?: React.ReactNode;
@@ -468,7 +470,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   memoryTools, onMemoryToolsChange,
   thinkingLevel, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
   modelError, modelScopeWarnings, onReloadModels,
-  modelActionError, modelActionNotice, onSetModelAsDefault, onRememberThinking, onOpenModelsSettings, onDismissModelActionError,
+  modelActionError, modelActionNotice, onSetModelAsDefault, onRememberThinking, onOpenModelsSettings, onOpenModelVisibility, onDismissModelActionError,
   retryInfo,
   cornerBadge,
   promptHistory,
@@ -1321,6 +1323,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       onSetModelAsDefault={onSetModelAsDefault}
       modelActionNotice={modelActionNotice}
       onOpenModelsSettings={onOpenModelsSettings}
+      onOpenModelVisibility={onOpenModelVisibility}
     />
   );
 

@@ -57,6 +57,8 @@ interface Props {
   onOpenFileAtLine?: (filePath: string, fileName: string, line?: number) => void;
   /** composer 里「去配置模型」按钮：打开「设置 › 模型」。 */
   onOpenModelsSettings?: () => void;
+  /** composer 模型菜单里的「模型可见性…」：打开可见性对话框（P4b）。 */
+  onOpenModelVisibility?: () => void;
 }
 
 function messageTextForHistory(message: AgentMessage): string {
@@ -176,7 +178,7 @@ function VersionBadge({ status }: { status: VersionStatus | null }) {
   );
 }
 
-export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked, onSessionRenamed, modelsRefreshKey, chatInputRef, onBranchDataChange, forkSettings, activeFilePath, onOpenFileAtLine, onOpenModelsSettings }: Props) {
+export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreated, onSessionForked, onSessionRenamed, modelsRefreshKey, chatInputRef, onBranchDataChange, forkSettings, activeFilePath, onOpenFileAtLine, onOpenModelsSettings, onOpenModelVisibility }: Props) {
   // File context state (P2: active file as chat context)
   const [fileContextDismissed, setFileContextDismissed] = useState(false);
   const effectiveFilePath = activeFilePath && !fileContextDismissed ? activeFilePath : null;
@@ -573,6 +575,7 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
       onSetModelAsDefault={session ? setModelAsDefault : undefined}
       onRememberThinking={session ? rememberThinkingLevel : undefined}
       onOpenModelsSettings={onOpenModelsSettings}
+      onOpenModelVisibility={onOpenModelVisibility}
       onDismissModelActionError={dismissModelActionError}
       retryInfo={retryInfo}
       cornerBadge={isEmptyNew ? <VersionBadge status={versionStatus} /> : undefined}

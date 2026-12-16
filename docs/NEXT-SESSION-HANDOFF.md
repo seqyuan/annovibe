@@ -1,6 +1,24 @@
 # AnnoVibe 工作交接
 
-> 工作树未发布改动（2026-12-15，P4a 免鉴权占位 key，尚未发版）
+> 工作树未发布改动（2026-12-15，Qoder 借鉴 P4a + P4b，尚未发版）
+>
+> **P4b：模型可见性开关（tech-debt §65）**
+> - `lib/model-visibility.ts`（纯逻辑 11 例）：`enabledModels` 无排除语法 → 切换物化显式 `provider/id`
+>   列表（保留 `:level` pin）；全关拒绝（`last-visible`）。
+> - `GET/PUT /api/models/visibility`（session 类 + api-auth 断言）：GET 新鲜读（不走 60s 缓存）；
+>   PUT = SettingsManager.setEnabledModels + flush + drainErrors → `invalidateModelsCache()`；
+>   项目级 `.pi/settings.json` 的 enabledModels 覆盖时 409 `MODEL_VISIBILITY_PROJECT_OVERRIDE`。
+> - `loadModels` 从 `app/api/models/route.ts` 抽到 `lib/models-load.ts`（同一份清单不漂移），
+>   新增 `includeVisibility` 选项（`/api/models` 响应形状不变）。
+> - 新 UI `components/ModelVisibilityDialog.tsx`：模型菜单底部「模型可见性…」打开；开关即存；
+>   显示当前规则 / 物化说明 / 告警；最后一个可见项的勾选禁用。
+> - 门禁（克隆实测）：tsc/lint 绿；`npm test` **1675**（+11 model-visibility +1 api-auth）；
+>   `test:api` **149**（+15au ×6）；`smoke:ui` **115/115** / **118/118**（+2 visibility dialog）。
+> - 负控：删 `invalidateModelsCache()` → 恰好 15au PUT-hides 那条红（预热缓存后）；断 AppShell 的
+>   `onOpenModelVisibility` 接线 → 冒烟在对话框等待处失败。
+> - tech-debt §64 / §65 均已实现；P4 完成。
+>
+> **P4a 免鉴权占位 key（tech-debt §64）**
 >
 > - 向导步骤①新增复选框「无需鉴权（本地端点，如 ollama / vllm）」：勾选后 key 框禁用清空，
 >   测试/导入均写 `NO_AUTH_PLACEHOLDER_KEY = "unused"`（`resolveWizardApiKey`，`lib/model-wizard.ts`）。

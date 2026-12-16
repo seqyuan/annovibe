@@ -2379,19 +2379,34 @@ SIGTERM / Ctrl-C 停掉之后，这些子进程继续占着端口和内存，而
 
 **出处**：Qoder 规格书 S3 字段 4；2026-12-15 借鉴方案 v2 P4a（`docs/plans/2026-12-15-qoder-model-settings-borrowings-v2.md`）。
 
-## 65. `enabledModels` 的可见性没有可视化写入口（候选，待触发）
+## 65. ~~`enabledModels` 的可见性没有可视化写入口~~ ✅ 已实现（2026-12-15）
 
 **现状**：`enabledModels` 是 glob/fuzzy 文本（`lib/model-scope.ts`），普通用户不可发现；不匹配的 pattern
 回退全量并返回 `modelScopeWarnings`。Qoder S1/S8 用 per-model 显示开关（写入偏好）+「至少保留一个可见且可用模型」
 约束表达同一意图。本仓没有等价的可视化写入口。
 
-**触发条件**：用户反馈「隐藏某些模型」需求 ≥1 次真实出现。
+**触发条件**：用户反馈「隐藏某些模型」需求 ≥1 次真实出现。（2026-12-15 由用户「继续 P4」触发实施。）
 
-**设计难点（做之前必须回答）**：① 开关列表 ↔ glob 的双向映射（手改 glob 后开关态如何反映；开关写入是否
-覆盖用户已有的 fuzzy pattern）；②「至少保留一个可见且可用模型」约束（Qoder S8 有此约束，值得照搬）；
-③ 写入目标是 **settings.json 而非 models.json**，需要自己的原子写与失效路径（`invalidateModelsCache()`），
-不能复用 models-config 的 revision fence。
+**已落地的实现**：
+- `lib/model-visibility.ts`（纯逻辑，11 单测）：`enabledModels` **没有排除语法** → 任何切换把当前
+  可见集合**物化为显式 `provider/id` 列表**（保留 `:level` pin）；隐藏最后一个被拒（`last-visible`）。
+  UI 如实告知「之后新增的模型默认不可见」。
+- `GET/PUT /api/models/visibility`（session 类，`lib/api-auth.test.mjs` 强断言）：GET 新鲜读（不走 60s
+  缓存，glob 手改立即反映）；PUT 用 `SettingsManager.setEnabledModels` + `flush()` + `drainErrors()`
+  只写 `enabledModels` 字段（SDK 自己的文件锁 + merge 写），写完 `invalidateModelsCache()`；
+  项目级 `.pi/settings.json` 的 `enabledModels` 覆盖全局时 409 `MODEL_VISIBILITY_PROJECT_OVERRIDE`
+  （不写一份没效果的全局值）。无 revision fence（§65 已裁定不复用 models-config 的）。
+- `loadModels` 从 `app/api/models/route.ts` 抽到 `lib/models-load.ts`（同一份清单不漂移），
+  `includeVisibility` 选项仅 visibility 路由传，`/api/models` 响应形状不变。
+- `components/ModelVisibilityDialog.tsx`：composer 模型菜单底部「模型可见性…」打开；开关即存；
+  当前规则 / 告警 / 逐模型复选框（最后一个可见项的勾选禁用）。
+- 探针 `test:api` 15au ×6（鉴权 / GET 全可见 / PUT 隐藏 + 预热缓存后 /api/models 反映 / 全关 422 /
+  重新打开还原 / 项目级 glob 读侧反映 + 写侧 409）；smoke ×2（对话框打开列表 / 勾选 PUT 回显）。
+  负控：删 `invalidateModelsCache()` → 恰好 PUT-hides 那条红；断接线 → 冒烟对话框等待超时。
 
-**验收（草案）**：开关写盘后 `/api/models` 列表一致；全关被阻止；glob 手改后开关态正确反映。
+**设计难点（已答）**：① 手改 glob 后开关态正确反映（读侧走同一 SDK resolution）；开关写入会覆盖
+  已有 fuzzy/glob pattern——**物化为显式列表并告知**（不试图保留 glob）；② 全关被拒（纯函数 + 服务端
+  422 + UI 禁用三重）；③ 写 settings.json（非 models.json）走 SDK SettingsManager 而非 models-config
+  revision fence + `invalidateModelsCache()`。
 
 **出处**：Qoder 规格书 S1/S8；2026-12-15 借鉴方案 v2 P4b。
