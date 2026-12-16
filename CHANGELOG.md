@@ -1,4 +1,34 @@
 # Changelog
+## v0.8.232 — 2026-12-17
+
+Qoder 模型设置借鉴收尾：P4a 免鉴权占位 key + P4b 模型可见性开关（tech-debt §64 / §65）。
+设计依据 `docs/plans/2026-12-15-qoder-model-settings-borrowings-v2.md`。
+
+**P4a：向导「无需鉴权」复选框（§64）**
+- 先核实 pi 侧：**pi 没有免鉴权模式**——`getClientApiKey()` 要求非空 apiKey 或一个
+  `authorization` header；`authHeader` 只管 Bearer 形状；空 key 的 provider `getAuth()`
+  返回 `undefined`。→ 写占位 key `unused`（沿用 pi 自家约定），本地端点忽略 bearer。
+- `lib/model-wizard.ts`：`NO_AUTH_PLACEHOLDER_KEY` + `resolveWizardApiKey(apiKey, noAuth)`。
+- `ModelWizard` 步骤①：复选框「无需鉴权（本地端点，如 ollama / vllm）」——勾选后 key 框禁用
+  清空，提示如实说明占位 key；测试队列与 `onImport` 都用有效 key。`SecretTextInput` 补 `disabled`。
+- 契约测试 `lib/no-auth-key-contract.test.mjs`（装好的 SDK）：占位 key 可加载并解析为字面量；
+  无 key 解析为无 auth（未来 pi 若支持真免鉴权此例先红）。smoke +2。
+
+**P4b：模型可见性开关——`enabledModels` 的可视化写入口（§65）**
+- `lib/model-visibility.ts`（纯逻辑 11 例）：`enabledModels` **没有排除语法** → 切换把可见集合
+  物化为显式 `provider/id` 列表（保留 `:level` pin）；隐藏最后一个被拒（`last-visible`）。
+- `GET/PUT /api/models/visibility`（session 类）：GET 新鲜读（glob 手改立即反映）；PUT 走
+  `SettingsManager.setEnabledModels` + `flush` + `drainErrors` 只改 `enabledModels`，随后
+  `invalidateModelsCache()`；项目级 `.pi/settings.json` 覆盖时 409
+  `MODEL_VISIBILITY_PROJECT_OVERRIDE`。
+- `loadModels` 从 `app/api/models/route.ts` 抽到 `lib/models-load.ts`（同一份清单不漂移），
+  新增 `includeVisibility`（`/api/models` 响应形状不变）。
+- 新 `components/ModelVisibilityDialog.tsx`：composer 模型菜单底部「模型可见性…」打开；
+  开关即存；当前规则 / 物化说明 / 告警；最后一个可见项勾选禁用。
+
+**门禁**：`npm test` **1675**、`test:api` **149**（+15au ×6）、`smoke:ui` **115**（**118** with `--many`）。
+负控均实测（P4a 复选框断接线 / P4b 删 `invalidateModelsCache()` 与断对话框接线）。
+
 ## v0.8.231 — 2026-12-15
 
 模型面板增强一批 + Qoder 模型设置借鉴三批（P1/P2/P3）。设计依据
