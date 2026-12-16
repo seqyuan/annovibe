@@ -1,6 +1,7 @@
 # AnnoVibe 工作交接
 
-> 工作树未发布改动（2026-12-15，Qoder 借鉴 P4a + P4b，尚未发版）
+> 已发布 **v0.8.232**（2026-12-17，tag `28746f8`）：Qoder 模型设置借鉴收尾 P4a + P4b。
+> npm-publish.yml 由 tag 触发， gated on 同 commit 的 release-preflight 绿。以下为该批设计/门禁记录。
 >
 > **P4b：模型可见性开关（tech-debt §65）**
 > - `lib/model-visibility.ts`（纯逻辑 11 例）：`enabledModels` 无排除语法 → 切换物化显式 `provider/id`
